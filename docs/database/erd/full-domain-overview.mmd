@@ -1,0 +1,95 @@
+```mermaid
+erDiagram
+    %% =========================================================================
+    %% ONE KEEP — Full Domain Architecture Overview (Parts 1 to 4)
+    %% =========================================================================
+
+    %% PART 1: FOUNDATION DOMAINS
+    USERS ||--o{ AUTH_IDENTITIES : "has credentials"
+    USERS ||--o{ AUTH_SESSIONS : "opens"
+    USERS ||--o{ USER_ADDRESSES : "saves"
+    USERS ||--|| USER_PROFILES : "configures"
+    USERS ||--o{ USER_PLATFORM_ROLES : "assigned"
+    PLATFORM_ROLES ||--o{ USER_PLATFORM_ROLES : "grants"
+    PLATFORM_ROLES ||--o{ PLATFORM_ROLE_PERMISSIONS : "contains"
+    PERMISSIONS ||--o{ PLATFORM_ROLE_PERMISSIONS : "assigned to"
+    PERMISSIONS ||--o{ VENDOR_ROLE_PERMISSIONS : "assigned to"
+    VENDOR_ROLES ||--o{ VENDOR_ROLE_PERMISSIONS : "contains"
+    
+    VENDORS ||--o{ VENDOR_ROLES : "defines custom"
+    VENDORS ||--o{ VENDOR_MEMBERSHIPS : "employs"
+    USERS ||--o{ VENDOR_MEMBERSHIPS : "joins"
+    VENDOR_ROLES ||--o{ VENDOR_MEMBERSHIPS : "assigned to"
+    VENDOR_MEMBERSHIPS ||--o{ VENDOR_MEMBER_BRANCH_SCOPES : "scoped to"
+    VENDOR_BRANCHES ||--o{ VENDOR_MEMBER_BRANCH_SCOPES : "authorizes"
+
+    VENDORS ||--o{ VENDOR_BRANCHES : "operates locations"
+    VENDOR_BRANCHES ||--o{ BRANCH_OPERATING_HOURS : "scheduled"
+    VENDOR_BRANCHES ||--o{ BRANCH_TEMPORARY_CLOSURES : "closed"
+
+    CATEGORIES ||--o{ CATEGORIES : "parent child (depth <= 3)"
+    CATEGORIES ||--o{ CATEGORY_ATTRIBUTE_DEFINITIONS : "specifies"
+    BRANDS ||--o{ CATALOG_PRODUCTS : "manufactures"
+    CATEGORIES ||--o{ CATALOG_PRODUCTS : "classifies"
+    CATALOG_PRODUCTS ||--o{ CATALOG_VARIANTS : "has canonical variants"
+    CATALOG_VARIANTS ||--o{ PRODUCT_IDENTIFIERS : "barcodes"
+    
+    CATALOG_PRODUCTS ||--o{ VENDOR_LISTINGS : "canonical offer"
+    VENDORS ||--o{ VENDOR_LISTINGS : "publishes offers"
+    CATEGORIES ||--o{ VENDOR_LISTINGS : "categorizes"
+    VENDOR_LISTINGS ||--o{ LISTING_VARIANTS : "sellable SKUs"
+    CATALOG_VARIANTS ||--o{ LISTING_VARIANTS : "maps to"
+    LISTING_VARIANTS ||--o{ PRODUCT_IDENTIFIERS : "vendor barcodes"
+    VENDOR_LISTINGS ||--o{ LISTING_ATTRIBUTE_VALUES : "dynamic values"
+
+    MEDIA_ASSETS ||--o{ MEDIA_DERIVATIVES : "resized"
+    CATALOG_PRODUCTS ||--o{ CATALOG_PRODUCT_MEDIA : "canonical photos"
+    MEDIA_ASSETS ||--o{ CATALOG_PRODUCT_MEDIA : "asset link"
+    VENDOR_LISTINGS ||--o{ LISTING_MEDIA : "vendor photos"
+    MEDIA_ASSETS ||--o{ LISTING_MEDIA : "asset link"
+
+    VENDOR_BRANCHES ||--o{ INVENTORY_BALANCES : "stores physical stock"
+    LISTING_VARIANTS ||--o{ INVENTORY_BALANCES : "has stock balance"
+    VENDOR_BRANCHES ||--o{ INVENTORY_MOVEMENTS : "audited at"
+    LISTING_VARIANTS ||--o{ INVENTORY_MOVEMENTS : "movement delta"
+    VENDOR_BRANCHES ||--o{ STOCK_RESERVATIONS : "held at"
+    LISTING_VARIANTS ||--o{ STOCK_RESERVATIONS : "reserved SKU"
+    VENDOR_BRANCHES ||--o{ STOCK_TRANSFERS : "source or target"
+
+    VENDORS ||--o{ IMPORT_JOBS : "uploads batches"
+    IMPORT_JOBS ||--o{ IMPORT_ROWS : "parsed rows"
+
+    %% PART 2: COMMERCE & FULFILMENT DOMAINS (PLANNED)
+    USERS ||--o{ CARTS : "shops via"
+    CARTS ||--o{ CART_ITEMS : "contains items"
+    LISTING_VARIANTS ||--o{ CART_ITEMS : "item SKU"
+    USERS ||--o{ CHECKOUT_SESSIONS : "initiates"
+    CHECKOUT_SESSIONS ||--o{ STOCK_RESERVATIONS : "holds 5-min stock"
+    CHECKOUT_SESSIONS ||--|| CUSTOMER_ORDERS : "converts to"
+    CUSTOMER_ORDERS ||--o{ VENDOR_ORDERS : "split per vendor"
+    VENDORS ||--o{ VENDOR_ORDERS : "fulfills"
+    VENDOR_ORDERS ||--o{ ORDER_ITEMS : "line items"
+    LISTING_VARIANTS ||--o{ ORDER_ITEMS : "purchased SKU"
+    VENDOR_ORDERS ||--o{ SHIPMENTS : "packages"
+    SHIPMENTS ||--o{ DELIVERY_TASKS : "dispatches to 3PL"
+    CUSTOMER_ORDERS ||--o{ PAYMENT_INTENTS : "paid via"
+    VENDOR_ORDERS ||--o{ INVOICES : "billed via"
+    VENDORS ||--o{ VENDOR_LEDGER_ENTRIES : "credits debits"
+
+    %% PART 3: VERTICALS & MONETIZATION (PLANNED)
+    VENDOR_LISTINGS ||--o{ RESTAURANT_MENU_ITEMS : "extends menu"
+    VENDOR_LISTINGS ||--o{ SERVICE_OFFERINGS : "extends service"
+    VENDOR_LISTINGS ||--o{ RENTAL_OFFERINGS : "extends rental"
+    SERVICE_OFFERINGS ||--o{ SERVICE_BOOKINGS : "booked"
+    RENTAL_OFFERINGS ||--o{ RENTAL_BOOKINGS : "reserved"
+    VENDORS ||--o{ VENDOR_SUBSCRIPTIONS : "subscribes"
+    VENDORS ||--o{ AD_CAMPAIGNS : "sponsors"
+
+    %% PART 4: COMMUNITY, AI & ANALYTICS (PLANNED)
+    USERS ||--o{ SOCIAL_POSTS : "publishes"
+    USERS ||--o{ PRODUCT_REVIEWS : "reviews verified purchase"
+    VENDOR_LISTINGS ||--o{ PRODUCT_REVIEWS : "reviewed"
+    USERS ||--o{ GROUP_SHOPPING_ROOMS : "creates room"
+    USERS ||--o{ SUPPORT_TICKETS : "submits"
+    USERS ||--o{ AI_CONVERSATIONS : "interacts with AI"
+```

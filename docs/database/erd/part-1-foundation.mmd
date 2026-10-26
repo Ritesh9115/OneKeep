@@ -1,0 +1,488 @@
+```mermaid
+erDiagram
+    %% =========================================================================
+    %% ONE KEEP — Part 1 Foundation Detailed Entity-Relationship Diagram (38 Tables)
+    %% =========================================================================
+
+    users {
+        uuid id PK
+        varchar phone_number UK
+        timestamptz phone_verified_at
+        varchar email UK
+        timestamptz email_verified_at
+        varchar display_name
+        uuid avatar_media_id FK
+        boolean is_active
+        boolean is_suspended
+        timestamptz last_login_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    auth_identities {
+        uuid id PK
+        uuid user_id FK
+        varchar provider
+        varchar provider_subject
+        varchar provider_email
+        timestamptz last_authenticated_at
+        timestamptz created_at
+    }
+
+    auth_sessions {
+        uuid id PK
+        uuid user_id FK
+        varchar refresh_token_hash UK
+        varchar device_fingerprint
+        text user_agent
+        varchar ip_address
+        boolean is_revoked
+        timestamptz expires_at
+        timestamptz created_at
+    }
+
+    otp_challenges {
+        uuid id PK
+        varchar phone_number
+        varchar otp_code_hash
+        varchar purpose
+        int attempt_count
+        int max_attempts
+        timestamptz expires_at
+        timestamptz consumed_at
+        timestamptz created_at
+    }
+
+    user_addresses {
+        uuid id PK
+        uuid user_id FK
+        varchar address_label
+        varchar recipient_name
+        varchar recipient_phone
+        varchar address_line1
+        varchar city
+        varchar state
+        varchar postal_code
+        char country_code
+        decimal latitude
+        decimal longitude
+        boolean is_default_delivery
+        boolean is_active
+    }
+
+    user_profiles {
+        uuid id PK
+        uuid user_id FK
+        varchar preferred_language
+        boolean marketing_opt_in
+        boolean notification_email
+        boolean notification_sms
+        boolean notification_push
+        jsonb metadata
+    }
+
+    permissions {
+        uuid id PK
+        varchar permission_key UK
+        varchar scope_type
+        varchar module
+        varchar name
+        text description
+        boolean is_active
+    }
+
+    platform_roles {
+        uuid id PK
+        varchar role_code UK
+        varchar name
+        boolean is_system_role
+        boolean is_active
+    }
+
+    platform_role_permissions {
+        uuid role_id PK,FK
+        uuid permission_id PK,FK
+        timestamptz granted_at
+    }
+
+    user_platform_roles {
+        uuid id PK
+        uuid user_id FK
+        uuid role_id FK
+        varchar district_jurisdiction_code
+        uuid granted_by_user_id FK
+        timestamptz created_at
+    }
+
+    vendor_roles {
+        uuid id PK
+        uuid vendor_id FK
+        varchar role_code
+        varchar name
+        boolean is_owner_role
+        boolean is_active
+    }
+
+    vendor_role_permissions {
+        uuid vendor_role_id PK,FK
+        uuid permission_id PK,FK
+        timestamptz granted_at
+    }
+
+    vendor_memberships {
+        uuid id PK
+        uuid user_id FK
+        uuid vendor_id FK
+        uuid vendor_role_id FK
+        varchar status
+        boolean is_all_branches
+        timestamptz joined_at
+    }
+
+    vendor_member_branch_scopes {
+        uuid id PK
+        uuid membership_id FK
+        uuid branch_id FK
+        boolean is_active
+        timestamptz created_at
+    }
+
+    vendors {
+        uuid id PK
+        varchar legal_name
+        varchar trade_name
+        varchar slug UK
+        varchar business_type
+        varchar status
+        varchar tax_identifier
+        varchar primary_contact_phone
+        varchar primary_contact_email
+        uuid logo_media_id FK
+        uuid banner_media_id FK
+        decimal commission_rate_override
+        boolean is_verified
+        timestamptz created_at
+    }
+
+    vendor_branches {
+        uuid id PK
+        uuid vendor_id FK
+        varchar branch_code
+        varchar name
+        varchar slug UK
+        varchar city
+        varchar postal_code
+        decimal latitude
+        decimal longitude
+        decimal delivery_radius_km
+        boolean is_pickup_enabled
+        boolean is_delivery_enabled
+        boolean is_active
+        boolean is_temporarily_closed
+    }
+
+    branch_operating_hours {
+        uuid id PK
+        uuid branch_id FK
+        smallint day_of_week
+        time open_time
+        time close_time
+        boolean is_closed
+    }
+
+    branch_temporary_closures {
+        uuid id PK
+        uuid branch_id FK
+        timestamptz start_time
+        timestamptz end_time
+        varchar reason
+        varchar closure_type
+    }
+
+    categories {
+        uuid id PK
+        uuid parent_id FK
+        varchar name
+        varchar slug UK
+        smallint depth
+        int display_order
+        varchar vertical_type
+        boolean is_enabled
+    }
+
+    category_attribute_definitions {
+        uuid id PK
+        uuid category_id FK
+        varchar attribute_key
+        varchar name
+        varchar attribute_type
+        jsonb options_json
+        boolean is_required
+        boolean is_filter_enabled
+    }
+
+    brands {
+        uuid id PK
+        varchar name
+        varchar slug UK
+        uuid logo_media_id FK
+        boolean is_verified
+        boolean is_active
+    }
+
+    catalog_products {
+        uuid id PK
+        uuid category_id FK
+        uuid brand_id FK
+        varchar canonical_title
+        varchar slug UK
+        text description
+        varchar vertical_type
+        boolean is_active
+        boolean is_canonical_verified
+        uuid primary_media_id FK
+    }
+
+    catalog_variants {
+        uuid id PK
+        uuid catalog_product_id FK
+        varchar variant_name
+        varchar sku_canonical
+        jsonb attributes_json
+        uuid primary_media_id FK
+        boolean is_active
+    }
+
+    product_identifiers {
+        uuid id PK
+        uuid catalog_variant_id FK
+        uuid listing_variant_id FK
+        varchar id_type
+        varchar id_value UK
+        boolean is_primary
+    }
+
+    vendor_listings {
+        uuid id PK
+        uuid vendor_id FK
+        uuid catalog_product_id FK
+        uuid category_id FK
+        varchar title
+        varchar slug
+        varchar listing_status
+        boolean is_available_online
+        boolean is_available_pos
+        timestamptz published_at
+    }
+
+    listing_variants {
+        uuid id PK
+        uuid listing_id FK
+        uuid catalog_variant_id FK
+        varchar vendor_sku
+        varchar variant_title
+        char currency
+        decimal mrp
+        decimal selling_price
+        decimal cost_price
+        varchar quantity_unit
+        boolean is_weighted
+        boolean is_active
+        jsonb attributes_json
+    }
+
+    listing_attribute_values {
+        uuid id PK
+        uuid listing_id FK
+        uuid attribute_definition_id FK
+        text value_text
+        decimal value_number
+        boolean value_boolean
+        jsonb value_json
+    }
+
+    media_assets {
+        uuid id PK
+        uuid vendor_id FK
+        uuid uploaded_by_user_id FK
+        varchar s3_bucket
+        varchar s3_key UK
+        varchar original_file_name
+        varchar mime_type
+        bigint file_size_bytes
+        varchar content_sha256
+        varchar perceptual_hash
+        int width
+        int height
+        varchar moderation_status
+    }
+
+    media_derivatives {
+        uuid id PK
+        uuid media_asset_id FK
+        varchar variant_type
+        varchar s3_key UK
+        varchar mime_type
+        int width
+        int height
+        bigint file_size_bytes
+    }
+
+    catalog_product_media {
+        uuid id PK
+        uuid catalog_product_id FK
+        uuid media_asset_id FK
+        int display_order
+        boolean is_primary
+    }
+
+    listing_media {
+        uuid id PK
+        uuid listing_id FK
+        uuid media_asset_id FK
+        int display_order
+        boolean is_primary
+    }
+
+    inventory_balances {
+        uuid id PK
+        uuid branch_id FK
+        uuid listing_variant_id FK
+        decimal on_hand_qty
+        decimal reserved_qty
+        decimal reorder_threshold_qty
+        timestamptz last_movement_at
+        timestamptz updated_at
+    }
+
+    inventory_movements {
+        uuid id PK
+        uuid branch_id FK
+        uuid listing_variant_id FK
+        varchar movement_type
+        decimal quantity_delta
+        decimal balance_after_on_hand
+        decimal balance_after_reserved
+        decimal unit_cost_price
+        varchar reference_document_type
+        varchar reference_document_id
+        uuid performed_by_user_id FK
+        timestamptz created_at
+    }
+
+    stock_reservations {
+        uuid id PK
+        uuid branch_id FK
+        uuid listing_variant_id FK
+        decimal quantity
+        varchar reservation_status
+        varchar checkout_session_id
+        uuid user_id FK
+        timestamptz expires_at
+        timestamptz consumed_at
+        timestamptz released_at
+    }
+
+    stock_transfers {
+        uuid id PK
+        uuid vendor_id FK
+        uuid source_branch_id FK
+        uuid target_branch_id FK
+        varchar transfer_number UK
+        varchar status
+        text dispatch_notes
+        uuid dispatched_by_user_id FK
+        timestamptz dispatched_at
+        uuid received_by_user_id FK
+        timestamptz received_at
+    }
+
+    stock_transfer_items {
+        uuid id PK
+        uuid transfer_id FK
+        uuid listing_variant_id FK
+        decimal dispatched_qty
+        decimal received_qty
+        text notes
+    }
+
+    import_jobs {
+        uuid id PK
+        uuid vendor_id FK
+        uuid branch_id FK
+        varchar job_type
+        uuid media_asset_id FK
+        varchar status
+        int total_rows
+        int processed_rows
+        int successful_rows
+        int failed_rows
+        text error_summary
+        timestamptz started_at
+        timestamptz completed_at
+    }
+
+    import_rows {
+        uuid id PK
+        uuid job_id FK
+        int row_index
+        jsonb raw_data_json
+        varchar status
+        varchar matched_entity_type
+        varchar matched_entity_id
+        jsonb validation_errors_json
+    }
+
+    %% Relationships
+    users ||--o{ auth_identities : "authenticates"
+    users ||--o{ auth_sessions : "maintains"
+    users ||--o{ user_addresses : "saves"
+    users ||--|| user_profiles : "owns"
+    users ||--o{ user_platform_roles : "assigned"
+    platform_roles ||--o{ user_platform_roles : "granted to"
+    platform_roles ||--o{ platform_role_permissions : "includes"
+    permissions ||--o{ platform_role_permissions : "mapped"
+    permissions ||--o{ vendor_role_permissions : "mapped"
+    vendor_roles ||--o{ vendor_role_permissions : "includes"
+    vendors ||--o{ vendor_roles : "creates"
+    users ||--o{ vendor_memberships : "member"
+    vendors ||--o{ vendor_memberships : "staffs"
+    vendor_roles ||--o{ vendor_memberships : "holds"
+    vendor_memberships ||--o{ vendor_member_branch_scopes : "scoped"
+    vendor_branches ||--o{ vendor_member_branch_scopes : "permitted"
+    vendors ||--o{ vendor_branches : "operates"
+    vendor_branches ||--o{ branch_operating_hours : "opens"
+    vendor_branches ||--o{ branch_temporary_closures : "closes"
+    categories ||--o{ categories : "subcategories"
+    categories ||--o{ category_attribute_definitions : "defines"
+    brands ||--o{ catalog_products : "brands"
+    categories ||--o{ catalog_products : "categorizes"
+    catalog_products ||--o{ catalog_variants : "variants"
+    catalog_variants ||--o{ product_identifiers : "barcodes"
+    listing_variants ||--o{ product_identifiers : "vendor barcodes"
+    catalog_products ||--o{ vendor_listings : "canonical match"
+    vendors ||--o{ vendor_listings : "offers"
+    categories ||--o{ vendor_listings : "categorizes"
+    vendor_listings ||--o{ listing_variants : "sells"
+    catalog_variants ||--o{ listing_variants : "offers variant"
+    vendor_listings ||--o{ listing_attribute_values : "values"
+    category_attribute_definitions ||--o{ listing_attribute_values : "defines"
+    media_assets ||--o{ media_derivatives : "derives"
+    catalog_products ||--o{ catalog_product_media : "canonical media"
+    media_assets ||--o{ catalog_product_media : "asset"
+    vendor_listings ||--o{ listing_media : "vendor media"
+    media_assets ||--o{ listing_media : "asset"
+    vendor_branches ||--o{ inventory_balances : "balance at"
+    listing_variants ||--o{ inventory_balances : "stock for"
+    vendor_branches ||--o{ inventory_movements : "movement at"
+    listing_variants ||--o{ inventory_movements : "movement for"
+    vendor_branches ||--o{ stock_reservations : "reserved at"
+    listing_variants ||--o{ stock_reservations : "reserved SKU"
+    vendors ||--o{ stock_transfers : "transfers"
+    vendor_branches ||--o{ stock_transfers : "source"
+    vendor_branches ||--o{ stock_transfers : "target"
+    stock_transfers ||--o{ stock_transfer_items : "items"
+    listing_variants ||--o{ stock_transfer_items : "transferred SKU"
+    vendors ||--o{ import_jobs : "initiates"
+    import_jobs ||--o{ import_rows : "processes"
+```
