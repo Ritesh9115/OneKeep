@@ -53,3 +53,29 @@ This document tracks active assumptions, non-blocking open decisions, their arch
 - **Context**: Grocery items (fruits, vegetables, meat, spices) are sold by weight (e.g. 0.250 kg), whereas physical retail goods (electronics, apparel) are sold in discrete integer units.
 - **Status**: CONFIRMED ARCHITECTURAL STANDARD.
 - **Chosen Design**: All inventory quantities (`on_hand_qty`, `reserved_qty`, `quantity_delta` in movements, and `dispatched_qty` in transfers) are standardized to PostgreSQL `numeric(12, 3)` (Prisma `Decimal(12, 3)`). This provides exact milligram/milliliter precision while comfortably accommodating discrete counts up to 999,999,999 units without rounding distortion.
+
+### DEC-08: Grocery Substitution Rules & Approval Workflows (Part 2)
+- **Context**: During grocery order fulfillment, an item may become out of stock prior to packing.
+- **Status**: CONFIRMED DESIGN INVARIANT.
+- **Chosen Design**: Automatic substitution is permitted ONLY for the identical product brand/specification at the exact same or lower selling price. Any different brand, spec change, or price increase requires customer approval via the app prior to order dispatch. If unapproved, the line is cancelled and refunded.
+
+### DEC-09: Order Return/Exchange Policy Snapshotting (Part 2)
+- **Context**: Vendors may update their return or cancellation policies over time (e.g. shortening a return window from 7 days to 2 days).
+- **Status**: CONFIRMED DESIGN INVARIANT.
+- **Chosen Design**: Every checkout conversion must snapshot the active return/exchange policy version into `order_policy_snapshots`. Future policy edits by the vendor will never retroactively modify past order commitments.
+
+### DEC-10: Commission Calculation Net of Returns & Cancellations (Part 2)
+- **Context**: Platform commission applies to fulfilled online sales. If an order line is cancelled or refunded, the commission calculation must adjust accordingly.
+- **Status**: CONFIRMED DESIGN INVARIANT.
+- **Chosen Design**: The platform financial ledger (`vendor_ledger_entries`) records commission debits and credits on a double-entry basis tied to specific fulfillment milestones and approved refund items, preventing premature or inflated commission retention.
+
+### DEC-11: Service Monetization: Direct-Pay Verified Leads vs Platform Commission (Part 3)
+- **Context**: Local services (e.g. plumbers, electricians, wedding photographers) often negotiate customized contracts directly with clients offline.
+- **Status**: CONFIRMED DESIGN INVARIANT.
+- **Chosen Design**: Direct-pay services monetize via verified lead fees (`verified_leads`, `lead_charge_events`), charging a fixed fee per qualified inquiry. Platform-booked scheduled services (e.g. fixed-fee salon appointments) use standard percentage commission.
+
+### DEC-12: Rental Security Deposit Escrow & Separation (Part 3)
+- **Context**: Equipment and vehicle rentals require security deposits to protect against damage or late returns.
+- **Status**: CONFIRMED DESIGN INVARIANT.
+- **Chosen Design**: Security deposits (`rental_deposits`) are tracked in a dedicated escrow ledger distinct from rental revenue and vendor sales earnings. Deposit funds cannot be recognized as vendor income or settled prior to post-rental handover inspection.
+

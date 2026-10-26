@@ -36,6 +36,20 @@ class SpatialRepository {
   }) {
     const radiusMeters = radiusKm * 1000.0;
 
+    const conditions = [
+      Prisma.sql`ST_DWithin(
+        b.location_geog,
+        ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography,
+        ${radiusMeters}
+      )`,
+    ];
+
+    if (activeOnly) {
+      conditions.push(Prisma.sql`b.is_active = true AND v.status = 'ACTIVE' AND b.is_temporarily_closed = false`);
+    }
+
+    const whereClause = Prisma.join(conditions, ' AND ');
+
     // PostGIS ST_MakePoint requires (longitude, latitude) coordinate order
     return this.prisma.$queryRaw`
       SELECT 
@@ -62,13 +76,7 @@ class SpatialRepository {
         )::numeric, 1) AS "distanceMeters"
       FROM vendor_branches b
       JOIN vendors v ON v.id = b.vendor_id
-      WHERE 
-        (${!activeOnly} OR (b.is_active = true AND v.status = 'ACTIVE' AND b.is_temporarily_closed = false))
-        AND ST_DWithin(
-          b.location_geog,
-          ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography,
-          ${radiusMeters}
-        )
+      WHERE ${whereClause}
       ORDER BY "distanceMeters" ASC
       LIMIT ${limit}
       OFFSET ${offset};

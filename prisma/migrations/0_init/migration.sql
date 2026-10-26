@@ -110,7 +110,7 @@ CREATE TABLE "user_addresses" (
     "longitude" DECIMAL(10, 7),
     "is_default_delivery" BOOLEAN NOT NULL DEFAULT false,
     "is_default_billing" BOOLEAN NOT NULL DEFAULT false,
-    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "is_active" BOOLEAN NOT NULL DEFAULT true,
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -456,7 +456,7 @@ CREATE TABLE "brands" (
     "slug" VARCHAR(160) NOT NULL,
     "logo_media_id" UUID,
     "is_verified" BOOLEAN NOT NULL DEFAULT false,
-    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "is_active" BOOLEAN NOT NULL DEFAULT true,
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -465,7 +465,7 @@ CREATE TABLE "brands" (
 );
 
 CREATE INDEX "idx_brands_name" ON "brands" ("name");
-CREATE INDEX "idx_brands_active" ON "brands" ("isActive");
+CREATE INDEX "idx_brands_active" ON "brands" ("is_active");
 
 CREATE TABLE "catalog_products" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
