@@ -253,7 +253,7 @@ Explicit branch-level access permissions for vendor staff who do NOT have global
 |---|---|---|---|---|---|---|---|---|
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal | Scope ID |
 | `membership_id` | `membershipId` | `UUID` | No | None | FK -> `vendor_memberships(id)` ON DELETE CASCADE | Unique `(membership_id, branch_id)` | Security | Target staff membership |
-| `branch_id` | `branchId` | `UUID` | No | None | FK -> `vendor_branches(id)` ON DELETE CASCADE | Index on `branch_id` | Security | Authorized physical branch ID |
+| `branch_id` | `branchId` | `UUID` | No | None | FK -> `vendor_branches(id)` ON DELETE CASCADE; Trigger `trg_check_branch_scope_tenant` enforces tenant parity | Index on `branch_id` | Security | Authorized physical branch ID |
 | `is_active` | `isActive` | `BOOLEAN` | No | `true` | None | Filter index on active branch scopes | Security | Active state |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Grant timestamp |
 
@@ -645,8 +645,8 @@ Immutable, append-only transaction ledger of every single stock change.
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal | Movement ledger ID |
 | `branch_id` | `branchId` | `UUID` | No | None | FK -> `vendor_branches(id)` ON DELETE RESTRICT | Index on `(branch_id, listing_variant_id, created_at)` (Stock audit report query) | Tenant / Audit | Branch where movement occurred |
 | `listing_variant_id`|`listingVariantId`|`UUID`| No | None | FK -> `listing_variants(id)` ON DELETE RESTRICT | Index on `listing_variant_id` | Commercial | Affected sellable SKU |
-| `movement_type` | `movementType` | `VARCHAR(40)` | No | None | `CHECK (movement_type IN ('OPENING_BALANCE', 'PURCHASE_RECEIPT', 'ONLINE_SALE_CONSUME', 'OFFLINE_POS_SALE', 'CUSTOMER_RETURN', 'TRANSFER_IN', 'TRANSFER_OUT', 'MANUAL_ADJUSTMENT', 'DAMAGE_WRITE_OFF', 'EXPIRY_DISPOSAL'))` | Filter index on movement type | Financial Audit | Nature of stock change (`"ONLINE_SALE_CONSUME"`)|
-| `quantity_delta`| `quantityDelta` | `DECIMAL(12, 3)`| No | None | `CHECK (quantity_delta != 0)` | Movement audit sum | Stock Delta | Signed quantity (+10.000 or -2.000) |
+| `movement_type` | `movementType` | `VARCHAR(40)` | No | None | `CHECK (movement_type IN ('OPENING_BALANCE', 'PURCHASE_RECEIPT', 'ONLINE_SALE_CONSUME', 'OFFLINE_POS_SALE', 'CUSTOMER_RETURN', 'TRANSFER_IN', 'TRANSFER_OUT', 'MANUAL_ADJUSTMENT', 'DAMAGE_WRITE_OFF', 'EXPIRY_DISPOSAL', 'RESERVATION_HOLD', 'RESERVATION_RELEASE_EXPIRED', 'RESERVATION_RELEASE_CANCELLED'))` | Filter index on movement type | Financial Audit | Nature of stock change (`"ONLINE_SALE_CONSUME"`)|
+| `quantity_delta`| `quantityDelta` | `DECIMAL(12, 3)`| No | None | `CHECK ((movement_type IN ('RESERVATION_HOLD', 'RESERVATION_RELEASE_EXPIRED', 'RESERVATION_RELEASE_CANCELLED') AND quantity_delta = 0) OR (movement_type NOT IN (...) AND quantity_delta != 0))` | Movement audit sum | Stock Delta | Signed quantity (+10.000 or -2.000; 0 for reservations) |
 | `balance_after_on_hand`|`balanceAfterOnHand`|`DECIMAL(12, 3)`| No | None | `CHECK (balance_after_on_hand >= 0)` | Audit trail verification | Stock Snapshot | On-hand balance immediately following movement |
 | `balance_after_reserved`|`balanceAfterReserved`|`DECIMAL(12, 3)`| No | None | `CHECK (balance_after_reserved >= 0)`| Audit trail verification | Stock Snapshot | Reserved balance immediately following movement |
 | `unit_cost_price`|`unitCostPrice` | `DECIMAL(12, 2)`| Yes | None | `CHECK (unit_cost_price >= 0)` | Valuation calculation | Valuation | Unit cost at time of transaction |

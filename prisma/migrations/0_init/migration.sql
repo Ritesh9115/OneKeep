@@ -121,6 +121,8 @@ CREATE TABLE "user_addresses" (
 );
 
 CREATE INDEX "idx_user_addresses_user_default" ON "user_addresses" ("user_id", "is_default_delivery");
+CREATE UNIQUE INDEX "uq_user_addresses_default_delivery" ON "user_addresses" ("user_id") WHERE "is_default_delivery" = true AND "is_active" = true;
+CREATE UNIQUE INDEX "uq_user_addresses_default_billing" ON "user_addresses" ("user_id") WHERE "is_default_billing" = true AND "is_active" = true;
 CREATE INDEX "idx_user_addresses_postal_code" ON "user_addresses" ("postal_code");
 CREATE INDEX "idx_user_addresses_city" ON "user_addresses" ("city");
 
@@ -204,6 +206,7 @@ CREATE TABLE "user_platform_roles" (
 );
 
 CREATE INDEX "idx_upr_role_id" ON "user_platform_roles" ("role_id");
+CREATE UNIQUE INDEX "uq_user_platform_roles_global" ON "user_platform_roles" ("user_id", "role_id") WHERE "district_jurisdiction_code" IS NULL;
 
 -- -------------------------------------------------------------------------
 -- DOMAIN 3: VENDORS & BRANCHES (GEOLOCATION)
@@ -258,6 +261,7 @@ CREATE TABLE "vendor_roles" (
 );
 
 CREATE INDEX "idx_vendor_roles_vendor_id" ON "vendor_roles" ("vendor_id");
+CREATE UNIQUE INDEX "uq_vendor_roles_global_code" ON "vendor_roles" ("role_code") WHERE "vendor_id" IS NULL;
 
 CREATE TABLE "vendor_role_permissions" (
     "vendor_role_id" UUID NOT NULL,
@@ -398,6 +402,34 @@ CREATE TABLE "vendor_member_branch_scopes" (
 );
 
 CREATE INDEX "idx_vmbs_branch_id" ON "vendor_member_branch_scopes" ("branch_id");
+
+-- Cross-Tenant Integrity Check: Prevent vendor membership from scoping to another vendor's branch
+CREATE OR REPLACE FUNCTION fn_check_branch_scope_tenant()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_member_vendor_id UUID;
+    v_branch_vendor_id UUID;
+BEGIN
+    SELECT "vendor_id" INTO v_member_vendor_id FROM "vendor_memberships" WHERE "id" = NEW."membership_id";
+    SELECT "vendor_id" INTO v_branch_vendor_id FROM "vendor_branches" WHERE "id" = NEW."branch_id";
+    
+    IF v_member_vendor_id IS NULL OR v_branch_vendor_id IS NULL THEN
+        RAISE EXCEPTION 'Membership or Branch not found for branch scope';
+    END IF;
+
+    IF v_member_vendor_id <> v_branch_vendor_id THEN
+        RAISE EXCEPTION 'Cross-tenant violation: Branch % (vendor %) does not belong to member vendor %',
+            NEW."branch_id", v_branch_vendor_id, v_member_vendor_id;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_check_branch_scope_tenant
+BEFORE INSERT OR UPDATE ON "vendor_member_branch_scopes"
+FOR EACH ROW
+EXECUTE FUNCTION fn_check_branch_scope_tenant();
 
 -- -------------------------------------------------------------------------
 -- DOMAIN 4: CATEGORIES & CATALOGUE
@@ -581,7 +613,6 @@ CREATE TABLE "product_identifiers" (
     "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "pk_product_identifiers" PRIMARY KEY ("id"),
-    CONSTRAINT "uq_product_identifiers_val" UNIQUE ("id_type", "id_value"),
     CONSTRAINT "fk_pi_catalog_variant" FOREIGN KEY ("catalog_variant_id") REFERENCES "catalog_variants" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "fk_pi_listing_variant" FOREIGN KEY ("listing_variant_id") REFERENCES "listing_variants" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "chk_pi_type" CHECK ("id_type" IN ('EAN_13', 'UPC_A', 'GTIN_14', 'ISBN', 'SERIAL_NO', 'CUSTOM_SKU')),
@@ -593,6 +624,8 @@ CREATE TABLE "product_identifiers" (
 
 CREATE INDEX "idx_pi_catalog_variant" ON "product_identifiers" ("catalog_variant_id");
 CREATE INDEX "idx_pi_listing_variant" ON "product_identifiers" ("listing_variant_id");
+CREATE UNIQUE INDEX "uq_product_identifiers_global" ON "product_identifiers" ("id_type", "id_value") WHERE "id_type" IN ('EAN_13', 'UPC_A', 'GTIN_14', 'ISBN');
+CREATE UNIQUE INDEX "uq_product_identifiers_listing_sku" ON "product_identifiers" ("listing_variant_id", "id_type", "id_value") WHERE "listing_variant_id" IS NOT NULL;
 
 CREATE TABLE "listing_attribute_values" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
@@ -754,13 +787,17 @@ CREATE TABLE "inventory_movements" (
     CONSTRAINT "fk_im_branch" FOREIGN KEY ("branch_id") REFERENCES "vendor_branches" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "fk_im_sku" FOREIGN KEY ("listing_variant_id") REFERENCES "listing_variants" ("id") ON DELETE RESTRICT ON UPDATE CASCADE,
     CONSTRAINT "fk_im_performed_by" FOREIGN KEY ("performed_by_user_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
-    CONSTRAINT "chk_im_delta" CHECK ("quantity_delta" != 0),
+    CONSTRAINT "chk_im_delta" CHECK (
+        ("movement_type" IN ('RESERVATION_HOLD', 'RESERVATION_RELEASE_EXPIRED', 'RESERVATION_RELEASE_CANCELLED') AND "quantity_delta" = 0) OR
+        ("movement_type" NOT IN ('RESERVATION_HOLD', 'RESERVATION_RELEASE_EXPIRED', 'RESERVATION_RELEASE_CANCELLED') AND "quantity_delta" != 0)
+    ),
     CONSTRAINT "chk_im_on_hand" CHECK ("balance_after_on_hand" >= 0),
     CONSTRAINT "chk_im_reserved" CHECK ("balance_after_reserved" >= 0),
     CONSTRAINT "chk_im_type" CHECK ("movement_type" IN (
         'OPENING_BALANCE', 'PURCHASE_RECEIPT', 'ONLINE_SALE_CONSUME', 
         'OFFLINE_POS_SALE', 'CUSTOMER_RETURN', 'TRANSFER_IN', 
-        'TRANSFER_OUT', 'MANUAL_ADJUSTMENT', 'DAMAGE_WRITE_OFF', 'EXPIRY_DISPOSAL'
+        'TRANSFER_OUT', 'MANUAL_ADJUSTMENT', 'DAMAGE_WRITE_OFF', 'EXPIRY_DISPOSAL',
+        'RESERVATION_HOLD', 'RESERVATION_RELEASE_EXPIRED', 'RESERVATION_RELEASE_CANCELLED'
     ))
 );
 

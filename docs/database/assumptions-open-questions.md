@@ -32,22 +32,19 @@ This document tracks active assumptions, non-blocking open decisions, their arch
   - Road travel distance and turn-by-turn routing are deferred to Part 2 via integration with third-party logistics routing APIs (Google Distance Matrix / Mapbox / OpenRouteService).
 
 ### DEC-05: Inventory Reservation Expiration & Reaper Mechanism
-- **Context**: A 5-minute stock reservation prevents overselling during checkout. If an order is abandoned, the stock must be returned to available inventory.
-- **Status**: CONFIRMED ARCHITECTURAL STANDARD.
-- **Chosen Design**: Hybrid Approach:
-  1. **Lazy Evaluation**: Any query checking available stock computes `available_qty = on_hand_qty - (reserved_qty of active non-expired reservations)`.
-  2. **Active Reaper Cron**: A lightweight scheduled worker runs every 60 seconds executing:
-     ```sql
-     UPDATE stock_reservations
-     SET reservation_status = 'RELEASED_EXPIRED', updated_at = now()
-     WHERE reservation_status = 'PENDING' AND expires_at < now();
-     ```
-     This triggers an atomic decrement of `inventory_balances.reserved_qty`.
+- **Context**: A 5-minute stock reservation prevents overselling during checkout. If an order is abandoned, the stock must be returned to available inventory without racing against concurrent payment callbacks.
+- **Status**: IMPLEMENTED & TESTED (Remediated).
+- **Chosen Design**:
+  1. **Atomic Conditional State Transitions**: State transitions (`PENDING` -> `CONSUMED`, `RELEASED_EXPIRED`, `RELEASED_CANCELLED`) execute conditionally using `WHERE id = :id AND reservation_status = 'PENDING'`. Only the single winning transaction receives `updatedRows === 1`, strictly preventing double-consumption or race conditions with the background reaper.
+  2. **Active Reaper Worker**: Implemented in `src/workers/reservationReaper.js`. Periodically runs `releaseExpiredReservations()` to sweep expired pending reservations, decrement `reserved_qty`, and write `RESERVATION_RELEASE_EXPIRED` movements.
+  3. **Cancellation & Movement Ledger**: `cancelReservation()` provides explicit customer/session cancellation with `RESERVATION_RELEASE_CANCELLED` audit logging. Reservation creation logs `RESERVATION_HOLD` with `quantity_delta = 0` and accurate `balance_after_reserved`.
 
 ### DEC-06: Barcode & Product Identifier Uniqueness
 - **Context**: Manufacturers provide global standard barcodes (EAN-13, UPC-A, ISBN), but local unbranded vendors often generate internal custom SKUs that could collide across different vendors.
-- **Status**: CONFIRMED ARCHITECTURAL STANDARD.
-- **Chosen Design**: In `product_identifiers`, global standard identifiers (`EAN_13`, `UPC_A`, `GTIN_14`, `ISBN`) enforce a global unique constraint `(id_type, id_value)` linked to `catalog_variant_id`. Vendor-specific local barcodes (`CUSTOM_SKU`, `SERIAL_NO`) are tied to `listing_variant_id` and scoped by vendor.
+- **Status**: IMPLEMENTED & TESTED (Remediated).
+- **Chosen Design**:
+  - Global standard identifiers (`EAN_13`, `UPC_A`, `GTIN_14`, `ISBN`) enforce a partial unique index on `(id_type, id_value)` where `id_type IN ('EAN_13', 'UPC_A', 'GTIN_14', 'ISBN')`.
+  - Vendor-specific custom SKUs enforce a partial unique index on `(listing_variant_id, id_type, id_value)` where `listing_variant_id IS NOT NULL`, allowing multiple vendors to use the same internal SKU without collision.
 
 ### DEC-07: Unit of Measure & Weighted Item Precision
 - **Context**: Grocery items (fruits, vegetables, meat, spices) are sold by weight (e.g. 0.250 kg), whereas physical retail goods (electronics, apparel) are sold in discrete integer units.
@@ -56,18 +53,21 @@ This document tracks active assumptions, non-blocking open decisions, their arch
 
 ### DEC-08: Grocery Substitution Rules & Approval Workflows (Part 2)
 - **Context**: During grocery order fulfillment, an item may become out of stock prior to packing.
-- **Status**: CONFIRMED DESIGN INVARIANT.
-- **Chosen Design**: Automatic substitution is permitted ONLY for the identical product brand/specification at the exact same or lower selling price. Any different brand, spec change, or price increase requires customer approval via the app prior to order dispatch. If unapproved, the line is cancelled and refunded.
+- **Status**: IMPLEMENTED & TESTED.
+- **Chosen Design**: Automatic substitution is permitted ONLY for the identical product brand/specification at the exact same or lower selling price. Any different brand, spec change, or price increase requires customer approval via the app prior to order dispatch. If unapproved, the line is cancelled and refunded. Implemented in `FulfilmentRepository.createGrocerySubstitution` and tested in `tests/part2-fulfilment-returns.test.js`.
 
 ### DEC-09: Order Return/Exchange Policy Snapshotting (Part 2)
 - **Context**: Vendors may update their return or cancellation policies over time (e.g. shortening a return window from 7 days to 2 days).
-- **Status**: CONFIRMED DESIGN INVARIANT.
-- **Chosen Design**: Every checkout conversion must snapshot the active return/exchange policy version into `order_policy_snapshots`. Future policy edits by the vendor will never retroactively modify past order commitments.
+- **Status**: IMPLEMENTED & TESTED.
+- **Chosen Design**: Every checkout conversion snapshots the active return/exchange policy version into `order_policy_snapshots` (`return_window_days`, `cancellation_window_minutes`, `policy_text_snapshot`, `policy_version`). Future policy edits by the vendor will never retroactively modify past order commitments. Implemented in `OrderRepository.createSplitOrdersFromCheckout` and tested in `tests/part2-checkout-orders.test.js`.
 
 ### DEC-10: Commission Calculation Net of Returns & Cancellations (Part 2)
 - **Context**: Platform commission applies to fulfilled online sales. If an order line is cancelled or refunded, the commission calculation must adjust accordingly.
-- **Status**: CONFIRMED DESIGN INVARIANT.
-- **Chosen Design**: The platform financial ledger (`vendor_ledger_entries`) records commission debits and credits on a double-entry basis tied to specific fulfillment milestones and approved refund items, preventing premature or inflated commission retention.
+- **Status**: IMPLEMENTED & TESTED.
+- **Chosen Design**: The platform financial ledger (`vendor_ledger_entries`) records commission debits and credits on a strict double-entry basis tied to specific fulfillment milestones and approved refund items:
+  - Payment capture credits `REVENUE_PLATFORM_COMMISSION` and `LIABILITY_VENDOR_PAYABLE`.
+  - Refund debits `LIABILITY_VENDOR_PAYABLE` and debits `EXPENSE_COMMISSION_CLAWBACK`, crediting `ASSET_GATEWAY_CLEARING`.
+  Implemented in `LedgerRepository.postOrderPaymentLedger` and `postRefundLedger` and tested in `tests/part2-ledger-double-entry.test.js`.
 
 ### DEC-11: Service Monetization: Direct-Pay Verified Leads vs Platform Commission (Part 3)
 - **Context**: Local services (e.g. plumbers, electricians, wedding photographers) often negotiate customized contracts directly with clients offline.
@@ -78,4 +78,26 @@ This document tracks active assumptions, non-blocking open decisions, their arch
 - **Context**: Equipment and vehicle rentals require security deposits to protect against damage or late returns.
 - **Status**: CONFIRMED DESIGN INVARIANT.
 - **Chosen Design**: Security deposits (`rental_deposits`) are tracked in a dedicated escrow ledger distinct from rental revenue and vendor sales earnings. Deposit funds cannot be recognized as vendor income or settled prior to post-rental handover inspection.
+
+---
+
+## 4. Part 2 Remediation Architectural Invariants & Blocker Log
+
+### 1. Payment Amount Integrity & Currency Derivation (DEC-10 Update)
+- Payment amounts and currencies are strictly derived from the persisted `CustomerOrder` record on the server. Client-submitted figures are rejected if they mismatch server state. Gateway webhooks must match persisted intent amounts before orders transition to `PAID`.
+
+### 2. Refund Double-Entry Allocation & Delivery Liability Reversal (DEC-10 Update)
+- Refund accounting separates merchandise and delivery components. Delivery fee refunds reverse `LIABILITY_DELIVERY_PAYABLE` without deducting vendor earnings or platform commission.
+
+### 3. Webhook Database Reservation Lookup & Late-Payment Recovery
+- Webhook handlers resolve reservations from the persisted order/checkout relationship (`StockReservation.checkoutSessionId`). If a payment captures late after stock hold expiry, fulfillment is prevented without valid stock, the order transitions to `EXPIRED_RESERVATION_REFUND_PENDING`, and an automated refund is enqueued with a stable idempotency key.
+
+### 4. Integer Minor Unit Delivery Apportionment
+- Multi-vendor delivery fee splits use integer minor units (paise) with remainder distribution to ensure the sum of child order delivery fees and totals strictly equals the customer master order total.
+
+### 5. Blocker for Exposing Controller HTTP Endpoints
+- **CRITICAL STATUS**: BLOCKED FOR EXPOSING PUBLIC APIS.
+- **Root Cause**: The controllers under `src/controllers/` are currently class modules with request-handling methods, but are NOT yet mounted in a running Express application or protected by authentication middleware, session verification, or vendor/branch authorization guards.
+- **Resolution Path**: In Part 3, before any HTTP endpoint is exposed to clients, the Express router and authentication/RBAC middleware layer must be implemented to enforce user identity and vendor branch scope permissions.
+
 

@@ -15,15 +15,16 @@ class SpatialRepository {
 
   /**
    * Discover vendor branches near a customer's coordinates within a maximum radius.
+   * Validates spatial coordinate inputs and filters out active temporary closures.
    * Uses PostGIS geography ST_DWithin and ST_Distance on WGS 84 ellipsoidal geometry.
    * 
    * @param {Object} params
    * @param {number} params.latitude - Customer latitude (-90 to 90)
    * @param {number} params.longitude - Customer longitude (-180 to 180)
-   * @param {number} [params.radiusKm=10] - Search radius in kilometers
-   * @param {number} [params.limit=50] - Result limit
-   * @param {number} [params.offset=0] - Pagination offset
-   * @param {boolean} [params.activeOnly=true] - Only return active, non-temporarily closed branches
+   * @param {number} [params.radiusKm=10] - Search radius in kilometers (0.1 to 100)
+   * @param {number} [params.limit=50] - Result limit (1 to 100)
+   * @param {number} [params.offset=0] - Pagination offset (>= 0)
+   * @param {boolean} [params.activeOnly=true] - Only return active, open, and non-temporarily closed branches
    * @returns {Promise<Array>} Nearby branches ordered by distance ascending
    */
   async findNearbyBranches({
@@ -34,8 +35,35 @@ class SpatialRepository {
     offset = 0,
     activeOnly = true,
   }) {
-    const radiusMeters = radiusKm * 1000.0;
+    // 1. Strict geospatial and pagination input validation
+    if (typeof latitude !== 'number' || Number.isNaN(latitude) || latitude < -90 || latitude > 90) {
+      throw new Error('Invalid latitude: must be a number between -90 and 90');
+    }
+    if (typeof longitude !== 'number' || Number.isNaN(longitude) || longitude < -180 || longitude > 180) {
+      throw new Error('Invalid longitude: must be a number between -180 and 180');
+    }
 
+    const numRadius = Number(radiusKm);
+    if (Number.isNaN(numRadius) || numRadius <= 0) {
+      throw new Error('Invalid radiusKm: must be a positive number');
+    }
+    const safeRadiusKm = Math.min(Math.max(numRadius, 0.1), 100.0);
+
+    const intLimit = parseInt(limit, 10);
+    if (Number.isNaN(intLimit) || intLimit < 1) {
+      throw new Error('Invalid limit: must be a positive integer');
+    }
+    const safeLimit = Math.min(intLimit, 100);
+
+    const intOffset = parseInt(offset, 10);
+    if (Number.isNaN(intOffset) || intOffset < 0) {
+      throw new Error('Invalid offset: must be a non-negative integer');
+    }
+    const safeOffset = intOffset;
+
+    const radiusMeters = safeRadiusKm * 1000.0;
+
+    // 2. Build parameterized PostGIS search query
     const conditions = [
       Prisma.sql`ST_DWithin(
         b.location_geog,
@@ -45,7 +73,18 @@ class SpatialRepository {
     ];
 
     if (activeOnly) {
-      conditions.push(Prisma.sql`b.is_active = true AND v.status = 'ACTIVE' AND b.is_temporarily_closed = false`);
+      // Exclude inactive vendors, inactive branches, static temporary closed flag,
+      // and active scheduled temporary closure windows
+      conditions.push(Prisma.sql`
+        b.is_active = true 
+        AND v.status = 'ACTIVE' 
+        AND b.is_temporarily_closed = false
+        AND NOT EXISTS (
+          SELECT 1 FROM branch_temporary_closures btc
+          WHERE btc.branch_id = b.id
+            AND CURRENT_TIMESTAMP BETWEEN btc.start_time AND btc.end_time
+        )
+      `);
     }
 
     const whereClause = Prisma.join(conditions, ' AND ');
@@ -78,8 +117,8 @@ class SpatialRepository {
       JOIN vendors v ON v.id = b.vendor_id
       WHERE ${whereClause}
       ORDER BY "distanceMeters" ASC
-      LIMIT ${limit}
-      OFFSET ${offset};
+      LIMIT ${safeLimit}
+      OFFSET ${safeOffset};
     `;
   }
 
@@ -88,11 +127,21 @@ class SpatialRepository {
    * 
    * @param {Object} params
    * @param {string} params.branchId - Vendor branch UUID
-   * @param {number} params.latitude - Customer latitude
-   * @param {number} params.longitude - Customer longitude
+   * @param {number} params.latitude - Customer latitude (-90 to 90)
+   * @param {number} params.longitude - Customer longitude (-180 to 180)
    * @returns {Promise<{isWithinDelivery: boolean, distanceMeters: number, maxRadiusMeters: number}|null>}
    */
   async verifyDeliveryCoverage({ branchId, latitude, longitude }) {
+    if (!branchId || typeof branchId !== 'string') {
+      throw new Error('Invalid branchId: must be a non-empty string');
+    }
+    if (typeof latitude !== 'number' || Number.isNaN(latitude) || latitude < -90 || latitude > 90) {
+      throw new Error('Invalid latitude: must be a number between -90 and 90');
+    }
+    if (typeof longitude !== 'number' || Number.isNaN(longitude) || longitude < -180 || longitude > 180) {
+      throw new Error('Invalid longitude: must be a number between -180 and 180');
+    }
+
     const rows = await this.prisma.$queryRaw`
       SELECT 
         b.id,

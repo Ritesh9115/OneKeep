@@ -54,35 +54,37 @@ Status Key:
 
 ---
 
-## 2. Part 2 — Commerce, Fulfilment & Financial Ledger (Planned)
+## 2. Part 2 — Commerce, Fulfilment & Financial Ledger (Implemented)
 
-| Table Physical Name | Module | Planned Purpose & Responsibility | Primary Dependencies | Status |
+| Table Physical Name | Module | Purpose & Responsibility | Primary Dependencies | Status |
 |---|---|---|---|---|
-| `carts` | Cart & Checkout | Active shopping cart sessions per customer. | `users` | `PLANNED` |
-| `cart_items` | Cart & Checkout | Items placed into customer shopping carts. | `carts`, `listing_variants` | `PLANNED` |
-| `checkout_sessions` | Cart & Checkout | Active checkout session with locked prices and addresses. | `users`, `carts` | `PLANNED` |
-| `checkout_items` | Cart & Checkout | Frozen item price and quantity snapshots during checkout. | `checkout_sessions`, `listing_variants` | `PLANNED` |
-| `customer_orders` | Orders | Customer master order spanning potentially multiple vendors. | `users`, `checkout_sessions`, `user_addresses` | `PLANNED` |
-| `vendor_orders` | Orders | Independent vendor sub-orders with separate fulfillment states. | `customer_orders`, `vendors`, `vendor_branches` | `PLANNED` |
-| `order_items` | Orders | Individual order line items with snapshotted prices and taxes. | `vendor_orders`, `listing_variants` | `PLANNED` |
-| `order_status_history` | Orders | Immutable audit log of state transitions per vendor order. | `vendor_orders`, `users` | `PLANNED` |
-| `payment_intents` | Payments | Gateway payment authorization attempts and transactions. | `customer_orders` | `PLANNED` |
-| `webhook_events` | Payments | Idempotent inbox for incoming payment gateway webhook events. | None | `PLANNED` |
-| `payment_allocations` | Payments | Apportionment of master customer payment across vendor orders. | `payment_intents`, `vendor_orders` | `PLANNED` |
-| `refunds` | Payments | Customer refunds (full or partial line-item cancellations). | `vendor_orders`, `payment_intents` | `PLANNED` |
-| `refund_items` | Payments | Individual line items and amounts included in a refund. | `refunds`, `order_items` | `PLANNED` |
-| `return_requests` | Fulfilment | Customer post-delivery return and exchange requests. | `vendor_orders`, `users` | `PLANNED` |
-| `return_items` | Fulfilment | Line items requested for return/exchange with reason codes. | `return_requests`, `order_items` | `PLANNED` |
-| `order_policy_snapshots`| Orders | Preserved return/cancellation policy applicable to the order. | `vendor_orders` | `PLANNED` |
-| `shipments` | Fulfilment | Shipment packages prepared by vendor for dispatch. | `vendor_orders` | `PLANNED` |
-| `delivery_tasks` | Fulfilment | 3rd-party logistics dispatch jobs, pickups, and drop-offs. | `shipments`, `vendor_branches` | `PLANNED` |
-| `delivery_tracking_events`| Fulfilment | Real-time GPS and status pings from 3rd-party delivery API. | `delivery_tasks` | `PLANNED` |
-| `delivery_fee_rules` | Fulfilment | Branch and platform delivery fee distance calculation matrix. | `vendors` (optional) | `PLANNED` |
-| `invoices` | Finance | Tax invoices generated per vendor order. | `vendor_orders`, `vendors` | `PLANNED` |
-| `invoice_lines` | Finance | Snapshotted tax breakdown (CGST, SGST, IGST) per invoice line. | `invoices`, `order_items` | `PLANNED` |
-| `vendor_ledger_entries`| Finance | Double-entry financial journal (earnings, fees, holdbacks). | `vendors`, `vendor_orders` | `PLANNED` |
-| `settlement_batches` | Finance | Periodic settlement runs aggregating vendor net earnings. | None | `PLANNED` |
-| `payout_requests` | Finance | Bank transfers and payouts executed to vendor bank accounts. | `vendors`, `settlement_batches` | `PLANNED` |
+| `carts` | Cart & Checkout | Active shopping cart sessions per customer. | `users` | `IMPLEMENTED (TESTED)` |
+| `cart_items` | Cart & Checkout | Items placed into customer shopping carts. | `carts`, `listing_variants` | `IMPLEMENTED (TESTED)` |
+| `checkout_sessions` | Cart & Checkout | Active checkout session with locked prices and addresses. | `users`, `carts` | `IMPLEMENTED (TESTED)` |
+| `checkout_items` | Cart & Checkout | Frozen item price and quantity snapshots during checkout. | `checkout_sessions`, `listing_variants` | `IMPLEMENTED (TESTED)` |
+| `customer_orders` | Orders | Customer master order spanning potentially multiple vendors. | `users`, `checkout_sessions`, `user_addresses` | `IMPLEMENTED (TESTED)` |
+| `vendor_orders` | Orders | Independent vendor sub-orders with separate fulfillment states. | `customer_orders`, `vendors`, `vendor_branches` | `IMPLEMENTED (TESTED)` |
+| `order_items` | Orders | Individual order line items with snapshotted prices and taxes. | `vendor_orders`, `listing_variants` | `IMPLEMENTED (TESTED)` |
+| `order_status_history` | Orders | Immutable audit log of state transitions per vendor order. | `vendor_orders`, `users` | `IMPLEMENTED (TESTED)` |
+| `payment_intents` | Payments | Gateway payment authorization attempts and transactions. | `customer_orders` | `IMPLEMENTED (TESTED)` |
+| `webhook_events` | Payments | Idempotent inbox for incoming payment gateway webhook events. | None | `IMPLEMENTED (TESTED)` |
+| `payment_allocations` | Payments | Apportionment of master customer payment across vendor orders. | `payment_intents`, `vendor_orders` | `IMPLEMENTED (TESTED)` |
+| `refunds` | Payments | Customer refunds (full or partial line-item cancellations). | `vendor_orders`, `payment_intents` | `IMPLEMENTED (TESTED)` |
+| `refund_items` | Payments | Individual line items and amounts included in a refund. | `refunds`, `order_items` | `IMPLEMENTED (TESTED)` |
+| `return_requests` | Fulfilment | Customer post-delivery return and exchange requests. | `vendor_orders`, `users` | `IMPLEMENTED (TESTED)` |
+| `return_items` | Fulfilment | Line items requested for return/exchange with reason codes. | `return_requests`, `order_items` | `IMPLEMENTED (TESTED)` |
+| `order_policy_snapshots`| Orders | Preserved return/cancellation policy applicable to the order. | `vendor_orders` | `IMPLEMENTED (TESTED)` |
+| `grocery_substitutions` | Fulfilment | Substitution request log, DEC-08 auto-approval / customer decision. | `order_items`, `listing_variants` | `IMPLEMENTED (TESTED)` |
+| `shipments` | Fulfilment | Shipment packages prepared by vendor for dispatch. | `vendor_orders` | `IMPLEMENTED (TESTED)` |
+| `delivery_tasks` | Fulfilment | 3rd-party logistics dispatch jobs, pickups, and drop-offs. | `shipments`, `vendor_branches` | `IMPLEMENTED (TESTED)` |
+| `delivery_tracking_events`| Fulfilment | Real-time GPS and status pings from 3rd-party delivery API. | `delivery_tasks` | `IMPLEMENTED (TESTED)` |
+| `delivery_fee_rules` | Fulfilment | Branch and platform delivery fee distance calculation matrix. | `vendors` (optional) | `IMPLEMENTED (TESTED)` |
+| `invoices` | Finance | Tax invoices generated per vendor order. | `vendor_orders`, `vendors` | `IMPLEMENTED (TESTED)` |
+| `invoice_lines` | Finance | Snapshotted tax breakdown (CGST, SGST, IGST) per invoice line. | `invoices`, `order_items` | `IMPLEMENTED (TESTED)` |
+| `vendor_ledger_entries`| Finance | Double-entry financial journal (earnings, fees, holdbacks). | `vendors`, `vendor_orders` | `IMPLEMENTED (TESTED)` |
+| `vendor_payout_accounts`| Finance | Verified bank accounts and UPI IDs for vendor settlement payouts. | `vendors` | `SCHEMA IMPLEMENTED (SERVICE PLANNED)` |
+| `settlement_batches` | Finance | Periodic settlement runs aggregating vendor net earnings. | None | `SCHEMA IMPLEMENTED (SERVICE PLANNED)` |
+| `payout_requests` | Finance | Bank transfers and payouts executed to vendor bank accounts. | `vendors`, `settlement_batches`, `vendor_payout_accounts` | `SCHEMA IMPLEMENTED (SERVICE PLANNED)` |
 
 ---
 
