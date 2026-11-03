@@ -45,6 +45,10 @@ class MessagingRepository {
         existing = await tx.vendorConversation.findFirst({
           where: { customerUserId, vendorId, contextBookingId },
         });
+      } else if (contextType === 'RENTAL_INQUIRY' && contextListingId) {
+        existing = await tx.vendorConversation.findFirst({
+          where: { customerUserId, vendorId, contextType, contextListingId, status: 'ACTIVE' },
+        });
       } else {
         existing = await tx.vendorConversation.findFirst({
           where: { customerUserId, vendorId, contextType, status: 'ACTIVE' },
@@ -122,6 +126,12 @@ class MessagingRepository {
           where: { conversationId, clientMessageId },
         });
         if (existingMsg) {
+          if (existingMsg.messageText !== messageText.trim()) {
+            const conflictErr = new Error(`Idempotency conflict: clientMessageId '${clientMessageId}' was previously submitted with different message content`);
+            conflictErr.code = 'IDEMPOTENCY_CONFLICT';
+            conflictErr.statusCode = 409;
+            throw conflictErr;
+          }
           return { isDuplicate: true, message: existingMsg };
         }
       }

@@ -74,14 +74,42 @@ class MessagingService {
       }
     }
 
+    let resolvedListingId = data.contextListingId || null;
+    let resolvedBranchId = data.branchId || null;
+    let resolvedContextType = data.contextType || 'ORDER_INQUIRY';
+
+    // Verify rental ownership if contextRentalBookingId is provided
+    if (data.contextRentalBookingId) {
+      const rental = await this.prisma.rentalBooking.findUnique({
+        where: { id: data.contextRentalBookingId },
+        include: { rentalOffering: true },
+      });
+      if (!rental) {
+        throw new AppError(`Rental booking ${data.contextRentalBookingId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      if (rental.customerId !== customerUserId) {
+        throw new AppError('Unauthorized: You did not book this rental', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (rental.vendorId !== vendorId) {
+        throw new AppError(`Vendor mismatch: rental belongs to vendor ${rental.vendorId}, not ${vendorId}`, 400, ErrorCodes.BAD_REQUEST);
+      }
+      resolvedContextType = 'RENTAL_INQUIRY';
+      if (!resolvedListingId && rental.rentalOffering?.listingId) {
+        resolvedListingId = rental.rentalOffering.listingId;
+      }
+      if (!resolvedBranchId && rental.branchId) {
+        resolvedBranchId = rental.branchId;
+      }
+    }
+
     return this.messagingRepo.getOrCreateConversation({
       customerUserId,
       vendorId,
-      branchId: data.branchId || null,
-      contextType: data.contextType || 'ORDER_INQUIRY',
+      branchId: resolvedBranchId,
+      contextType: resolvedContextType,
       contextOrderId: data.contextOrderId || null,
       contextBookingId: data.contextBookingId || null,
-      contextListingId: data.contextListingId || null,
+      contextListingId: resolvedListingId,
     });
   }
 
@@ -174,14 +202,21 @@ class MessagingService {
       throw new AppError('Message text is required', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    return this.messagingRepo.sendMessage({
-      conversationId,
-      senderUserId: userContext.id,
-      senderType,
-      messageText: data.messageText,
-      mediaAssetId: data.mediaAssetId || null,
-      clientMessageId: data.clientMessageId || null,
-    });
+    try {
+      return await this.messagingRepo.sendMessage({
+        conversationId,
+        senderUserId: userContext.id,
+        senderType,
+        messageText: data.messageText,
+        mediaAssetId: data.mediaAssetId || null,
+        clientMessageId: data.clientMessageId || null,
+      });
+    } catch (err) {
+      if (err.statusCode === 409 || err.code === 'IDEMPOTENCY_CONFLICT') {
+        throw new AppError(err.message, 409, ErrorCodes.CONFLICT);
+      }
+      throw err;
+    }
   }
 }
 

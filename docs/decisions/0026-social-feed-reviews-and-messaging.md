@@ -111,3 +111,4 @@ MOD-12 delivers the community engagement, organic social discovery, verified rep
 - `POST /api/v1/moderation/reports` (`API-MOD-01`): Submit report for inappropriate content.
 - `POST /api/v1/moderation/actions` (`API-MOD-02`): Admin takes moderation action (remove, hide, warn, dismiss).
 - `GET /api/v1/moderation/reports` (Discovery Queue): Admin retrieves pending moderation reports.
+

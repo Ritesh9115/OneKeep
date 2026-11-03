@@ -5,6 +5,7 @@
 // =========================================================================
 
 const SocialCommunityRepository = require('../repositories/SocialCommunityRepository');
+const { CacheService } = require('../infrastructure/cache/cache.service');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
@@ -12,10 +13,12 @@ const { ErrorCodes } = require('../shared/errors/constants');
 class ModerationService {
   constructor({
     socialRepo = null,
+    cacheService = null,
     prisma = null,
   } = {}) {
     this.prisma = prisma || getPrismaClient();
     this.socialRepo = socialRepo || new SocialCommunityRepository(this.prisma);
+    this.cacheService = cacheService || new CacheService();
   }
 
   /**
@@ -102,7 +105,7 @@ class ModerationService {
       throw new AppError('actionNotes is mandatory for immutable moderation audit history', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    return this.socialRepo.applyModerationAction({
+    const action = await this.socialRepo.applyModerationAction({
       reportId: data.reportId || null,
       moderatorUserId: userContext.id,
       targetType,
@@ -110,6 +113,13 @@ class ModerationService {
       actionType,
       actionNotes: data.actionNotes,
     });
+
+    if (actionType === 'CONTENT_REMOVED' || actionType === 'CONTENT_HIDDEN') {
+      await this.cacheService.delByPattern('feed:*').catch(() => {});
+      await this.cacheService.delByPattern('reviews:*').catch(() => {});
+    }
+
+    return action;
   }
 
   /**

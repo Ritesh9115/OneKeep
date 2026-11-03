@@ -73,7 +73,14 @@ class ReviewService {
       if (err.message.includes('did not purchase') || err.message.includes('is not the customer')) {
         throw new AppError(err.message, 403, ErrorCodes.FORBIDDEN);
       }
-      if (err.message.includes('Cannot review cancelled')) {
+      if (
+        err.message.includes('Cannot review') ||
+        err.message.includes('must be DELIVERED') ||
+        err.message.includes('must be PAID') ||
+        err.message.includes('must be COMPLETED') ||
+        err.message.includes('must be RETURNED') ||
+        err.message.includes('Vendor mismatch')
+      ) {
         throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
       }
       if (err.message.includes('not found')) {

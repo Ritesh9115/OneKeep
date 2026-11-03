@@ -12,6 +12,7 @@ const createConversationSchema = z.object({
   contextType: z.enum(['GENERAL_INQUIRY', 'ORDER_INQUIRY', 'SERVICE_INQUIRY', 'RENTAL_INQUIRY']).default('ORDER_INQUIRY'),
   contextOrderId: uuidSchema.optional().nullable(),
   contextBookingId: uuidSchema.optional().nullable(),
+  contextRentalBookingId: uuidSchema.optional().nullable(),
   contextListingId: uuidSchema.optional().nullable(),
 });
 
@@ -38,3 +39,4 @@ module.exports = {
   getMessagesQuerySchema,
   sendMessageSchema,
 };
+

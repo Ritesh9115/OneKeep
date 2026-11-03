@@ -75,8 +75,11 @@ class ReviewRepository {
         if (item.vendorOrder.vendorId !== vendorId) {
           throw new Error(`Vendor mismatch: item belongs to vendor ${item.vendorOrder.vendorId}, not ${vendorId}`);
         }
-        if (item.vendorOrder.fulfillmentStatus === 'CANCELLED' || item.vendorOrder.paymentStatus === 'FAILED') {
-          throw new Error(`Cannot review cancelled or unpaid order item ${orderItemId}`);
+        if (item.vendorOrder.fulfillmentStatus !== 'DELIVERED') {
+          throw new Error(`Cannot review order item ${orderItemId}: order fulfillment status must be DELIVERED (current: ${item.vendorOrder.fulfillmentStatus})`);
+        }
+        if (item.vendorOrder.paymentStatus !== 'PAID') {
+          throw new Error(`Cannot review order item ${orderItemId}: order payment status must be PAID (current: ${item.vendorOrder.paymentStatus})`);
         }
         resolvedListingId = resolvedListingId || item.listingVariant?.listingId;
 
@@ -104,8 +107,8 @@ class ReviewRepository {
         if (booking.vendorId !== vendorId) {
           throw new Error(`Vendor mismatch: booking belongs to vendor ${booking.vendorId}, not ${vendorId}`);
         }
-        if (booking.bookingStatus === 'CANCELLED') {
-          throw new Error(`Cannot review cancelled service booking ${serviceBookingId}`);
+        if (booking.bookingStatus !== 'COMPLETED') {
+          throw new Error(`Cannot review service booking ${serviceBookingId}: booking status must be COMPLETED (current: ${booking.bookingStatus})`);
         }
         resolvedListingId = resolvedListingId || booking.serviceOffering?.listingId;
 
@@ -132,8 +135,8 @@ class ReviewRepository {
         if (rental.vendorId !== vendorId) {
           throw new Error(`Vendor mismatch: rental belongs to vendor ${rental.vendorId}, not ${vendorId}`);
         }
-        if (rental.bookingStatus === 'CANCELLED') {
-          throw new Error(`Cannot review cancelled rental booking ${rentalBookingId}`);
+        if (!['RETURNED', 'COMPLETED'].includes(rental.bookingStatus)) {
+          throw new Error(`Cannot review rental booking ${rentalBookingId}: rental booking status must be RETURNED or COMPLETED (current: ${rental.bookingStatus})`);
         }
         resolvedListingId = resolvedListingId || rental.rentalOffering?.listingId;
 

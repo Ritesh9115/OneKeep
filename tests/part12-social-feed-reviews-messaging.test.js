@@ -51,6 +51,7 @@ function createPart12Harness() {
     conversationMessages: new Map(),
     contentReports: new Map(),
     moderationActions: new Map(),
+    vendorBranches: new Map(),
   };
 
   let txMutex = Promise.resolve();
@@ -61,6 +62,9 @@ function createPart12Harness() {
     },
     vendor: {
       findUnique: async ({ where }) => state.vendors.get(where.id) || null,
+    },
+    vendorBranch: {
+      findUnique: async ({ where }) => state.vendorBranches.get(where.id) || null,
     },
     vendorListing: {
       findUnique: async ({ where }) => state.vendorListings.get(where.id) || null,
@@ -160,6 +164,7 @@ function createPart12Harness() {
           }
         }
         if (data.moderationStatus !== undefined) post.moderationStatus = data.moderationStatus;
+        if (data.visibility !== undefined) post.visibility = data.visibility;
         if (data.deletedAt !== undefined) post.deletedAt = data.deletedAt;
         post.updatedAt = new Date();
         state.socialPosts.set(post.id, post);
@@ -729,6 +734,7 @@ describe('ONE KEEP — Part 12: Social Feed, Reviews & Messaging Test Suite (MOD
   const vendorStaffUser = { id: crypto.randomUUID(), firstName: 'Val', lastName: 'Staff', email: 'vendor@example.com', role: 'VENDOR_OWNER', vendorId: crypto.randomUUID(), isActive: true };
   const adminUser = { id: crypto.randomUUID(), firstName: 'Admin', lastName: 'Core', email: 'admin@onekeep.io', role: 'CORE_ADMIN', isCoreAdmin: true, isActive: true };
   const testVendor = { id: vendorStaffUser.vendorId, name: 'Artisan Bakery', slug: 'artisan-bakery' };
+  const testBranch = { id: crypto.randomUUID(), vendorId: testVendor.id, name: 'Main Branch' };
 
   beforeEach(() => {
     harness = createPart12Harness();
@@ -737,6 +743,7 @@ describe('ONE KEEP — Part 12: Social Feed, Reviews & Messaging Test Suite (MOD
     harness.state.users.set(vendorStaffUser.id, vendorStaffUser);
     harness.state.users.set(adminUser.id, adminUser);
     harness.state.vendors.set(testVendor.id, testVendor);
+    harness.state.vendorBranches.set(testBranch.id, testBranch);
 
     socialRepo = new SocialCommunityRepository(harness.client);
     reviewRepo = new ReviewRepository(harness.client);
@@ -948,10 +955,131 @@ describe('ONE KEEP — Part 12: Social Feed, Reviews & Messaging Test Suite (MOD
         },
         (err) => {
           assert.equal(err.statusCode, 400);
-          assert.match(err.message, /cancelled or unpaid/i);
+          assert.match(err.message, /fulfillment status must be DELIVERED/i);
           return true;
         }
       );
+
+      // Test unpaid order item (DELIVERED but paymentStatus != PAID)
+      const unpaidItemId = crypto.randomUUID();
+      harness.state.orderItems.set(unpaidItemId, {
+        id: unpaidItemId,
+        vendorOrder: {
+          vendorId: testVendor.id,
+          fulfillmentStatus: 'DELIVERED',
+          paymentStatus: 'PENDING',
+          customerOrder: { userId: testUser1.id },
+        },
+      });
+
+      await assert.rejects(
+        async () => {
+          await reviewService.createReview({
+            vendorId: testVendor.id,
+            orderItemId: unpaidItemId,
+            rating: 4,
+          }, testUser1);
+        },
+        (err) => {
+          assert.equal(err.statusCode, 400);
+          assert.match(err.message, /payment status must be PAID/i);
+          return true;
+        }
+      );
+    });
+
+    it('API-REV-01: Validates service booking review eligibility (strictly COMPLETED)', async () => {
+      const pendingBookingId = crypto.randomUUID();
+      harness.state.serviceBookings.set(pendingBookingId, {
+        id: pendingBookingId,
+        customerId: testUser1.id,
+        vendorId: testVendor.id,
+        bookingStatus: 'CONFIRMED',
+      });
+
+      await assert.rejects(
+        async () => {
+          await reviewService.createReview({
+            vendorId: testVendor.id,
+            serviceBookingId: pendingBookingId,
+            reviewType: 'SERVICE_BOOKING',
+            rating: 5,
+          }, testUser1);
+        },
+        (err) => {
+          assert.equal(err.statusCode, 400);
+          assert.match(err.message, /booking status must be COMPLETED/i);
+          return true;
+        }
+      );
+
+      // Completed booking succeeds
+      const completedBookingId = crypto.randomUUID();
+      harness.state.serviceBookings.set(completedBookingId, {
+        id: completedBookingId,
+        customerId: testUser1.id,
+        vendorId: testVendor.id,
+        bookingStatus: 'COMPLETED',
+      });
+
+      const review = await reviewService.createReview({
+        vendorId: testVendor.id,
+        serviceBookingId: completedBookingId,
+        reviewType: 'SERVICE_BOOKING',
+        rating: 5,
+        title: 'Outstanding plumbing service',
+      }, testUser1);
+
+      assert.ok(review.id);
+      assert.equal(review.serviceBookingId, completedBookingId);
+      assert.equal(review.ratingValue, 5);
+    });
+
+    it('API-REV-01: Validates rental booking review eligibility (strictly RETURNED or COMPLETED)', async () => {
+      const activeRentalId = crypto.randomUUID();
+      harness.state.rentalBookings.set(activeRentalId, {
+        id: activeRentalId,
+        customerId: testUser1.id,
+        vendorId: testVendor.id,
+        bookingStatus: 'HANDED_OVER',
+      });
+
+      await assert.rejects(
+        async () => {
+          await reviewService.createReview({
+            vendorId: testVendor.id,
+            rentalBookingId: activeRentalId,
+            reviewType: 'RENTAL_BOOKING',
+            rating: 4,
+          }, testUser1);
+        },
+        (err) => {
+          assert.equal(err.statusCode, 400);
+          assert.match(err.message, /rental booking status must be RETURNED or COMPLETED/i);
+          return true;
+        }
+      );
+
+      // RETURNED rental succeeds
+      const returnedRentalId = crypto.randomUUID();
+      harness.state.rentalBookings.set(returnedRentalId, {
+        id: returnedRentalId,
+        customerId: testUser1.id,
+        vendorId: testVendor.id,
+        bookingStatus: 'RETURNED',
+      });
+
+      const rentalReview = await reviewService.createReview({
+        vendorId: testVendor.id,
+        rentalBookingId: returnedRentalId,
+        reviewType: 'RENTAL_BOOKING',
+        rating: 4,
+        title: 'Great camera rental experience',
+      }, testUser1);
+
+      assert.ok(rentalReview.id);
+      assert.equal(rentalReview.rentalBookingId, returnedRentalId);
+      assert.equal(rentalReview.ratingValue, 4);
     });
 
     it('API-REV-01: Enforces 1-to-1 review limit per transaction via partial unique constraint', async () => {
@@ -1111,6 +1239,65 @@ describe('ONE KEEP — Part 12: Social Feed, Reviews & Messaging Test Suite (MOD
       // Verify only 1 message exists in state
       const count = await harness.client.conversationMessage.count({ where: { conversationId: convId } });
       assert.equal(count, 1);
+
+      // Replay with different message content must fail with 409 Conflict
+      await assert.rejects(
+        async () => {
+          await messagingService.sendMessage(convId, {
+            messageText: 'Tampered different message text',
+            clientMessageId: clientMsgId,
+          }, testUser1);
+        },
+        (err) => {
+          assert.equal(err.statusCode, 409);
+          assert.match(err.message, /Idempotency conflict/i);
+          return true;
+        }
+      );
+    });
+
+    it('API-MSG-01: Initiates conversation linked to a rental booking with customer ownership validation', async () => {
+      const rentalOfferingId = crypto.randomUUID();
+      const listingId = crypto.randomUUID();
+      const rentalBookingId = crypto.randomUUID();
+
+      harness.state.rentalBookings.set(rentalBookingId, {
+        id: rentalBookingId,
+        customerId: testUser1.id,
+        vendorId: testVendor.id,
+        branchId: testBranch.id,
+        bookingStatus: 'RESERVED',
+        rentalOffering: {
+          id: rentalOfferingId,
+          listingId,
+        },
+      });
+
+      // Customer 2 cannot start conversation for Customer 1's rental
+      await assert.rejects(
+        async () => {
+          await messagingService.createConversation({
+            vendorId: testVendor.id,
+            contextRentalBookingId: rentalBookingId,
+          }, testUser2);
+        },
+        (err) => {
+          assert.equal(err.statusCode, 403);
+          assert.match(err.message, /did not book this rental/i);
+          return true;
+        }
+      );
+
+      // Authorized customer creates rental inquiry
+      const res = await messagingService.createConversation({
+        vendorId: testVendor.id,
+        contextRentalBookingId: rentalBookingId,
+      }, testUser1);
+
+      assert.ok(res.conversation.id);
+      assert.equal(res.conversation.contextType, 'RENTAL_INQUIRY');
+      assert.equal(res.conversation.contextListingId, listingId);
+      assert.equal(res.conversation.branchId, testBranch.id);
     });
 
     it('API-MSG-04: Rejects unauthorized user who is not a conversation participant', async () => {
@@ -1179,6 +1366,86 @@ describe('ONE KEEP — Part 12: Social Feed, Reviews & Messaging Test Suite (MOD
       // Verify report status is updated to ACTION_TAKEN
       const rep = await harness.client.contentReport.findUnique({ where: { id: repRes.report.id } });
       assert.equal(rep.status, 'ACTION_TAKEN');
+    });
+
+    it('API-MOD-02: Moderation action CONTENT_HIDDEN sets FLAGGED and RESTRICTED without soft deleting', async () => {
+      const post = await socialService.createPost({ postType: 'STANDARD', caption: 'Borderline sensitive content' }, testUser2);
+      const repRes = await moderationService.submitReport({
+        targetType: 'SOCIAL_POST',
+        targetId: post.id,
+        reasonCategory: 'INAPPROPRIATE_CONTENT',
+      }, testUser1);
+
+      const action = await moderationService.takeAction({
+        targetType: 'SOCIAL_POST',
+        targetId: post.id,
+        actionType: 'CONTENT_HIDDEN',
+        actionNotes: 'Restricting discovery visibility while under review.',
+        reportId: repRes.report.id,
+      }, adminUser);
+
+      assert.ok(action.id);
+      assert.equal(action.actionType, 'CONTENT_HIDDEN');
+
+      const p = await harness.client.socialPost.findUnique({ where: { id: post.id } });
+      assert.equal(p.moderationStatus, 'FLAGGED');
+      assert.equal(p.visibility, 'RESTRICTED');
+      assert.equal(p.deletedAt, null);
+
+      const rep = await harness.client.contentReport.findUnique({ where: { id: repRes.report.id } });
+      assert.equal(rep.status, 'ACTION_TAKEN');
+    });
+
+    it('API-MOD-02: Moderation action WARNING_ISSUED updates status to FLAGGED without deleting', async () => {
+      const post = await socialService.createPost({ postType: 'STANDARD', caption: 'Minor copyright notice' }, testUser2);
+      const repRes = await moderationService.submitReport({
+        targetType: 'SOCIAL_POST',
+        targetId: post.id,
+        reasonCategory: 'OTHER',
+      }, testUser1);
+
+      const action = await moderationService.takeAction({
+        targetType: 'SOCIAL_POST',
+        targetId: post.id,
+        actionType: 'WARNING_ISSUED',
+        actionNotes: 'Warning issued to author to cite sources.',
+        reportId: repRes.report.id,
+      }, adminUser);
+
+      assert.ok(action.id);
+      assert.equal(action.actionType, 'WARNING_ISSUED');
+
+      const p = await harness.client.socialPost.findUnique({ where: { id: post.id } });
+      assert.equal(p.moderationStatus, 'FLAGGED');
+      assert.equal(p.deletedAt, null);
+    });
+
+    it('API-MOD-02: Moderation action DISMISSED marks report DISMISSED and leaves content untouched', async () => {
+      const post = await socialService.createPost({ postType: 'STANDARD', caption: 'Harmless organic post' }, testUser2);
+      const repRes = await moderationService.submitReport({
+        targetType: 'SOCIAL_POST',
+        targetId: post.id,
+        reasonCategory: 'SPAM',
+        details: 'Frivolous false spam report',
+      }, testUser1);
+
+      const action = await moderationService.takeAction({
+        targetType: 'SOCIAL_POST',
+        targetId: post.id,
+        actionType: 'DISMISSED',
+        actionNotes: 'Content adheres fully to guidelines. Frivolous report dismissed.',
+        reportId: repRes.report.id,
+      }, adminUser);
+
+      assert.ok(action.id);
+      assert.equal(action.actionType, 'DISMISSED');
+
+      const p = await harness.client.socialPost.findUnique({ where: { id: post.id } });
+      assert.equal(p.moderationStatus, 'APPROVED');
+      assert.equal(p.deletedAt, null);
+
+      const rep = await harness.client.contentReport.findUnique({ where: { id: repRes.report.id } });
+      assert.equal(rep.status, 'DISMISSED');
     });
 
     it('Discovery Queue: Administrator retrieves pending reports queue with filtering', async () => {

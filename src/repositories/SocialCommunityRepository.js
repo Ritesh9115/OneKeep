@@ -300,13 +300,14 @@ class SocialCommunityRepository {
       });
 
       if (reportId) {
+        const reportStatus = actionType === 'DISMISSED' ? 'DISMISSED' : 'ACTION_TAKEN';
         await tx.contentReport.update({
           where: { id: reportId },
-          data: { status: 'ACTION_TAKEN' },
+          data: { status: reportStatus },
         });
       }
 
-      // If content was removed, apply soft delete / tombstone
+      // Handle specific action types
       if (actionType === 'CONTENT_REMOVED') {
         if (targetType === 'SOCIAL_POST') {
           await tx.socialPost.update({
@@ -322,6 +323,45 @@ class SocialCommunityRepository {
           await tx.verifiedReview.update({
             where: { id: targetId },
             data: { status: 'REMOVED', deletedAt: new Date() },
+          });
+        } else if (targetType === 'CONVERSATION_MESSAGE') {
+          await tx.conversationMessage.update({
+            where: { id: targetId },
+            data: { deletedAt: new Date() },
+          });
+        }
+      } else if (actionType === 'CONTENT_HIDDEN') {
+        if (targetType === 'SOCIAL_POST') {
+          await tx.socialPost.update({
+            where: { id: targetId },
+            data: { moderationStatus: 'FLAGGED', visibility: 'RESTRICTED', deletedAt: null },
+          });
+        } else if (targetType === 'POST_COMMENT') {
+          await tx.postComment.update({
+            where: { id: targetId },
+            data: { moderationStatus: 'FLAGGED', deletedAt: null },
+          });
+        } else if (targetType === 'PRODUCT_REVIEW') {
+          await tx.verifiedReview.update({
+            where: { id: targetId },
+            data: { status: 'HIDDEN', deletedAt: null },
+          });
+        }
+      } else if (actionType === 'WARNING_ISSUED') {
+        if (targetType === 'SOCIAL_POST') {
+          await tx.socialPost.update({
+            where: { id: targetId },
+            data: { moderationStatus: 'FLAGGED', deletedAt: null },
+          });
+        } else if (targetType === 'POST_COMMENT') {
+          await tx.postComment.update({
+            where: { id: targetId },
+            data: { moderationStatus: 'FLAGGED', deletedAt: null },
+          });
+        } else if (targetType === 'PRODUCT_REVIEW') {
+          await tx.verifiedReview.update({
+            where: { id: targetId },
+            data: { status: 'FLAGGED', deletedAt: null },
           });
         }
       }

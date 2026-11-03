@@ -74,3 +74,4 @@ class ModerationController {
 }
 
 module.exports = ModerationController;
+
