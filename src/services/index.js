@@ -10,6 +10,10 @@ const DeliveryService = require('./DeliveryService');
 const RestaurantService = require('./RestaurantService');
 const ServiceBookingService = require('./ServiceBookingService');
 const RentalService = require('./RentalService');
+const SocialService = require('./SocialService');
+const ReviewService = require('./ReviewService');
+const MessagingService = require('./MessagingService');
+const ModerationService = require('./ModerationService');
 
 module.exports = {
   CheckoutService,
@@ -20,4 +24,8 @@ module.exports = {
   RestaurantService,
   ServiceBookingService,
   RentalService,
+  SocialService,
+  ReviewService,
+  MessagingService,
+  ModerationService,
 };

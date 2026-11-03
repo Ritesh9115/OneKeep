@@ -1,0 +1,188 @@
+// =========================================================================
+// ONE KEEP — Customer-Vendor Messaging Service (MOD-12)
+// Transaction-linked communication channels, participant authorization,
+// durable message persistence, and idempotent delivery.
+// =========================================================================
+
+const MessagingRepository = require('../repositories/MessagingRepository');
+const { getPrismaClient } = require('../infrastructure/prisma/client');
+const AppError = require('../shared/errors/AppError');
+const { ErrorCodes } = require('../shared/errors/constants');
+
+class MessagingService {
+  constructor({
+    messagingRepo = null,
+    prisma = null,
+  } = {}) {
+    this.prisma = prisma || getPrismaClient();
+    this.messagingRepo = messagingRepo || new MessagingRepository(this.prisma);
+  }
+
+  /**
+   * Initiate or get an existing transaction-linked conversation (API-MSG-01).
+   */
+  async createConversation(data, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to start a conversation', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const customerUserId = userContext.id;
+    const vendorId = data.vendorId;
+    if (!vendorId) {
+      throw new AppError('vendorId is required', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    // Verify vendor exists
+    const vendor = await this.prisma.vendor.findUnique({
+      where: { id: vendorId },
+    });
+    if (!vendor) {
+      throw new AppError(`Vendor ${vendorId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    // Verify order ownership if contextOrderId is provided
+    if (data.contextOrderId) {
+      const order = await this.prisma.customerOrder.findUnique({
+        where: { id: data.contextOrderId },
+        include: { vendorOrders: true },
+      });
+      if (!order) {
+        throw new AppError(`Order ${data.contextOrderId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      if (order.userId !== customerUserId) {
+        throw new AppError('Unauthorized: You did not place this order', 403, ErrorCodes.FORBIDDEN);
+      }
+      const hasVendorOrder = order.vendorOrders.some((vo) => vo.vendorId === vendorId);
+      if (!hasVendorOrder) {
+        throw new AppError(`Vendor ${vendorId} is not a party to order ${data.contextOrderId}`, 400, ErrorCodes.BAD_REQUEST);
+      }
+    }
+
+    // Verify booking ownership if contextBookingId is provided
+    if (data.contextBookingId) {
+      const booking = await this.prisma.serviceBooking.findUnique({
+        where: { id: data.contextBookingId },
+      });
+      if (!booking) {
+        throw new AppError(`Booking ${data.contextBookingId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      if (booking.customerId !== customerUserId) {
+        throw new AppError('Unauthorized: You did not book this appointment', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (booking.vendorId !== vendorId) {
+        throw new AppError(`Vendor mismatch: booking belongs to vendor ${booking.vendorId}, not ${vendorId}`, 400, ErrorCodes.BAD_REQUEST);
+      }
+    }
+
+    return this.messagingRepo.getOrCreateConversation({
+      customerUserId,
+      vendorId,
+      branchId: data.branchId || null,
+      contextType: data.contextType || 'ORDER_INQUIRY',
+      contextOrderId: data.contextOrderId || null,
+      contextBookingId: data.contextBookingId || null,
+      contextListingId: data.contextListingId || null,
+    });
+  }
+
+  /**
+   * List conversations for the authenticated user/vendor (API-MSG-02).
+   */
+  async listConversations(query = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to list conversations', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    return this.messagingRepo.getUserConversations({
+      userId: userContext.id,
+      vendorId: userContext.vendorId || null,
+      cursor: query.cursor || null,
+      limit: query.limit || 20,
+    });
+  }
+
+  /**
+   * Retrieve messages in a conversation (API-MSG-03).
+   */
+  async getMessages(conversationId, query = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to view messages', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const conv = await this.messagingRepo.getConversationById(conversationId);
+    if (!conv) {
+      throw new AppError(`Conversation ${conversationId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    // Participant authorization guard
+    const isParticipant = await this.messagingRepo.isParticipant(conversationId, userContext.id, userContext.vendorId);
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    if (!isParticipant && !isAdmin) {
+      throw new AppError('Forbidden: You are not an authorized participant in this conversation', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    // Fetch messages
+    const result = await this.messagingRepo.getConversationMessages({
+      conversationId,
+      cursor: query.cursor || null,
+      limit: query.limit || 50,
+    });
+
+    // Mark as read asynchronously
+    const isCustomer = userContext.id === conv.customerUserId;
+    await this.messagingRepo.markConversationRead({
+      conversationId,
+      userId: userContext.id,
+      isCustomer,
+    }).catch(() => {});
+
+    return {
+      conversation: conv,
+      ...result,
+    };
+  }
+
+  /**
+   * Send a message in a conversation (API-MSG-04).
+   */
+  async sendMessage(conversationId, data = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to send messages', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const conv = await this.messagingRepo.getConversationById(conversationId);
+    if (!conv) {
+      throw new AppError(`Conversation ${conversationId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    // Participant authorization guard
+    const isParticipant = await this.messagingRepo.isParticipant(conversationId, userContext.id, userContext.vendorId);
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    if (!isParticipant && !isAdmin) {
+      throw new AppError('Forbidden: You are not authorized to send messages in this conversation', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    // Determine sender type
+    let senderType = 'CUSTOMER';
+    if (userContext.vendorId && userContext.vendorId === conv.vendorId) {
+      senderType = 'VENDOR_STAFF';
+    } else if (isAdmin) {
+      senderType = 'SYSTEM';
+    }
+
+    if (!data.messageText || data.messageText.trim().length === 0) {
+      throw new AppError('Message text is required', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    return this.messagingRepo.sendMessage({
+      conversationId,
+      senderUserId: userContext.id,
+      senderType,
+      messageText: data.messageText,
+      mediaAssetId: data.mediaAssetId || null,
+      clientMessageId: data.clientMessageId || null,
+    });
+  }
+}
+
+module.exports = MessagingService;

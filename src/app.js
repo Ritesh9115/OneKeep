@@ -41,6 +41,10 @@ const serviceRouter = require('./modules/services/service.routes');
 const rentalRouter = require('./modules/rentals/rental.routes');
 const subscriptionRouter = require('./modules/subscriptions/subscription.routes');
 const { leadRouter, advertisingRouter } = require('./modules/monetization/monetization.routes');
+const communityRouter = require('./modules/community/community.routes');
+const reviewRouter = require('./modules/reviews/reviews.routes');
+const messagingRouter = require('./modules/messaging/messaging.routes');
+const moderationRouter = require('./modules/moderation/moderation.routes');
 const authEmailWebhookRouter = require('./modules/webhooks/supabase-auth-email.routes');
 const { logger } = require('./infrastructure/logger/logger');
 const packageJson = require('../package.json');
@@ -193,6 +197,10 @@ function createApp() {
   apiV1Router.use('/subscriptions', subscriptionRouter);
   apiV1Router.use('/leads', leadRouter);
   apiV1Router.use('/advertising', advertisingRouter);
+  apiV1Router.use('/community', communityRouter);
+  apiV1Router.use('/reviews', reviewRouter);
+  apiV1Router.use('/messaging', messagingRouter);
+  apiV1Router.use('/moderation', moderationRouter);
   apiV1Router.use('/webhooks/supabase', authEmailWebhookRouter);
 
   app.use('/api/v1', apiV1Router);

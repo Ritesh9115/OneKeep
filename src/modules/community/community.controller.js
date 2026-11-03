@@ -1,0 +1,166 @@
+// =========================================================================
+// ONE KEEP — Community & Social Feed Controller (MOD-12)
+// =========================================================================
+
+const SocialService = require('../../services/SocialService');
+const {
+  uuidSchema,
+  createPostSchema,
+  feedQuerySchema,
+  reactionSchema,
+  commentSchema,
+  followSchema,
+} = require('./community.validation');
+const { formatSuccessResponse } = require('../../shared/utils/responseFormatter');
+const AppError = require('../../shared/errors/AppError');
+const { ErrorCodes } = require('../../shared/errors/constants');
+
+class CommunityController {
+  constructor(socialService = null) {
+    this.socialService = socialService || new SocialService();
+
+    this.createPost = this.createPost.bind(this);
+    this.getFeed = this.getFeed.bind(this);
+    this.getPost = this.getPost.bind(this);
+    this.toggleReaction = this.toggleReaction.bind(this);
+    this.addComment = this.addComment.bind(this);
+    this.getComments = this.getComments.bind(this);
+    this.toggleFollow = this.toggleFollow.bind(this);
+  }
+
+  /**
+   * POST /api/v1/community/posts (API-SOC-01)
+   */
+  async createPost(req, res, next) {
+    try {
+      const parsed = createPostSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const result = await this.socialService.createPost(parsed.data, req.user || {});
+      return res.status(201).json(formatSuccessResponse(result, 'Post created successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/posts (API-SOC-02)
+   */
+  async getFeed(req, res, next) {
+    try {
+      const parsed = feedQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const result = await this.socialService.getFeed(parsed.data, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Feed retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/posts/:id (API-SOC-03)
+   */
+  async getPost(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const result = await this.socialService.getPostById(req.params.id, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Post retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/posts/:id/reactions (API-SOC-04)
+   */
+  async toggleReaction(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const parsed = reactionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const result = await this.socialService.toggleReaction(req.params.id, parsed.data, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Reaction toggled successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/posts/:id/comments (API-SOC-05)
+   */
+  async addComment(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const parsed = commentSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const result = await this.socialService.addComment(req.params.id, parsed.data, req.user || {});
+      return res.status(201).json(formatSuccessResponse(result, 'Comment added successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/posts/:id/comments
+   */
+  async getComments(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const result = await this.socialService.getComments(req.params.id, req.query, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Comments retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/follows/:entityId (API-SOC-06)
+   */
+  async toggleFollow(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.entityId);
+      if (!idParse.success) {
+        throw new AppError('Invalid entity ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const parsed = followSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const result = await this.socialService.toggleFollow(req.params.entityId, parsed.data, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Follow state updated successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+}
+
+module.exports = CommunityController;

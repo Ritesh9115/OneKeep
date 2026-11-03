@@ -3592,6 +3592,545 @@ paths:
         '200':
           description: Ad spend event recorded with MRC qualification and budget capping.
 
+  # MOD-12: Social Feed, Reviews & Messaging
+  /community/posts:
+    post:
+      tags:
+        - Community & Social Feed
+      summary: Create Social Post (API-SOC-01)
+      operationId: createSocialPost
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - postType
+                - content
+              properties:
+                postType:
+                  type: string
+                  enum: [STANDARD, REEL_VIDEO, ANNOUNCEMENT, PRODUCT_SHOWCASE]
+                content:
+                  type: string
+                authorVendorId:
+                  type: string
+                  format: uuid
+                media:
+                  type: array
+                  items:
+                    type: object
+                taggedListingIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                hashtags:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '201':
+          description: Post published successfully.
+    get:
+      tags:
+        - Community & Social Feed
+      summary: Get Social Feed (API-SOC-02)
+      operationId: getSocialFeed
+      parameters:
+        - in: query
+          name: feedType
+          schema:
+            type: string
+            enum: [TRENDING, FOLLOWING, AUTHOR, HASHTAG]
+            default: TRENDING
+        - in: query
+          name: authorUserId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: authorVendorId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: hashtag
+          schema:
+            type: string
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated social feed items.
+
+  /community/posts/{id}:
+    get:
+      tags:
+        - Community & Social Feed
+      summary: Get Post Details (API-SOC-03)
+      operationId: getPostDetails
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Detailed social post with media and engagement statistics.
+
+  /community/posts/{id}/reactions:
+    post:
+      tags:
+        - Community & Social Feed
+      summary: Toggle Post Reaction (API-SOC-04)
+      operationId: toggleReaction
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reactionType
+              properties:
+                reactionType:
+                  type: string
+                  enum: [LIKE, LOVE, HELPFUL]
+      responses:
+        '200':
+          description: Reaction added, switched, or removed.
+
+  /community/posts/{id}/comments:
+    post:
+      tags:
+        - Community & Social Feed
+      summary: Add Post Comment (API-SOC-05)
+      operationId: addComment
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - commentText
+              properties:
+                commentText:
+                  type: string
+                parentCommentId:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Comment created successfully.
+
+  /community/follows/{entityId}:
+    post:
+      tags:
+        - Community & Social Feed
+      summary: Toggle Follow Entity (API-SOC-06)
+      operationId: toggleFollow
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: entityId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - targetType
+              properties:
+                targetType:
+                  type: string
+                  enum: [USER, VENDOR]
+      responses:
+        '200':
+          description: Follow relationship toggled.
+
+  /reviews:
+    post:
+      tags:
+        - Verified Reviews & Ratings
+      summary: Submit Verified Review (API-REV-01)
+      operationId: submitReview
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - vendorId
+                - rating
+              properties:
+                vendorId:
+                  type: string
+                  format: uuid
+                orderItemId:
+                  type: string
+                  format: uuid
+                serviceBookingId:
+                  type: string
+                  format: uuid
+                rentalBookingId:
+                  type: string
+                  format: uuid
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                reviewTitle:
+                  type: string
+                reviewText:
+                  type: string
+                photos:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '201':
+          description: Verified review submitted.
+    get:
+      tags:
+        - Verified Reviews & Ratings
+      summary: List Reviews (API-REV-02)
+      operationId: listReviews
+      parameters:
+        - in: query
+          name: vendorId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: listingId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: minRating
+          schema:
+            type: integer
+        - in: query
+          name: verifiedOnly
+          schema:
+            type: boolean
+        - in: query
+          name: skip
+          schema:
+            type: integer
+        - in: query
+          name: take
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Paginated reviews with aggregate statistics.
+
+  /reviews/{id}:
+    get:
+      tags:
+        - Verified Reviews & Ratings
+      summary: Get Review Details (API-REV-03)
+      operationId: getReviewDetails
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Review details with attached media and vendor response.
+
+  /reviews/{id}/responses:
+    post:
+      tags:
+        - Verified Reviews & Ratings
+      summary: Submit Vendor Response (API-REV-04)
+      operationId: submitVendorResponse
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - responseText
+              properties:
+                responseText:
+                  type: string
+      responses:
+        '201':
+          description: Official vendor response published.
+
+  /messaging/conversations:
+    post:
+      tags:
+        - Customer-Vendor Messaging
+      summary: Initiate Conversation (API-MSG-01)
+      operationId: createConversation
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - vendorId
+              properties:
+                vendorId:
+                  type: string
+                  format: uuid
+                contextType:
+                  type: string
+                  enum: [GENERAL, ORDER, SERVICE, RENTAL, DISPUTE]
+                orderId:
+                  type: string
+                  format: uuid
+                serviceBookingId:
+                  type: string
+                  format: uuid
+                rentalBookingId:
+                  type: string
+                  format: uuid
+                initialMessage:
+                  type: string
+      responses:
+        '201':
+          description: Conversation initialized or resumed.
+    get:
+      tags:
+        - Customer-Vendor Messaging
+      summary: List Conversations (API-MSG-02)
+      operationId: listConversations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: skip
+          schema:
+            type: integer
+        - in: query
+          name: take
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: List of conversations with unread counts.
+
+  /messaging/conversations/{id}/messages:
+    get:
+      tags:
+        - Customer-Vendor Messaging
+      summary: Get Conversation Messages (API-MSG-03)
+      operationId: getConversationMessages
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Message history with cursor pagination.
+    post:
+      tags:
+        - Customer-Vendor Messaging
+      summary: Send Message (API-MSG-04)
+      operationId: sendMessage
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - messageText
+              properties:
+                messageText:
+                  type: string
+                clientMessageId:
+                  type: string
+                  format: uuid
+                mediaUrl:
+                  type: string
+      responses:
+        '201':
+          description: Message sent successfully.
+
+  /moderation/reports:
+    post:
+      tags:
+        - Content Moderation & Safety
+      summary: Submit Content Report (API-MOD-01)
+      operationId: submitReport
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - targetType
+                - targetId
+                - reasonCategory
+              properties:
+                targetType:
+                  type: string
+                  enum: [SOCIAL_POST, POST_COMMENT, PRODUCT_REVIEW, USER_PROFILE, VENDOR_PROFILE, CONVERSATION_MESSAGE]
+                targetId:
+                  type: string
+                  format: uuid
+                reasonCategory:
+                  type: string
+                  enum: [SPAM, HARASSMENT, HATE_SPEECH, FRAUD, INAPPROPRIATE_CONTENT, COUNTERFEIT, OTHER]
+                details:
+                  type: string
+      responses:
+        '201':
+          description: Abuse report submitted.
+    get:
+      tags:
+        - Content Moderation & Safety
+      summary: Retrieve Moderation Queue
+      operationId: getModerationQueue
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [PENDING, ACTION_TAKEN, DISMISSED, REVIEWED]
+        - in: query
+          name: targetType
+          schema:
+            type: string
+        - in: query
+          name: skip
+          schema:
+            type: integer
+        - in: query
+          name: take
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Moderation report queue.
+
+  /moderation/actions:
+    post:
+      tags:
+        - Content Moderation & Safety
+      summary: Execute Moderation Action (API-MOD-02)
+      operationId: takeModerationAction
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - targetType
+                - targetId
+                - actionType
+                - actionNotes
+              properties:
+                targetType:
+                  type: string
+                  enum: [SOCIAL_POST, POST_COMMENT, PRODUCT_REVIEW, USER_PROFILE, VENDOR_PROFILE, CONVERSATION_MESSAGE]
+                targetId:
+                  type: string
+                  format: uuid
+                actionType:
+                  type: string
+                  enum: [CONTENT_REMOVED, CONTENT_HIDDEN, WARNING_ISSUED, DISMISSED, NO_ACTION]
+                actionNotes:
+                  type: string
+                reportId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Moderation action executed and logged.
+
 components:
   schemas:
     SuccessEnvelope:

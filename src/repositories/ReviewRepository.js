@@ -75,6 +75,9 @@ class ReviewRepository {
         if (item.vendorOrder.vendorId !== vendorId) {
           throw new Error(`Vendor mismatch: item belongs to vendor ${item.vendorOrder.vendorId}, not ${vendorId}`);
         }
+        if (item.vendorOrder.fulfillmentStatus === 'CANCELLED' || item.vendorOrder.paymentStatus === 'FAILED') {
+          throw new Error(`Cannot review cancelled or unpaid order item ${orderItemId}`);
+        }
         resolvedListingId = resolvedListingId || item.listingVariant?.listingId;
 
         // Check for duplicate review
@@ -101,6 +104,9 @@ class ReviewRepository {
         if (booking.vendorId !== vendorId) {
           throw new Error(`Vendor mismatch: booking belongs to vendor ${booking.vendorId}, not ${vendorId}`);
         }
+        if (booking.bookingStatus === 'CANCELLED') {
+          throw new Error(`Cannot review cancelled service booking ${serviceBookingId}`);
+        }
         resolvedListingId = resolvedListingId || booking.serviceOffering?.listingId;
 
         const existing = await tx.verifiedReview.findFirst({
@@ -125,6 +131,9 @@ class ReviewRepository {
         }
         if (rental.vendorId !== vendorId) {
           throw new Error(`Vendor mismatch: rental belongs to vendor ${rental.vendorId}, not ${vendorId}`);
+        }
+        if (rental.bookingStatus === 'CANCELLED') {
+          throw new Error(`Cannot review cancelled rental booking ${rentalBookingId}`);
         }
         resolvedListingId = resolvedListingId || rental.rentalOffering?.listingId;
 
@@ -202,6 +211,119 @@ class ReviewRepository {
       where: { id: reviewId },
       data: { helpfulCount: { increment: 1 } },
     });
+  }
+
+  /**
+   * Retrieve list of verified reviews (API-REV-02).
+   */
+  async getReviews({
+    vendorId = null,
+    vendorListingId = null,
+    reviewerUserId = null,
+    rating = null,
+    status = 'PUBLISHED',
+    cursor = null,
+    limit = 20,
+  }) {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+
+    const where = {
+      deletedAt: null,
+      status: status || 'PUBLISHED',
+    };
+
+    if (vendorId) where.vendorId = vendorId;
+    if (vendorListingId) where.vendorListingId = vendorListingId;
+    if (reviewerUserId) where.reviewerUserId = reviewerUserId;
+    if (rating) where.ratingValue = Number(rating);
+
+    const reviews = await this.prisma.verifiedReview.findMany({
+      where,
+      take: take + 1,
+      skip: cursor ? 1 : 0,
+      cursor: cursor ? { id: cursor } : undefined,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        reviewer: {
+          select: { id: true, firstName: true, avatarUrl: true },
+        },
+        response: {
+          include: {
+            responder: {
+              select: { id: true, firstName: true },
+            },
+          },
+        },
+        listing: {
+          select: { id: true, title: true },
+        },
+      },
+    });
+
+    let nextCursor = null;
+    let items = reviews;
+    if (reviews.length > take) {
+      nextCursor = reviews[take].id;
+      items = reviews.slice(0, take);
+    }
+
+    return {
+      items,
+      nextCursor,
+      hasMore: Boolean(nextCursor),
+    };
+  }
+
+  /**
+   * Retrieve single review by ID with response (API-REV-03).
+   */
+  async getReviewById(reviewId) {
+    const review = await this.prisma.verifiedReview.findUnique({
+      where: { id: reviewId },
+      include: {
+        reviewer: {
+          select: { id: true, firstName: true, avatarUrl: true },
+        },
+        response: {
+          include: {
+            responder: {
+              select: { id: true, firstName: true },
+            },
+          },
+        },
+        listing: {
+          select: { id: true, title: true },
+        },
+      },
+    });
+
+    if (!review || review.deletedAt !== null || review.status === 'REMOVED') {
+      return null;
+    }
+    return review;
+  }
+
+  /**
+   * Aggregate review count and average rating for a listing or vendor.
+   */
+  async getReviewAggregate({ vendorListingId = null, vendorId = null }) {
+    const where = {
+      deletedAt: null,
+      status: 'PUBLISHED',
+    };
+    if (vendorListingId) where.vendorListingId = vendorListingId;
+    if (vendorId) where.vendorId = vendorId;
+
+    const agg = await this.prisma.verifiedReview.aggregate({
+      where,
+      _avg: { ratingValue: true },
+      _count: { id: true },
+    });
+
+    return {
+      averageRating: agg._avg.ratingValue ? Number(agg._avg.ratingValue.toFixed(2)) : 0,
+      reviewCount: agg._count.id || 0,
+    };
   }
 }
 

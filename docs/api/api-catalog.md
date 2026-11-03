@@ -61,7 +61,7 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **MOD-09** | Restaurant Menus & KOT | Part 9 | 10 | 0 | `PLANNED` |
 | **MOD-10** | **Service Appointments & Rentals** | **Part 10** | **14** | **14** | `IMPLEMENTED (TESTED)` |
 | **MOD-11** | **Subscriptions, Leads & Monetization** | **Part 11** | **12** | **12** | `IMPLEMENTED (TESTED)` |
-| **MOD-12** | Social Feed, Reviews & Messaging | Part 12 | 16 | 0 | `PLANNED` |
+| **MOD-12** | **Social Feed, Reviews & Messaging** | **Part 12** | **16** | **16** | `IMPLEMENTED (TESTED)` |
 | **MOD-13** | Notifications, Outbox & System Ops | Part 13 | 12 | 0 | `PLANNED` |
 
 ---
@@ -1500,3 +1500,335 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
 | **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
 | **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+## 14. Module 12: Social Feed, Reviews & Messaging APIs (MOD-12)
+
+### 14.1 Social Feed & Community APIs (API-SOC-01 to API-SOC-06)
+
+#### API-SOC-01: Create Social Post
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SOC-01` |
+| **Module** | `MOD-12` (Social Feed, Reviews & Messaging) |
+| **API Name** | Create Social Post |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/community/posts` |
+| **Purpose** | Creates user or vendor social feed post with optional media attachments, catalogue listing tags, and hashtags. Enforces vendor membership check if posting on behalf of vendor. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Request Body** | `{"postType": "STANDARD", "content": "Check out our new summer collection!", "authorVendorId": "uuid?", "media": [{"mediaUrl": "https://res.cloudinary.com/...", "mediaType": "IMAGE"}], "taggedListingIds": ["uuid"], "hashtags": ["summer", "fashion"]}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "postType": "STANDARD", "content": "..."}}` |
+| **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SOC-02: Get Social Feed
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SOC-02` |
+| **Module** | `MOD-12` |
+| **API Name** | Retrieve Social Feed |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/community/posts` |
+| **Purpose** | Retrieves paginated social feed with support for `TRENDING` (engagement score with logarithmic recency decay), `FOLLOWING` (posts from followed entities), `AUTHOR`, or `HASHTAG` modes. Results cached in Redis with a 5-minute TTL. |
+| **Authentication**| Optional Bearer JWT |
+| **Query Parameters**| `feedType` (TRENDING, FOLLOWING, AUTHOR, HASHTAG), `authorUserId`, `authorVendorId`, `hashtag`, `cursor`, `limit` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"items": [...], "nextCursor": "uuid?"}}` |
+| **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SOC-03: Get Post Details
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SOC-03` |
+| **Module** | `MOD-12` |
+| **API Name** | Retrieve Post Details |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/community/posts/:id` |
+| **Purpose** | Retrieves single social post with media attachments, tagged listings, reaction counts, and caller reaction state. Increments view count atomically. |
+| **Authentication**| Optional Bearer JWT |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "content": "...", "reactionsCount": 42, "userReaction": "LIKE"}}` |
+| **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SOC-04: Toggle Post Reaction
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SOC-04` |
+| **Module** | `MOD-12` |
+| **API Name** | Toggle Post Reaction |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/community/posts/:id/reactions` |
+| **Purpose** | Adds, switches, or removes a reaction (`LIKE`, `LOVE`, `HELPFUL`) to a social post. Idempotent toggle behavior. Atomically updates denormalized `reactions_count` on `social_posts`. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Request Body** | `{"reactionType": "LIKE"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"status": "ADDED", "reactionType": "LIKE"}}` |
+| **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SOC-05: Add Post Comment
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SOC-05` |
+| **Module** | `MOD-12` |
+| **API Name** | Add Post Comment or Reply |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/community/posts/:id/comments` |
+| **Purpose** | Adds a comment to a post or a nested reply to an existing comment. Atomically increments `comments_count` on `social_posts`. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Request Body** | `{"commentText": "Great recommendation!", "parentCommentId": "uuid?"}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "postId": "uuid", "commentText": "..."}}` |
+| **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SOC-06: Toggle Follow User or Vendor
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SOC-06` |
+| **Module** | `MOD-12` |
+| **API Name** | Follow or Unfollow Entity |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/community/follows/:entityId` |
+| **Purpose** | Follows or unfollows another user or vendor. Enforces database constraint `chk_uf_no_self_follow` preventing self-follow. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Request Body** | `{"targetType": "USER"}` or `{"targetType": "VENDOR"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"status": "FOLLOWING"}}` |
+| **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### 14.2 Verified Reviews & Ratings APIs (API-REV-01 to API-REV-04)
+
+#### API-REV-01: Submit Verified Review
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-REV-01` |
+| **Module** | `MOD-12` |
+| **API Name** | Submit Verified Customer Review |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/reviews` |
+| **Purpose** | Submits review linked to a completed transaction (`orderItemId` with `DELIVERED` status, `serviceBookingId`, or `rentalBookingId`). Enforces exactly 1 review per transaction via partial unique indexes. Rating bounded between 1 and 5. Supports photo attachments. |
+| **Authentication**| Bearer JWT (Verified Customer) |
+| **Request Body** | `{"vendorId": "uuid", "orderItemId": "uuid?", "serviceBookingId": "uuid?", "rentalBookingId": "uuid?", "rating": 5, "reviewTitle": "Excellent!", "reviewText": "High quality product.", "photos": [{"mediaUrl": "https://..."}]}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "rating": 5, "isVerifiedPurchase": true}}` |
+| **Source Files** | `src/modules/reviews/reviews.controller.js`, `src/services/ReviewService.js`, `src/repositories/ReviewRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-REV-02: List Reviews
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-REV-02` |
+| **Module** | `MOD-12` |
+| **API Name** | List Reviews with Aggregates |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/reviews` |
+| **Purpose** | Lists paginated verified reviews for a vendor or catalogue listing. Includes real-time rating aggregates (`averageRating`, `totalReviews`, `ratingDistribution`). |
+| **Authentication**| Optional Bearer JWT |
+| **Query Parameters**| `vendorId`, `listingId`, `minRating`, `verifiedOnly`, `skip`, `take` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"aggregate": {"averageRating": "4.80", "totalReviews": 120}, "reviews": [...]}}` |
+| **Source Files** | `src/modules/reviews/reviews.controller.js`, `src/services/ReviewService.js`, `src/repositories/ReviewRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-REV-03: Get Review Details
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-REV-03` |
+| **Module** | `MOD-12` |
+| **API Name** | Retrieve Review Details |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/reviews/:id` |
+| **Purpose** | Retrieves single verified review with attached media, helpful vote counts, and vendor response thread. |
+| **Authentication**| Optional Bearer JWT |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "rating": 5, "vendorResponse": {...}}}` |
+| **Source Files** | `src/modules/reviews/reviews.controller.js`, `src/services/ReviewService.js`, `src/repositories/ReviewRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-REV-04: Submit Vendor Response
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-REV-04` |
+| **Module** | `MOD-12` |
+| **API Name** | Submit Official Vendor Response |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/reviews/:id/responses` |
+| **Purpose** | Submits an official vendor response to a customer review. Enforces vendor ownership check and single-response constraint (`chk_rr_unique_review`). |
+| **Authentication**| Bearer JWT (Vendor Staff / Manager / Admin) |
+| **Request Body** | `{"responseText": "Thank you for the review! We are glad you enjoyed it."}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "reviewId": "uuid", "isOfficialVendorResponse": true}}` |
+| **Source Files** | `src/modules/reviews/reviews.controller.js`, `src/services/ReviewService.js`, `src/repositories/ReviewRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### 14.3 Customer-Vendor Messaging APIs (API-MSG-01 to API-MSG-04)
+
+#### API-MSG-01: Initiate Conversation
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MSG-01` |
+| **Module** | `MOD-12` |
+| **API Name** | Initiate or Resume Conversation |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/messaging/conversations` |
+| **Purpose** | Initiates or retrieves an existing conversation between customer and vendor, optionally linked to transaction context (`ORDER`, `SERVICE`, `RENTAL`). Populates participant rows. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Request Body** | `{"vendorId": "uuid", "contextType": "ORDER", "orderId": "uuid?", "initialMessage": "Hi, I have a question about delivery."}` |
+| **Success Response**| `201 Created` / `200 OK` `{"success": true, "data": {"conversation": {"id": "uuid", "vendorId": "uuid"}}}` |
+| **Source Files** | `src/modules/messaging/messaging.controller.js`, `src/services/MessagingService.js`, `src/repositories/MessagingRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-MSG-02: List Conversations
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MSG-02` |
+| **Module** | `MOD-12` |
+| **API Name** | List Active User Conversations |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/messaging/conversations` |
+| **Purpose** | Lists conversations where the authenticated user is a participant. Calculates unread message count dynamically based on participant `last_read_at`. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Query Parameters**| `skip`, `take` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"conversations": [{"id": "uuid", "unreadCount": 2, "lastMessage": {...}}]}}` |
+| **Source Files** | `src/modules/messaging/messaging.controller.js`, `src/services/MessagingService.js`, `src/repositories/MessagingRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-MSG-03: Get Conversation Messages
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MSG-03` |
+| **Module** | `MOD-12` |
+| **API Name** | Retrieve Message History |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/messaging/conversations/:id/messages` |
+| **Purpose** | Retrieves paginated message history for a conversation. Verifies caller is an authorized participant. Updates participant `last_read_at` timestamp. |
+| **Authentication**| Bearer JWT (Authorized Participant) |
+| **Query Parameters**| `cursor`, `limit` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"messages": [...], "nextCursor": "uuid?"}}` |
+| **Source Files** | `src/modules/messaging/messaging.controller.js`, `src/services/MessagingService.js`, `src/repositories/MessagingRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-MSG-04: Send Message
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MSG-04` |
+| **Module** | `MOD-12` |
+| **API Name** | Send Message with Idempotency |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/messaging/conversations/:id/messages` |
+| **Purpose** | Sends a message in a conversation. Enforces participant authorization. Supports client-provided `clientMessageId` for replay deduplication via `uq_cm_conv_client_msg`. Updates conversation `updated_at`. |
+| **Authentication**| Bearer JWT (Authorized Participant) |
+| **Request Body** | `{"messageText": "When will my order ship?", "clientMessageId": "uuid?", "mediaUrl": "https://..."}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "conversationId": "uuid", "messageText": "..."}}` |
+| **Source Files** | `src/modules/messaging/messaging.controller.js`, `src/services/MessagingService.js`, `src/repositories/MessagingRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### 14.4 Content Moderation & Abuse Reporting APIs (API-MOD-01 to API-MOD-02 & Queue)
+
+#### API-MOD-01: Submit Content Report
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MOD-01` |
+| **Module** | `MOD-12` |
+| **API Name** | Submit Content Abuse Report |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/moderation/reports` |
+| **Purpose** | Submits report for offensive, fraudulent, or counterfeit content (`SOCIAL_POST`, `POST_COMMENT`, `PRODUCT_REVIEW`, `CONVERSATION_MESSAGE`, etc.). Verifies target existence. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Request Body** | `{"targetType": "SOCIAL_POST", "targetId": "uuid", "reasonCategory": "SPAM", "details": "Selling unauthorized replicas."}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "status": "PENDING"}}` |
+| **Source Files** | `src/modules/moderation/moderation.controller.js`, `src/services/ModerationService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-MOD-02: Execute Moderation Action
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MOD-02` |
+| **Module** | `MOD-12` |
+| **API Name** | Take Administrative Moderation Action |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/moderation/actions` |
+| **Purpose** | Executes moderation action (`CONTENT_REMOVED`, `CONTENT_HIDDEN`, `WARNING_ISSUED`, `DISMISSED`) on reported content. Updates target visibility flags and logs immutable audit record in `moderation_actions`. |
+| **Authentication**| Bearer JWT (`CORE_ADMIN`, `DISTRICT_ADMIN`, `ADMIN`) |
+| **Request Body** | `{"targetType": "SOCIAL_POST", "targetId": "uuid", "actionType": "CONTENT_REMOVED", "actionNotes": "Verified scam attempt.", "reportId": "uuid?"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"action": {"id": "uuid", "actionType": "CONTENT_REMOVED"}}}` |
+| **Source Files** | `src/modules/moderation/moderation.controller.js`, `src/services/ModerationService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### Moderation Queue Discovery: Retrieve Moderation Queue
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | Discovery Query (Admin Queue) |
+| **Module** | `MOD-12` |
+| **API Name** | Retrieve Pending Abuse Reports Queue |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/moderation/reports` |
+| **Purpose** | Retrieves paginated moderation queue filtered by status (`PENDING`, `ACTION_TAKEN`, `DISMISSED`) and target type for admin review. |
+| **Authentication**| Bearer JWT (`CORE_ADMIN`, `DISTRICT_ADMIN`, `ADMIN`) |
+| **Query Parameters**| `status`, `targetType`, `skip`, `take` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"reports": [...]}}` |
+| **Source Files** | `src/modules/moderation/moderation.controller.js`, `src/services/ModerationService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+

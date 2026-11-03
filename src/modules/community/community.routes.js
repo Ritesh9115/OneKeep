@@ -1,0 +1,76 @@
+// =========================================================================
+// ONE KEEP — Community & Social Feed Express Routes (MOD-12)
+// =========================================================================
+
+const express = require('express');
+const CommunityController = require('./community.controller');
+const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
+const { requireActiveUser } = require('../../middleware/auth/authorize');
+const { generalRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
+
+const controller = new CommunityController();
+const router = express.Router();
+
+// Public / Authenticated Discovery
+// API-SOC-02: Get feed (trending, following, author, hashtag)
+router.get(
+  '/posts',
+  optionalAuth,
+  generalRateLimiter,
+  controller.getFeed
+);
+
+// API-SOC-03: Get post details
+router.get(
+  '/posts/:id',
+  optionalAuth,
+  generalRateLimiter,
+  controller.getPost
+);
+
+// Get post comments
+router.get(
+  '/posts/:id/comments',
+  optionalAuth,
+  generalRateLimiter,
+  controller.getComments
+);
+
+// Authenticated Author Actions
+// API-SOC-01: Create post
+router.post(
+  '/posts',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.createPost
+);
+
+// API-SOC-04: Toggle reaction (LIKE, LOVE, HELPFUL)
+router.post(
+  '/posts/:id/reactions',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.toggleReaction
+);
+
+// API-SOC-05: Add comment or reply
+router.post(
+  '/posts/:id/comments',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.addComment
+);
+
+// API-SOC-06: Toggle follow user or vendor
+router.post(
+  '/follows/:entityId',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.toggleFollow
+);
+
+module.exports = router;

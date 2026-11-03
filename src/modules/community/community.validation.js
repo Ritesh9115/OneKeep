@@ -1,0 +1,61 @@
+// =========================================================================
+// ONE KEEP — Community & Social Feed Validation Schemas (MOD-12)
+// =========================================================================
+
+const { z } = require('zod');
+
+const uuidSchema = z.string().uuid({ message: 'Invalid UUID format' });
+
+const createPostSchema = z.object({
+  authorVendorId: uuidSchema.optional().nullable(),
+  postType: z.enum([
+    'STANDARD',
+    'REEL_VIDEO',
+    'ANNOUNCEMENT',
+    'PRODUCT_SHOWCASE',
+    'SHORT_VIDEO',
+    'COMMUNITY_UPDATE',
+    'PROMOTION',
+  ]).default('STANDARD'),
+  caption: z.string().max(2200, { message: 'Caption cannot exceed 2200 characters' }).optional().nullable(),
+  visibility: z.enum(['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED', 'ARCHIVED']).default('PUBLIC'),
+  mediaAssetIds: z.array(uuidSchema).max(10, { message: 'Maximum 10 media assets allowed per post' }).default([]),
+  listingTags: z.array(
+    z.object({
+      listingId: uuidSchema,
+      xCoordinate: z.number().min(0).max(100).optional().nullable(),
+      yCoordinate: z.number().min(0).max(100).optional().nullable(),
+    })
+  ).max(20, { message: 'Maximum 20 listing tags allowed per post' }).default([]),
+});
+
+const feedQuerySchema = z.object({
+  feedType: z.enum(['TRENDING', 'FOLLOWING', 'RECENT']).default('TRENDING'),
+  authorUserId: uuidSchema.optional(),
+  authorVendorId: uuidSchema.optional(),
+  hashtag: z.string().max(100).optional(),
+  cursor: uuidSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+const reactionSchema = z.object({
+  reactionType: z.enum(['LIKE', 'LOVE', 'HELPFUL']).default('LIKE'),
+});
+
+const commentSchema = z.object({
+  parentCommentId: uuidSchema.optional().nullable(),
+  commentText: z.string().min(1, { message: 'Comment text is required' }).max(1000, { message: 'Comment cannot exceed 1000 characters' }),
+});
+
+const followSchema = z.object({
+  entityType: z.enum(['USER', 'VENDOR']).default('USER'),
+});
+
+module.exports = {
+  uuidSchema,
+  createPostSchema,
+  feedQuerySchema,
+  reactionSchema,
+  commentSchema,
+  followSchema,
+};

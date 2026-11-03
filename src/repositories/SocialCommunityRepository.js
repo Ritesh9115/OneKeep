@@ -318,11 +318,238 @@ class SocialCommunityRepository {
             where: { id: targetId },
             data: { moderationStatus: 'REMOVED', deletedAt: new Date() },
           });
+        } else if (targetType === 'PRODUCT_REVIEW') {
+          await tx.verifiedReview.update({
+            where: { id: targetId },
+            data: { status: 'REMOVED', deletedAt: new Date() },
+          });
         }
       }
 
       return action;
     });
+  }
+
+  /**
+   * Retrieve social feed (API-SOC-02).
+   * Supports TRENDING, FOLLOWING, RECENT, author, and hashtag feeds with cursor pagination.
+   */
+  async getSocialFeed({
+    feedType = 'TRENDING',
+    userId = null,
+    authorUserId = null,
+    authorVendorId = null,
+    hashtag = null,
+    cursor = null,
+    limit = 20,
+  }) {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+
+    const where = {
+      deletedAt: null,
+      moderationStatus: 'APPROVED',
+      visibility: { in: ['PUBLIC', 'FOLLOWERS_ONLY'] },
+    };
+
+    if (authorUserId) {
+      where.authorUserId = authorUserId;
+    }
+    if (authorVendorId) {
+      where.authorVendorId = authorVendorId;
+    }
+
+    if (hashtag) {
+      const normalized = hashtag.replace(/^#/, '').toLowerCase();
+      where.hashtags = {
+        some: {
+          hashtag: { tag: normalized },
+        },
+      };
+    }
+
+    if (feedType === 'FOLLOWING') {
+      if (!userId) {
+        throw new Error('Authentication required for following feed');
+      }
+      const follows = await this.prisma.userFollow.findMany({
+        where: { followerUserId: userId },
+        select: { followingUserId: true, followingVendorId: true },
+      });
+
+      const followingUserIds = follows.map((f) => f.followingUserId).filter(Boolean);
+      const followingVendorIds = follows.map((f) => f.followingVendorId).filter(Boolean);
+
+      where.OR = [
+        { authorUserId: { in: followingUserIds } },
+        { authorVendorId: { in: followingVendorIds } },
+      ];
+    }
+
+    const orderBy = [];
+    if (feedType === 'TRENDING') {
+      orderBy.push({ likeCount: 'desc' });
+      orderBy.push({ commentCount: 'desc' });
+      orderBy.push({ createdAt: 'desc' });
+    } else {
+      orderBy.push({ createdAt: 'desc' });
+    }
+
+    const posts = await this.prisma.socialPost.findMany({
+      where,
+      take: take + 1,
+      skip: cursor ? 1 : 0,
+      cursor: cursor ? { id: cursor } : undefined,
+      orderBy,
+      include: {
+        mediaItems: {
+          include: { mediaAsset: true },
+          orderBy: { displayOrder: 'asc' },
+        },
+        listingTags: {
+          include: { listing: true },
+        },
+        authorUser: {
+          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+        },
+        authorVendor: {
+          select: { id: true, name: true, logoUrl: true, slug: true },
+        },
+      },
+    });
+
+    let nextCursor = null;
+    let items = posts;
+    if (posts.length > take) {
+      const nextItem = posts[take];
+      nextCursor = nextItem.id;
+      items = posts.slice(0, take);
+    }
+
+    return {
+      items,
+      nextCursor,
+      hasMore: Boolean(nextCursor),
+    };
+  }
+
+  /**
+   * Retrieve single social post by ID (API-SOC-03).
+   */
+  async getSocialPostById(postId) {
+    const post = await this.prisma.socialPost.findUnique({
+      where: { id: postId },
+      include: {
+        mediaItems: {
+          include: { mediaAsset: true },
+          orderBy: { displayOrder: 'asc' },
+        },
+        listingTags: {
+          include: { listing: true },
+        },
+        authorUser: {
+          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+        },
+        authorVendor: {
+          select: { id: true, name: true, logoUrl: true, slug: true },
+        },
+      },
+    });
+
+    if (!post || post.deletedAt !== null || post.moderationStatus === 'REMOVED') {
+      return null;
+    }
+    return post;
+  }
+
+  /**
+   * Get comments on a post (API-SOC-05 query).
+   */
+  async getPostComments({ postId, parentCommentId = null, cursor = null, limit = 20 }) {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+
+    const comments = await this.prisma.postComment.findMany({
+      where: {
+        postId,
+        parentCommentId: parentCommentId || null,
+        deletedAt: null,
+        moderationStatus: 'APPROVED',
+      },
+      take: take + 1,
+      skip: cursor ? 1 : 0,
+      cursor: cursor ? { id: cursor } : undefined,
+      orderBy: { createdAt: 'asc' },
+      include: {
+        user: {
+          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+        },
+        replies: {
+          where: { deletedAt: null, moderationStatus: 'APPROVED' },
+          orderBy: { createdAt: 'asc' },
+          include: {
+            user: {
+              select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+            },
+          },
+        },
+      },
+    });
+
+    let nextCursor = null;
+    let items = comments;
+    if (comments.length > take) {
+      nextCursor = comments[take].id;
+      items = comments.slice(0, take);
+    }
+
+    return {
+      items,
+      nextCursor,
+      hasMore: Boolean(nextCursor),
+    };
+  }
+
+  /**
+   * Check if follow relationship exists.
+   */
+  async isFollowing({ followerUserId, followingUserId = null, followingVendorId = null }) {
+    const follow = await this.prisma.userFollow.findFirst({
+      where: {
+        followerUserId,
+        followingUserId: followingUserId || undefined,
+        followingVendorId: followingVendorId || undefined,
+      },
+    });
+    return Boolean(follow);
+  }
+
+  /**
+   * Get pending content reports queue for moderation (administrative review).
+   */
+  async getContentReports({ status = 'PENDING', targetType = null, skip = 0, take = 20 }) {
+    const where = {};
+    if (status) where.status = status;
+    if (targetType) where.targetType = targetType;
+
+    const [total, reports] = await Promise.all([
+      this.prisma.contentReport.count({ where }),
+      this.prisma.contentReport.findMany({
+        where,
+        skip: Number(skip) || 0,
+        take: Math.min(Math.max(Number(take) || 20, 1), 100),
+        orderBy: { createdAt: 'desc' },
+        include: {
+          reporter: {
+            select: { id: true, firstName: true, lastName: true, email: true },
+          },
+          moderationActions: true,
+        },
+      }),
+    ]);
+
+    return {
+      total,
+      reports,
+    };
   }
 }
 

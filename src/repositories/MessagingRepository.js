@@ -182,6 +182,146 @@ class MessagingRepository {
       return { success: true };
     });
   }
+
+  /**
+   * Retrieve list of conversations for a user or vendor (API-MSG-02).
+   */
+  async getUserConversations({
+    userId,
+    vendorId = null,
+    cursor = null,
+    limit = 20,
+  }) {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+
+    const where = {
+      status: { not: 'ARCHIVED' },
+      OR: [
+        { customerUserId: userId },
+        { participants: { some: { userId, isActive: true } } },
+      ],
+    };
+
+    if (vendorId) {
+      where.OR.push({ vendorId });
+    }
+
+    const conversations = await this.prisma.vendorConversation.findMany({
+      where,
+      take: take + 1,
+      skip: cursor ? 1 : 0,
+      cursor: cursor ? { id: cursor } : undefined,
+      orderBy: { lastMessageAt: 'desc' },
+      include: {
+        customer: {
+          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+        },
+        vendor: {
+          select: { id: true, name: true, logoUrl: true },
+        },
+        branch: {
+          select: { id: true, name: true },
+        },
+        messages: {
+          take: 1,
+          orderBy: { createdAt: 'desc' },
+        },
+        participants: true,
+      },
+    });
+
+    let nextCursor = null;
+    let items = conversations;
+    if (conversations.length > take) {
+      nextCursor = conversations[take].id;
+      items = conversations.slice(0, take);
+    }
+
+    return {
+      items,
+      nextCursor,
+      hasMore: Boolean(nextCursor),
+    };
+  }
+
+  /**
+   * Retrieve a conversation by ID (API-MSG-01 / internal check).
+   */
+  async getConversationById(conversationId) {
+    return this.prisma.vendorConversation.findUnique({
+      where: { id: conversationId },
+      include: {
+        customer: {
+          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+        },
+        vendor: {
+          select: { id: true, name: true, logoUrl: true },
+        },
+        branch: {
+          select: { id: true, name: true },
+        },
+        participants: true,
+      },
+    });
+  }
+
+  /**
+   * Retrieve messages in a conversation (API-MSG-03).
+   */
+  async getConversationMessages({
+    conversationId,
+    cursor = null,
+    limit = 50,
+  }) {
+    const take = Math.min(Math.max(Number(limit) || 50, 1), 100);
+
+    const messages = await this.prisma.conversationMessage.findMany({
+      where: {
+        conversationId,
+        deletedAt: null,
+      },
+      take: take + 1,
+      skip: cursor ? 1 : 0,
+      cursor: cursor ? { id: cursor } : undefined,
+      orderBy: { createdAt: 'asc' },
+      include: {
+        senderUser: {
+          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+        },
+        mediaAsset: true,
+      },
+    });
+
+    let nextCursor = null;
+    let items = messages;
+    if (messages.length > take) {
+      nextCursor = messages[take].id;
+      items = messages.slice(0, take);
+    }
+
+    return {
+      items,
+      nextCursor,
+      hasMore: Boolean(nextCursor),
+    };
+  }
+
+  /**
+   * Verify whether a user is an authorized participant in a conversation.
+   */
+  async isParticipant(conversationId, userId, vendorId = null) {
+    const conv = await this.prisma.vendorConversation.findUnique({
+      where: { id: conversationId },
+      include: { participants: true },
+    });
+
+    if (!conv) return false;
+
+    if (conv.customerUserId === userId) return true;
+    if (vendorId && conv.vendorId === vendorId) return true;
+
+    return conv.participants.some((p) => p.userId === userId && p.isActive);
+  }
 }
 
 module.exports = MessagingRepository;
