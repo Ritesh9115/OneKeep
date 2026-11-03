@@ -259,6 +259,78 @@ describe('ONE KEEP — Part 4: Community, Social, Reviews, Messaging, Notificati
       );
     });
 
+    it('rejects review submission when order item fulfillment status is not DELIVERED', async () => {
+      for (const nonDeliveredStatus of ['PENDING', 'CONFIRMED', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED']) {
+        const mockPrisma = {
+          orderItem: {
+            findUnique: async () => ({
+              id: 'item-1',
+              vendorOrder: {
+                vendorId: vendorA,
+                customerOrder: { userId: userA },
+                fulfillmentStatus: nonDeliveredStatus,
+                paymentStatus: 'PAID',
+              },
+              listingVariant: { listingId: 'listing-1' },
+            }),
+          },
+          verifiedReview: {
+            findFirst: async () => null,
+          },
+          $transaction: async (fn) => fn(mockPrisma),
+        };
+
+        const repo = new ReviewRepository(mockPrisma);
+        await assert.rejects(
+          async () => {
+            await repo.createVerifiedReview({
+              reviewerUserId: userA,
+              vendorId: vendorA,
+              orderItemId: 'item-1',
+              reviewType: 'ORDER_ITEM',
+              ratingValue: 5,
+            });
+          },
+          /order fulfillment status must be DELIVERED/i
+        );
+      }
+    });
+
+    it('rejects review submission when order item payment status is not PAID', async () => {
+      const mockPrisma = {
+        orderItem: {
+          findUnique: async () => ({
+            id: 'item-1',
+            vendorOrder: {
+              vendorId: vendorA,
+              customerOrder: { userId: userA },
+              fulfillmentStatus: 'DELIVERED',
+              paymentStatus: 'UNPAID',
+            },
+            listingVariant: { listingId: 'listing-1' },
+          }),
+        },
+        verifiedReview: {
+          findFirst: async () => null,
+        },
+        $transaction: async (fn) => fn(mockPrisma),
+      };
+
+      const repo = new ReviewRepository(mockPrisma);
+      await assert.rejects(
+        async () => {
+          await repo.createVerifiedReview({
+            reviewerUserId: userA,
+            vendorId: vendorA,
+            orderItemId: 'item-1',
+            reviewType: 'ORDER_ITEM',
+            ratingValue: 5,
+          });
+        },
+        /order payment status must be PAID/i
+      );
+    });
+
     it('prevents duplicate reviews for the same order item by the same reviewer', async () => {
       const mockPrisma = {
         orderItem: {
@@ -267,6 +339,8 @@ describe('ONE KEEP — Part 4: Community, Social, Reviews, Messaging, Notificati
             vendorOrder: {
               vendorId: vendorA,
               customerOrder: { userId: userA },
+              fulfillmentStatus: 'DELIVERED',
+              paymentStatus: 'PAID',
             },
             listingVariant: { listingId: 'listing-1' },
           }),
@@ -402,7 +476,11 @@ describe('ONE KEEP — Part 4: Community, Social, Reviews, Messaging, Notificati
           findUnique: async () => ({ id: 'conv-1', status: 'ACTIVE' }),
         },
         conversationMessage: {
-          findFirst: async () => ({ id: 'msg-already-saved', clientMessageId: 'cli-uuid-1' }),
+          findFirst: async () => ({
+            id: 'msg-already-saved',
+            clientMessageId: 'cli-uuid-1',
+            messageText: 'Hello again',
+          }),
         },
         $transaction: async (fn) => fn(mockPrisma),
       };
@@ -418,6 +496,41 @@ describe('ONE KEEP — Part 4: Community, Social, Reviews, Messaging, Notificati
 
       assert.equal(res.isDuplicate, true);
       assert.equal(res.message.id, 'msg-already-saved');
+    });
+
+    it('rejects duplicate clientMessageId when submitted with conflicting message content', async () => {
+      const mockPrisma = {
+        vendorConversation: {
+          findUnique: async () => ({ id: 'conv-1', status: 'ACTIVE' }),
+        },
+        conversationMessage: {
+          findFirst: async () => ({
+            id: 'msg-already-saved',
+            clientMessageId: 'cli-uuid-1',
+            messageText: 'Original message text',
+          }),
+        },
+        $transaction: async (fn) => fn(mockPrisma),
+      };
+
+      const repo = new MessagingRepository(mockPrisma);
+      await assert.rejects(
+        async () => {
+          await repo.sendMessage({
+            conversationId: 'conv-1',
+            senderUserId: userA,
+            senderType: 'CUSTOMER',
+            messageText: 'Conflicting tampered message text',
+            clientMessageId: 'cli-uuid-1',
+          });
+        },
+        (err) => {
+          assert.equal(err.code, 'IDEMPOTENCY_CONFLICT');
+          assert.equal(err.statusCode, 409);
+          assert.match(err.message, /previously submitted with different message content/);
+          return true;
+        }
+      );
     });
   });
 
