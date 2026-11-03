@@ -122,3 +122,4 @@ class OutboxController {
 }
 
 module.exports = OutboxController;
+

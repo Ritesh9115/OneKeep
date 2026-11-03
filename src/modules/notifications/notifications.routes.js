@@ -36,3 +36,4 @@ router.get('/preferences', generalRateLimiter, controller.getPreferences);
 router.put('/preferences', generalRateLimiter, controller.updatePreferences);
 
 module.exports = router;
+

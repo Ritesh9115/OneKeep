@@ -387,11 +387,28 @@ class NotificationOutboxRepository {
 
   /**
    * Complete an outbox event after successful external dispatch.
+   * Enforces claimed_by ownership: only the worker that claimed the event may complete it.
    */
   async completeOutboxEvent({ eventId, claimedBy = null }) {
-    const where = { id: eventId };
+    const event = await this.prisma.transactionalOutboxEvent.findUnique({
+      where: { id: eventId },
+      select: { id: true, claimedBy: true, status: true },
+    });
+    if (!event) {
+      const err = new Error(`Outbox event ${eventId} not found`);
+      err.statusCode = 404;
+      throw err;
+    }
+    if (claimedBy && event.claimedBy !== null && event.claimedBy !== claimedBy) {
+      const err = new Error(
+        `Ownership conflict: event ${eventId} is claimed by '${event.claimedBy}', not '${claimedBy}'`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
     return this.prisma.transactionalOutboxEvent.update({
-      where,
+      where: { id: eventId },
       data: {
         status: 'PUBLISHED',
         processedAt: new Date(),
@@ -403,6 +420,7 @@ class NotificationOutboxRepository {
 
   /**
    * Record a dispatch failure with exponential backoff or dead-letter transition.
+   * Enforces claimed_by ownership: only the claiming worker may record failure.
    */
   async failOutboxEvent({ eventId, errorMessage, retryDelaySeconds = 10, claimedBy = null }) {
     return this.prisma.$transaction(async (tx) => {
@@ -412,6 +430,15 @@ class NotificationOutboxRepository {
       if (!event) {
         const err = new Error(`Outbox event ${eventId} not found`);
         err.statusCode = 404;
+        throw err;
+      }
+
+      // Ownership check: prevent cross-worker failure recording when claimed by another worker
+      if (claimedBy && event.claimedBy !== null && event.claimedBy !== claimedBy) {
+        const err = new Error(
+          `Ownership conflict: event ${eventId} is claimed by '${event.claimedBy}', not '${claimedBy}'`
+        );
+        err.statusCode = 409;
         throw err;
       }
 
@@ -510,6 +537,8 @@ class NotificationOutboxRepository {
 
   /**
    * Replay dead-letter events back to PENDING status for re-dispatch.
+   * Preserves the original failure diagnostics in lastError by appending the replay note,
+   * rather than overwriting with a static string.
    */
   async replayDeadLetterEvents({ eventIds = null, limit = 50 } = {}) {
     const where = { status: 'DEAD_LETTER' };
@@ -521,7 +550,7 @@ class NotificationOutboxRepository {
     const eventsToReplay = await this.prisma.transactionalOutboxEvent.findMany({
       where,
       take: Math.min(Number(limit) || 50, 100),
-      select: { id: true },
+      select: { id: true, lastError: true },
     });
 
     if (eventsToReplay.length === 0) {
@@ -530,18 +559,27 @@ class NotificationOutboxRepository {
 
     const targetIds = eventsToReplay.map((e) => e.id);
     const now = new Date();
+    const replayNote = `[Replayed by administrator at ${now.toISOString()}]`;
 
-    await this.prisma.transactionalOutboxEvent.updateMany({
-      where: { id: { in: targetIds } },
-      data: {
-        status: 'PENDING',
-        attemptCount: 0,
-        nextRetryAt: now,
-        claimedBy: null,
-        claimedAt: null,
-        lastError: 'Replayed by administrator',
-      },
-    });
+    // Update each event individually to preserve its specific lastError context
+    await Promise.all(
+      eventsToReplay.map((event) =>
+        this.prisma.transactionalOutboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: 'PENDING',
+            attemptCount: 0,
+            nextRetryAt: now,
+            claimedBy: null,
+            claimedAt: null,
+            // Append replay audit note without destroying original failure diagnostics
+            lastError: event.lastError
+              ? `${event.lastError} | ${replayNote}`
+              : replayNote,
+          },
+        })
+      )
+    );
 
     return {
       replayedCount: targetIds.length,

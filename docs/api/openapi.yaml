@@ -4197,7 +4197,7 @@ paths:
         '200':
           description: Notification marked as read.
 
-  /api/v1/notifications/mark-all-read:
+  /api/v1/notifications/read-all:
     post:
       tags:
         - Notifications & System Ops

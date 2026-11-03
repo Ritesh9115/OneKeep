@@ -1905,7 +1905,7 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **Module** | `MOD-13` |
 | **API Name** | Mark All Notifications Read |
 | **HTTP Method** | `POST` |
-| **Endpoint URL** | `/api/v1/notifications/mark-all-read` |
+| **Endpoint URL** | `/api/v1/notifications/read-all` |
 | **Purpose** | Atomically marks all unread notifications for the calling user as read. |
 | **Authentication**| Bearer JWT (Authenticated User) |
 | **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "markedCount": 5\n  }\n}<br>``` |

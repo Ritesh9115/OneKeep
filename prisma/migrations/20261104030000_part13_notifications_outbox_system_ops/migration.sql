@@ -19,3 +19,4 @@ BEGIN
         WITH CHECK (status = 'PENDING');
     END IF;
 END $$;
+

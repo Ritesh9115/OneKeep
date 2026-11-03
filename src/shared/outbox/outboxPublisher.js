@@ -53,3 +53,4 @@ async function publishOutboxEvent(tx, {
 module.exports = {
   publishOutboxEvent,
 };
+

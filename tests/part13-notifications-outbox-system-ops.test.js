@@ -612,6 +612,62 @@ describe('ONE KEEP — Part 13: Notifications, Outbox & System Ops Test Suite (M
       assert.equal(ev.claimedBy, null);
     });
 
+    it('Worker Ownership Invariant: Rejects completion or failure when claimed by a different worker', async () => {
+      const enq = await notificationRepo.enqueueOutboxEvent({
+        aggregateType: 'PAYMENT',
+        aggregateId: crypto.randomUUID(),
+        eventType: 'PAYMENT_CAPTURED',
+        idempotencyKey: 'ownership_conflict_test',
+        payload: { amount: 200 },
+      });
+
+      // Claim by worker-alpha
+      await harness.client.transactionalOutboxEvent.update({
+        where: { id: enq.event.id },
+        data: { status: 'PROCESSING', claimedBy: 'worker-alpha', claimedAt: new Date() },
+      });
+
+      // worker-beta attempts to complete it -> 409 Conflict
+      await assert.rejects(
+        async () => {
+          await outboxService.completeEvent(
+            enq.event.id,
+            { claimedBy: 'worker-beta' },
+            { headers: { 'x-worker-secret': 'test-worker-secret-123' } }
+          );
+        },
+        (err) => {
+          assert.equal(err.statusCode, 409);
+          assert.match(err.message, /Ownership conflict/);
+          return true;
+        }
+      );
+
+      // worker-beta attempts to fail it -> 409 Conflict
+      await assert.rejects(
+        async () => {
+          await outboxService.failEvent(
+            enq.event.id,
+            { errorMessage: 'Failed by rival worker', claimedBy: 'worker-beta' },
+            { headers: { 'x-worker-secret': 'test-worker-secret-123' } }
+          );
+        },
+        (err) => {
+          assert.equal(err.statusCode, 409);
+          assert.match(err.message, /Ownership conflict/);
+          return true;
+        }
+      );
+
+      // worker-alpha (legitimate owner) successfully completes it
+      const success = await outboxService.completeEvent(
+        enq.event.id,
+        { claimedBy: 'worker-alpha' },
+        { headers: { 'x-worker-secret': 'test-worker-secret-123' } }
+      );
+      assert.equal(success.completed, true);
+    });
+
     it('API-NOT-10: Records failure with exponential backoff and transitions to DEAD_LETTER at max attempts', async () => {
       const enq = await notificationRepo.enqueueOutboxEvent({
         aggregateType: 'DELIVERY',
@@ -737,6 +793,7 @@ describe('ONE KEEP — Part 13: Notifications, Outbox & System Ops Test Suite (M
       const replayed = await harness.client.transactionalOutboxEvent.findUnique({ where: { id: enq.event.id } });
       assert.equal(replayed.status, 'PENDING');
       assert.equal(replayed.attemptCount, 0);
+      assert.match(replayed.lastError, /Fatal connection error/);
       assert.match(replayed.lastError, /Replayed by administrator/);
     });
   });

@@ -77,3 +77,4 @@ MOD-13 delivers the enterprise notification backbone, asynchronous event publish
 - **Unit & Integration Suite**: `tests/part13-notifications-outbox-system-ops.test.js` — 22 passing tests covering in-app notifications, preferences, outbox claiming, stale claim recovery, worker dispatch, and 100-parallel-op concurrency stress tests.
 - **Live Supabase Security Suite**: `tests/part13-security-rls.test.js` — 11 passing tests under the restricted `onekeep_app` role verifying tenant isolation, cross-user write shields, and asymmetric outbox permissions.
 - **Regression Suite**: 103 passing tests across Parts 10, 11, 12, and 13.
+
