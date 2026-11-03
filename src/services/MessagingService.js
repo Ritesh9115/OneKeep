@@ -124,9 +124,18 @@ class MessagingService {
       throw new AppError('Authentication required to list conversations', 401, ErrorCodes.UNAUTHORIZED);
     }
 
+    let resolvedVendorId = null;
+    if (query.vendorId) {
+      resolvedVendorId = query.vendorId;
+    } else if (query.asCustomer) {
+      resolvedVendorId = null;
+    } else if (userContext.vendorId) {
+      resolvedVendorId = userContext.vendorId;
+    }
+
     return this.messagingRepo.getUserConversations({
       userId: userContext.id,
-      vendorId: userContext.vendorId || null,
+      vendorId: resolvedVendorId,
       userContext,
       cursor: query.cursor || null,
       limit: query.limit || 20,
@@ -276,6 +285,7 @@ class MessagingService {
       res,
       userContext,
       conversationBranchId: conv.branchId,
+      prisma: this.prisma,
     });
   }
 
@@ -291,6 +301,7 @@ class MessagingService {
       req,
       res,
       userContext,
+      prisma: this.prisma,
     });
   }
 }

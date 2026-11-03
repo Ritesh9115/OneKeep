@@ -1,0 +1,44 @@
+name: ONE KEEP CI — Platform Verification & Security Quality Gates
+
+on:
+  push:
+    branches:
+      - main
+      - 'fix/**'
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
+      - 'fix/**'
+
+jobs:
+  verify:
+    name: Platform Regression & Architecture Integrity
+    runs-on: ubuntu-latest
+
+    env:
+      NODE_ENV: test
+      JWT_SECRET: test_jwt_secret_0123456789abcdef0123456789abcdef
+      COOKIE_SECRET: test_cookie_secret_0123456789abcdef0123456789abcdef
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Prisma Schema
+        run: |
+          npx prisma validate
+          npx prisma format --check
+
+      - name: Run Core Platform Test Suite (618 Unit & Domain Tests)
+        run: npm run test:platform

@@ -76,6 +76,18 @@ describe('ONE KEEP — MOD-12: Vendor Branch Conversation Authorization', () => 
           let results = mockConversations.filter((c) => {
             if (where.status && where.status.not && c.status === where.status.not) return false;
 
+            // Direct customer filter
+            if (where.customerUserId && c.customerUserId !== where.customerUserId) return false;
+
+            // Direct vendor filter
+            if (where.vendorId && c.vendorId !== where.vendorId) return false;
+
+            // Direct branch filter
+            if (where.branchId) {
+              if (where.branchId.in && !where.branchId.in.includes(c.branchId)) return false;
+              if (typeof where.branchId === 'string' && c.branchId !== where.branchId) return false;
+            }
+
             // Check where.OR conditions
             if (where.OR && Array.isArray(where.OR)) {
               const matchesAny = where.OR.some((cond) => {
@@ -221,6 +233,40 @@ describe('ONE KEEP — MOD-12: Vendor Branch Conversation Authorization', () => 
       const isAuth = await repo.isParticipant(convBranchAId, coreAdminUser, null, contextCoreAdmin);
       assert.equal(isAuth, true, 'Core Admin must have global access');
     });
+
+    it('isParticipant returns false for staff with revoked branch membership (Scenario 12)', async () => {
+      const repo = new MessagingRepository(createMockPrisma());
+      const revokedContext = {
+        id: staffBranchA,
+        vendorId: vendorId1,
+        role: 'VENDOR_STAFF',
+        vendorScopes: [
+          { vendorId: vendorId1, isAllBranches: false, branchIds: [] }, // empty = no permitted branches
+        ],
+      };
+      const isAuth = await repo.isParticipant(convBranchAId, staffBranchA, vendorId1, revokedContext);
+      assert.equal(isAuth, false, 'Revoked staff must be denied access to branch conversations');
+    });
+
+    it('isParticipant returns false for leaky participant: staff listed in participants of other branch (Scenario 13)', async () => {
+      // Branch B conversation with staffBranchA mistakenly/maliciously inserted into participants
+      const leakyConv = {
+        ...mockConversations[1], // convBranchB
+        participants: [
+          { userId: customerUser, role: 'CUSTOMER', isActive: true },
+          { userId: staffBranchA, role: 'VENDOR_STAFF', isActive: true },
+        ],
+      };
+      const leakyPrisma = {
+        vendorConversation: {
+          findUnique: async () => leakyConv,
+        },
+      };
+      const repo = new MessagingRepository(leakyPrisma);
+      // staffBranchA only has branchA in vendorScopes
+      const isAuth = await repo.isParticipant(convBranchBId, staffBranchA, vendorId1, contextBranchA);
+      assert.equal(isAuth, false, 'Presence in participants table must NEVER bypass branch scope authorization');
+    });
   });
 
   describe('2. Service-Level Access Control & Message Flow', () => {
@@ -271,6 +317,32 @@ describe('ONE KEEP — MOD-12: Vendor Branch Conversation Authorization', () => 
       assert.ok(res.items);
       assert.equal(res.items.length, 2);
     });
+
+    it('Other customer is denied (403) from accessing another customer conversation (Scenario 9)', async () => {
+      const service = new MessagingService({ prisma: createMockPrisma() });
+      await assert.rejects(
+        async () => {
+          await service.getMessages(convBranchAId, {}, contextOtherCustomer);
+        },
+        {
+          statusCode: 403,
+          message: /Forbidden: You are not an authorized participant/,
+        }
+      );
+    });
+
+    it('Foreign vendor staff is denied (403) from accessing conversation (Scenario 10)', async () => {
+      const service = new MessagingService({ prisma: createMockPrisma() });
+      await assert.rejects(
+        async () => {
+          await service.getMessages(convBranchAId, {}, contextForeignStaff);
+        },
+        {
+          statusCode: 403,
+          message: /Forbidden: You are not an authorized participant/,
+        }
+      );
+    });
   });
 
   describe('3. SSE Real-Time Stream Subscription Authorization', () => {
@@ -302,6 +374,47 @@ describe('ONE KEEP — MOD-12: Vendor Branch Conversation Authorization', () => 
           message: /Forbidden: Access denied to conversation stream/,
         }
       );
+    });
+
+    it('SSE delivery rejects cross-branch event leakage to Branch A client for Branch B message (Scenario 8)', () => {
+      const { sseManager } = require('../src/infrastructure/realtime/sseManager');
+      let messageDelivered = false;
+
+      const mockRes = {
+        write: (data) => {
+          if (data && data.includes('Secret message')) messageDelivered = true;
+        },
+      };
+
+      // Register a mock client on conversation convBranchBId, but restricted to Branch A
+      const clientId = 'test-client-branch-a';
+      if (!sseManager.conversationClients.has(convBranchBId)) {
+        sseManager.conversationClients.set(convBranchBId, new Set());
+      }
+      const clientEntry = {
+        id: clientId,
+        res: mockRes,
+        userId: staffBranchA,
+        vendorId: vendorId1,
+        isAllBranches: false,
+        authorizedBranchIds: [branchA], // only branch A
+      };
+      sseManager.conversationClients.get(convBranchBId).add(clientEntry);
+
+      // Broadcast an event for Branch B
+      sseManager._deliverLocally({
+        targetType: 'CONVERSATION',
+        targetId: convBranchBId,
+        branchId: branchB, // belongs to branch B
+        eventName: 'message.created',
+        data: { message: 'Secret message for Branch B' },
+        eventId: 'msg-b-1',
+      });
+
+      assert.equal(messageDelivered, false, 'Client authorized only for Branch A must NOT receive Branch B event');
+
+      // Cleanup
+      sseManager.conversationClients.get(convBranchBId).delete(clientEntry);
     });
   });
 });

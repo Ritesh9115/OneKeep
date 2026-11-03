@@ -249,5 +249,140 @@ describe('ONE KEEP — MOD-12: SSE Real-Time Transport', () => {
       assert.ok(ownerEvent, 'Vendor Owner must receive event');
     });
   });
+
+  describe('5. Durable Last-Event-ID Cursor Replay & Resync Protocol', () => {
+    it('replays missed conversation messages in order when valid Last-Event-ID is provided', async () => {
+      const { req, res, writtenData } = createMockHttpStream();
+      req.headers = { 'last-event-id': 'msg-anchor' };
+
+      const anchorDate = new Date('2026-11-04T00:00:00Z');
+      const missedMsg1 = { id: 'msg-missed-1', messageText: 'Missed 1', createdAt: new Date('2026-11-04T00:01:00Z') };
+      const missedMsg2 = { id: 'msg-missed-2', messageText: 'Missed 2', createdAt: new Date('2026-11-04T00:02:00Z') };
+
+      const mockPrisma = {
+        conversationMessage: {
+          findUnique: async ({ where }) => {
+            if (where.id === 'msg-anchor') return { id: 'msg-anchor', createdAt: anchorDate };
+            return null;
+          },
+          findMany: async ({ where }) => {
+            if (where.conversationId === 'conv-replay' && where.createdAt.gt) {
+              return [missedMsg1, missedMsg2];
+            }
+            return [];
+          },
+        },
+      };
+
+      await sseManager.registerConversationClient({
+        conversationId: 'conv-replay',
+        req,
+        res,
+        userContext: { id: 'user-client' },
+        prisma: mockPrisma,
+      });
+
+      // Assert missed messages are replayed with proper SSE id and event name
+      const replayedMsg1 = writtenData.find((c) => c.includes('id: msg-missed-1\n') && c.includes('Missed 1'));
+      const replayedMsg2 = writtenData.find((c) => c.includes('id: msg-missed-2\n') && c.includes('Missed 2'));
+      assert.ok(replayedMsg1, 'Missed message 1 must be replayed');
+      assert.ok(replayedMsg2, 'Missed message 2 must be replayed');
+
+      // Check chronological order of output
+      const idx1 = writtenData.indexOf(replayedMsg1);
+      const idx2 = writtenData.indexOf(replayedMsg2);
+      assert.ok(idx1 < idx2, 'Replayed messages must be sent in chronological order');
+    });
+
+    it('emits stream.resync_required when Last-Event-ID is unknown or expired', async () => {
+      const { req, res, writtenData } = createMockHttpStream();
+      req.headers = { 'last-event-id': 'msg-nonexistent-or-expired' };
+
+      const mockPrisma = {
+        conversationMessage: {
+          findUnique: async () => null, // Not found
+        },
+      };
+
+      await sseManager.registerConversationClient({
+        conversationId: 'conv-resync',
+        req,
+        res,
+        userContext: { id: 'user-client' },
+        prisma: mockPrisma,
+      });
+
+      const resyncEvent = writtenData.find((c) => c.includes('event: stream.resync_required'));
+      assert.ok(resyncEvent, 'Must emit stream.resync_required on unknown cursor');
+      assert.ok(resyncEvent.includes('CURSOR_EXPIRED_OR_UNKNOWN'));
+      assert.ok(resyncEvent.includes('Perform authoritative REST fetch'));
+    });
+
+    it('emits stream.resync_required when missed message count exceeds replay limit (100)', async () => {
+      const { req, res, writtenData } = createMockHttpStream();
+      req.headers = { 'last-event-id': 'msg-old-anchor' };
+
+      // Return 101 items to simulate overflow past 100
+      const overflowMessages = Array.from({ length: 101 }, (_, i) => ({
+        id: `msg-over-${i}`,
+        messageText: `Overflow ${i}`,
+        createdAt: new Date(),
+      }));
+
+      const mockPrisma = {
+        conversationMessage: {
+          findUnique: async () => ({ id: 'msg-old-anchor', createdAt: new Date('2026-01-01') }),
+          findMany: async () => overflowMessages,
+        },
+      };
+
+      await sseManager.registerConversationClient({
+        conversationId: 'conv-overflow',
+        req,
+        res,
+        userContext: { id: 'user-client' },
+        prisma: mockPrisma,
+      });
+
+      const resyncEvent = writtenData.find((c) => c.includes('event: stream.resync_required'));
+      assert.ok(resyncEvent, 'Must emit stream.resync_required when replay limit is exceeded');
+      assert.ok(resyncEvent.includes('REPLAY_LIMIT_EXCEEDED'));
+    });
+
+    it('replays user notifications when valid Last-Event-ID is provided to user channel', async () => {
+      const { req, res, writtenData } = createMockHttpStream();
+      req.headers = { 'last-event-id': 'notif-anchor' };
+
+      const anchorDate = new Date('2026-11-04T00:00:00Z');
+      const missedNotif = {
+        id: 'notif-missed-1',
+        userId: 'usr-999',
+        title: 'New Review',
+        message: 'A review was posted',
+        createdAt: new Date('2026-11-04T00:01:00Z'),
+      };
+
+      const mockPrisma = {
+        userNotification: {
+          findUnique: async ({ where }) => {
+            if (where.id === 'notif-anchor') return { id: 'notif-anchor', userId: 'usr-999', createdAt: anchorDate };
+            return null;
+          },
+          findMany: async () => [missedNotif],
+        },
+      };
+
+      await sseManager.registerUserClient({
+        req,
+        res,
+        userContext: { id: 'usr-999' },
+        prisma: mockPrisma,
+      });
+
+      const replayedNotif = writtenData.find((c) => c.includes('id: notif-missed-1\n') && c.includes('New Review'));
+      assert.ok(replayedNotif, 'Missed notification must be replayed');
+      assert.ok(replayedNotif.includes('event: notification.received'));
+    });
+  });
 });
 

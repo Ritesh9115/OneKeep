@@ -7,6 +7,7 @@
 
 const crypto = require('crypto');
 const { redisManager } = require('../cache/redis.client');
+const { getPrismaClient } = require('../prisma/client');
 
 class SSEManager {
   constructor({ redis = redisManager } = {}) {
@@ -100,12 +101,13 @@ class SSEManager {
   /**
    * Register an SSE client for a specific conversation
    */
-  registerConversationClient({
+  async registerConversationClient({
     conversationId,
     req,
     res,
     userContext,
     conversationBranchId = null,
+    prisma = null,
   }) {
     // Write SSE headers
     res.writeHead(200, {
@@ -141,11 +143,73 @@ class SSEManager {
       timestamp: new Date().toISOString(),
     });
 
+    // Durable Last-Event-ID Cursor Replay
+    const lastEventId = req.headers?.['last-event-id'] || req.query?.lastEventId || null;
+    if (lastEventId) {
+      await this._replayConversationEvents({
+        conversationId,
+        lastEventId,
+        res,
+        prisma,
+      });
+    }
+
     req.on('close', () => {
       this.unregisterConversationClient(conversationId, clientId);
     });
 
     return clientId;
+  }
+
+  /**
+   * Replay missed messages from durable PostgreSQL conversation_messages
+   */
+  async _replayConversationEvents({ conversationId, lastEventId, res, prisma }) {
+    try {
+      const db = prisma || (typeof getPrismaClient === 'function' ? getPrismaClient() : null);
+      if (!db || !db.conversationMessage) return;
+
+      const lastMsg = await db.conversationMessage.findUnique({
+        where: { id: lastEventId },
+      });
+
+      if (!lastMsg) {
+        // Unknown, deleted, or expired cursor
+        this.sendEventToClient(res, 'stream.resync_required', {
+          reason: 'CURSOR_EXPIRED_OR_UNKNOWN',
+          lastEventId,
+          instruction: 'Perform authoritative REST fetch via GET /conversations/:id/messages',
+        });
+        return;
+      }
+
+      const missed = await db.conversationMessage.findMany({
+        where: {
+          conversationId,
+          createdAt: { gt: lastMsg.createdAt },
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 101, // Detect overflow past 100
+      });
+
+      if (missed.length > 100) {
+        this.sendEventToClient(res, 'stream.resync_required', {
+          reason: 'REPLAY_LIMIT_EXCEEDED',
+          missedCount: missed.length,
+          instruction: 'Perform authoritative REST fetch via GET /conversations/:id/messages',
+        });
+        return;
+      }
+
+      for (const msg of missed) {
+        this.sendEventToClient(res, 'message.created', msg, msg.id);
+      }
+    } catch (_) {
+      this.sendEventToClient(res, 'stream.resync_required', {
+        reason: 'REPLAY_QUERY_FAILED',
+        instruction: 'Perform authoritative REST fetch via GET /conversations/:id/messages',
+      });
+    }
   }
 
   /**
@@ -169,7 +233,7 @@ class SSEManager {
   /**
    * Register a user-level SSE client (for inbox / notification / unread count updates)
    */
-  registerUserClient({ req, res, userContext }) {
+  async registerUserClient({ req, res, userContext, prisma = null }) {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -192,22 +256,71 @@ class SSEManager {
       timestamp: new Date().toISOString(),
     });
 
+    // Durable User Event Cursor Replay (Notifications)
+    const lastEventId = req.headers?.['last-event-id'] || req.query?.lastEventId || null;
+    if (lastEventId) {
+      await this._replayUserNotifications({
+        userId: userContext.id,
+        lastEventId,
+        res,
+        prisma,
+      });
+    }
+
     req.on('close', () => {
-      const set = this.userClients.get(userContext.id);
-      if (set) {
-        for (const item of set) {
-          if (item.id === clientId) {
-            set.delete(item);
-            break;
-          }
-        }
-        if (set.size === 0) {
-          this.userClients.delete(userContext.id);
-        }
-      }
+      this.unregisterUserClient(userContext.id, clientId);
     });
 
     return clientId;
+  }
+
+  /**
+   * Replay missed user notifications from durable PostgreSQL user_notifications
+   */
+  async _replayUserNotifications({ userId, lastEventId, res, prisma }) {
+    try {
+      const db = prisma || (typeof getPrismaClient === 'function' ? getPrismaClient() : null);
+      if (!db || !db.userNotification) return;
+
+      const lastNotif = await db.userNotification.findUnique({
+        where: { id: lastEventId },
+      });
+
+      if (!lastNotif || lastNotif.userId !== userId) {
+        this.sendEventToClient(res, 'stream.resync_required', {
+          reason: 'CURSOR_EXPIRED_OR_UNKNOWN',
+          lastEventId,
+          instruction: 'Perform authoritative REST fetch via GET /api/v1/notifications',
+        });
+        return;
+      }
+
+      const missed = await db.userNotification.findMany({
+        where: {
+          userId,
+          createdAt: { gt: lastNotif.createdAt },
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 51,
+      });
+
+      if (missed.length > 50) {
+        this.sendEventToClient(res, 'stream.resync_required', {
+          reason: 'REPLAY_LIMIT_EXCEEDED',
+          instruction: 'Perform authoritative REST fetch via GET /api/v1/notifications',
+        });
+        return;
+      }
+
+      for (const notif of missed) {
+        this.sendEventToClient(res, 'notification.received', notif, notif.id);
+      }
+    } catch (_) {
+      this.sendEventToClient(res, 'stream.resync_required', {
+        reason: 'REPLAY_QUERY_FAILED',
+        instruction: 'Perform authoritative REST fetch via GET /api/v1/notifications',
+      });
+    }
   }
 
   /**
@@ -279,9 +392,10 @@ class SSEManager {
       const clients = this.conversationClients.get(targetId);
       if (clients) {
         for (const client of clients) {
-          // Cross-branch check: if client is branch staff and conversation is bound to a different branch
-          if (client.branchId && !client.isAllBranches && client.authorizedBranchIds?.length > 0) {
-            if (!client.authorizedBranchIds.includes(client.branchId)) {
+          // Cross-branch check: if client is branch staff and conversation is bound to a specific branch
+          const targetBranch = branchId || client.branchId;
+          if (client.vendorId && !client.isAllBranches && targetBranch) {
+            if (!client.authorizedBranchIds || !client.authorizedBranchIds.includes(targetBranch)) {
               continue; // Skip delivery to unauthorized branch staff
             }
           }

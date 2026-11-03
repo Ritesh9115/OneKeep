@@ -93,7 +93,18 @@ When disconnected due to network switches, device sleep, or server restarts:
    GET /api/v1/messaging/conversations/:id/stream HTTP/1.1
    Last-Event-ID: 550e8400-e29b-41d4-a716-446655440000
    ```
-3. Upon reconnection, client also queries `GET /api/v1/messaging/conversations/:id/messages?cursor=<lastKnownMessageId>` to reconcile any messages dropped during offline transit.
+3. **Server-Side Durable Event Replay**:
+   - The backend checks PostgreSQL `conversation_messages` for the provided anchor ID (`Last-Event-ID`).
+   - If the anchor is valid, the server automatically replays all missed messages in strict chronological order with their unique `id` and `event: message.created`.
+   - **Replay Threshold Limit**: Replay is bounded to **100 messages** (50 for user notifications) to prevent memory exhaustion and buffer bloat.
+4. **Resync Required Signal (`stream.resync_required`)**:
+   - If the cursor is invalid, pruned, or older than available records (`CURSOR_EXPIRED_OR_UNKNOWN`), or if missed messages exceed 100 (`REPLAY_LIMIT_EXCEEDED`), the server emits:
+   ```http
+   id: 1730694005000
+   event: stream.resync_required
+   data: {"reason":"CURSOR_EXPIRED_OR_UNKNOWN","lastEventId":"...","instruction":"Perform authoritative REST fetch via GET /conversations/:id/messages"}
+   ```
+   - When the client receives `stream.resync_required`, it MUST perform an authoritative REST query `GET /api/v1/messaging/conversations/:id/messages?cursor=<lastKnownMessageId>` to reconcile state, update its local message cache, and reset its tracking cursor.
 
 ### 3.3 Degraded Polling Fallback Strategy
 If SSE cannot be established (e.g. strict corporate firewall, legacy client, HTTP/1.0 proxy):

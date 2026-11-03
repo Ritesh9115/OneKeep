@@ -206,40 +206,59 @@ class MessagingRepository {
   }) {
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
 
-    const where = {
-      status: { not: 'ARCHIVED' },
-      OR: [
-        { customerUserId: userId },
-        { participants: { some: { userId, isActive: true } } },
-      ],
-    };
+    let where;
 
     if (vendorId) {
-      const isCoreAdmin = Boolean(userContext.isCoreAdmin || userContext.roles?.includes('CORE_ADMIN') || userContext.roles?.includes('SUPER_ADMIN'));
+      const isCoreAdmin = Boolean(
+        userContext.isCoreAdmin ||
+        userContext.roles?.includes('CORE_ADMIN') ||
+        userContext.roles?.includes('SUPER_ADMIN')
+      );
       const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === vendorId);
+
+      if (!vendorScope && !isCoreAdmin) {
+        // User has no active membership with this vendor: return empty list immediately
+        return { items: [], nextCursor: null, hasMore: false };
+      }
+
       const isOwnerOrGlobal = Boolean(
         isCoreAdmin ||
         vendorScope?.isAllBranches ||
         userContext.roles?.includes('VENDOR_OWNER') ||
-        userContext.role === 'VENDOR_OWNER'
+        userContext.role === 'VENDOR_OWNER' ||
+        vendorScope?.vendorRole === 'VENDOR_OWNER'
       );
 
       if (isOwnerOrGlobal) {
-        // Vendor owner or all-branch manager: query all conversations for this vendor
-        where.OR.push({ vendorId });
+        // Vendor owner or global admin: all conversations for this vendor
+        where = {
+          vendorId,
+          status: { not: 'ARCHIVED' },
+        };
       } else if (vendorScope?.branchIds && vendorScope.branchIds.length > 0) {
-        // Branch-scoped staff: strictly query conversations assigned to their authorized branches
-        where.OR.push({
+        // Branch-scoped staff: strictly query conversations belonging to their authorized branches!
+        where = {
           vendorId,
           branchId: { in: vendorScope.branchIds },
-        });
+          status: { not: 'ARCHIVED' },
+        };
       } else {
-        // Staff without branch assignment: only view conversations where explicitly added as participant
-        where.OR.push({
+        // Staff without branch assignment: only view conversations where explicitly added as active participant FOR THIS VENDOR
+        where = {
           vendorId,
-          participants: { some: { userId, isActive: true } },
-        });
+          participants: { some: { userId, isActive: true, role: 'VENDOR_STAFF' } },
+          status: { not: 'ARCHIVED' },
+        };
       }
+    } else {
+      // Customer context (no vendorId): only conversations initiated by the user or where user is customer participant
+      where = {
+        status: { not: 'ARCHIVED' },
+        OR: [
+          { customerUserId: userId },
+          { participants: { some: { userId, isActive: true, role: 'CUSTOMER' } } },
+        ],
+      };
     }
 
     const conversations = await this.prisma.vendorConversation.findMany({
@@ -354,10 +373,7 @@ class MessagingRepository {
 
     if (!conv) return false;
 
-    // 1. Customer who initiated or participates in the conversation
-    if (conv.customerUserId === userId) return true;
-
-    // 2. Platform / Core Administrator
+    // 1. Platform / Core Administrator
     const isCoreAdmin = Boolean(
       userContext.isCoreAdmin ||
       userContext.roles?.includes('CORE_ADMIN') ||
@@ -365,40 +381,47 @@ class MessagingRepository {
     );
     if (isCoreAdmin) return true;
 
-    // 3. Vendor Staff Member
-    if (vendorId && conv.vendorId === vendorId) {
-      // If conversation is linked to a specific branch:
-      if (conv.branchId) {
-        const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === vendorId);
-        const isOwnerOrGlobal = Boolean(
-          vendorScope?.isAllBranches ||
-          userContext.roles?.includes('VENDOR_OWNER') ||
-          userContext.role === 'VENDOR_OWNER'
-        );
+    // 2. Customer who initiated or participates in the conversation
+    if (conv.customerUserId === userId) return true;
+    const isCustomerParticipant = conv.participants.some(
+      (p) => p.userId === userId && p.role === 'CUSTOMER' && p.isActive
+    );
+    if (isCustomerParticipant) return true;
 
-        if (isOwnerOrGlobal) {
-          return true;
-        }
+    // 3. Vendor Staff Member Authorization
+    // Determine vendor scope for this specific conversation's vendor
+    const resolvedVendorScopes = userContext.vendorScopes || [];
+    const matchingScope = resolvedVendorScopes.find((vs) => vs.vendorId === conv.vendorId);
 
-        // Check if user has explicit assignment to this branch
-        if (vendorScope?.branchIds && vendorScope.branchIds.includes(conv.branchId)) {
-          return true;
-        }
-
-        // Branch staff without this branch assignment is strictly DENIED
-        return false;
-      }
-
-      // Conversation has no branchId (unassigned / global vendor inquiry)
-      const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === vendorId);
-      if (vendorScope?.isAllBranches || userContext.roles?.includes('VENDOR_OWNER') || userContext.role === 'VENDOR_OWNER') {
-        return true;
-      }
-
-      return conv.participants.some((p) => p.userId === userId && p.isActive);
+    // If caller has no membership in this conversation's vendor, deny vendor staff access
+    if (!matchingScope) {
+      return false;
     }
 
-    return conv.participants.some((p) => p.userId === userId && p.isActive);
+    const isOwnerOrGlobal = Boolean(
+      matchingScope.isAllBranches ||
+      userContext.roles?.includes('VENDOR_OWNER') ||
+      userContext.role === 'VENDOR_OWNER' ||
+      matchingScope.vendorRole === 'VENDOR_OWNER'
+    );
+
+    if (isOwnerOrGlobal) {
+      return true;
+    }
+
+    // If conversation is linked to a specific branch:
+    if (conv.branchId) {
+      if (matchingScope.branchIds && matchingScope.branchIds.includes(conv.branchId)) {
+        return true;
+      }
+      // Staff without this branch clearance is strictly DENIED,
+      // EVEN IF they were mistakenly inserted into the participants table!
+      return false;
+    }
+
+    // Conversation has no branchId (unassigned / global vendor inquiry):
+    // Only staff explicitly assigned as an active vendor staff participant can access
+    return conv.participants.some((p) => p.userId === userId && p.role === 'VENDOR_STAFF' && p.isActive);
   }
 }
 
