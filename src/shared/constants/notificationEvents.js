@@ -1,0 +1,98 @@
+// =========================================================================
+// ONE KEEP — Notification Events & Delivery Channels (MOD-13)
+// Canonical channel definitions, product categories, approved event types,
+// and server-controlled statutory/security criticality classification.
+// =========================================================================
+
+const NOTIFICATION_CHANNELS = {
+  IN_APP: 'IN_APP',
+  EMAIL: 'EMAIL',
+  SMS: 'SMS',
+  PUSH: 'PUSH',
+};
+
+const NOTIFICATION_CATEGORIES = {
+  ORDERS: 'ORDERS',
+  DELIVERIES: 'DELIVERIES',
+  BOOKINGS: 'BOOKINGS',
+  PAYMENTS: 'PAYMENTS',
+  MARKETING: 'MARKETING',
+  ACCOUNT: 'ACCOUNT',
+};
+
+/**
+ * Statutory and critical security events that CANNOT be disabled by ordinary preferences.
+ * Mandated by architectural invariant in Section 7.5.
+ */
+const CRITICAL_EVENT_TYPES = new Set([
+  'AUTH_OTP_GENERATED',
+  'ACCOUNT_PASSWORD_CHANGED',
+  'ACCOUNT_SECURITY_ALERT',
+  'ACCOUNT_MFA_ENABLED',
+  'ACCOUNT_SESSION_REVOKED',
+  'PAYMENT_DISPUTE_FILED',
+  'STATUTORY_COMPLIANCE_NOTICE',
+]);
+
+/**
+ * Registry mapping event types to categories and default channels.
+ */
+const EVENT_REGISTRY = {
+  // Account & Security (Critical)
+  AUTH_OTP_GENERATED: { category: NOTIFICATION_CATEGORIES.ACCOUNT, isCritical: true },
+  ACCOUNT_PASSWORD_CHANGED: { category: NOTIFICATION_CATEGORIES.ACCOUNT, isCritical: true },
+  ACCOUNT_SECURITY_ALERT: { category: NOTIFICATION_CATEGORIES.ACCOUNT, isCritical: true },
+  ACCOUNT_MFA_ENABLED: { category: NOTIFICATION_CATEGORIES.ACCOUNT, isCritical: true },
+  ACCOUNT_SESSION_REVOKED: { category: NOTIFICATION_CATEGORIES.ACCOUNT, isCritical: true },
+
+  // Orders
+  ORDER_PLACED: { category: NOTIFICATION_CATEGORIES.ORDERS, isCritical: false },
+  ORDER_CONFIRMED: { category: NOTIFICATION_CATEGORIES.ORDERS, isCritical: false },
+  ORDER_CANCELLED: { category: NOTIFICATION_CATEGORIES.ORDERS, isCritical: false },
+  ORDER_READY_FOR_PICKUP: { category: NOTIFICATION_CATEGORIES.ORDERS, isCritical: false },
+
+  // Payments & Financial
+  PAYMENT_CAPTURED: { category: NOTIFICATION_CATEGORIES.PAYMENTS, isCritical: false },
+  PAYMENT_REFUNDED: { category: NOTIFICATION_CATEGORIES.PAYMENTS, isCritical: false },
+  PAYMENT_DISPUTE_FILED: { category: NOTIFICATION_CATEGORIES.PAYMENTS, isCritical: true },
+
+  // Deliveries
+  DELIVERY_ASSIGNED: { category: NOTIFICATION_CATEGORIES.DELIVERIES, isCritical: false },
+  DELIVERY_PICKED_UP: { category: NOTIFICATION_CATEGORIES.DELIVERIES, isCritical: false },
+  DELIVERY_OUT_FOR_DELIVERY: { category: NOTIFICATION_CATEGORIES.DELIVERIES, isCritical: false },
+  DELIVERY_DELIVERED: { category: NOTIFICATION_CATEGORIES.DELIVERIES, isCritical: false },
+
+  // Bookings (Services & Rentals)
+  SERVICE_BOOKING_CONFIRMED: { category: NOTIFICATION_CATEGORIES.BOOKINGS, isCritical: false },
+  SERVICE_BOOKING_CANCELLED: { category: NOTIFICATION_CATEGORIES.BOOKINGS, isCritical: false },
+  RENTAL_BOOKING_CONFIRMED: { category: NOTIFICATION_CATEGORIES.BOOKINGS, isCritical: false },
+  RENTAL_BOOKING_RETURNED: { category: NOTIFICATION_CATEGORIES.BOOKINGS, isCritical: false },
+
+  // Community & Marketing
+  REVIEW_RESPONSE_PUBLISHED: { category: NOTIFICATION_CATEGORIES.MARKETING, isCritical: false },
+  PROMOTIONAL_ANNOUNCEMENT: { category: NOTIFICATION_CATEGORIES.MARKETING, isCritical: false },
+};
+
+/**
+ * Returns true if the given event type is a non-overridable critical security alert.
+ */
+function isCriticalEvent(eventType) {
+  if (!eventType) return false;
+  return CRITICAL_EVENT_TYPES.has(eventType) || (EVENT_REGISTRY[eventType]?.isCritical === true);
+}
+
+/**
+ * Returns category for an event type.
+ */
+function getEventCategory(eventType) {
+  return EVENT_REGISTRY[eventType]?.category || NOTIFICATION_CATEGORIES.ACCOUNT;
+}
+
+module.exports = {
+  NOTIFICATION_CHANNELS,
+  NOTIFICATION_CATEGORIES,
+  CRITICAL_EVENT_TYPES,
+  EVENT_REGISTRY,
+  isCriticalEvent,
+  getEventCategory,
+};

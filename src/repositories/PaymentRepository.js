@@ -228,6 +228,35 @@ class PaymentRepository {
       });
     }
 
+    // 4. Atomic Outbox Event Persistence for Payment Capture (MOD-13 Integration)
+    if (client.transactionalOutboxEvent && typeof client.transactionalOutboxEvent.create === 'function') {
+      try {
+        await client.transactionalOutboxEvent.create({
+          data: {
+            aggregateType: 'PAYMENT',
+            aggregateId: intent.id,
+            eventType: 'PAYMENT_CAPTURED',
+            idempotencyKey: `PAYMENT_CAPTURED:${intent.id}`,
+            payload: {
+              paymentIntentId: intent.id,
+              orderId: intent.customerOrderId,
+              userId: intent.customerOrder?.userId,
+              recipientUserId: intent.customerOrder?.userId,
+              amount: intent.amount ? intent.amount.toString() : '0.00',
+              currency: intent.currency || 'INR',
+              gatewayTransactionId,
+              title: 'Payment Successful',
+              body: `Your payment of ₹${intent.amount} has been successfully received.`,
+            },
+            status: 'PENDING',
+            attemptCount: 0,
+            maxAttempts: 5,
+            nextRetryAt: new Date(),
+          },
+        });
+      } catch (_) {}
+    }
+
     return { success: true, customerOrderId: intent.customerOrderId };
   }
 

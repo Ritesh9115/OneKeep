@@ -3193,6 +3193,7 @@ model TransactionalOutboxEvent {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([status, nextRetryAt])
+  @@index([status, claimedAt])
   @@index([aggregateType, aggregateId])
   @@map("transactional_outbox_events")
 }

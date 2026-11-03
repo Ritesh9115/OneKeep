@@ -45,6 +45,8 @@ const communityRouter = require('./modules/community/community.routes');
 const reviewRouter = require('./modules/reviews/reviews.routes');
 const messagingRouter = require('./modules/messaging/messaging.routes');
 const moderationRouter = require('./modules/moderation/moderation.routes');
+const notificationsRouter = require('./modules/notifications/notifications.routes');
+const outboxRouter = require('./modules/notifications/outbox.routes');
 const authEmailWebhookRouter = require('./modules/webhooks/supabase-auth-email.routes');
 const { logger } = require('./infrastructure/logger/logger');
 const packageJson = require('../package.json');
@@ -201,6 +203,9 @@ function createApp() {
   apiV1Router.use('/reviews', reviewRouter);
   apiV1Router.use('/messaging', messagingRouter);
   apiV1Router.use('/moderation', moderationRouter);
+  apiV1Router.use('/notifications', notificationsRouter);
+  apiV1Router.use('/outbox', outboxRouter);
+  apiV1Router.use('/system/outbox', outboxRouter);
   apiV1Router.use('/webhooks/supabase', authEmailWebhookRouter);
 
   app.use('/api/v1', apiV1Router);

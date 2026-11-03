@@ -62,7 +62,7 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **MOD-10** | **Service Appointments & Rentals** | **Part 10** | **14** | **14** | `IMPLEMENTED (TESTED)` |
 | **MOD-11** | **Subscriptions, Leads & Monetization** | **Part 11** | **12** | **12** | `IMPLEMENTED (TESTED)` |
 | **MOD-12** | **Social Feed, Reviews & Messaging** | **Part 12** | **16** | **16** | `IMPLEMENTED (TESTED)` |
-| **MOD-13** | Notifications, Outbox & System Ops | Part 13 | 12 | 0 | `PLANNED` |
+| **MOD-13** | **Notifications, Outbox & System Ops** | **Part 13** | **12** | **12** | `IMPLEMENTED (TESTED)` |
 
 ---
 
@@ -1832,3 +1832,244 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
 | **Status** | `IMPLEMENTED (TESTED)` |
 
+
+
+---
+
+## 15. Module 13: Notifications, Outbox & System Ops APIs (MOD-13)
+
+### API-NOT-01: List User In-App Notifications
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-01` |
+| **Module** | `MOD-13` (Notifications, Outbox & System Ops) |
+| **API Name** | List User Notifications |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/notifications` |
+| **Purpose** | Retrieves paginated in-app notifications strictly scoped to the authenticated user. Supports cursor pagination (`cursor`, `limit`) and an `unreadOnly` filter. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Query Parameters**| `unreadOnly` (boolean, optional), `notificationType` (string, optional), `cursor` (UUID, optional), `limit` (int, default 20, max 100) |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "notifications": [\n      {\n        "id": "uuid",\n        "notificationType": "ORDER_CONFIRMED",\n        "title": "Order Confirmed",\n        "body": "Your order #1001 has been confirmed",\n        "isRead": false,\n        "createdAt": "2026-11-04T00:00:00.000Z"\n      }\n    ],\n    "nextCursor": "uuid",\n    "hasMore": false\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized` |
+| **Source Files** | `src/modules/notifications/notifications.routes.js`<br>`src/modules/notifications/notifications.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-02: Get Authoritative Unread Notification Badge Count
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-02` |
+| **Module** | `MOD-13` |
+| **API Name** | Get Unread Notification Count |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/notifications/unread-count` |
+| **Purpose** | Returns authoritative real-time count of unread notifications for badge rendering without cross-tenant/user leakage. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "unreadCount": 3\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized` |
+| **Source Files** | `src/modules/notifications/notifications.routes.js`<br>`src/modules/notifications/notifications.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-03: Mark Single Notification as Read
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-03` |
+| **Module** | `MOD-13` |
+| **API Name** | Mark Notification as Read |
+| **HTTP Method** | `PATCH` |
+| **Endpoint URL** | `/api/v1/notifications/:id/read` |
+| **Purpose** | Marks a single notification as read. Enforces strict recipient ownership guard (`404 Not Found` if notification does not exist or belongs to another user). |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Path Parameters**| `id` (UUID of the notification) |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "notification": {\n      "id": "uuid",\n      "isRead": true,\n      "readAt": "2026-11-04T00:00:00.000Z"\n    }\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`404 Not Found` |
+| **Source Files** | `src/modules/notifications/notifications.routes.js`<br>`src/modules/notifications/notifications.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-04: Mark All User Notifications as Read
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-04` |
+| **Module** | `MOD-13` |
+| **API Name** | Mark All Notifications Read |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/notifications/mark-all-read` |
+| **Purpose** | Atomically marks all unread notifications for the calling user as read. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "markedCount": 5\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized` |
+| **Source Files** | `src/modules/notifications/notifications.routes.js`<br>`src/modules/notifications/notifications.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-05: Dismiss Single Notification
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-05` |
+| **Module** | `MOD-13` |
+| **API Name** | Dismiss Notification |
+| **HTTP Method** | `DELETE` |
+| **Endpoint URL** | `/api/v1/notifications/:id` |
+| **Purpose** | Deletes an in-app notification from the user's notification list while preserving transactional outbox events and business transaction integrity. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Path Parameters**| `id` (UUID of the notification) |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "deleted": true,\n    "id": "uuid"\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`404 Not Found` |
+| **Source Files** | `src/modules/notifications/notifications.routes.js`<br>`src/modules/notifications/notifications.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-06: Get User Notification Channel & Category Preferences
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-06` |
+| **Module** | `MOD-13` |
+| **API Name** | Get Notification Preferences |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/notifications/preferences` |
+| **Purpose** | Returns full matrix of delivery channels (`IN_APP`, `EMAIL`, `SMS`, `PUSH`) and product categories (`ORDERS`, `DELIVERIES`, `BOOKINGS`, `PAYMENTS`, `MARKETING`, `ACCOUNT`), synthesizing default `isEnabled: true` for any unconfigured pair. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "preferences": [\n      { "channel": "EMAIL", "category": "ORDERS", "isEnabled": true }\n    ]\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized` |
+| **Source Files** | `src/modules/notifications/notifications.routes.js`<br>`src/modules/notifications/notifications.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-07: Update User Notification Preferences
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-07` |
+| **Module** | `MOD-13` |
+| **API Name** | Update Notification Preferences |
+| **HTTP Method** | `PUT` |
+| **Endpoint URL** | `/api/v1/notifications/preferences` |
+| **Purpose** | Updates channel/category delivery preferences. **Critical Alert Invariant**: Server-side validation rejects any attempt to disable `ACCOUNT` alerts on essential channels (`EMAIL`, `IN_APP`) with `400 Bad Request`. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Request Body** | ```json<br>{\n  "preferences": [\n    { "channel": "EMAIL", "category": "MARKETING", "isEnabled": false }\n  ]\n}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "preferences": [...]\n  }\n}<br>``` |
+| **Error Responses**| `400 Bad Request` (Critical security alert modification rejected)<br>`401 Unauthorized` |
+| **Source Files** | `src/modules/notifications/notifications.routes.js`<br>`src/modules/notifications/notifications.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-08: Concurrently Claim Pending Outbox Events
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-08` |
+| **Module** | `MOD-13` |
+| **API Name** | Claim Outbox Events (Worker) |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/outbox/claim` |
+| **Purpose** | Atomically claims a batch of pending transactional outbox events using PostgreSQL `FOR UPDATE SKIP LOCKED`. Enforces machine authentication via `x-worker-secret` or `CORE_ADMIN` role. |
+| **Authentication**| `x-worker-secret` header or Bearer JWT (`CORE_ADMIN`) |
+| **Request Body** | `{"batchSize": 10, "workerId": "worker-prod-1"}` |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "events": [\n      {\n        "id": "uuid",\n        "aggregateType": "ORDER",\n        "eventType": "ORDER_PLACED",\n        "status": "PROCESSING",\n        "claimedBy": "worker-prod-1"\n      }\n    ]\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized` |
+| **Source Files** | `src/modules/notifications/outbox.routes.js`<br>`src/modules/notifications/outbox.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-09: Acknowledge Outbox Event Completion
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-09` |
+| **Module** | `MOD-13` |
+| **API Name** | Complete Outbox Event |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/outbox/:id/complete` |
+| **Purpose** | Transitions claimed outbox event to `PUBLISHED` status, records `processed_at`, and clears worker claim locks. |
+| **Authentication**| `x-worker-secret` header or Bearer JWT (`CORE_ADMIN`) |
+| **Path Parameters**| `id` (UUID of the outbox event) |
+| **Request Body** | `{"workerId": "worker-prod-1"}` |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "event": {\n      "id": "uuid",\n      "status": "PUBLISHED",\n      "processedAt": "2026-11-04T00:00:00.000Z"\n    }\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`404 Not Found` |
+| **Source Files** | `src/modules/notifications/outbox.routes.js`<br>`src/modules/notifications/outbox.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-10: Record Outbox Event Failure & Schedule Retry
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-10` |
+| **Module** | `MOD-13` |
+| **API Name** | Record Outbox Event Failure |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/outbox/:id/fail` |
+| **Purpose** | Records delivery error. Increments `attempt_count` and computes exponential backoff retry timestamp ($delay \times 2^{attempts}$). If `attempt_count >= max_attempts` (5), transitions event to `DEAD_LETTER`. |
+| **Authentication**| `x-worker-secret` header or Bearer JWT (`CORE_ADMIN`) |
+| **Path Parameters**| `id` (UUID of the outbox event) |
+| **Request Body** | `{"errorMessage": "SMTP timeout", "retryDelaySeconds": 10, "workerId": "worker-prod-1"}` |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "event": {\n      "id": "uuid",\n      "status": "FAILED",\n      "attemptCount": 1,\n      "nextRetryAt": "2026-11-04T00:00:20.000Z",\n      "lastError": "SMTP timeout"\n    }\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`404 Not Found` |
+| **Source Files** | `src/modules/notifications/outbox.routes.js`<br>`src/modules/notifications/outbox.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-11: Outbox Queue Operational Metrics
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-11` |
+| **Module** | `MOD-13` |
+| **API Name** | Get Outbox Metrics (Ops) |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/system/outbox/metrics` |
+| **Purpose** | System operational diagnostics endpoint reporting outbox queue breakdown by status (`PENDING`, `PROCESSING`, `PUBLISHED`, `FAILED`, `DEAD_LETTER`), oldest pending event lag, and active worker claims. |
+| **Authentication**| Bearer JWT (`CORE_ADMIN` only) |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "metrics": {\n      "counts": {\n        "PENDING": 12,\n        "PROCESSING": 2,\n        "PUBLISHED": 1540,\n        "FAILED": 1,\n        "DEAD_LETTER": 0\n      },\n      "oldestPendingLagSeconds": 14,\n      "timestamp": "2026-11-04T00:00:00.000Z"\n    }\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`403 Forbidden` |
+| **Source Files** | `src/modules/notifications/outbox.routes.js`<br>`src/modules/notifications/outbox.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-NOT-12: Safely Replay Dead-Letter Events
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-NOT-12` |
+| **Module** | `MOD-13` |
+| **API Name** | Replay Dead-Letter Events |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/system/outbox/replay` |
+| **Purpose** | Resets `DEAD_LETTER` events back to `PENDING` status with `attempt_count = 0` and immediate `next_retry_at`, allowing background workers to safely re-attempt dispatch. Supports specific IDs or bulk limit. |
+| **Authentication**| Bearer JWT (`CORE_ADMIN` only) |
+| **Request Body** | `{"eventIds": ["uuid"], "limit": 50}` |
+| **Success Response**| `200 OK`<br>```json<br>{\n  "status": "success",\n  "data": {\n    "replayedCount": 1\n  }\n}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`403 Forbidden` |
+| **Source Files** | `src/modules/notifications/outbox.routes.js`<br>`src/modules/notifications/outbox.controller.js`<br>`src/repositories/NotificationOutboxRepository.js` |
+| **Tests** | `tests/part13-notifications-outbox-system-ops.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |

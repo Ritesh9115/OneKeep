@@ -14,6 +14,8 @@ const SocialService = require('./SocialService');
 const ReviewService = require('./ReviewService');
 const MessagingService = require('./MessagingService');
 const ModerationService = require('./ModerationService');
+const NotificationService = require('./NotificationService');
+const OutboxService = require('./OutboxService');
 
 module.exports = {
   CheckoutService,
@@ -28,4 +30,6 @@ module.exports = {
   ReviewService,
   MessagingService,
   ModerationService,
+  NotificationService,
+  OutboxService,
 };

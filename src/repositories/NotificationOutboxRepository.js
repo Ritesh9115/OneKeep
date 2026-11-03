@@ -1,7 +1,8 @@
 // =========================================================================
-// ONE KEEP — Notification & Transactional Outbox Repository
-// Handles in-app notifications, user preferences, and transactional outbox
-// event queuing with safe concurrent worker claiming (FOR UPDATE SKIP LOCKED).
+// ONE KEEP — Notification & Transactional Outbox Repository (MOD-13)
+// Handles in-app notifications, user channel/category preferences,
+// transactional outbox event queuing, concurrent worker claiming
+// via PostgreSQL FOR UPDATE SKIP LOCKED, stale claim recovery, and system metrics.
 // =========================================================================
 
 class NotificationOutboxRepository {
@@ -11,6 +12,10 @@ class NotificationOutboxRepository {
   constructor(prisma) {
     this.prisma = prisma;
   }
+
+  // =========================================================================
+  // 1. IN-APP USER NOTIFICATIONS
+  // =========================================================================
 
   /**
    * Enqueue an in-app notification for a customer or vendor staff member.
@@ -45,6 +50,227 @@ class NotificationOutboxRepository {
   }
 
   /**
+   * List user notifications with cursor pagination and optional unread filter.
+   */
+  async getUserNotifications({
+    userId,
+    unreadOnly = false,
+    notificationType = null,
+    cursor = null,
+    limit = 20,
+  }) {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+
+    const where = {
+      recipientUserId: userId,
+    };
+
+    if (unreadOnly) {
+      where.isRead = false;
+    }
+
+    if (notificationType) {
+      where.notificationType = notificationType;
+    }
+
+    const query = {
+      where,
+      take: take + 1,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        actorUser: {
+          select: { id: true, firstName: true, lastName: true },
+        },
+        vendor: {
+          select: { id: true, name: true, slug: true },
+        },
+      },
+    };
+
+    if (cursor) {
+      query.cursor = { id: cursor };
+      query.skip = 1;
+    }
+
+    const items = await this.prisma.userNotification.findMany(query);
+    const hasMore = items.length > take;
+    const results = hasMore ? items.slice(0, take) : items;
+    const nextCursor = hasMore ? results[results.length - 1].id : null;
+
+    return {
+      items: results,
+      nextCursor,
+      hasMore,
+    };
+  }
+
+  /**
+   * Retrieve authoritative unread notification count for a user.
+   */
+  async getUnreadNotificationCount({ userId }) {
+    return this.prisma.userNotification.count({
+      where: {
+        recipientUserId: userId,
+        isRead: false,
+      },
+    });
+  }
+
+  /**
+   * Mark a single notification as read, enforcing recipient ownership.
+   */
+  async markNotificationRead({ notificationId, userId }) {
+    const notif = await this.prisma.userNotification.findUnique({
+      where: { id: notificationId },
+    });
+
+    if (!notif) {
+      const err = new Error(`Notification ${notificationId} not found`);
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (notif.recipientUserId !== userId) {
+      const err = new Error('Forbidden: You are not the recipient of this notification');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (notif.isRead) {
+      return notif; // Idempotent return
+    }
+
+    return this.prisma.userNotification.update({
+      where: { id: notificationId },
+      data: {
+        isRead: true,
+        readAt: new Date(),
+      },
+    });
+  }
+
+  /**
+   * Mark all unread notifications for a user as read.
+   */
+  async markAllNotificationsRead({ userId }) {
+    const now = new Date();
+    const result = await this.prisma.userNotification.updateMany({
+      where: {
+        recipientUserId: userId,
+        isRead: false,
+      },
+      data: {
+        isRead: true,
+        readAt: now,
+      },
+    });
+
+    return { count: result.count };
+  }
+
+  /**
+   * Dismiss/delete an in-app notification, enforcing recipient ownership.
+   */
+  async dismissNotification({ notificationId, userId }) {
+    const notif = await this.prisma.userNotification.findUnique({
+      where: { id: notificationId },
+    });
+
+    if (!notif) {
+      const err = new Error(`Notification ${notificationId} not found`);
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (notif.recipientUserId !== userId) {
+      const err = new Error('Forbidden: You are not the recipient of this notification');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    await this.prisma.userNotification.delete({
+      where: { id: notificationId },
+    });
+
+    return { deleted: true, id: notificationId };
+  }
+
+  // =========================================================================
+  // 2. NOTIFICATION PREFERENCES
+  // =========================================================================
+
+  /**
+   * Retrieve configured preferences for a user.
+   */
+  async getUserPreferences({ userId }) {
+    return this.prisma.notificationPreference.findMany({
+      where: { userId },
+      orderBy: [{ channel: 'asc' }, { category: 'asc' }],
+    });
+  }
+
+  /**
+   * Upsert a user preference for a given channel and category.
+   */
+  async upsertPreference({ userId, channel, category, isEnabled }) {
+    return this.prisma.notificationPreference.upsert({
+      where: {
+        userId_channel_category: {
+          userId,
+          channel,
+          category,
+        },
+      },
+      create: {
+        userId,
+        channel,
+        category,
+        isEnabled,
+      },
+      update: {
+        isEnabled,
+        updatedAt: new Date(),
+      },
+    });
+  }
+
+  /**
+   * Bulk upsert user preferences transactionally.
+   */
+  async bulkUpsertPreferences({ userId, preferences }) {
+    return this.prisma.$transaction(async (tx) => {
+      const results = [];
+      for (const pref of preferences) {
+        const item = await tx.notificationPreference.upsert({
+          where: {
+            userId_channel_category: {
+              userId,
+              channel: pref.channel,
+              category: pref.category,
+            },
+          },
+          create: {
+            userId,
+            channel: pref.channel,
+            category: pref.category,
+            isEnabled: pref.isEnabled !== false,
+          },
+          update: {
+            isEnabled: pref.isEnabled !== false,
+            updatedAt: new Date(),
+          },
+        });
+        results.push(item);
+      }
+      return results;
+    });
+  }
+
+  // =========================================================================
+  // 3. TRANSACTIONAL OUTBOX & CONCURRENT WORKER OPERATIONS
+  // =========================================================================
+
+  /**
    * Enqueue a transactional outbox event.
    * Can be executed within an existing business transaction (e.g. order/payment/booking).
    */
@@ -66,21 +292,33 @@ class NotificationOutboxRepository {
       return { isDuplicate: true, event: existing };
     }
 
-    const event = await client.transactionalOutboxEvent.create({
-      data: {
-        aggregateType,
-        aggregateId,
-        eventType,
-        idempotencyKey,
-        payload,
-        status: 'PENDING',
-        attemptCount: 0,
-        maxAttempts: 5,
-        nextRetryAt: new Date(),
-      },
-    });
+    try {
+      const event = await client.transactionalOutboxEvent.create({
+        data: {
+          aggregateType,
+          aggregateId,
+          eventType,
+          idempotencyKey,
+          payload,
+          status: 'PENDING',
+          attemptCount: 0,
+          maxAttempts: 5,
+          nextRetryAt: new Date(),
+        },
+      });
 
-    return { isDuplicate: false, event };
+      return { isDuplicate: false, event };
+    } catch (err) {
+      if (err.code === 'P2002' || err.message?.includes('Unique constraint failed')) {
+        const raceExisting = await client.transactionalOutboxEvent.findUnique({
+          where: { idempotencyKey },
+        });
+        if (raceExisting) {
+          return { isDuplicate: true, event: raceExisting };
+        }
+      }
+      throw err;
+    }
   }
 
   /**
@@ -89,17 +327,20 @@ class NotificationOutboxRepository {
    */
   async claimOutboxEvents({ batchSize = 10, claimedBy = 'worker-1' }) {
     return this.prisma.$transaction(async (tx) => {
+      const limit = Math.min(Math.max(Number(batchSize) || 10, 1), 50);
+
       // In real PostgreSQL environments, use SELECT ... FOR UPDATE SKIP LOCKED
       if (typeof tx.$queryRaw === 'function') {
         try {
           const events = await tx.$queryRaw`
             SELECT id, aggregate_type AS "aggregateType", aggregate_id AS "aggregateId",
                    event_type AS "eventType", idempotency_key AS "idempotencyKey",
-                   payload, status, attempt_count AS "attemptCount", max_attempts AS "maxAttempts"
+                   payload, status, attempt_count AS "attemptCount", max_attempts AS "maxAttempts",
+                   claimed_by AS "claimedBy", claimed_at AS "claimedAt", created_at AS "createdAt"
             FROM transactional_outbox_events
             WHERE status = 'PENDING' AND next_retry_at <= NOW()
             ORDER BY created_at ASC
-            LIMIT ${batchSize}
+            LIMIT ${limit}
             FOR UPDATE SKIP LOCKED
           `;
 
@@ -124,7 +365,7 @@ class NotificationOutboxRepository {
           status: 'PENDING',
           nextRetryAt: { lte: new Date() },
         },
-        take: batchSize,
+        take: limit,
         orderBy: { createdAt: 'asc' },
       });
 
@@ -147,12 +388,15 @@ class NotificationOutboxRepository {
   /**
    * Complete an outbox event after successful external dispatch.
    */
-  async completeOutboxEvent({ eventId }) {
+  async completeOutboxEvent({ eventId, claimedBy = null }) {
+    const where = { id: eventId };
     return this.prisma.transactionalOutboxEvent.update({
-      where: { id: eventId },
+      where,
       data: {
         status: 'PUBLISHED',
         processedAt: new Date(),
+        claimedBy: null,
+        claimedAt: null,
       },
     });
   }
@@ -160,19 +404,24 @@ class NotificationOutboxRepository {
   /**
    * Record a dispatch failure with exponential backoff or dead-letter transition.
    */
-  async failOutboxEvent({ eventId, errorMessage, retryDelaySeconds = 60 }) {
+  async failOutboxEvent({ eventId, errorMessage, retryDelaySeconds = 10, claimedBy = null }) {
     return this.prisma.$transaction(async (tx) => {
       const event = await tx.transactionalOutboxEvent.findUnique({
         where: { id: eventId },
       });
       if (!event) {
-        throw new Error(`Outbox event ${eventId} not found`);
+        const err = new Error(`Outbox event ${eventId} not found`);
+        err.statusCode = 404;
+        throw err;
       }
 
       const nextAttempts = event.attemptCount + 1;
       const isExhausted = nextAttempts >= event.maxAttempts;
 
-      const nextRetry = new Date(Date.now() + retryDelaySeconds * 1000 * Math.pow(2, event.attemptCount));
+      // Exponential backoff: baseDelay * 2^(attemptCount) + jitter
+      const jitterMs = Math.floor(Math.random() * 1000);
+      const backoffSeconds = retryDelaySeconds * Math.pow(2, event.attemptCount);
+      const nextRetry = new Date(Date.now() + backoffSeconds * 1000 + jitterMs);
 
       return tx.transactionalOutboxEvent.update({
         where: { id: eventId },
@@ -180,14 +429,125 @@ class NotificationOutboxRepository {
           status: isExhausted ? 'DEAD_LETTER' : 'PENDING',
           attemptCount: nextAttempts,
           nextRetryAt: nextRetry,
-          lastError: errorMessage,
+          lastError: errorMessage ? String(errorMessage).substring(0, 1000) : 'Unknown failure',
           claimedBy: null,
           claimedAt: null,
         },
       });
     });
   }
+
+  /**
+   * Recover stale claims where worker crashed during processing.
+   */
+  async recoverStaleClaims({ staleThresholdMinutes = 5 } = {}) {
+    const thresholdDate = new Date(Date.now() - staleThresholdMinutes * 60 * 1000);
+
+    const result = await this.prisma.transactionalOutboxEvent.updateMany({
+      where: {
+        status: 'PROCESSING',
+        claimedAt: { lte: thresholdDate },
+      },
+      data: {
+        status: 'PENDING',
+        claimedBy: null,
+        claimedAt: null,
+      },
+    });
+
+    return { recoveredCount: result.count };
+  }
+
+  // =========================================================================
+  // 4. SYSTEM OPERATIONS & QUEUE METRICS
+  // =========================================================================
+
+  /**
+   * Retrieve aggregate operational metrics for outbox queue.
+   */
+  async getOutboxMetrics() {
+    const counts = await this.prisma.transactionalOutboxEvent.groupBy({
+      by: ['status'],
+      _count: { id: true },
+    });
+
+    const statusCounts = {
+      PENDING: 0,
+      PROCESSING: 0,
+      PUBLISHED: 0,
+      FAILED: 0,
+      DEAD_LETTER: 0,
+    };
+
+    let totalEvents = 0;
+    for (const c of counts) {
+      statusCounts[c.status] = c._count.id;
+      totalEvents += c._count.id;
+    }
+
+    // Oldest pending event
+    const oldestPending = await this.prisma.transactionalOutboxEvent.findFirst({
+      where: { status: 'PENDING' },
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true },
+    });
+
+    const oldestPendingAgeSeconds = oldestPending
+      ? Math.max(0, Math.floor((Date.now() - new Date(oldestPending.createdAt).getTime()) / 1000))
+      : 0;
+
+    const failedCount = statusCounts.FAILED + statusCounts.DEAD_LETTER;
+    const failureRate = totalEvents > 0 ? (failedCount / totalEvents) * 100 : 0;
+
+    return {
+      statusCounts,
+      totalEvents,
+      oldestPendingAt: oldestPending?.createdAt || null,
+      queueLagSeconds: oldestPendingAgeSeconds,
+      failureRatePercent: Number(failureRate.toFixed(2)),
+    };
+  }
+
+  /**
+   * Replay dead-letter events back to PENDING status for re-dispatch.
+   */
+  async replayDeadLetterEvents({ eventIds = null, limit = 50 } = {}) {
+    const where = { status: 'DEAD_LETTER' };
+
+    if (Array.isArray(eventIds) && eventIds.length > 0) {
+      where.id = { in: eventIds };
+    }
+
+    const eventsToReplay = await this.prisma.transactionalOutboxEvent.findMany({
+      where,
+      take: Math.min(Number(limit) || 50, 100),
+      select: { id: true },
+    });
+
+    if (eventsToReplay.length === 0) {
+      return { replayedCount: 0, eventIds: [] };
+    }
+
+    const targetIds = eventsToReplay.map((e) => e.id);
+    const now = new Date();
+
+    await this.prisma.transactionalOutboxEvent.updateMany({
+      where: { id: { in: targetIds } },
+      data: {
+        status: 'PENDING',
+        attemptCount: 0,
+        nextRetryAt: now,
+        claimedBy: null,
+        claimedAt: null,
+        lastError: 'Replayed by administrator',
+      },
+    });
+
+    return {
+      replayedCount: targetIds.length,
+      eventIds: targetIds,
+    };
+  }
 }
 
 module.exports = NotificationOutboxRepository;
-

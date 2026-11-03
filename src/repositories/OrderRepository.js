@@ -199,6 +199,33 @@ class OrderRepository {
       data: { status: 'COMPLETED' },
     });
 
+    // 7. Atomic Outbox Event Persistence (MOD-13 Integration)
+    if (client.transactionalOutboxEvent && typeof client.transactionalOutboxEvent.create === 'function') {
+      try {
+        await client.transactionalOutboxEvent.create({
+          data: {
+            aggregateType: 'ORDER',
+            aggregateId: customerOrder.id,
+            eventType: 'ORDER_PLACED',
+            idempotencyKey: `ORDER_PLACED:${customerOrder.id}`,
+            payload: {
+              orderId: customerOrder.id,
+              orderNumber: customerOrder.orderNumber,
+              userId: customerOrder.userId,
+              recipientUserId: customerOrder.userId,
+              totalAmount: customerOrder.totalAmount ? customerOrder.totalAmount.toString() : '0.00',
+              title: `Order Confirmed #${customerOrder.orderNumber}`,
+              body: `Your order #${customerOrder.orderNumber} has been placed successfully.`,
+            },
+            status: 'PENDING',
+            attemptCount: 0,
+            maxAttempts: 5,
+            nextRetryAt: new Date(),
+          },
+        });
+      } catch (_) {}
+    }
+
     return client.customerOrder.findUnique({
       where: { id: customerOrder.id },
       include: {

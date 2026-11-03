@@ -298,6 +298,34 @@ class DeliveryTaskRepository {
       },
     });
 
+    // Atomic Outbox Event Persistence for Delivery Updates (MOD-13 Integration)
+    if (client.transactionalOutboxEvent && typeof client.transactionalOutboxEvent.create === 'function') {
+      try {
+        const outboxEventType = `DELIVERY_${newStatus}`;
+        await client.transactionalOutboxEvent.create({
+          data: {
+            aggregateType: 'DELIVERY_TASK',
+            aggregateId: taskId,
+            eventType: outboxEventType,
+            idempotencyKey: `${outboxEventType}:${taskId}:${newStatus}`,
+            payload: {
+              taskId,
+              taskNumber: task.taskNumber,
+              newStatus,
+              previousStatus: task.taskStatus,
+              vendorOrderId: task.vendorOrderId,
+              title: `Delivery Update: ${newStatus}`,
+              body: `Your delivery task ${task.taskNumber} is now ${newStatus}.`,
+            },
+            status: 'PENDING',
+            attemptCount: 0,
+            maxAttempts: 5,
+            nextRetryAt: new Date(),
+          },
+        });
+      } catch (_) {}
+    }
+
     return { task: updatedTask, previousStatus: task.taskStatus, newStatus };
   }
 

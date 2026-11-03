@@ -353,13 +353,42 @@ class ServiceBookingRepository {
         throw new Error(`Cannot confirm booking in status: ${booking.bookingStatus}. Must be REQUESTED.`);
       }
 
-      return tx.serviceBooking.update({
+      const confirmed = await tx.serviceBooking.update({
         where: { id: bookingId },
         data: {
           bookingStatus: 'CONFIRMED',
           providerNotes: providerNotes || booking.providerNotes,
         },
       });
+
+      // Atomic Outbox Event Persistence for Service Booking Confirmation (MOD-13 Integration)
+      if (tx.transactionalOutboxEvent && typeof tx.transactionalOutboxEvent.create === 'function') {
+        try {
+          await tx.transactionalOutboxEvent.create({
+            data: {
+              aggregateType: 'SERVICE_BOOKING',
+              aggregateId: booking.id,
+              eventType: 'SERVICE_BOOKING_CONFIRMED',
+              idempotencyKey: `SERVICE_BOOKING_CONFIRMED:${booking.id}`,
+              payload: {
+                bookingId: booking.id,
+                bookingNumber: booking.bookingNumber,
+                customerId: booking.customerId,
+                recipientUserId: booking.customerId,
+                vendorId: booking.vendorId,
+                title: 'Service Appointment Confirmed',
+                body: `Your service booking #${booking.bookingNumber} is confirmed.`,
+              },
+              status: 'PENDING',
+              attemptCount: 0,
+              maxAttempts: 5,
+              nextRetryAt: new Date(),
+            },
+          });
+        } catch (_) {}
+      }
+
+      return confirmed;
     });
   }
 

@@ -4131,6 +4131,292 @@ paths:
         '200':
           description: Moderation action executed and logged.
 
+  # =========================================================================
+  # MODULE 13: NOTIFICATIONS, OUTBOX & SYSTEM OPS
+  # =========================================================================
+
+  /api/v1/notifications:
+    get:
+      tags:
+        - Notifications & System Ops
+      summary: List User In-App Notifications (API-NOT-01)
+      operationId: listNotifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: unreadOnly
+          in: query
+          schema:
+            type: boolean
+        - name: notificationType
+          in: query
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated notifications list.
+
+  /api/v1/notifications/unread-count:
+    get:
+      tags:
+        - Notifications & System Ops
+      summary: Get Authoritative Unread Notification Badge Count (API-NOT-02)
+      operationId: getUnreadNotificationCount
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Unread count returned.
+
+  /api/v1/notifications/{id}/read:
+    patch:
+      tags:
+        - Notifications & System Ops
+      summary: Mark Notification Read (API-NOT-03)
+      operationId: markNotificationRead
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Notification marked as read.
+
+  /api/v1/notifications/mark-all-read:
+    post:
+      tags:
+        - Notifications & System Ops
+      summary: Mark All Notifications Read (API-NOT-04)
+      operationId: markAllNotificationsRead
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: All unread notifications marked as read.
+
+  /api/v1/notifications/{id}:
+    delete:
+      tags:
+        - Notifications & System Ops
+      summary: Dismiss Notification (API-NOT-05)
+      operationId: dismissNotification
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Notification dismissed.
+
+  /api/v1/notifications/preferences:
+    get:
+      tags:
+        - Notifications & System Ops
+      summary: Get User Notification Preferences (API-NOT-06)
+      operationId: getNotificationPreferences
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Full channel/category preference matrix returned.
+    put:
+      tags:
+        - Notifications & System Ops
+      summary: Update Notification Preferences (API-NOT-07)
+      operationId: updateNotificationPreferences
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - preferences
+              properties:
+                preferences:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - channel
+                      - category
+                      - isEnabled
+                    properties:
+                      channel:
+                        type: string
+                        enum: [IN_APP, EMAIL, SMS, PUSH]
+                      category:
+                        type: string
+                        enum: [ORDERS, DELIVERIES, BOOKINGS, PAYMENTS, MARKETING, ACCOUNT]
+                      isEnabled:
+                        type: boolean
+      responses:
+        '200':
+          description: Preferences updated.
+        '400':
+          description: Rejection of disabling critical security/account alerts.
+
+  /api/v1/outbox/claim:
+    post:
+      tags:
+        - Notifications & System Ops
+      summary: Concurrently Claim Outbox Events (API-NOT-08)
+      operationId: claimOutboxEvents
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: x-worker-secret
+          in: header
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                batchSize:
+                  type: integer
+                  default: 10
+                workerId:
+                  type: string
+      responses:
+        '200':
+          description: Claimed events batch.
+
+  /api/v1/outbox/{id}/complete:
+    post:
+      tags:
+        - Notifications & System Ops
+      summary: Acknowledge Outbox Event Completion (API-NOT-09)
+      operationId: completeOutboxEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: x-worker-secret
+          in: header
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workerId:
+                  type: string
+      responses:
+        '200':
+          description: Event completed.
+
+  /api/v1/outbox/{id}/fail:
+    post:
+      tags:
+        - Notifications & System Ops
+      summary: Record Outbox Event Failure (API-NOT-10)
+      operationId: failOutboxEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: x-worker-secret
+          in: header
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - errorMessage
+              properties:
+                errorMessage:
+                  type: string
+                retryDelaySeconds:
+                  type: integer
+                  default: 10
+                workerId:
+                  type: string
+      responses:
+        '200':
+          description: Event failure recorded.
+
+  /api/v1/system/outbox/metrics:
+    get:
+      tags:
+        - Notifications & System Ops
+      summary: Outbox Queue Operational Metrics (API-NOT-11)
+      operationId: getOutboxMetrics
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Operational metrics returned.
+
+  /api/v1/system/outbox/replay:
+    post:
+      tags:
+        - Notifications & System Ops
+      summary: Replay Dead-Letter Events (API-NOT-12)
+      operationId: replayDeadLetterEvents
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                eventIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                limit:
+                  type: integer
+                  default: 50
+      responses:
+        '200':
+          description: Dead-letter events reset to PENDING.
+
 components:
   schemas:
     SuccessEnvelope:
