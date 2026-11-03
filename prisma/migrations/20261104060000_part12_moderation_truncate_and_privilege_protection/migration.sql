@@ -28,3 +28,4 @@ BEGIN
         REVOKE TRUNCATE ON "moderation_actions" FROM "authenticated";
     END IF;
 END $$;
+

@@ -18,27 +18,56 @@ jobs:
 
     env:
       NODE_ENV: test
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       JWT_SECRET: test_jwt_secret_0123456789abcdef0123456789abcdef
       COOKIE_SECRET: test_cookie_secret_0123456789abcdef0123456789abcdef
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
 
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Configure Node.js (v20)
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: 'npm'
 
-      - name: Install dependencies
+      - name: Install dependencies (npm ci)
         run: npm ci
 
-      - name: Validate Prisma Schema
+      - name: Generate Prisma Client
+        run: npx prisma generate --schema=prisma/schema.prisma
+
+      - name: Verify Generated Prisma Client (Sanity Check)
         run: |
-          npx prisma validate
-          npx prisma format --check
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const clientPath = path.resolve('node_modules/.prisma/client/default.js');
+            if (!fs.existsSync(clientPath)) {
+              console.error('FATAL: .prisma/client/default.js does not exist at ' + clientPath);
+              process.exit(1);
+            }
+            const resolved = require.resolve('@prisma/client');
+            console.log('Resolved @prisma/client:', resolved);
+            const { getPrismaClient } = require('./src/infrastructure/prisma/client');
+            const client = getPrismaClient();
+            if (!client) {
+              console.error('FATAL: getPrismaClient() returned null');
+              process.exit(1);
+            }
+            console.log('SUCCESS: Prisma Client generated and resolved successfully in CI environment.');
+          "
+
+      - name: Validate Prisma Schema
+        run: npx prisma validate
+
+      - name: Validate Prisma Formatting
+        run: npx prisma format --check
 
       - name: Run Core Platform Test Suite (618 Unit & Domain Tests)
         run: npm run test:platform
+
+      - name: Run MOD-12 Dedicated Test Suite
+        run: npm run test:mod12

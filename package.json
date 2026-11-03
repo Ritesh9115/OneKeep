@@ -37,6 +37,7 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",
+    "postinstall": "prisma generate",
     "seed": "node prisma/seed.js"
   },
   "keywords": [],
