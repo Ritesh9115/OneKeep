@@ -104,10 +104,55 @@ A vendor listing cannot transition to `PUBLISHED` status unless:
 - **Commission Model**: Platform commission applies strictly to fulfilled order value net of discounts and approved refunds.
 - **Double-Entry Style Ledger**: Vendor earnings, pending holds, platform commissions, GST, and payouts must be tracked via an immutable financial ledger, never a single mutable account balance.
 
-### 2.4 Vertical Specifics (Part 3)
-- **Restaurants**: Support custom modifiers, add-ons, spice levels, and real-time kitchen preparation statuses.
-- **Services**: Direct-pay services use verified-lead monetization (pay-per-lead / pay-per-quote); platform-booked services use standard commission.
-- **Rentals**: Security deposits are kept in a separate escrow account and tracked distinctly from rental revenue. Assets can be tracked by individual serial number or pooled quantity.
+### 2.4 Vertical Specifics & Monetization Invariants (Part 3 Implemented)
+- **Restaurants & Menus**:
+  - Restaurant offerings extend base `vendor_listings` via `restaurant_menu_items`.
+  - Item pricing is deterministically derived on the server: base variant price + packaging fee + selected modifier option adjustments. Client tampering is rejected.
+  - Dietary classifications follow a validated allowlist (`VEG`, `NON_VEG`, `VEGAN`, `EGG`).
+- **Service Bookings & Capacity**:
+  - Service offerings extend `vendor_listings` and define appointment duration, buffer turnaround, and location type (`AT_BRANCH`, `AT_CUSTOMER_HOME`, `ONLINE`, `HYBRID`).
+  - Home service bookings enforce customer address ownership: the saved address must belong to the booking user.
+  - Calendar availability slots enforce maximum capacity limits under concurrency.
+  - Negotiated jobs use `service_quotations` with itemized line items; acceptance by customer transitions the linked booking to `CONFIRMED`.
+- **Rentals, Asset Exclusion & Escrow Deposits**:
+  - Rentable units extend `vendor_listings` via `rental_offerings` and serialize via `rental_assets`.
+  - Concurrency safety: Overlapping bookings for the same physical unit are strictly blocked via PostgreSQL `btree_gist` range exclusion constraints (`ex_rental_bookings_no_overlap`).
+  - Security deposits (`rental_deposits`) are tracked in escrow and cannot be commingled with sales revenue. Settlement enforces `deducted_amount + refunded_amount <= held_amount`.
+  - Handover and return inspections log checklist, fuel/battery level, and damage proof photos.
+- **Vendor Subscriptions & Entitlements**:
+  - Subscription tiers configure listing caps, branch limits, and commission discount rates.
+  - Free tier defaults: 1 branch, 20 listings, 0% commission discount.
+  - Vendor subscription enrollment is idempotent.
+- **Verified Leads & Advertising**:
+  - Direct-pay inquiries require customer consent timestamps and are charged at most once (`is_charged = true` + unique 1-to-1 foreign key).
+  - Cross-tenant triggers strictly prevent cross-vendor contamination on booking branches, rental assets, availability slots, leads, and ad target branches.
+  - Ad campaigns enforce budget invariants (`daily_budget > 0`, `total_budget >= daily_budget`, `end_date >= start_date`) and aggregate performance into `ad_spend_ledger` with `(campaign_id, event_date)` idempotency.
+
+### 2.5 Community, Social, Verified Reviews, Messaging & AI Policies (Part 4)
+- **Social Content & Self-Follow Prevention**:
+  - Social posts support text, carousel media, and visual product listing tags.
+  - Users are strictly prohibited from following their own profile (`chk_uf_no_self_follow`).
+  - Likes and follows are idempotent at the database level.
+  - Soft deletions and moderation states (`APPROVED`, `FLAGGED`, `REMOVED`) preserve reply threads and audit history.
+- **Verified Purchase Reviews**:
+  - Reviews must link to completed transaction items (`order_items`, `service_bookings`, `rental_bookings`).
+  - Ratings are bound between 1 and 5 stars.
+  - One review allowed per transaction item per customer (enforced via partial unique indexes).
+  - Merchants can respond to customer reviews; responses are 1-to-1 and permanently linked to the review.
+- **Customer-Vendor Messaging**:
+  - Dedicated direct communication channels between customers and merchants. Customer P2P chat is blocked by schema design.
+  - Channels link to commercial context (order, booking, listing).
+  - Client message idempotency prevents duplicated chat bubbles.
+- **Transactional Outbox Event Dispatch**:
+  - Background notifications and domain events are persisted within the same database transaction as the business operation.
+  - Workers concurrently claim outbox batches using `SELECT ... FOR UPDATE SKIP LOCKED` without blocking or race conditions.
+  - Failed dispatches employ exponential retry backoff, transitioning to `DEAD_LETTER` after 5 attempts.
+- **Verified Sales Trending**:
+  - Derived from genuine, non-cancelled completed orders and bookings.
+  - Snapshots are computed across rolling windows (`DAILY_24H`, `WEEKLY_7D`, `MONTHLY_30D`).
+- **Provider-Neutral AI Assistant Metadata**:
+  - Stores conversational sessions, message turns, intent tags, and tool audit logs.
+  - Never stores LLM provider credentials, API keys, or raw vectors in core operational tables.
 
 ---
 
@@ -116,6 +161,10 @@ A vendor listing cannot transition to `PUBLISHED` status unless:
 | ID | Domain | Unresolved Question | Current Working Assumption | Impact / Next Step |
 |---|---|---|---|---|
 | UQ-01 | Legal / Tax | Seller-of-Record & GST compliance status (Does ONE KEEP act as marketplace facilitator or e-commerce operator under Section 9(5) CGST Act?) | Modeled flexibly: vendor holds GSTIN, invoices snapshot tax breakdown per vendor order. | Legal/CA confirmation required before finalizing Part 2 invoice schema. |
-| UQ-02 | Payments | Customer wallet feature | DEFERRED by design. No wallet tables in Part 1 or Part 2. | Re-evaluate post-launch based on regulatory licensing (RBI PPI). |
-| UQ-03 | Delivery | Delivery fee calculation (Fixed radius vs dynamic kilometer-based slab vs third-party quote API) | Branch defines `delivery_radius_km`. Part 2 will implement delivery fee calculation rules table. | Third-party logistics API contract selection. |
-| UQ-04 | Rental Asset | Asset serialization threshold | High-value rentals track serialized asset IDs; bulk items (chairs, utensils) track pooled quantities. | Schema in Part 3 will support both variants. |
+| UQ-02 | Payments | Customer wallet feature | DEFERRED by design. No wallet tables in Part 1, 2, or 3. | Re-evaluate post-launch based on regulatory licensing (RBI PPI). |
+| UQ-03 | Delivery | Delivery fee calculation (Fixed radius vs dynamic kilometer-based slab vs third-party quote API) | Branch defines `delivery_radius_km`. `delivery_fee_rules` table supports radius slabs. | Third-party logistics API contract selection. |
+| UQ-04 | Rental Asset | Asset serialization threshold | High-value rentals track serialized asset IDs with exclusion constraint; pooled items track branch availability. | Schema and exclusion constraints implemented in Part 3. |
+| UQ-05 | Restaurants | In-preparation food order cancellation & packaging fee refund policy | Once food enters preparation, cancellation is blocked without manager override; packaging fees non-refundable. | Restaurant operations policy sign-off. |
+| UQ-06 | Subscriptions| Subscription pricing tiers & launch promo discounts | Tiers modeled as configurable records in `subscription_plans` rather than hardcoded enums. | Commercial GTM sign-off. |
+| UQ-07 | Lead Gen | Lead charge dispute SLA & invalid inquiry reimbursement window | Leads marked `SPAM` within 48h eligible for charge reversal via `lead_charge_events` status transition. | Vendor commercial operations review. |
+| UQ-08 | Advertising | Real-time RTB bidding vs prepaid daily capped budgets | Daily and total capped budgets implemented; RTB bidding deferred to Part 4 analytics. | Ad engine architecture sign-off. |

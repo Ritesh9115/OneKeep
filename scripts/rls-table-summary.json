@@ -1,0 +1,392 @@
+{
+  "totalTables": 108,
+  "totalPolicies": 190,
+  "activeTablesCount": 97,
+  "deferredCount": 11,
+  "byTable": {
+    "ad_campaigns": [
+      "ad_campaigns_modify (ALL)",
+      "ad_campaigns_select (SELECT)"
+    ],
+    "ad_spend_ledger": [
+      "ad_spend_ledger_insert (INSERT)",
+      "ad_spend_ledger_select (SELECT)"
+    ],
+    "ai_interaction_messages": [
+      "ai_interaction_messages_modify (ALL)",
+      "ai_interaction_messages_select (SELECT)"
+    ],
+    "ai_interaction_sessions": [
+      "ai_interaction_sessions_modify (ALL)",
+      "ai_interaction_sessions_select (SELECT)"
+    ],
+    "ai_search_query_logs": [
+      "ai_search_query_logs_insert (INSERT)",
+      "ai_search_query_logs_select (SELECT)"
+    ],
+    "ai_tool_executions": [
+      "ai_tool_executions_modify (ALL)",
+      "ai_tool_executions_select (SELECT)"
+    ],
+    "auth_identities": [
+      "auth_identities_policy (ALL)"
+    ],
+    "auth_sessions": [
+      "auth_sessions_policy (ALL)"
+    ],
+    "branch_operating_hours": [
+      "branch_operating_hours_modify (ALL)",
+      "branch_operating_hours_select (SELECT)"
+    ],
+    "branch_temporary_closures": [
+      "branch_temporary_closures_modify (ALL)",
+      "branch_temporary_closures_select (SELECT)"
+    ],
+    "brands": [
+      "brands_public_policy (ALL)"
+    ],
+    "cart_items": [
+      "cart_items_delete (DELETE)",
+      "cart_items_insert (INSERT)",
+      "cart_items_select (SELECT)",
+      "cart_items_update (UPDATE)"
+    ],
+    "carts": [
+      "carts_delete (DELETE)",
+      "carts_insert (INSERT)",
+      "carts_select (SELECT)",
+      "carts_update (UPDATE)"
+    ],
+    "catalog_product_media": [
+      "catalog_product_media_modify (ALL)",
+      "catalog_product_media_select (SELECT)"
+    ],
+    "catalog_products": [
+      "catalog_products_public_policy (ALL)"
+    ],
+    "catalog_variants": [
+      "catalog_variants_public_policy (ALL)"
+    ],
+    "categories": [
+      "categories_public_policy (ALL)"
+    ],
+    "category_attribute_definitions": [
+      "category_attribute_definitions_modify (ALL)",
+      "category_attribute_definitions_select (SELECT)"
+    ],
+    "checkout_items": [
+      "checkout_items_insert (INSERT)",
+      "checkout_items_select (SELECT)"
+    ],
+    "checkout_sessions": [
+      "checkout_sessions_insert (INSERT)",
+      "checkout_sessions_select (SELECT)",
+      "checkout_sessions_update (UPDATE)"
+    ],
+    "content_reports": [
+      "content_reports_insert (INSERT)",
+      "content_reports_select (SELECT)",
+      "content_reports_update (UPDATE)"
+    ],
+    "conversation_messages": [
+      "conversation_messages_modify (ALL)",
+      "conversation_messages_select (SELECT)"
+    ],
+    "conversation_participants": [
+      "conversation_participants_modify (ALL)",
+      "conversation_participants_select (SELECT)"
+    ],
+    "customer_orders": [
+      "customer_orders_delete (DELETE)",
+      "customer_orders_insert (INSERT)",
+      "customer_orders_select (SELECT)",
+      "customer_orders_update (UPDATE)"
+    ],
+    "delivery_tasks": [
+      "delivery_tasks_modify (ALL)",
+      "delivery_tasks_select (SELECT)"
+    ],
+    "delivery_tracking_events": [
+      "delivery_tracking_events_insert (INSERT)",
+      "delivery_tracking_events_select (SELECT)"
+    ],
+    "discovery_trending_snapshots": [
+      "discovery_trending_snapshots_modify (ALL)",
+      "discovery_trending_snapshots_select (SELECT)"
+    ],
+    "grocery_substitutions": [
+      "grocery_substitutions_modify (ALL)",
+      "grocery_substitutions_select (SELECT)"
+    ],
+    "hashtags": [
+      "hashtags_insert (INSERT)",
+      "hashtags_select (SELECT)"
+    ],
+    "inventory_balances": [
+      "inventory_balances_tenant_isolation (ALL)"
+    ],
+    "inventory_movements": [
+      "inventory_movements_insert (INSERT)",
+      "inventory_movements_select (SELECT)"
+    ],
+    "lead_charge_events": [
+      "lead_charge_events_insert (INSERT)",
+      "lead_charge_events_select (SELECT)"
+    ],
+    "listing_attribute_values": [
+      "listing_attribute_values_modify (ALL)",
+      "listing_attribute_values_select (SELECT)"
+    ],
+    "listing_media": [
+      "listing_media_modify (ALL)",
+      "listing_media_select (SELECT)"
+    ],
+    "listing_variants": [
+      "listing_variants_delete (DELETE)",
+      "listing_variants_insert (INSERT)",
+      "listing_variants_select (SELECT)",
+      "listing_variants_update (UPDATE)"
+    ],
+    "media_assets": [
+      "media_assets_modify (ALL)",
+      "media_assets_select (SELECT)"
+    ],
+    "media_derivatives": [
+      "media_derivatives_modify (ALL)",
+      "media_derivatives_select (SELECT)"
+    ],
+    "menu_item_modifiers": [
+      "menu_item_modifiers_modify (ALL)",
+      "menu_item_modifiers_select (SELECT)"
+    ],
+    "moderation_actions": [
+      "moderation_actions_all (ALL)"
+    ],
+    "modifier_options": [
+      "modifier_options_modify (ALL)",
+      "modifier_options_select (SELECT)"
+    ],
+    "notification_preferences": [
+      "notification_preferences_modify (ALL)",
+      "notification_preferences_select (SELECT)"
+    ],
+    "order_items": [
+      "order_items_insert (INSERT)",
+      "order_items_select (SELECT)",
+      "order_items_update (UPDATE)"
+    ],
+    "order_policy_snapshots": [
+      "order_policy_snapshots_insert (INSERT)",
+      "order_policy_snapshots_select (SELECT)"
+    ],
+    "order_status_history": [
+      "order_status_history_insert (INSERT)",
+      "order_status_history_select (SELECT)"
+    ],
+    "otp_challenges": [
+      "otp_challenges_policy (ALL)"
+    ],
+    "payment_intents": [
+      "payment_intents_modify (ALL)",
+      "payment_intents_select (SELECT)"
+    ],
+    "permissions": [
+      "permissions_isolation (ALL)"
+    ],
+    "platform_role_permissions": [
+      "platform_role_permissions_isolation (ALL)"
+    ],
+    "platform_roles": [
+      "platform_roles_isolation (ALL)"
+    ],
+    "post_comments": [
+      "post_comments_modify (ALL)",
+      "post_comments_select (SELECT)"
+    ],
+    "post_hashtags": [
+      "post_hashtags_modify (ALL)",
+      "post_hashtags_select (SELECT)"
+    ],
+    "post_listing_tags": [
+      "post_listing_tags_modify (ALL)",
+      "post_listing_tags_select (SELECT)"
+    ],
+    "post_media": [
+      "post_media_modify (ALL)",
+      "post_media_select (SELECT)"
+    ],
+    "post_reactions": [
+      "post_reactions_modify (ALL)",
+      "post_reactions_select (SELECT)"
+    ],
+    "product_identifiers": [
+      "product_identifiers_modify (ALL)",
+      "product_identifiers_select (SELECT)"
+    ],
+    "quotation_line_items": [
+      "quotation_line_items_modify (ALL)",
+      "quotation_line_items_select (SELECT)"
+    ],
+    "refund_items": [
+      "refund_items_modify (ALL)",
+      "refund_items_select (SELECT)"
+    ],
+    "refunds": [
+      "refunds_modify (ALL)",
+      "refunds_select (SELECT)"
+    ],
+    "rental_assets": [
+      "rental_assets_modify (ALL)",
+      "rental_assets_select (SELECT)"
+    ],
+    "rental_bookings": [
+      "rental_bookings_isolation (ALL)"
+    ],
+    "rental_deposits": [
+      "rental_deposits_modify (ALL)",
+      "rental_deposits_select (SELECT)"
+    ],
+    "rental_inspections": [
+      "rental_inspections_modify (ALL)",
+      "rental_inspections_select (SELECT)"
+    ],
+    "rental_offerings": [
+      "rental_offerings_modify (ALL)",
+      "rental_offerings_select (SELECT)"
+    ],
+    "restaurant_menu_items": [
+      "restaurant_menu_items_modify (ALL)",
+      "restaurant_menu_items_select (SELECT)"
+    ],
+    "restaurant_menus": [
+      "restaurant_menus_modify (ALL)",
+      "restaurant_menus_select (SELECT)"
+    ],
+    "return_items": [
+      "return_items_modify (ALL)",
+      "return_items_select (SELECT)"
+    ],
+    "return_requests": [
+      "return_requests_modify (ALL)",
+      "return_requests_select (SELECT)"
+    ],
+    "review_responses": [
+      "review_responses_modify (ALL)",
+      "review_responses_select (SELECT)"
+    ],
+    "service_availability_slots": [
+      "service_availability_slots_modify (ALL)",
+      "service_availability_slots_select (SELECT)"
+    ],
+    "service_bookings": [
+      "service_bookings_isolation (ALL)"
+    ],
+    "service_offerings": [
+      "service_offerings_modify (ALL)",
+      "service_offerings_select (SELECT)"
+    ],
+    "service_quotations": [
+      "service_quotations_modify (ALL)",
+      "service_quotations_select (SELECT)"
+    ],
+    "shipments": [
+      "shipments_modify (ALL)",
+      "shipments_select (SELECT)"
+    ],
+    "social_posts": [
+      "social_posts_modify (ALL)",
+      "social_posts_select (SELECT)"
+    ],
+    "stock_reservations": [
+      "stock_reservations_insert (INSERT)",
+      "stock_reservations_select (SELECT)",
+      "stock_reservations_update (UPDATE)"
+    ],
+    "subscription_plans": [
+      "subscription_plans_public_policy (ALL)"
+    ],
+    "transactional_outbox_events": [
+      "transactional_outbox_events_all (ALL)"
+    ],
+    "user_addresses": [
+      "user_addresses_isolation (ALL)"
+    ],
+    "user_follows": [
+      "user_follows_modify (ALL)",
+      "user_follows_select (SELECT)"
+    ],
+    "user_notifications": [
+      "user_notifications_modify (ALL)",
+      "user_notifications_select (SELECT)"
+    ],
+    "user_platform_roles": [
+      "user_platform_roles_modify (ALL)",
+      "user_platform_roles_select (SELECT)"
+    ],
+    "user_profiles": [
+      "user_profiles_modify (ALL)",
+      "user_profiles_select (SELECT)"
+    ],
+    "users": [
+      "users_insert (INSERT)",
+      "users_select (SELECT)",
+      "users_update (UPDATE)"
+    ],
+    "vendor_branches": [
+      "vendor_branches_modify (ALL)",
+      "vendor_branches_select (SELECT)"
+    ],
+    "vendor_conversations": [
+      "vendor_conversations_modify (ALL)",
+      "vendor_conversations_select (SELECT)"
+    ],
+    "vendor_ledger_entries": [
+      "vendor_ledger_insert (INSERT)",
+      "vendor_ledger_select (SELECT)"
+    ],
+    "vendor_listings": [
+      "vendor_listings_delete (DELETE)",
+      "vendor_listings_insert (INSERT)",
+      "vendor_listings_select (SELECT)",
+      "vendor_listings_update (UPDATE)"
+    ],
+    "vendor_member_branch_scopes": [
+      "vendor_member_branch_scopes_tenant_isolation (ALL)"
+    ],
+    "vendor_memberships": [
+      "vendor_memberships_modify (ALL)",
+      "vendor_memberships_select (SELECT)"
+    ],
+    "vendor_orders": [
+      "vendor_orders_tenant_isolation (ALL)"
+    ],
+    "vendor_role_permissions": [
+      "vendor_role_permissions_modify (ALL)",
+      "vendor_role_permissions_select (SELECT)"
+    ],
+    "vendor_roles": [
+      "vendor_roles_modify (ALL)",
+      "vendor_roles_select (SELECT)"
+    ],
+    "vendor_subscriptions": [
+      "vendor_subscriptions_modify (ALL)",
+      "vendor_subscriptions_select (SELECT)"
+    ],
+    "vendors": [
+      "vendors_insert_policy (INSERT)",
+      "vendors_select_policy (SELECT)",
+      "vendors_mutate_policy (UPDATE)"
+    ],
+    "verified_leads": [
+      "verified_leads_modify (ALL)",
+      "verified_leads_select (SELECT)"
+    ],
+    "verified_reviews": [
+      "verified_reviews_modify (ALL)",
+      "verified_reviews_select (SELECT)"
+    ],
+    "webhook_events": [
+      "webhook_events_all (ALL)"
+    ]
+  }
+}

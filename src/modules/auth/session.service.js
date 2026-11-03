@@ -1,0 +1,417 @@
+// =========================================================================
+// ONE KEEP — Application Session Management Service
+// Device-level session registry, provider-session mapping, and 30-day absolute expiry
+// =========================================================================
+
+const crypto = require('crypto');
+const AppError = require('../../shared/errors/AppError');
+const { ErrorCodes } = require('../../shared/errors/constants');
+
+// Strict 30-day absolute application session lifetime (720 hours)
+const ABSOLUTE_SESSION_LIFETIME_HOURS = 720;
+const ABSOLUTE_SESSION_LIFETIME_MS = ABSOLUTE_SESSION_LIFETIME_HOURS * 60 * 60 * 1000;
+
+class SessionService {
+  /**
+   * @param {import('@prisma/client').PrismaClient} prisma
+   */
+  constructor(prisma) {
+    this.prisma = prisma;
+  }
+
+  /**
+   * Cryptographically hashes a string with SHA-256 (utility method)
+   * 
+   * @param {string} value
+   * @returns {string}
+   */
+  hashToken(value) {
+    return crypto.createHash('sha256').update(value).digest('hex');
+  }
+
+  /**
+   * Find an existing active application session for a verified provider session,
+   * or provision a new ONE KEEP application session mapped 1:1 to it.
+   * 
+   * Enforces idempotent session bootstrap and the approved 30-day absolute session ceiling.
+   * 
+   * @param {Object} params
+   * @param {string} params.userId
+   * @param {string} params.providerSessionId - The verified Supabase JWT session_id
+   * @param {string} [params.userAgent]
+   * @param {string} [params.ipAddress]
+   * @param {string} [params.deviceType='UNKNOWN']
+   * @param {string} [params.deviceLabel]
+   * @returns {Promise<Object>}
+   */
+  async findOrCreateByProviderSession({
+    userId,
+    providerSessionId,
+    userAgent = null,
+    ipAddress = null,
+    deviceType = 'UNKNOWN',
+    deviceLabel = null,
+  }) {
+    if (!userId || !providerSessionId) {
+      throw new AppError('userId and providerSessionId are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    // 1. Check for existing session mapped to this provider session (unique on supabaseSessionId)
+    const existing = await this.prisma.authSession.findFirst({
+      where: {
+        supabaseSessionId: providerSessionId,
+      },
+    });
+
+    if (existing) {
+      // Validate revocation
+      if (existing.isRevoked) {
+        throw new AppError('Session has been revoked', 401, ErrorCodes.SESSION_REVOKED);
+      }
+
+      // Enforce 30-day absolute ceiling: NEVER extend expiresAt upon token refresh or activity
+      if (existing.expiresAt <= new Date()) {
+        throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
+      }
+
+      // Record activity timestamp & update device metadata if client provided specific values
+      const updates = { lastActivityAt: new Date() };
+      if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
+        updates.deviceType = deviceType;
+        existing.deviceType = deviceType;
+      }
+      if (deviceLabel && !existing.deviceLabel) {
+        updates.deviceLabel = deviceLabel;
+        existing.deviceLabel = deviceLabel;
+      }
+
+      this.prisma.authSession.update({
+        where: { id: existing.id },
+        data: updates,
+      }).catch(() => {});
+
+      return existing;
+    }
+
+    // 2. Create new application session with fixed 30-day absolute lifetime
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ABSOLUTE_SESSION_LIFETIME_MS);
+
+    try {
+      const newSession = await this.prisma.authSession.create({
+        data: {
+          userId,
+          supabaseSessionId: providerSessionId,
+          deviceType,
+          deviceLabel: deviceLabel || (userAgent ? userAgent.substring(0, 50) : null),
+          userAgent,
+          ipAddress,
+          isRevoked: false,
+          expiresAt,
+          lastActivityAt: now,
+        },
+      });
+
+      return newSession;
+    } catch (err) {
+      // Handle concurrent race condition idempotently
+      if (err.code === 'P2002' || (err.message && err.message.includes('unique constraint'))) {
+        const raceExisting = await this.prisma.authSession.findFirst({
+          where: { supabaseSessionId: providerSessionId },
+        });
+        if (raceExisting) {
+          return raceExisting;
+        }
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Create an application device session directly (e.g. bootstrap endpoint)
+   * 
+   * @param {Object} params
+   * @param {string} params.userId
+   * @param {string} [params.supabaseSessionId]
+   * @param {string} [params.userAgent]
+   * @param {string} [params.ipAddress]
+   * @param {string} [params.deviceType='UNKNOWN']
+   * @param {string} [params.deviceLabel]
+   * @param {number} [params.ttlHours=720] - Default 30 days
+   * @returns {Promise<{ sessionId: string, sessionToken: string, expiresAt: Date, deviceType: string, deviceLabel: string|null }>}
+   */
+  async createSession({
+    userId,
+    supabaseSessionId = null,
+    userAgent = null,
+    ipAddress = null,
+    deviceType = 'UNKNOWN',
+    deviceLabel = null,
+    ttlHours = ABSOLUTE_SESSION_LIFETIME_HOURS,
+  }) {
+    if (!userId) {
+      throw new AppError('userId is required to create a session', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const providerSessionId = supabaseSessionId || crypto.randomUUID();
+    const now = new Date();
+    // Strict 30-day ceiling: cannot exceed 30 days
+    const effectiveTtlMs = Math.min(ttlHours * 60 * 60 * 1000, ABSOLUTE_SESSION_LIFETIME_MS);
+    const expiresAt = new Date(now.getTime() + effectiveTtlMs);
+
+    try {
+      const session = await this.prisma.authSession.create({
+        data: {
+          userId,
+          supabaseSessionId: providerSessionId,
+          deviceType,
+          deviceLabel: deviceLabel || (userAgent ? userAgent.substring(0, 50) : null),
+          userAgent,
+          ipAddress,
+          isRevoked: false,
+          expiresAt,
+          lastActivityAt: now,
+        },
+      });
+
+      return {
+        sessionId: session.id,
+        sessionToken: providerSessionId,
+        expiresAt: session.expiresAt,
+        deviceType: session.deviceType,
+        deviceLabel: session.deviceLabel,
+      };
+    } catch (err) {
+      if (err.code === 'P2002' || (err.message && err.message.includes('unique constraint'))) {
+        const existing = await this.prisma.authSession.findFirst({
+          where: { supabaseSessionId: providerSessionId },
+        });
+        if (existing) {
+          if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
+            existing.deviceType = deviceType;
+            await this.prisma.authSession.update({
+              where: { id: existing.id },
+              data: { deviceType },
+            }).catch(() => {});
+          }
+          return {
+            sessionId: existing.id,
+            sessionToken: existing.supabaseSessionId,
+            expiresAt: existing.expiresAt,
+            deviceType: existing.deviceType,
+            deviceLabel: existing.deviceLabel,
+          };
+        }
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Validate an active session using its ID and/or provider session ID
+   * Enforces immediate revocation check and strict 30-day absolute expiration
+   * 
+   * @param {string} sessionId
+   * @param {string} [providerSessionId]
+   * @returns {Promise<Object>}
+   */
+  async validateSession(sessionId, providerSessionId = null) {
+    if (!sessionId && !providerSessionId) {
+      throw new AppError('Session identifier required', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+
+    let session = null;
+    if (sessionId) {
+      session = await this.prisma.authSession.findUnique({
+        where: { id: sessionId },
+      });
+    }
+
+    if (!session && providerSessionId) {
+      session = await this.prisma.authSession.findFirst({
+        where: { supabaseSessionId: providerSessionId },
+      });
+    }
+
+    if (!session) {
+      throw new AppError('Session not found', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+
+    // 1. Immediate invalidation check
+    if (session.isRevoked) {
+      throw new AppError('Session has been revoked', 401, ErrorCodes.SESSION_REVOKED);
+    }
+
+    // 2. Strict 30-day absolute expiry check
+    if (session.expiresAt <= new Date()) {
+      throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
+    }
+
+    // 3. Update activity timestamp (non-blocking) without extending expiresAt
+    this.prisma.authSession.update({
+      where: { id: session.id },
+      data: { lastActivityAt: new Date() },
+    }).catch(() => {});
+
+    return session;
+  }
+
+  /**
+   * List all active, non-revoked sessions for a specific user
+   * Sanitizes output to strictly omit raw token hashes
+   * 
+   * @param {string} userId
+   * @param {string} [currentSessionId]
+   * @returns {Promise<Array<Object>>}
+   */
+  async getUserActiveSessions(userId, currentSessionId = null) {
+    if (!userId) {
+      throw new AppError('userId is required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const sessions = await this.prisma.authSession.findMany({
+      where: {
+        userId,
+        isRevoked: false,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { lastActivityAt: 'desc' },
+      select: {
+        id: true,
+        userId: true,
+        supabaseSessionId: true,
+        deviceType: true,
+        deviceLabel: true,
+        userAgent: true,
+        ipAddress: true,
+        lastActivityAt: true,
+        createdAt: true,
+        expiresAt: true,
+      },
+    });
+
+    return sessions.map(s => ({
+      ...s,
+      isCurrent: currentSessionId ? (s.id === currentSessionId || s.supabaseSessionId === currentSessionId) : false,
+    }));
+  }
+
+  /**
+   * Revoke a single session belonging to a user (immediate API access termination)
+   * 
+   * @param {string} userId
+   * @param {string} sessionId
+   * @param {string} [reason='USER_REVOCATION']
+   * @returns {Promise<Object>}
+   */
+  async revokeSession(userId, sessionId, reason = 'USER_REVOCATION') {
+    if (!userId || !sessionId) {
+      throw new AppError('userId and sessionId are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    let session = await this.prisma.authSession.findUnique({
+      where: { id: sessionId },
+    });
+
+    // Also allow finding by supabaseSessionId
+    if (!session) {
+      session = await this.prisma.authSession.findFirst({
+        where: { supabaseSessionId: sessionId, userId },
+      });
+    }
+
+    if (!session) {
+      throw new AppError('Session not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    // Server-side ownership enforcement: user cannot revoke another user's session
+    if (session.userId !== userId) {
+      throw new AppError('Unauthorized to revoke this session', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    if (session.isRevoked) {
+      return { success: true, message: 'Session already revoked' };
+    }
+
+    return this.prisma.authSession.update({
+      where: { id: session.id },
+      data: {
+        isRevoked: true,
+        revokedAt: new Date(),
+        revocationReason: reason,
+      },
+      select: {
+        id: true,
+        isRevoked: true,
+        revokedAt: true,
+        revocationReason: true,
+      },
+    });
+  }
+
+  /**
+   * Revoke all other active sessions for a user (logout other devices)
+   * 
+   * @param {string} userId
+   * @param {string} currentSessionId
+   * @param {string} [reason='LOGOUT_OTHER_DEVICES']
+   * @returns {Promise<{ count: number }>}
+   */
+  async revokeAllOtherSessions(userId, currentSessionId, reason = 'LOGOUT_OTHER_DEVICES') {
+    if (!userId) {
+      throw new AppError('userId is required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const where = {
+      userId,
+      isRevoked: false,
+    };
+
+    if (currentSessionId) {
+      where.NOT = [
+        { id: currentSessionId },
+        { supabaseSessionId: currentSessionId },
+      ];
+    }
+
+    const result = await this.prisma.authSession.updateMany({
+      where,
+      data: {
+        isRevoked: true,
+        revokedAt: new Date(),
+        revocationReason: reason,
+      },
+    });
+
+    return { count: result.count };
+  }
+
+  /**
+   * Revoke all active sessions for a user
+   * 
+   * @param {string} userId
+   * @param {string} [reason='USER_LOGOUT_ALL']
+   * @returns {Promise<{ count: number }>}
+   */
+  async revokeAllUserSessions(userId, reason = 'USER_LOGOUT_ALL') {
+    if (!userId) {
+      throw new AppError('userId is required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const result = await this.prisma.authSession.updateMany({
+      where: {
+        userId,
+        isRevoked: false,
+      },
+      data: {
+        isRevoked: true,
+        revokedAt: new Date(),
+        revocationReason: reason,
+      },
+    });
+
+    return { count: result.count };
+  }
+}
+
+module.exports = SessionService;

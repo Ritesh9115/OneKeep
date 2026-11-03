@@ -1,0 +1,1266 @@
+# ONE KEEP — Central API Catalogue (Master Specification)
+
+**Single Authoritative Human-Readable API Catalogue for the ONE KEEP Modular Monolith**  
+*Maintained continuously across all 13 Backend Engineering Roadmap Parts.*
+
+---
+
+## 1. Architectural Standards & Response Envelopes
+
+All client applications (React Web Storefront, React Native Mobile App, Vendor Portal, Admin Dashboard) interface with the backend via the unified `/api/v1` namespace.
+
+### Standard Success Envelope
+All successful HTTP responses return HTTP `200 OK` or `201 CREATED` with the following structure:
+```json
+{
+  "success": true,
+  "data": { ... },
+  "meta": {
+    "page": 1,
+    "limit": 20,
+    "total": 142
+  }
+}
+```
+
+### Standard Error Envelope
+All error responses return standard HTTP error status codes (`400`, `401`, `403`, `404`, `409`, `422`, `429`, `500`, `503`) with a standardized error structure:
+```json
+{
+  "success": false,
+  "error": {
+    "code": "ERROR_CODE_STRING",
+    "message": "Human readable error description",
+    "details": { ... }
+  }
+}
+```
+
+### Standard Headers & Security Controls
+- **`X-Request-ID`**: Unique UUID assigned or propagated on every incoming request and mirrored in response headers for end-to-end tracing.
+- **`X-Monitoring-Secret`**: Privileged header used by authorized infrastructure monitoring tools (Datadog, Prometheus, CloudWatch) to retrieve detailed runtime diagnostic metrics on health probes.
+- **`X-Content-Type-Options: nosniff`**: Enforces strict MIME typing.
+- **`X-Frame-Options: DENY`**: Protects against clickjacking.
+- **`Referrer-Policy: strict-origin-when-cross-origin`**: Protects user privacy across cross-origin transitions.
+- **`Access-Control-Allow-Origin`**: Managed dynamically via backend CORS configuration. Strict domain allowlist in production; permits non-browser native mobile clients without an `Origin` header.
+
+---
+
+## 2. API Module Directory & Status Overview
+
+| Module ID | Domain Module | Roadmap Part | Total APIs | Implemented | Status |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **MOD-01** | **Health & Readiness** | **Part 1** | **3** | **3** | `IMPLEMENTED (TESTED)` |
+| **MOD-02** | **Auth & Session Management** | **Part 2** | **6** | **6** | `IMPLEMENTED (TESTED)` |
+| **MOD-03** | **Users, RBAC, Vendors, Branches & Compliance** | **Part 3** | **31** | **31** | `IMPLEMENTED (TESTED)` |
+| **MOD-04** | Categories, Catalogue & PostGIS Discovery | Part 4 | 18 | 0 | `PLANNED` |
+| **MOD-05** | Inventory, Transfers & POS | Part 5 | 12 | 0 | `PLANNED` |
+| **MOD-06** | Carts, Checkout & Orders | Part 6 | 15 | 0 | `PLANNED` |
+| **MOD-07** | Payments, Invoices, Ledger & Refunds | Part 7 | 14 | 0 | `PLANNED` |
+| **MOD-08** | Delivery, Shipments & 3PL | Part 8 | 12 | 0 | `PLANNED` |
+| **MOD-09** | Restaurant Menus & KOT | Part 9 | 10 | 0 | `PLANNED` |
+| **MOD-10** | **Service Appointments & Rentals** | **Part 10** | **14** | **14** | `IMPLEMENTED (TESTED)` |
+| **MOD-11** | **Subscriptions, Leads & Monetization** | **Part 11** | **12** | **12** | `IMPLEMENTED (TESTED)` |
+| **MOD-12** | Social Feed, Reviews & Messaging | Part 12 | 16 | 0 | `PLANNED` |
+| **MOD-13** | Notifications, Outbox & System Ops | Part 13 | 12 | 0 | `PLANNED` |
+
+---
+
+## 3. Module 01: Health & System Readiness APIs
+
+### API-HLTH-01: Health Overview
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-HLTH-01` |
+| **Module** | `MOD-01` (Health & Readiness) |
+| **API Name** | Basic Health Overview |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/health` (also aliased at `/health`) |
+| **Purpose** | Returns basic service operational health and ISO timestamp. When called by authorized infrastructure monitoring with `X-Monitoring-Secret`, returns detailed process metrics. |
+| **Authentication**| `Public` (No credentials required for basic response; `X-Monitoring-Secret` header for privileged diagnostics) |
+| **Permission** | None |
+| **Resource Scope**| Global platform instance |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response (Public)**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "status": "UP",<br>    "timestamp": "2026-11-01T03:00:00.000Z"<br>  }<br>}<br>``` |
+| **Success Response (Authorized Monitoring)**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "status": "UP",<br>    "timestamp": "2026-11-01T03:00:00.000Z",<br>    "uptimeSeconds": 142,<br>    "pid": 32339,<br>    "environment": "development",<br>    "version": "1.0.0",<br>    "memory": {<br>      "rssMb": 68,<br>      "heapUsedMb": 14,<br>      "heapTotalMb": 20<br>    }<br>  }<br>}<br>``` |
+| **Error Responses**| None under normal execution |
+| **Side Effects** | None (read-only) |
+| **Transaction Behaviour** | None |
+| **Idempotency** | Naturally idempotent |
+| **Rate Limits** | 60 requests/minute per IP |
+| **Validation** | None |
+| **Source Files** | `src/modules/health/health.routes.js`<br>`src/modules/health/health.controller.js`<br>`src/modules/health/health.service.js` |
+| **Tests** | `tests/backend-foundation.test.js` (`public GET /health returns minimal UP status without process diagnostics`, `internal monitoring GET /health with X-Monitoring-Secret returns detailed metrics`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-HLTH-02: Process Liveness Check
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-HLTH-02` |
+| **Module** | `MOD-01` (Health & Readiness) |
+| **API Name** | Process Liveness Probe |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/health/liveness` |
+| **Purpose** | Kubernetes / ECS container liveness probe to verify Node.js event loop responsiveness without leaking internal process details to public callers. |
+| **Authentication**| `Public` (Sanitized minimal response; detailed metrics via `X-Monitoring-Secret`) |
+| **Permission** | None |
+| **Resource Scope**| Container process |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response (Public)**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "status": "UP",<br>    "timestamp": "2026-11-01T03:00:00.000Z"<br>  }<br>}<br>``` |
+| **Error Responses**| Process hung (upstream gateway timeout 504) |
+| **Side Effects** | None |
+| **Transaction Behaviour** | None |
+| **Idempotency** | Naturally idempotent |
+| **Rate Limits** | 120 requests/minute (monitoring probes) |
+| **Validation** | None |
+| **Source Files** | `src/modules/health/health.routes.js`<br>`src/modules/health/health.controller.js`<br>`src/modules/health/health.service.js` |
+| **Tests** | `tests/backend-foundation.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-HLTH-03: Dependency & Database Readiness Check
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-HLTH-03` |
+| **Module** | `MOD-01` (Health & Readiness) |
+| **API Name** | Downstream Readiness Probe |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/health/readiness` |
+| **Purpose** | Verifies that the backend can successfully query the PostgreSQL database (`SELECT 1 as ping`). Returns generic 200/503 to public callers; exposes latency and check details only to authorized monitoring agents. |
+| **Authentication**| `Public` |
+| **Permission** | None |
+| **Resource Scope**| Downstream PostgreSQL connectivity |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response (Public)**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "status": "READY",<br>    "timestamp": "2026-11-01T03:00:00.000Z"<br>  }<br>}<br>``` |
+| **Success Response (Authorized Monitoring)**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "status": "READY",<br>    "timestamp": "2026-11-01T03:00:00.000Z",<br>    "environment": "development",<br>    "uptimeSeconds": 142,<br>    "version": "1.0.0",<br>    "checks": {<br>      "database": {<br>        "status": "CONNECTED",<br>        "latencyMs": 4<br>      }<br>    }<br>  }<br>}<br>``` |
+| **Error Response (Public)**| `503 Service Unavailable`<br>```json<br>{<br>  "success": false,<br>  "error": {<br>    "code": "SERVICE_UNAVAILABLE",<br>    "message": "Service is currently not ready to handle traffic"<br>  }<br>}<br>``` |
+| **Error Response (Authorized Monitoring)**| `503 Service Unavailable`<br>```json<br>{<br>  "success": false,<br>  "error": {<br>    "code": "DATABASE_UNAVAILABLE",<br>    "message": "Database readiness check failed",<br>    "details": {<br>      "status": "UNHEALTHY",<br>      "checks": {<br>        "database": {<br>          "status": "DISCONNECTED",<br>          "latencyMs": 15,<br>          "error": "Connection failed [REDACTED_HOST]"<br>        }<br>      }<br>    }<br>  }<br>}<br>``` |
+| **Side Effects** | Executes lightweight `SELECT 1` ping against PostgreSQL |
+| **Transaction Behaviour** | Auto-commit single roundtrip query |
+| **Idempotency** | Naturally idempotent |
+| **Rate Limits** | 60 requests/minute |
+| **Validation** | None |
+| **Source Files** | `src/modules/health/health.routes.js`<br>`src/modules/health/health.controller.js`<br>`src/modules/health/health.service.js`<br>`src/infrastructure/prisma/client.js` |
+| **Tests** | `tests/backend-foundation.test.js` (`public GET /api/v1/health/readiness returns minimal 200 READY when database is healthy`, `public GET /api/v1/health/readiness returns generic 503 without leaking raw DB errors`, `internal monitoring GET /api/v1/health/readiness returns detailed breakdown on 503`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+
+---
+
+## 4. Module 02: Authentication & Session Management APIs
+
+### API-AUTH-01: Get Current User Context & Profile
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-AUTH-01` |
+| **Module** | `MOD-02` (Auth & Session Management) |
+| **API Name** | Get Current User Context |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/auth/me` |
+| **Purpose** | Retrieves the authenticated user's canonical identity, profile, platform roles, permissions, vendor memberships, and active session summary. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`) |
+| **Permission** | None (Any active authenticated user) |
+| **Resource Scope**| Current user account |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "user": {<br>      "id": "018f4a12-881c-7000-8000-111122223333",<br>      "email": "user@onekeep.local",<br>      "phoneNumber": "+919988776655",<br>      "displayName": "Test User",<br>      "isActive": true,<br>      "profile": { ... }<br>    },<br>    "platformRoles": ["CUSTOMER"],<br>    "permissions": ["orders:read", "addresses:manage"],<br>    "vendorMemberships": [],<br>    "activeSession": {<br>      "sessionId": "018f4a12-...",<br>      "deviceType": "MOBILE",<br>      "deviceLabel": "Pixel 8"<br>    }<br>  },<br>  "meta": {<br>    "message": "User profile retrieved successfully"<br>  }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized` (`AUTH_REQUIRED`, `TOKEN_EXPIRED`, `TOKEN_INVALID`, `SESSION_REVOKED`)<br>`403 Forbidden` (`USER_SUSPENDED`, `USER_INACTIVE`) |
+| **Side Effects** | Updates user `lastLoginAt` if greater than threshold |
+| **Transaction Behaviour** | Read-only with optional lastLoginAt update |
+| **Idempotency** | Naturally idempotent |
+| **Rate Limits** | 60 requests/minute per authenticated user |
+| **Validation** | Verified JWT signature and active user validation |
+| **Source Files** | `src/modules/auth/auth.routes.js`<br>`src/modules/auth/auth.controller.js`<br>`src/modules/auth/auth.service.js`<br>`src/middleware/auth/authenticate.js` |
+| **Tests** | `tests/part2-auth-sessions.test.js` (`GET /api/v1/auth/me rejects request without Bearer token`, `GET /api/v1/auth/me returns 401 on expired or invalid token`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-AUTH-02: Bootstrap Application Session
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-AUTH-02` |
+| **Module** | `MOD-02` (Auth & Session Management) |
+| **API Name** | Bootstrap Application Session |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/auth/session/bootstrap` |
+| **Purpose** | Exchanges a verified Supabase JWT for an application device session, recording device metadata (`deviceType`, `deviceLabel`, `userAgent`, `ipAddress`) and storing a SHA-256 session token hash in `auth_sessions`. |
+| **Authentication**| `Bearer Token` (`optionalAuth`, verified JWT required in handler or header) |
+| **Permission** | None |
+| **Resource Scope**| User session registry |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | ```json<br>{<br>  "deviceType": "MOBILE",<br>  "deviceLabel": "Pixel 8 Pro"<br>}<br>``` |
+| **Success Response**| `201 Created`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "user": {<br>      "id": "018f4a12-881c-7000-8000-111122223333",<br>      "email": "user@onekeep.local"<br>    },<br>    "session": {<br>      "sessionId": "018f4a13-...",<br>      "sessionToken": "raw_device_session_token_returned_once",<br>      "deviceType": "MOBILE",<br>      "deviceLabel": "Pixel 8 Pro",<br>      "expiresAt": "2026-12-01T12:00:00.000Z"<br>    }<br>  },<br>  "meta": {<br>    "message": "Application session created successfully"<br>  }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized` (`AUTH_REQUIRED`, `TOKEN_INVALID`, `TOKEN_EXPIRED`)<br>`429 Too Many Requests` (`TOO_MANY_REQUESTS`) |
+| **Side Effects** | Provisions user idempotently in `public.users` if new; creates record in `auth_sessions`; stores SHA-256 token hash |
+| **Transaction Behaviour** | Atomic database transaction for user bootstrap and session insert |
+| **Idempotency** | Creates distinct device session per invocation |
+| **Rate Limits** | 10 requests/minute per IP (`authRateLimiter`) |
+| **Validation** | JSON body validation for deviceType enum (`MOBILE`, `DESKTOP`, `TABLET`, `POS_TERMINAL`, `UNKNOWN`) |
+| **Source Files** | `src/modules/auth/auth.routes.js`<br>`src/modules/auth/auth.controller.js`<br>`src/modules/auth/session.service.js` |
+| **Tests** | `tests/part2-auth-sessions.test.js` (`POST /api/v1/auth/session/bootstrap creates session for valid Supabase token`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-AUTH-03: List Active Device Sessions
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-AUTH-03` |
+| **Module** | `MOD-02` (Auth & Session Management) |
+| **API Name** | List Active Device Sessions |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/auth/sessions` |
+| **Purpose** | Lists all active, non-expired, and non-revoked device sessions for the authenticated user for security auditing. Omits secret token hashes. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`) |
+| **Permission** | None |
+| **Resource Scope**| Authenticated user's sessions |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "sessions": [<br>      {<br>        "id": "018f4a13-...",<br>        "deviceType": "MOBILE",<br>        "deviceLabel": "Pixel 8 Pro",<br>        "lastActivityAt": "2026-11-01T10:00:00.000Z",<br>        "expiresAt": "2026-12-01T10:00:00.000Z",<br>        "isCurrent": true<br>      }<br>    ]<br>  },<br>  "meta": {<br>    "message": "Active sessions retrieved successfully"<br>  }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized` (`AUTH_REQUIRED`, `SESSION_REVOKED`) |
+| **Side Effects** | None (read-only) |
+| **Transaction Behaviour** | Read-only query against `auth_sessions` |
+| **Idempotency** | Naturally idempotent |
+| **Rate Limits** | 30 requests/minute |
+| **Validation** | User ownership enforced via `req.auth.userId` |
+| **Source Files** | `src/modules/auth/auth.routes.js`<br>`src/modules/auth/auth.controller.js`<br>`src/modules/auth/session.service.js` |
+| **Tests** | `tests/part2-auth-sessions.test.js` (`lists only active sessions for the specific user and omits secret hashes`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-AUTH-04: Revoke Device Session
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-AUTH-04` |
+| **Module** | `MOD-02` (Auth & Session Management) |
+| **API Name** | Revoke Specific Device Session |
+| **HTTP Method** | `DELETE` |
+| **Endpoint URL** | `/api/v1/auth/sessions/:sessionId` |
+| **Purpose** | Allows a user to remotely revoke access from a specific device (e.g. lost phone). Immediately marks session `is_revoked = true` with reason `USER_REVOKED`. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `sensitiveActionRateLimiter`) |
+| **Permission** | None (User ownership enforced) |
+| **Resource Scope**| Specific session owned by current user |
+| **Path Parameters**| `sessionId` (UUID) — The identifier of the device session to revoke |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "revoked": true,<br>    "sessionId": "018f4a13-..."<br>  },<br>  "meta": {<br>    "message": "Session revoked successfully"<br>  }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`403 Forbidden` (`FORBIDDEN` — attempting to revoke session owned by another user)<br>`404 Not Found` (`NOT_FOUND` — session not found) |
+| **Side Effects** | Updates `auth_sessions` row (`is_revoked = true`, `revocation_reason = 'USER_REVOKED'`) |
+| **Transaction Behaviour** | Single-row update with ownership verification |
+| **Idempotency** | Idempotent |
+| **Rate Limits** | 5 requests/minute (`sensitiveActionRateLimiter`) |
+| **Validation** | Validates `sessionId` format and verifies `session.userId === req.auth.userId` |
+| **Source Files** | `src/modules/auth/auth.routes.js`<br>`src/modules/auth/auth.controller.js`<br>`src/modules/auth/session.service.js` |
+| **Tests** | `tests/part2-auth-sessions.test.js` (`revoking a session immediately invalidates it`, `user cannot revoke another user session (ownership enforced)`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-AUTH-05: Logout Current Session
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-AUTH-05` |
+| **Module** | `MOD-02` (Auth & Session Management) |
+| **API Name** | Logout Current Session |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/auth/logout` |
+| **Purpose** | Immediately logs out the current device session, marking it revoked in `auth_sessions`. Subsequent requests using this session identifier receive `401 Unauthorized` (`SESSION_REVOKED`). |
+| **Authentication**| `Bearer Token` (`authenticate`) |
+| **Permission** | None |
+| **Resource Scope**| Current active session |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "loggedOut": true<br>  },<br>  "meta": {<br>    "message": "Logged out successfully"<br>  }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized` (`AUTH_REQUIRED`, `TOKEN_EXPIRED`) |
+| **Side Effects** | Sets `is_revoked = true` on `auth_sessions` record |
+| **Transaction Behaviour** | Single-row update |
+| **Idempotency** | Idempotent |
+| **Rate Limits** | 30 requests/minute |
+| **Validation** | Session ID resolved from `req.auth.sessionId` |
+| **Source Files** | `src/modules/auth/auth.routes.js`<br>`src/modules/auth/auth.controller.js`<br>`src/modules/auth/session.service.js` |
+| **Tests** | `tests/part2-auth-sessions.test.js` (`POST /api/v1/auth/logout requires authenticated session and revokes it`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-AUTH-06: Logout All Device Sessions
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-AUTH-06` |
+| **Module** | `MOD-02` (Auth & Session Management) |
+| **API Name** | Logout All Devices |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/auth/logout-all` |
+| **Purpose** | Immediately revokes all active device sessions for the authenticated user across all mobile and desktop devices. |
+| **Authentication**| `Bearer Token` (`authenticate`, `sensitiveActionRateLimiter`) |
+| **Permission** | None |
+| **Resource Scope**| All sessions owned by user |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "success": true,<br>  "data": {<br>    "revokedCount": 3<br>  },<br>  "meta": {<br>    "message": "All sessions revoked successfully"<br>  }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`429 Too Many Requests` |
+| **Side Effects** | Sets `is_revoked = true` on all active `auth_sessions` for `user_id` |
+| **Transaction Behaviour** | Multi-row batch update inside single transaction |
+| **Idempotency** | Idempotent |
+| **Rate Limits** | 5 requests/minute (`sensitiveActionRateLimiter`) |
+| **Validation** | Scoped strictly to `req.auth.userId` |
+| **Source Files** | `src/modules/auth/auth.routes.js`<br>`src/modules/auth/auth.controller.js`<br>`src/modules/auth/session.service.js` |
+| **Tests** | `tests/part2-auth-sessions.test.js` (`revokeAllOtherSessions revokes all other devices while preserving current`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+
+---
+
+## 5. Module 03: Users, RBAC, Vendors, Branches & Compliance APIs
+
+### API-USER-01: Get Current User Private Profile
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-01` |
+| **Module** | `MOD-03` (Users, RBAC, Vendors, Branches & Compliance) |
+| **API Name** | Get Private Profile |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/users/me` |
+| **Purpose** | Retrieves the complete private profile of the currently authenticated user including personal details, addresses, active vendor memberships, and platform roles. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`) |
+| **Permission** | None (Own user scope) |
+| **Resource Scope**| Authenticated user |
+| **Path Parameters**| None |
+| **Query Parameters**| None |
+| **Request Body** | None |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "id": "018f4a12-...",<br>    "email": "user@example.com",<br>    "phoneNumber": "+919876543210",<br>    "displayName": "Alice Johnson",<br>    "userAddresses": [],<br>    "platformRoles": [],<br>    "vendorMemberships": []<br>  }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`403 Forbidden` (`FORBIDDEN`) |
+| **Side Effects** | None |
+| **Transaction Behaviour** | Read-only query |
+| **Idempotency** | Naturally idempotent |
+| **Rate Limits** | 60 requests/minute |
+| **Validation** | Token and active account status validation |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/modules/users/user.controller.js`<br>`src/modules/users/user.service.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`GET /api/v1/users/me returns authenticated private profile`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-USER-02: Update Current User Profile
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-02` |
+| **Module** | `MOD-03` |
+| **API Name** | Update Profile |
+| **HTTP Method** | `PATCH` |
+| **Endpoint URL** | `/api/v1/users/me` |
+| **Purpose** | Updates editable user profile fields (`displayName`, `avatarMediaId`, `preferredLanguage`, `marketingOptIn`, `metadata`). Disallows direct updates to sensitive identity fields (`email`, `phoneNumber`). |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `sensitiveActionRateLimiter`) |
+| **Permission** | None (Own user scope) |
+| **Resource Scope**| Authenticated user |
+| **Request Body** | ```json<br>{<br>  "displayName": "Alice Smith",<br>  "preferredLanguage": "en"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": { ... }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request`<br>`401 Unauthorized`<br>`429 Too Many Requests` |
+| **Side Effects** | Updates `users` and upserts `user_profiles` |
+| **Transaction Behaviour** | Atomic database transaction |
+| **Idempotency** | Idempotent |
+| **Rate Limits** | 10 requests/minute |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/modules/users/user.controller.js`<br>`src/modules/users/user.service.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`PATCH /api/v1/users/me updates profile fields`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-USER-03: Request Sensitive Identity Change
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-03` |
+| **Module** | `MOD-03` |
+| **API Name** | Request Sensitive Identity Change |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/users/me/sensitive-change/request` |
+| **Purpose** | Initiates an email or phone change workflow. Generates a salted cryptographic HMAC-SHA256 OTP challenge. Plaintext OTP is NEVER stored in database. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `sensitiveActionRateLimiter`) |
+| **Permission** | None |
+| **Resource Scope**| Authenticated user |
+| **Request Body** | ```json<br>{<br>  "type": "PHONE",<br>  "newValue": "+919876543211"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "challengeId": "uuid",<br>    "type": "PHONE",<br>    "destinationMasked": "+91******3211"<br>  }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request`<br>`409 Conflict` (if new value already registered)<br>`429 Too Many Requests` |
+| **Side Effects** | Inserts challenge into `otp_challenges` |
+| **Transaction Behaviour** | Atomic transaction with collision check |
+| **Idempotency** | Non-idempotent (creates new challenge) |
+| **Rate Limits** | 5 requests/minute |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`sensitive identity change creates cryptographic OTP challenge`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-USER-04: Verify Sensitive Identity Change
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-04` |
+| **Module** | `MOD-03` |
+| **API Name** | Verify Sensitive Identity Change |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/users/me/sensitive-change/verify` |
+| **Purpose** | Verifies OTP code against active unexpired challenge and commits update to user identity record. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `sensitiveActionRateLimiter`) |
+| **Request Body** | ```json<br>{<br>  "type": "PHONE",<br>  "newValue": "+919876543211",<br>  "otp": "123456"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": { ... }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request` (`VALIDATION_ERROR`, invalid OTP)<br>`401 Unauthorized`<br>`429 Too Many Requests` |
+| **Side Effects** | Updates `users.phone_number` and marks challenge consumed |
+| **Transaction Behaviour** | Atomic verification and commit transaction |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`POST /api/v1/users/me/sensitive-change/request and verify commits sensitive update`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-USER-05: Self-Deactivate User Account
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-05` |
+| **Module** | `MOD-03` |
+| **API Name** | Deactivate Own Account |
+| **HTTP Method** | `DELETE` |
+| **Endpoint URL** | `/api/v1/users/me` |
+| **Purpose** | Soft-deactivates account (`is_active = false`), revokes all active device sessions, and records audit trail while preserving legally required order/tax ledgers. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `sensitiveActionRateLimiter`) |
+| **Request Body** | ```json<br>{<br>  "reason": "User closing account"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": { "success": true }<br>}<br>``` |
+| **Error Responses**| `401 Unauthorized`<br>`403 Forbidden` |
+| **Side Effects** | Sets `is_active = false`, revokes sessions in `auth_sessions`, logs in `security_audit_logs` |
+| **Transaction Behaviour** | Atomic multi-table transaction |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`DELETE /api/v1/users/me deactivates user account`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-USER-06: Public User Profile
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-06` |
+| **Module** | `MOD-03` |
+| **API Name** | Get Public Profile |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/users/:userId/public` |
+| **Purpose** | Publicly accessible endpoint returning non-sensitive profile information (`id`, `displayName`, `avatarMediaId`, `memberSince`). Strictly masks email, phone, addresses, and platform roles. |
+| **Authentication**| None (Public) |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "id": "uuid",<br>    "displayName": "Alice",<br>    "memberSince": "2026-01-01T..."<br>  }<br>}<br>``` |
+| **Error Responses**| `404 Not Found` (user not found, inactive, or suspended) |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`GET /api/v1/users/:userId/public returns sanitized profile without authorization`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-USER-07: Suspend User Account (Core Admin)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-07` |
+| **Module** | `MOD-03` |
+| **API Name** | Suspend User Account |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/users/:userId/suspend` |
+| **Purpose** | Administratively bans/suspends a user with mandatory suspension reason. Immediately terminates all active sessions. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN')`, `requireMfa`) |
+| **Request Body** | ```json<br>{<br>  "reason": "Policy violation"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": { "isSuspended": true, ... }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request`<br>`403 Forbidden` (`MFA_REQUIRED` if AAL1, `FORBIDDEN` if non-admin) |
+| **Side Effects** | Sets `is_suspended = true`, revokes all sessions in `auth_sessions`, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`POST /api/v1/users/:userId/suspend and reactivate (Core Admin + MFA)`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-USER-08: Reactivate User Account (Core Admin)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-USER-08` |
+| **Module** | `MOD-03` |
+| **API Name** | Reactivate User Account |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/users/:userId/reactivate` |
+| **Purpose** | Administratively restores a suspended or deactivated user account to active status. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN')`, `requireMfa`) |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": { "isSuspended": false, ... }<br>}<br>``` |
+| **Error Responses**| `403 Forbidden` (`MFA_REQUIRED`, `FORBIDDEN`) |
+| **Side Effects** | Sets `is_suspended = false`, clears suspension reason, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/users/user.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RBAC-01: List Platform Roles
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RBAC-01` |
+| **Module** | `MOD-03` |
+| **API Name** | List Platform Roles |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/rbac/roles` |
+| **Purpose** | Lists system administrative roles (`CORE_ADMIN`, `DISTRICT_ADMIN`, `CUSTOMER_CARE`, `FINANCE_ADMIN`) and their permissions. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireRole('CORE_ADMIN', 'DISTRICT_ADMIN')`) |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": [ ... ]<br>}<br>``` |
+| **Error Responses**| `403 Forbidden` |
+| **Source Files** | `src/modules/rbac/rbac.routes.js`<br>`src/modules/rbac/rbac.service.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`lists platform roles and system permissions`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RBAC-02: List Platform Permissions
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RBAC-02` |
+| **Module** | `MOD-03` |
+| **API Name** | List Platform Permissions |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/rbac/permissions` |
+| **Purpose** | Returns master allowlist of fine-grained permissions. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN')`) |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `403 Forbidden` |
+| **Source Files** | `src/modules/rbac/rbac.routes.js`<br>`src/modules/rbac/rbac.service.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`GET /api/v1/rbac/permissions lists platform permissions for Core Admin`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RBAC-03: Assign Platform Role
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RBAC-03` |
+| **Module** | `MOD-03` |
+| **API Name** | Assign Platform Role |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/rbac/assign-role` |
+| **Purpose** | Assigns a platform role to a user. For `DISTRICT_ADMIN`, strictly enforces valid `districtJurisdictionCode` foreign key. Core Admin + MFA required. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN')`, `requireMfa`) |
+| **Request Body** | ```json<br>{<br>  "userId": "uuid",<br>  "roleCode": "DISTRICT_ADMIN",<br>  "districtJurisdictionCode": "IN-KL-KLM"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": { ... }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request`<br>`403 Forbidden` (`MFA_REQUIRED`, `FORBIDDEN`)<br>`404 Not Found` |
+| **Side Effects** | Creates `user_platform_roles` record, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/rbac/rbac.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`POST /api/v1/rbac/assign-role enforces Core Admin role and MFA AAL2 assurance`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RBAC-04: Revoke Platform Role
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RBAC-04` |
+| **Module** | `MOD-03` |
+| **API Name** | Revoke Platform Role |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/rbac/revoke-role` |
+| **Purpose** | Immediately revokes a platform role from a user. Takes effect on subsequent requests without token reissuance. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN')`, `requireMfa`) |
+| **Request Body** | ```json<br>{<br>  "userId": "uuid",<br>  "roleCode": "FINANCE_ADMIN"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": { "success": true }<br>}<br>``` |
+| **Error Responses**| `403 Forbidden` (`MFA_REQUIRED`, `FORBIDDEN`) |
+| **Side Effects** | Deletes `user_platform_roles` record, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/rbac/rbac.routes.js`<br>`src/repositories/UserRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`revokes platform role from user taking immediate effect`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-01: Progressive Onboarding Step 1 (Register Draft Vendor)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-01` |
+| **Module** | `MOD-03` |
+| **API Name** | Register Vendor Draft |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/vendors/onboard` |
+| **Purpose** | Step 1 of Progressive Onboarding: Creates vendor in `DRAFT` status and automatically creates `VENDOR_OWNER` membership for authenticated user. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `sensitiveActionRateLimiter`) |
+| **Request Body** | ```json<br>{<br>  "legalName": "Apex Electronics Pvt Ltd",<br>  "tradeName": "Apex Electronics",<br>  "slug": "apex-electronics",<br>  "businessType": "RETAIL",<br>  "primaryContactName": "Entrepreneur",<br>  "primaryContactEmail": "apex@example.com",<br>  "primaryContactPhone": "+919988771122"<br>}<br>``` |
+| **Success Response**| `201 Created`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "id": "uuid",<br>    "slug": "apex-electronics",<br>    "status": "DRAFT",<br>    "verificationStatus": "PENDING",<br>    "isVerified": false<br>  }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request`<br>`409 Conflict` (slug collision)<br>`429 Too Many Requests` |
+| **Side Effects** | Inserts `vendors`, creates `vendor_memberships` (`VENDOR_OWNER`), logs in `security_audit_logs` |
+| **Transaction Behaviour** | Atomic multi-table database transaction |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`POST /api/v1/vendors/onboard registers draft vendor with current user as owner`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-02: Get Vendor Profile
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-02` |
+| **Module** | `MOD-03` |
+| **API Name** | Get Vendor Profile |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId` |
+| **Purpose** | Retrieves vendor details, branches, memberships, and compliance state. Scoped to vendor members or Core Admin. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `403 Forbidden` (cross-tenant access denied)<br>`404 Not Found` |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-03: Update Vendor Profile
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-03` |
+| **Module** | `MOD-03` |
+| **API Name** | Update Vendor Profile |
+| **HTTP Method** | `PATCH` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId` |
+| **Purpose** | Updates permitted vendor trade name, contact, logo, banner, and tax identifier. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Request Body** | ```json<br>{<br>  "tradeName": "Apex Mega Store"<br>}<br>``` |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `403 Forbidden` |
+| **Side Effects** | Updates `vendors` row, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-04: Update Vendor Lifecycle Status
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-04` |
+| **Module** | `MOD-03` |
+| **API Name** | Update Vendor Status |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId/status` |
+| **Purpose** | Transitions vendor status across state machine. Enforces Transaction Gating: cannot transition to `ACTIVE` without `is_verified = true` or `verificationStatus = 'VERIFIED'`. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Request Body** | ```json<br>{<br>  "status": "ACTIVE"<br>}<br>``` |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `400 Bad Request`<br>`403 Forbidden` (`FORBIDDEN` — unverified vendor activation blocked) |
+| **Side Effects** | Updates `vendors.status`, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`Step 4: Transaction Gating forbids unverified vendor transitioning to ACTIVE`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-05: Bilateral Ownership Transfer Protocol
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-05` |
+| **Module** | `MOD-03` |
+| **API Name** | Transfer Vendor Ownership (Bilateral Protocol) |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId/transfer-ownership` |
+| **Purpose** | Completes two-party bilateral ownership transfer with secret transfer token. Demotes current owner to `VENDOR_MANAGER`, promotes target to `VENDOR_OWNER`. Mandates TOTP MFA. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`, `requireMfa`) |
+| **Request Body** | ```json<br>{<br>  "newOwnerUserId": "uuid",<br>  "transferToken": "64_hex_token"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "vendorId": "uuid",<br>    "transferred": true,<br>    "newOwnerUserId": "uuid"<br>  }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request` (`VALIDATION_ERROR` — missing or invalid transfer token)<br>`403 Forbidden` (`MFA_REQUIRED`, non-owner)<br>`404 Not Found` |
+| **Side Effects** | Updates `vendor_memberships`, clears `pending_ownership_transfer`, logs in `security_audit_logs` |
+| **Transaction Behaviour** | Atomic database transaction |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`Vendor ownership transfer demotes current owner and promotes new owner`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-05A: Initiate Bilateral Ownership Transfer (Step 1)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-05A` |
+| **Module** | `MOD-03` |
+| **API Name** | Initiate Ownership Transfer |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId/transfer-ownership/request` |
+| **Purpose** | Step 1 of bilateral transfer: Current owner initiates transfer to a target user. Generates 32-byte cryptographic random token, stores SHA-256 hash in `vendor.pending_ownership_transfer` with 48h TTL. Returns raw token once. Mandates TOTP MFA (`aal2`). |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`, `requireMfa`) |
+| **Request Body** | ```json<br>{<br>  "targetUserId": "uuid"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "vendorId": "uuid",<br>    "targetUserId": "uuid",<br>    "transferToken": "64_hex_token",<br>    "expiresAt": "2026-11-04T00:00:00.000Z"<br>  }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request` (target user is current owner)<br>`403 Forbidden` (`MFA_REQUIRED`, non-owner)<br>`404 Not Found` |
+| **Side Effects** | Stores `pending_ownership_transfer` JSONB in `vendors`, logs in `security_audit_logs` |
+| **Transaction Behaviour** | Atomic database transaction |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`Bilateral ownership transfer Express endpoints enforce MFA and two-party handshake`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-05B: Accept Bilateral Ownership Transfer (Step 2)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-05B` |
+| **Module** | `MOD-03` |
+| **API Name** | Accept Ownership Transfer |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId/transfer-ownership/accept` |
+| **Purpose** | Step 2 of bilateral transfer: Target user presents secret token. Verifies token hash, recipient identity, and TTL. Atomically demotes prior owner to `VENDOR_MANAGER`, promotes recipient to `VENDOR_OWNER`, and clears pending transfer. Mandates TOTP MFA (`aal2`). |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireMfa`) |
+| **Request Body** | ```json<br>{<br>  "transferToken": "64_hex_token"<br>}<br>``` |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "vendorId": "uuid",<br>    "newOwnerUserId": "uuid",<br>    "status": "TRANSFERRED"<br>  }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request` (`TOKEN_INVALID`, `TOKEN_EXPIRED`, or recipient mismatch)<br>`403 Forbidden` (`MFA_REQUIRED`)<br>`404 Not Found` |
+| **Side Effects** | Updates `vendor_memberships`, clears `vendor.pending_ownership_transfer`, logs in `security_audit_logs` |
+| **Transaction Behaviour** | Atomic database transaction |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`Bilateral ownership transfer Express endpoints enforce MFA and two-party handshake`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-06: Invite Staff Member
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-06` |
+| **Module** | `MOD-03` |
+| **API Name** | Invite Staff Member |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId/staff/invite` |
+| **Purpose** | Issues single-use expiring invitation. Plaintext token is returned once; only SHA-256 hash is persisted in `vendor_memberships`. Expiration set to 7 days. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Request Body** | ```json<br>{<br>  "roleCode": "VENDOR_STAFF",<br>  "email": "staff@example.com",<br>  "branchIds": ["uuid"]<br>}<br>``` |
+| **Success Response**| `201 Created`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "membershipId": "uuid",<br>    "rawToken": "64_hex_token",<br>    "expiresAt": "2026-11-09T..."<br>  }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request` (cross-tenant branch scope)<br>`403 Forbidden`<br>`409 Conflict` |
+| **Side Effects** | Creates `vendor_memberships` in `INVITED` status, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`invites staff with single-use cryptographic token, accepts, and rejects reuse`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-07: Accept Staff Invitation
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-07` |
+| **Module** | `MOD-03` |
+| **API Name** | Accept Staff Invitation |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/vendors/staff/accept-invite` |
+| **Purpose** | Consumes invitation token: hashes token, matches `invitation_token_hash`, activates membership, clears token hash to prevent reuse. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`) |
+| **Request Body** | ```json<br>{<br>  "token": "64_hex_token"<br>}<br>``` |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `401 Unauthorized` (`TOKEN_INVALID`, `TOKEN_EXPIRED`) |
+| **Side Effects** | Updates `vendor_memberships.status = 'ACTIVE'`, clears `invitation_token_hash`, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-VND-08: List Vendor Staff
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-VND-08` |
+| **Module** | `MOD-03` |
+| **API Name** | List Vendor Staff |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/vendors/:vendorId/staff` |
+| **Purpose** | Lists all active and invited staff members, roles, and branch scopes for a vendor. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `403 Forbidden` |
+| **Source Files** | `src/modules/vendors/vendor.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-BRN-01: Create Vendor Branch
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-BRN-01` |
+| **Module** | `MOD-03` |
+| **API Name** | Create Vendor Branch |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/branches` |
+| **Purpose** | Creates a new physical store/warehouse branch. Validates IANA timezone (`Asia/Kolkata`), district FK, and geocoordinates. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Request Body** | ```json<br>{<br>  "vendorId": "uuid",<br>  "name": "Kollam Central",<br>  "phoneNumber": "+919876543200",<br>  "addressLine1": "Main Road",<br>  "city": "Kollam",<br>  "state": "Kerala",<br>  "postalCode": "691001",<br>  "timezone": "Asia/Kolkata",<br>  "districtJurisdictionCode": "IN-KL-KLM",<br>  "latitude": 8.8932,<br>  "longitude": 76.6141<br>}<br>``` |
+| **Success Response**| `201 Created` |
+| **Error Responses**| `400 Bad Request` (`VALIDATION_ERROR` on invalid timezone or lat/long)<br>`403 Forbidden` |
+| **Side Effects** | Inserts `vendor_branches`, auto-syncs PostGIS geography Point |
+| **Source Files** | `src/modules/branches/branch.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`creates branch with validated IANA timezone; rejects invalid timezone identifiers`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-BRN-02: Get Branch Details (Customer Privacy Enabled)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-BRN-02` |
+| **Module** | `MOD-03` |
+| **API Name** | Get Branch Details |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/branches/:branchId` |
+| **Purpose** | Retrieves branch details. When queried publicly or if pickup is disabled (`is_pickup_enabled = false`), exact street address lines are automatically masked to protect merchant privacy. |
+| **Authentication**| Optional (`optionalAuth`) |
+| **Success Response**| `200 OK` |
+| **Source Files** | `src/modules/branches/branch.routes.js`<br>`src/modules/branches/branch.service.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`public branch view masks exact street address lines when pickup is disabled`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-BRN-03: Set Branch Operating Hours
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-BRN-03` |
+| **Module** | `MOD-03` |
+| **API Name** | Set Operating Hours |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/branches/:branchId/hours` |
+| **Purpose** | Configures weekly operating intervals. Validates `dayOfWeek` 0..6, `openTime < closeTime`, and strictly rejects same-day overlapping intervals. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireBranchScope('branchId')`) |
+| **Request Body** | ```json<br>[<br>  { "dayOfWeek": 1, "openTime": "09:00:00", "closeTime": "13:00:00" },<br>  { "dayOfWeek": 1, "openTime": "16:00:00", "closeTime": "21:00:00" }<br>]<br>``` |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `400 Bad Request` (`VALIDATION_ERROR` on overlap or sequence error) |
+| **Side Effects** | Atomically replaces rows in `branch_operating_hours` |
+| **Source Files** | `src/modules/branches/branch.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`operating hours validates interval sequence and strictly rejects overlaps on same day`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-BRN-04: Schedule Temporary Closure
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-BRN-04` |
+| **Module** | `MOD-03` |
+| **API Name** | Schedule Temporary Closure |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/branches/:branchId/closures` |
+| **Purpose** | Schedules maintenance, holiday, or emergency branch closures. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireBranchScope('branchId')`) |
+| **Request Body** | ```json<br>{<br>  "startTime": "2026-11-05T00:00:00Z",<br>  "endTime": "2026-11-05T23:59:59Z",<br>  "reason": "Festival Holiday",<br>  "closureType": "HOLIDAY"<br>}<br>``` |
+| **Success Response**| `201 Created` |
+| **Source Files** | `src/modules/branches/branch.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-CMP-01: Submit Compliance Document
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-CMP-01` |
+| **Module** | `MOD-03` |
+| **API Name** | Submit Compliance Document |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/compliance/vendors/:vendorId/documents` |
+| **Purpose** | Submits statutory verification documents. Enforces format regex validation on Indian identifiers (GSTIN: 15-char, PAN: 10-char, FSSAI: 14-digit). Transitions vendor to `UNDER_REVIEW`. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Request Body** | ```json<br>{<br>  "documentType": "GSTIN_CERTIFICATE",<br>  "documentIdentifier": "32AABCU9603R1ZM"<br>}<br>``` |
+| **Success Response**| `201 Created` |
+| **Error Responses**| `400 Bad Request` (`VALIDATION_ERROR` on malformed identifier) |
+| **Side Effects** | Creates `vendor_compliance_documents`, updates vendor status, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/compliance/compliance.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`enforces format validation on Indian business identifiers (GSTIN, PAN, FSSAI)`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-CMP-02: Review Compliance Document (Core Admin)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-CMP-02` |
+| **Module** | `MOD-03` |
+| **API Name** | Review Compliance Document |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/compliance/documents/:documentId/review` |
+| **Purpose** | Core Admin adjudicates submitted document (`VERIFIED`, `REJECTED`, `ACTION_REQUIRED`). Promotes vendor to `VERIFIED` upon approval, or transitions to `ACTION_REQUIRED` with correction notes. Mandates TOTP MFA. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN')`, `requireMfa`) |
+| **Request Body** | ```json<br>{<br>  "status": "ACTION_REQUIRED",<br>  "correctionNotes": "Image blurry, please re-upload clear PDF"<br>}<br>``` |
+| **Success Response**| `200 OK` |
+| **Error Responses**| `400 Bad Request`<br>`403 Forbidden` (`MFA_REQUIRED`, non-admin) |
+| **Side Effects** | Updates document, updates vendor `verification_status`, logs in `security_audit_logs` |
+| **Source Files** | `src/modules/compliance/compliance.routes.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`Core Admin review: ACTION_REQUIRED requests corrections and VERIFIED approves vendor`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-CMP-03: Propose Compliance Rule (District Admin / Core Admin)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-CMP-03` |
+| **Module** | `MOD-03` |
+| **API Name** | Propose Compliance Rule |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/compliance/rules/propose` |
+| **Purpose** | District Admin or Core Admin proposes a new statutory compliance rule. Creates rule in `status = 'PROPOSED'`, `isActive = false`. District Admins cannot self-approve. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN', 'DISTRICT_ADMIN')`) |
+| **Request Body** | ```json<br>{<br>  "ruleCode": "FOOD_SAFETY_2026",<br>  "ruleName": "Kerala Food Safety Standard 2026",<br>  "documentType": "FSSAI_LICENSE",<br>  "verticalType": "RESTAURANT",<br>  "isMandatory": true,<br>  "description": "Mandatory FSSAI registration certificate"<br>}<br>``` |
+| **Success Response**| `201 Created`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "id": "uuid",<br>    "ruleCode": "FOOD_SAFETY_2026",<br>    "status": "PROPOSED",<br>    "isActive": false,<br>    "version": 1<br>  }<br>}<br>``` |
+| **Error Responses**| `400 Bad Request`<br>`403 Forbidden` |
+| **Side Effects** | Inserts `compliance_rules` row with `proposed_by_user_id`, logs in `security_audit_logs` |
+| **Transaction Behaviour** | Atomic database transaction |
+| **Source Files** | `src/modules/compliance/compliance.routes.js`<br>`src/modules/compliance/compliance.service.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`compliance matrix governance: District Admin proposes rule, Core Admin approves with MFA, and vendors are re-evaluated`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-CMP-04: Approve Compliance Rule (Core Admin)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-CMP-04` |
+| **Module** | `MOD-03` |
+| **API Name** | Approve Compliance Rule |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/compliance/rules/:ruleId/approve` |
+| **Purpose** | Core Admin approves a proposed compliance rule, activating it (`status = 'ACTIVE'`, `isActive = true`), incrementing its version, and triggering automatic batch re-evaluation of affected active vendors. Mandates TOTP MFA (`aal2`). |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireRole('CORE_ADMIN')`, `requireMfa`) |
+| **Path Parameters**| `ruleId` (UUID) — The identifier of the compliance rule to approve |
+| **Request Body** | None |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "id": "uuid",<br>    "ruleCode": "FOOD_SAFETY_2026",<br>    "status": "ACTIVE",<br>    "isActive": true,<br>    "version": 2,<br>    "reevaluatedVendorsCount": 5<br>  }<br>}<br>``` |
+| **Error Responses**| `403 Forbidden` (`MFA_REQUIRED`, non-admin)<br>`404 Not Found` |
+| **Side Effects** | Updates `compliance_rules` row, updates affected non-compliant vendors to `ACTION_REQUIRED`, logs in `security_audit_logs` |
+| **Transaction Behaviour** | Atomic database transaction |
+| **Source Files** | `src/modules/compliance/compliance.routes.js`<br>`src/modules/compliance/compliance.service.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`compliance matrix governance: District Admin proposes rule, Core Admin approves with MFA, and vendors are re-evaluated`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-CMP-05: Authoritative Vendor Compliance Evaluation
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-CMP-05` |
+| **Module** | `MOD-03` |
+| **API Name** | Evaluate Vendor Compliance |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/compliance/vendors/:vendorId/evaluate` |
+| **Purpose** | Evaluates vendor compliance authoritatively against platform statutory rules, submitted document records, document expiration timestamps, and vendor account health. Eliminates stale boolean bypasses. |
+| **Authentication**| `Bearer Token` (`authenticate`, `requireActiveUser`, `requireVendorScope('vendorId')`) |
+| **Path Parameters**| `vendorId` (UUID) — The identifier of the vendor |
+| **Success Response**| `200 OK`<br>```json<br>{<br>  "status": "success",<br>  "data": {<br>    "vendorId": "uuid",<br>    "evaluation": {<br>      "isCompliant": true,<br>      "determination": "VERIFIED",<br>      "reasons": [],<br>      "missingRules": []<br>    }<br>  }<br>}<br>``` |
+| **Error Responses**| `403 Forbidden` (cross-tenant access denied)<br>`404 Not Found` |
+| **Side Effects** | None (read-only query) |
+| **Transaction Behaviour** | Read-only evaluation |
+| **Source Files** | `src/modules/compliance/compliance.routes.js`<br>`src/modules/compliance/compliance-evaluator.js`<br>`src/repositories/VendorRepository.js` |
+| **Tests** | `tests/part3-users-rbac-vendors.test.js` (`Compliance matrix governance & evaluation Express endpoints`) |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+## 12. Module 10: Service Appointments & Rentals (MOD-10)
+
+### API-SRV-01: Create Service Offering
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-01` |
+| **Module** | `MOD-10` |
+| **API Name** | Create Service Offering Extension |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/services/offerings` |
+| **Purpose** | Extends a canonical vendor listing with service metadata: pricing model (`FIXED`, `STARTING_AT`, `HOURLY`, `QUOTE_REQUIRED`), duration, buffer minutes, location type (`AT_BRANCH`, `AT_CUSTOMER_HOME`, `ONLINE`, `HYBRID`), and cancellation notice window. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `ADMIN`) |
+| **Request Body** | `{"listingId": "uuid", "pricingModel": "FIXED", "durationMinutes": 60, "bufferMinutes": 15, "locationType": "AT_BRANCH", "cancellationWindowHours": 24}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "listingId": "uuid", "pricingModel": "FIXED", "durationMinutes": 60}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-SRV-02: Get Service Offering Details & Availability
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-02` |
+| **Module** | `MOD-10` |
+| **API Name** | Get Service Offering & Slot Availability |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/services/offerings/:id` |
+| **Purpose** | Retrieves service offering details, active recurring slots, and optional live slot remaining capacity when query parameters `?date=YYYY-MM-DD&branchId=uuid` are provided. Supports alias route `/services/offerings/:id/availability`. |
+| **Authentication**| Public / Optional Auth |
+| **Query Params** | `?date=YYYY-MM-DD`, `?branchId=uuid` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "listing": {...}, "availabilitySlots": [...], "availability": {"date": "2026-11-20", "slots": [...]}}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-SRV-03: Create Recurring Availability Slot
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-03` |
+| **Module** | `MOD-10` |
+| **API Name** | Configure Recurring Weekly Availability Slot |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/services/offerings/:id/slots` |
+| **Purpose** | Configures recurring weekly availability slot (`dayOfWeek`: 1-7, `startTime`, `endTime`, `slotCapacity`) for a branch with cross-tenant parity checks. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `ADMIN`) |
+| **Request Body** | `{"branchId": "uuid", "dayOfWeek": 1, "startTime": "2026-11-03T09:00:00.000Z", "endTime": "2026-11-03T10:00:00.000Z", "slotCapacity": 5}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "serviceOfferingId": "uuid", "dayOfWeek": 1, "slotCapacity": 5}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-SRV-04: Create Service Appointment Booking
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-04` |
+| **Module** | `MOD-10` |
+| **API Name** | Request Service Appointment Booking |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/services/bookings` |
+| **Purpose** | Creates appointment booking with pessimistic row-level lock (`SELECT ... FOR UPDATE`) on the slot to prevent overbooking under high concurrency. Enforces customer address ownership guard for `AT_CUSTOMER_HOME`. |
+| **Authentication**| `Bearer Token` (`CUSTOMER`, `VENDOR_OWNER`, `VENDOR_STAFF`, `ADMIN`) |
+| **Request Body** | `{"serviceOfferingId": "uuid", "branchId": "uuid", "slotId": "uuid", "scheduledStartTime": "2026-11-20T10:00:00.000Z", "scheduledEndTime": "2026-11-20T11:00:00.000Z"}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "bookingNumber": "SRV-...", "bookingStatus": "REQUESTED"}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-SRV-05: List Service Bookings
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-05` |
+| **Module** | `MOD-10` |
+| **API Name** | List Service Bookings |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/services/bookings` |
+| **Purpose** | Queries service bookings with tenant and role isolation (customers see only own bookings; vendors see branch/vendor bookings). |
+| **Authentication**| `Bearer Token` (Any authenticated user) |
+| **Query Params** | `?status=REQUESTED&customerId=uuid&branchId=uuid&fromDate=...&toDate=...` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"bookings": [...], "totalCount": 12}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-SRV-06: Update Service Booking Status
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-06` |
+| **Module** | `MOD-10` |
+| **API Name** | Transition Booking Status / Cancellation |
+| **HTTP Method** | `PATCH` |
+| **Endpoint URL** | `/api/v1/services/bookings/:id/status` |
+| **Purpose** | Transitions booking lifecycle (`CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`). Enforces offering cancellation policy window and distinguishes early vs late cancellations. |
+| **Authentication**| `Bearer Token` (`CUSTOMER`, `VENDOR_OWNER`, `VENDOR_STAFF`, `ADMIN`) |
+| **Request Body** | `{"newStatus": "CONFIRMED", "providerNotes": "Staff assigned"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "bookingStatus": "CONFIRMED"}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-SRV-07: Create Custom Service Quotation
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-07` |
+| **Module** | `MOD-10` |
+| **API Name** | Create Custom Service Quotation |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/services/quotations` |
+| **Purpose** | Creates customized quotation with itemized line items, server-calculated totals, and validity expiration date. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `VENDOR_STAFF`, `ADMIN`) |
+| **Request Body** | `{"customerId": "uuid", "validUntil": "2026-11-27T00:00:00.000Z", "lineItems": [{"description": "Deep Conditioning", "quantity": 1, "unitPrice": 1200.00}]}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "quotationNumber": "QUO-...", "totalEstimatedAmount": "1200.00", "status": "SENT"}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-SRV-08: Accept Service Quotation
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SRV-08` |
+| **Module** | `MOD-10` |
+| **API Name** | Accept Quotation & Confirm Booking |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/services/quotations/:id/accept` |
+| **Purpose** | Customer accepts active quotation before expiration date; atomically locks quoted price and confirms associated appointment booking. |
+| **Authentication**| `Bearer Token` (`CUSTOMER`, `ADMIN`) |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "status": "ACCEPTED", "booking": {"id": "uuid", "bookingStatus": "CONFIRMED"}}}` |
+| **Source Files** | `src/modules/services/service.controller.js`, `src/services/ServiceBookingService.js`, `src/repositories/ServiceBookingRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RNT-01: Create Rental Offering
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RNT-01` |
+| **Module** | `MOD-10` |
+| **API Name** | Create Rental Offering |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/rentals/offerings` |
+| **Purpose** | Configures equipment/vehicle rental parameters on a listing (billing cycle: `HOURLY`, `DAILY`, `WEEKLY`, `MONTHLY`, `ratePerCycle`, `securityDepositAmount`, `cancellationWindowHours`). |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `ADMIN`) |
+| **Request Body** | `{"listingId": "uuid", "billingCycle": "DAILY", "ratePerCycle": 1500.00, "securityDepositAmount": 3000.00}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "listingId": "uuid", "billingCycle": "DAILY", "ratePerCycle": "1500.00"}}` |
+| **Source Files** | `src/modules/rentals/rental.controller.js`, `src/services/RentalService.js`, `src/repositories/RentalRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RNT-02: Register Rental Asset
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RNT-02` |
+| **Module** | `MOD-10` |
+| **API Name** | Register Serialized Rental Asset Unit |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/rentals/offerings/:id/assets` |
+| **Purpose** | Registers a unique physical unit/asset (`assetTag`, `serialNumber`, `assetName`, `assetCondition`, `isExclusive`) under a branch for reservation tracking. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `ADMIN`) |
+| **Request Body** | `{"branchId": "uuid", "assetTag": "VEH-001", "serialNumber": "SN-98765", "assetName": "Royal Enfield Hunter 350", "assetCondition": "EXCELLENT"}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "assetTag": "VEH-001", "status": "AVAILABLE"}}` |
+| **Source Files** | `src/modules/rentals/rental.controller.js`, `src/services/RentalService.js`, `src/repositories/RentalRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RNT-03: Query Rental Availability & Overlap Conflicts
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RNT-03` |
+| **Module** | `MOD-10` |
+| **API Name** | Check Asset Availability & Interval Overlap |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/rentals/offerings/:id/availability` |
+| **Purpose** | Evaluates half-open time interval `[startTime, endTime)` against existing active reservations (`RESERVED`, `HANDED_OVER`) to return available asset units and conflict warnings. |
+| **Authentication**| Public / Optional Auth |
+| **Query Params** | `?startTime=2026-11-25T10:00:00.000Z&endTime=2026-11-27T10:00:00.000Z&assetId=uuid` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"isAvailable": true, "availableAssetCount": 3, "conflictingBookings": [], "availableAssets": [...]}}` |
+| **Source Files** | `src/modules/rentals/rental.controller.js`, `src/services/RentalService.js`, `src/repositories/RentalRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RNT-04: Create Rental Booking
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RNT-04` |
+| **Module** | `MOD-10` |
+| **API Name** | Reserve Rental Asset & Lock Deposit |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/rentals/bookings` |
+| **Purpose** | Creates rental reservation with database-enforced `btree_gist` exclusion constraint (`ex_rental_bookings_no_overlap`), locking asset for `[rentalStartTime, rentalEndTime)` and holding security deposit in escrow (`rental_deposits`). |
+| **Authentication**| `Bearer Token` (`CUSTOMER`, `VENDOR_OWNER`, `VENDOR_STAFF`, `ADMIN`) |
+| **Request Body** | `{"rentalOfferingId": "uuid", "branchId": "uuid", "assetId": "uuid", "rentalStartTime": "2026-11-25T10:00:00.000Z", "rentalEndTime": "2026-11-27T10:00:00.000Z"}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "bookingNumber": "RNT-...", "bookingStatus": "RESERVED", "rentalChargeAmount": "3000.00", "deposit": {"heldAmount": "3000.00", "depositStatus": "HELD"}}}` |
+| **Source Files** | `src/modules/rentals/rental.controller.js`, `src/services/RentalService.js`, `src/repositories/RentalRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RNT-05: Record Rental Inspection
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RNT-05` |
+| **Module** | `MOD-10` |
+| **API Name** | Record Handover or Return Condition Inspection |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/rentals/bookings/:id/inspections` |
+| **Purpose** | Records pre-handover (`PRE_HANDOVER` -> transitions booking to `HANDED_OVER`) or post-return (`POST_RETURN` -> transitions booking to `RETURNED`) inspection with checklists, fuel/battery level, and damage notes. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `VENDOR_STAFF`, `ADMIN`) |
+| **Request Body** | `{"inspectionType": "POST_RETURN", "fuelOrBatteryLevel": 90, "hasDamageReported": true, "damageDescription": "Left mirror crack"}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "inspectionType": "POST_RETURN", "hasDamageReported": true}}` |
+| **Source Files** | `src/modules/rentals/rental.controller.js`, `src/services/RentalService.js`, `src/repositories/RentalRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### API-RNT-06: Settle Rental Deposit
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-RNT-06` |
+| **Module** | `MOD-10` |
+| **API Name** | Settle Security Deposit from Escrow |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/rentals/deposits/:id/settle` |
+| **Purpose** | Settles escrow security deposit post-return. Enforces database invariant `deductedAmount + refundedAmount <= heldAmount`. Transitions status to `FULLY_REFUNDED`, `PARTIALLY_REFUNDED`, or `FORFEITED`. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `ADMIN`) |
+| **Request Body** | `{"deductedAmount": 500.00, "refundedAmount": 2500.00}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "depositStatus": "PARTIALLY_REFUNDED", "deductedAmount": "500.00", "refundedAmount": "2500.00"}}` |
+| **Source Files** | `src/modules/rentals/rental.controller.js`, `src/services/RentalService.js`, `src/repositories/RentalRepository.js` |
+| **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |

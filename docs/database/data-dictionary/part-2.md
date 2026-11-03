@@ -16,7 +16,8 @@ Active customer shopping carts. Supports both authenticated user carts and anony
 | `user_id` | `userId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | Index on `user_id` | Customer ID | Cart owner (null for guest cart) |
 | `cart_token` | `cartToken` | `VARCHAR(64)` | No | None | Unique constraint | Unique index on `cart_token` | Session | Anonymous guest cart cookie token |
 | `status` | `status` | `VARCHAR(20)` | No | `'ACTIVE'` | CHECK `status IN ('ACTIVE','MERGED','ABANDONED','CONVERTED')` | Index on `status` | State | Cart lifecycle status |
-| `expires_at` | `expiresAt` | `TIMESTAMPTZ` | No | None | None | Index on `expires_at` for cleanup | Operational | Cart TTL expiration timestamp |
+| `last_activity_at` | `lastActivityAt` | `TIMESTAMPTZ` | Yes | None | None | Index on `last_activity_at` | Operational | Timestamp of customer's most recent interaction; enforces 7-day inactivity expiration window |
+| `expires_at` | `expiresAt` | `TIMESTAMPTZ` | No | None | None | Index on `expires_at` for cleanup | Operational | Cart TTL absolute expiration timestamp (30 days from creation) |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Cart creation timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Cart update timestamp |
 
@@ -31,9 +32,11 @@ Individual items added into customer carts with server-side price snapshots.
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | Cart line item UUID |
 | `cart_id` | `cartId` | `UUID` | No | None | FK -> `carts(id)` ON DELETE CASCADE | Index on `cart_id` | Foreign Key | Parent cart reference |
 | `listing_variant_id`| `listingVariantId`| `UUID` | No | None | FK -> `listing_variants(id)` ON DELETE RESTRICT | Index on `listing_variant_id` | Foreign Key | Referenced SKU variant |
+| `branch_id` | `branchId` | `UUID` | Yes | None | FK -> `vendor_branches(id)` ON DELETE SET NULL | Index on `branch_id` (`idx_cart_items_branch_id`) | Multi-Tenant | Explicit fulfilling branch ID for multi-branch listings |
 | `quantity` | `quantity` | `DECIMAL(12, 3)`| No | None | CHECK `quantity > 0` | None | Commercial | Quantity added (supports weighted goods) |
 | `added_price` | `addedPrice` | `DECIMAL(12, 2)`| No | None | CHECK `added_price >= 0` | None | Financial | Unit selling price snapshot at addition time |
 | `currency` | `currency` | `VARCHAR(3)` | No | `'INR'` | None | None | Financial | ISO-4217 currency code |
+| `selected_options` | `selectedOptions` | `JSONB` | Yes | None | None | None | Commercial | Product/variant options selected by customer (e.g. weight, packaging, modifier selections) |
 | `notes` | `notes` | `TEXT` | Yes | None | None | None | Operational | Special customer instructions |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Addition timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |
@@ -138,6 +141,7 @@ Independent vendor sub-order decomposed by `(vendor_id, branch_id)` with separat
 | `vendor_payout_amount`| `vendorPayoutAmount`| `DECIMAL(12, 2)`| No | None | CHECK `vendor_payout_amount >= 0`| None | Financial | Net payout owed to vendor |
 | `currency` | `currency` | `VARCHAR(3)` | No | `'INR'` | None | None | Financial | ISO currency code |
 | `fulfillment_status`| `fulfillmentStatus`| `VARCHAR(30)`| No | `'PENDING_ACCEPTANCE'`| CHECK `fulfillment_status IN (...)` | Index on `(vendor_id, fulfillment_status)` | Operational State | Sub-order fulfillment status |
+| `payment_status` | `paymentStatus` | `VARCHAR(30)` | No | `'PENDING'` | None | Index on `payment_status` | Financial State | Sub-order payment status (`PENDING`, `COLLECTION_DUE`, `AWAITING_DOORSTEP_QR_PAYMENT`, `PAID`, `CANCELLED`) |
 | `accepted_at` | `acceptedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Operational | Vendor acceptance time |
 | `cancelled_at` | `cancelledAt` | `TIMESTAMPTZ` | Yes | None | None | None | Operational | Order cancellation time |
 | `cancellation_reason`| `cancellationReason`| `TEXT` | Yes | None | None | None | Operational | Reason for cancellation |
@@ -211,8 +215,12 @@ Payment gateway authorization and capture attempts.
 |---|---|---|---|---|---|---|---|---|
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | Intent UUID |
 | `customer_order_id`| `customerOrderId`| `UUID` | No | None | FK -> `customer_orders(id)` ON DELETE RESTRICT | Index on `customer_order_id` | Traceability | Master order link |
+| `vendor_order_id` | `vendorOrderId` | `UUID` | Yes | None | FK -> `vendor_orders(id)` ON DELETE SET NULL | Index on `vendor_order_id` | Multi-Tenant | Sub-order link for individual suborder collection |
 | `gateway_provider` | `gatewayProvider` | `VARCHAR(30)` | No | None | None | Index on provider | Integration | Provider (`"RAZORPAY"`, `"STRIPE"`) |
 | `gateway_order_id` | `gatewayOrderId` | `VARCHAR(100)`| Yes | None | None | Index on gateway order ID | Traceability | Gateway order ID |
+| `cashfree_order_id`| `cashfreeOrderId`| `VARCHAR(100)`| Yes | None | None | Index on cashfree order ID | Traceability | Cashfree PG Order ID (`cf_...`) |
+| `cashfree_payment_id`| `cashfreePaymentId`| `VARCHAR(100)`| Yes | None | None | None | Traceability | Cashfree Payment ID (`cf_pay_...`) |
+| `cashfree_payment_session_id`| `cashfreePaymentSessionId`| `VARCHAR(255)`| Yes | None | None | None | Integration | Cashfree Checkout Session ID |
 | `gateway_transaction_id`| `gatewayTransactionId`| `VARCHAR(100)`| Yes | None | None | Index on transaction ID | Traceability | Gateway charge/payment ID |
 | `idempotency_key` | `idempotencyKey` | `VARCHAR(100)`| No | None | Unique constraint | Unique index on idempotency key | Security | Client retry deduplication |
 | `amount` | `amount` | `DECIMAL(12, 2)`| No | None | CHECK `amount > 0` | None | Financial | Payable amount |
@@ -255,7 +263,38 @@ Apportionment of master customer payment captures across child vendor sub-orders
 | `vendor_order_id` | `vendorOrderId` | `UUID` | No | None | FK -> `vendor_orders(id)`; Unique with intent | Composite unique index | Multi-Tenant | Child vendor order |
 | `allocated_amount` | `allocatedAmount` | `DECIMAL(12, 2)`| No | None | CHECK `allocated_amount >= 0` | None | Financial | Apportioned gross sum |
 | `currency` | `currency` | `VARCHAR(3)` | No | `'INR'` | None | None | Financial | Currency code |
+| `split_status` | `splitStatus` | `VARCHAR(30)` | Yes | `'PENDING'` | None | Index on `split_status` | Operational | Easy Split status (`"PENDING"`, `"SPLIT_CREATED"`, `"ADJUSTED_REFUND"`) |
+| `cashfree_split_id`| `cashfreeSplitId`| `VARCHAR(100)`| Yes | None | None | None | Integration | Cashfree Split ID (`cf_split_...`) |
+| `settlement_status`| `settlementStatus`| `VARCHAR(30)`| Yes | `'UNSETTLED'`| None | Index on `settlement_status` | Financial | Merchant payout state (`"UNSETTLED"`, `"SETTLED"`, `"REFUND_DEDUCTED"`) |
+| `settled_at` | `settledAt` | `TIMESTAMPTZ` | Yes | None | None | None | Financial | Timestamp when payout was cleared |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
+
+---
+
+### 12b. `doorstep_pod_qrs`
+Unique, fixed-amount, single-use dynamic UPI QR codes generated per vendor suborder at customer doorstep for Digital POD.
+- **Physical Table**: `doorstep_pod_qrs` | **Prisma Model**: `DoorstepPodQr`
+
+| Column Name | Prisma Field | Type & Precision | Nullable | Default | Keys & Constraints | Indexes & Justification | Audit / Sensitivity | Purpose & Example |
+|---|---|---|---|---|---|---|---|---|
+| `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | QR record UUID |
+| `vendor_order_id` | `vendorOrderId` | `UUID` | No | None | FK -> `vendor_orders(id)` ON DELETE RESTRICT | Composite index `(vendor_order_id, status)` | Multi-Tenant | Exact vendor suborder mapped to QR |
+| `customer_order_id`| `customerOrderId`| `UUID` | No | None | FK -> `customer_orders(id)` ON DELETE RESTRICT | Index on `customer_order_id` | Traceability | Parent customer order |
+| `payment_intent_id`| `paymentIntentId`| `UUID` | Yes | None | FK -> `payment_intents(id)` ON DELETE SET NULL | FK index | Traceability | Suborder payment intent attempt |
+| `qr_code_id` | `qrCodeId` | `VARCHAR(100)`| No | None | Unique constraint | Unique index on QR code ID | Security | Provider/internal dynamic QR identifier |
+| `qr_payload` | `qrPayload` | `TEXT` | No | None | None | None | Operational | Standard NPCI UPI URI string (`upi://pay?...`) |
+| `amount` | `amount` | `DECIMAL(12, 2)`| No | None | CHECK `amount > 0` | None | Financial | Exact fixed suborder payable amount |
+| `currency` | `currency` | `CHAR(3)` | No | `'INR'` | None | None | Financial | ISO currency code |
+| `status` | `status` | `VARCHAR(30)` | No | `'ACTIVE'` | CHECK `status IN ('ACTIVE','PAID','EXPIRED','INVALIDATED')` | Index on status | Operational | Single-use QR lifecycle state |
+| `gateway_provider` | `gatewayProvider` | `VARCHAR(50)` | No | `'RAZORPAY'` | None | None | Integration | Gateway adapter provider |
+| `gateway_transaction_id` | `gatewayTransactionId` | `VARCHAR(100)` | Yes | None | None | None | Traceability | Gateway captured transaction ID |
+| `cashfree_order_id`      | `cashfreeOrderId`      | `VARCHAR(100)` | Yes | None | None | None | Integration | Cashfree PG Order ID |
+| `expires_at` | `expiresAt` | `TIMESTAMPTZ` | No | None | None | Index on `expires_at` for doorstep TTL | Operational | 15-minute doorstep expiration |
+| `paid_at` | `paidAt` | `TIMESTAMPTZ` | Yes | None | None | None | Financial | Provider capture confirmation timestamp |
+| `invalidated_at` | `invalidatedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Operational | QR invalidation/replacement timestamp |
+| `invalidation_reason` | `invalidationReason` | `TEXT` | Yes | None | None | None | Audit | Reason for invalidation |
+| `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
+| `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |
 
 ---
 
@@ -277,6 +316,7 @@ Full or partial customer refunds against vendor orders with idempotency and bala
 | `status` | `status` | `VARCHAR(30)` | No | `'INITIATED'`| CHECK `status IN ('INITIATED','COMPLETED','FAILED')`| Index on `status` | State | Gateway refund status |
 | `idempotency_key` | `idempotencyKey` | `VARCHAR(100)`| No | None | Unique constraint | Unique index for retry safety | Security | Client idempotency key |
 | `gateway_refund_id`| `gatewayRefundId`| `VARCHAR(100)`| Yes | None | None | Index on gateway refund ID | Integration | Provider refund reference |
+| `cashfree_refund_id`| `cashfreeRefundId`| `VARCHAR(100)`| Yes | None | None | Index on cashfree refund ID | Integration | Cashfree Refund Reference (`cf_ref_...`) |
 | `initiated_by_user_id`|`initiatedByUserId`|`UUID`| Yes | None | FK -> `users(id)` ON DELETE SET NULL | FK index | Security | Staff or customer UUID |
 | `processed_at` | `processedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Financial | Disbursal timestamp |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
@@ -357,7 +397,7 @@ Out-of-stock grocery replacement proposals with automatic approval (Rule DEC-08)
 
 ---
 
-# Domain 13: Fulfilment & 3PL Delivery
+# Domain 13: Fulfilment & 3PL Delivery (MOD-08)
 
 ### 18. `shipments`
 Physical packages prepared by vendor branches for dispatch.
@@ -366,11 +406,20 @@ Physical packages prepared by vendor branches for dispatch.
 | Column Name | Prisma Field | Type & Precision | Nullable | Default | Keys & Constraints | Indexes & Justification | Audit / Sensitivity | Purpose & Example |
 |---|---|---|---|---|---|---|---|---|
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | Shipment UUID |
-| `shipment_number` | `shipmentNumber` | `VARCHAR(64)` | No | None | Unique constraint | Unique index on code | Reference | Code (`"SHP-..."`) |
+| `shipment_number` | `shipmentNumber` | `VARCHAR(50)` | No | None | Unique constraint | Unique index on code | Reference | Code (`"SHP-..."`) |
 | `vendor_order_id` | `vendorOrderId` | `UUID` | No | None | FK -> `vendor_orders(id)` ON DELETE RESTRICT | Index on `vendor_order_id` | Multi-Tenant | Parent vendor order |
-| `package_weight_kg`| `packageWeightKg`| `DECIMAL(8, 3)` | Yes | None | None | None | Logistics | Package weight |
-| `status` | `status` | `VARCHAR(30)` | No | `'PREPARED'` | CHECK `status IN (...)` | Index on `status` | State | Status (`"IN_TRANSIT"`) |
+| `carrier_code` | `carrierCode` | `VARCHAR(50)` | Yes | `'WYNKIE_FLEET'` | None | Index on `carrier_code` | Logistics | Carrier identifier (`"SHADOWFAX"`, `"DUNZO"`, `"SHIPROCKET"`, `"WYNKIE_FLEET"`) |
+| `tracking_number` | `trackingNumber` | `VARCHAR(100)` | Yes | None | Unique constraint | Unique index on `tracking_number` | Public Reference | Waybill / AWB code |
+| `label_url` | `labelUrl` | `TEXT` | Yes | None | None | None | Media | Carrier shipping label PDF URL |
+| `external_shipment_id` | `externalShipmentId` | `VARCHAR(100)` | Yes | None | None | None | Integration | Carrier external reference ID |
+| `status` | `status` | `VARCHAR(30)` | No | `'PREPARED'` | None | Index on `status` | State | Status (`"PREPARED"`, `"IN_TRANSIT"`, `"DELIVERED"`) |
+| `package_weight_kg`| `packageWeightKg`| `DECIMAL(6, 3)` | Yes | None | None | None | Logistics | Package weight in kg |
+| `dimensions_length_cm` | `dimensionsLengthCm` | `DECIMAL(6, 2)` | Yes | None | None | None | Logistics | Length in cm |
+| `dimensions_width_cm` | `dimensionsWidthCm` | `DECIMAL(6, 2)` | Yes | None | None | None | Logistics | Width in cm |
+| `dimensions_height_cm` | `dimensionsHeightCm` | `DECIMAL(6, 2)` | Yes | None | None | None | Logistics | Height in cm |
+| `parcel_metadata` | `parcelMetadata` | `JSONB` | Yes | None | None | None | Logistics | Carrier parcel details |
 | `dispatched_at` | `dispatchedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Logistics | Dispatch time |
+| `picked_up_at` | `pickedUpAt` | `TIMESTAMPTZ` | Yes | None | None | None | Logistics | Pickup time |
 | `delivered_at` | `deliveredAt` | `TIMESTAMPTZ` | Yes | None | None | None | Logistics | Delivery time |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |
@@ -384,15 +433,38 @@ Physical packages prepared by vendor branches for dispatch.
 | Column Name | Prisma Field | Type & Precision | Nullable | Default | Keys & Constraints | Indexes & Justification | Audit / Sensitivity | Purpose & Example |
 |---|---|---|---|---|---|---|---|---|
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | Task UUID |
-| `task_number` | `taskNumber` | `VARCHAR(64)` | No | None | Unique constraint | Unique index on task number | Reference | Code (`"TSK-..."`) |
-| `shipment_id` | `shipmentId` | `UUID` | No | None | FK -> `shipments(id)` ON DELETE CASCADE | Index on `shipment_id` | Foreign Key | Associated shipment |
+| `task_number` | `taskNumber` | `VARCHAR(50)` | No | None | Unique constraint | Unique index on task number | Reference | Code (`"TSK-..."`) |
+| `shipment_id` | `shipmentId` | `UUID` | No | None | FK -> `shipments(id)` ON DELETE RESTRICT | Index on `shipment_id` | Foreign Key | Associated shipment |
 | `branch_id` | `branchId` | `UUID` | No | None | FK -> `vendor_branches(id)` ON DELETE RESTRICT | Index on `branch_id` | Multi-Tenant | Origin pickup branch |
-| `provider_name` | `providerName` | `VARCHAR(50)` | No | None | None | Index on provider | Integration | Partner (`"SHADOWFAX"`) |
+| `vendor_order_id` | `vendorOrderId` | `UUID` | Yes | None | FK -> `vendor_orders(id)` ON DELETE RESTRICT | Index on `vendor_order_id` | Multi-Tenant | Associated vendor order |
+| `provider_name` | `providerName` | `VARCHAR(50)` | No | `'WYNKIE_FLEET'` | None | Index on provider | Integration | Partner (`"WYNKIE_FLEET"`, `"SHADOWFAX"`, `"DUNZO"`) |
 | `provider_task_id`| `providerTaskId`| `VARCHAR(100)`| Yes | None | None | Index on 3PL task ID | Integration | 3PL external ID |
-| `task_status` | `taskStatus` | `VARCHAR(30)` | No | `'ASSIGNED'` | CHECK `task_status IN (...)` | Index on `task_status` | State | Task state |
-| `pickup_address_snapshot`| `pickupAddressSnapshot`| `JSONB`| No | None | None | None | Logistics | Frozen vendor address |
-| `drop_address_snapshot` | `dropAddressSnapshot` | `JSONB`| No | None | None | None | Logistics | Frozen customer address |
-| `delivery_fee_charged` | `deliveryFeeCharged` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `delivery_fee_charged >= 0`| None | Financial | Fee billed |
+| `task_status` | `taskStatus` | `VARCHAR(30)` | No | `'ASSIGNED'` | State machine validated | Index on `task_status` | State | Task state (`"ASSIGNED"`, `"PICKED_UP"`, `"DELIVERED"`) |
+| `delivery_type` | `deliveryType` | `VARCHAR(20)` | No | `'STANDARD'` | None | None | Operational | Delivery SLA (`"STANDARD"`, `"EXPRESS"`) |
+| `assigned_rider_id` | `assignedRiderId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | Index on `assigned_rider_id` | Operations | Assigned platform rider |
+| `driver_name` | `driverName` | `VARCHAR(100)` | Yes | None | None | None | Operational | Rider display name |
+| `driver_phone` | `driverPhone` | `VARCHAR(20)` | Yes | None | None | None | Sensitive | Rider contact phone (stripped from public DTO) |
+| `tracking_url` | `trackingUrl` | `TEXT` | Yes | None | None | None | Integration | Live 3PL tracking URL |
+| `pickup_address_snapshot`| `pickupAddressSnapshot`| `JSONB`| No | None | None | None | Logistics | Frozen vendor branch address |
+| `drop_address_snapshot` | `dropAddressSnapshot` | `JSONB`| No | None | None | None | Logistics | Frozen customer delivery address |
+| `delivery_fee_charged` | `deliveryFeeCharged` | `DECIMAL(12, 2)`| No | `0.00` | None | None | Financial | Fee billed |
+| `estimated_delivery_at` | `estimatedDeliveryAt` | `TIMESTAMPTZ` | Yes | None | None | None | SLA | Target arrival time |
+| `picked_up_at` | `pickedUpAt` | `TIMESTAMPTZ` | Yes | None | None | None | Logistics | Physical pickup timestamp |
+| `delivered_at` | `deliveredAt` | `TIMESTAMPTZ` | Yes | None | None | None | Logistics | Physical delivery timestamp |
+| `otp_hash` | `otpHash` | `VARCHAR(128)` | Yes | None | None | None | Cryptographic | HMAC-SHA256 hex hash of 6-digit delivery OTP |
+| `otp_expires_at` | `otpExpiresAt` | `TIMESTAMPTZ` | Yes | None | None | None | Security | OTP validity expiration |
+| `is_otp_verified` | `isOtpVerified` | `BOOLEAN` | No | `false` | None | None | Security | Handover verification flag |
+| `otp_verified_at` | `otpVerifiedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Security | Verification timestamp |
+| `otp_attempts` | `otpAttempts` | `INTEGER` | No | `0` | None | None | Rate Limiting | Failed verification attempt count |
+| `pickup_latitude` | `pickupLatitude` | `DECIMAL(10, 7)` | Yes | None | None | None | Geospatial | Branch latitude |
+| `pickup_longitude` | `pickupLongitude` | `DECIMAL(10, 7)` | Yes | None | None | None | Geospatial | Branch longitude |
+| `delivery_latitude` | `deliveryLatitude` | `DECIMAL(10, 7)` | Yes | None | None | None | Geospatial | Last recorded delivery latitude |
+| `delivery_longitude` | `deliveryLongitude` | `DECIMAL(10, 7)` | Yes | None | None | None | Geospatial | Last recorded delivery longitude |
+| `gps_accuracy_meters` | `gpsAccuracyMeters` | `DECIMAL(6, 2)` | Yes | None | None | None | Geospatial | GPS reading accuracy |
+| `gps_captured_at` | `gpsCapturedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Audit | GPS timestamp |
+| `failure_reason` | `failureReason` | `TEXT` | Yes | None | None | None | Operations | Delivery failure note |
+| `exception_details` | `exceptionDetails` | `JSONB` | Yes | None | None | None | Operations | Delivery incident metadata |
+| `reassignment_count` | `reassignmentCount` | `INTEGER` | No | `0` | None | None | Audit | Number of rider reassignments |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |
 
@@ -406,13 +478,16 @@ Real-time GPS coordinates and milestone tracking events streamed from 3PL delive
 |---|---|---|---|---|---|---|---|---|
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | Event UUID |
 | `delivery_task_id` | `deliveryTaskId` | `UUID` | No | None | FK -> `delivery_tasks(id)` ON DELETE CASCADE | Index on `delivery_task_id` | Foreign Key | Parent delivery task |
-| `provider_event_id`| `providerEventId`| `VARCHAR(100)`| Yes | None | None | Deduplication index with task | Integration | Provider event identifier |
-| `event_type` | `eventType` | `VARCHAR(50)` | No | None | None | None | Tracking | Event (`"PICKED_UP"`) |
-| `status` | `status` | `VARCHAR(30)` | No | None | None | None | State | Status (`"IN_TRANSIT"`) |
-| `latitude` | `latitude` | `DECIMAL(10, 8)`| Yes | None | None | None | Geospatial | Rider latitude coordinate |
-| `longitude` | `longitude` | `DECIMAL(11, 8)`| Yes | None | None | None | Geospatial | Rider longitude coordinate |
-| `description` | `description` | `TEXT` | Yes | None | None | None | Status | Human readable note |
-| `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | Index on `created_at` | Timeline | Event timestamp |
+| `provider_event_id`| `providerEventId`| `VARCHAR(100)`| Yes | None | Unique with task | Deduplication unique `(delivery_task_id, provider_event_id)` | Integration | Provider event identifier |
+| `event_type` | `eventType` | `VARCHAR(50)` | No | None | None | None | Tracking | Event (`"PICKED_UP"`, `"OUT_FOR_DELIVERY"`) |
+| `status` | `status` | `VARCHAR(50)` | No | None | None | Index on `(delivery_task_id, status)` | State | Status (`"IN_TRANSIT"`) |
+| `latitude` | `latitude` | `DECIMAL(10, 7)`| Yes | None | None | None | Geospatial | Rider latitude coordinate |
+| `longitude` | `longitude` | `DECIMAL(10, 7)`| Yes | None | None | None | Geospatial | Rider longitude coordinate |
+| `accuracy_meters` | `accuracyMeters` | `DECIMAL(6, 2)` | Yes | None | None | None | Geospatial | GPS accuracy in meters |
+| `description` | `description` | `TEXT` | Yes | None | None | None | Status | Milestone description |
+| `metadata` | `metadata` | `JSONB` | Yes | None | None | None | Audit | Raw provider payload |
+| `event_timestamp` | `eventTimestamp` | `TIMESTAMPTZ` | No | `now()` | None | Index on `(delivery_task_id, event_timestamp)` | Timeline | Milestone timestamp |
+| `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Timeline | Record timestamp |
 
 ---
 
@@ -425,11 +500,16 @@ Distance-based delivery fee computation rules configured per branch or platform-
 | `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | Rule UUID |
 | `vendor_id` | `vendorId` | `UUID` | Yes | None | FK -> `vendors(id)` ON DELETE CASCADE | Index on `(vendor_id, branch_id, is_active)` | Multi-Tenant | Optional vendor scope |
 | `branch_id` | `branchId` | `UUID` | Yes | None | FK -> `vendor_branches(id)` ON DELETE CASCADE | Index on `branch_id` | Multi-Tenant | Optional branch scope |
+| `delivery_type` | `deliveryType` | `VARCHAR(20)` | No | `'STANDARD'` | None | Index on `(delivery_type, is_active)` | Operations | Service tier (`"STANDARD"`, `"EXPRESS"`) |
 | `min_distance_km`| `minDistanceKm`| `DECIMAL(6, 2)` | No | `0.00` | CHECK `min_distance_km >= 0` | None | Range | Minimum distance threshold |
 | `max_distance_km`| `maxDistanceKm`| `DECIMAL(6, 2)` | No | None | CHECK `max_distance_km > min_distance_km` | None | Range | Maximum distance threshold |
 | `base_fee_amount`| `baseFeeAmount`| `DECIMAL(12, 2)`| No | None | CHECK `base_fee_amount >= 0` | None | Financial | Minimum base delivery fee |
-| `per_km_fee_amount`| `perKmFeeAmount`| `DECIMAL(12, 2)`| No | `0.00` | CHECK `per_km_fee_amount >= 0` | None | Financial | Extra rate per km |
+| `per_km_fee_amount`| `perKmFeeAmount`| `DECIMAL(12, 2)`| No | `0.00` | CHECK `per_km_fee_amount >= 0` | None | Financial | Extra rate per km beyond min distance |
 | `free_delivery_threshold_amount`| `freeDeliveryThresholdAmount`| `DECIMAL(12, 2)`| Yes | None | CHECK `free_delivery_threshold_amount > 0` | None | Financial | Cart subtotal for free delivery |
+| `surge_multiplier` | `surgeMultiplier` | `DECIMAL(4, 2)` | No | `1.00` | None | None | Financial | Surge multiplier (e.g. 1.20) |
+| `effective_from` | `effectiveFrom` | `TIMESTAMPTZ` | Yes | None | None | None | Temporal | Rule validity start |
+| `effective_until` | `effectiveUntil` | `TIMESTAMPTZ` | Yes | None | None | None | Temporal | Rule validity expiration |
+| `created_by_user_id` | `createdByUserId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | None | Audit | Admin user who created rule |
 | `is_active` | `isActive` | `BOOLEAN` | No | `true` | None | Index on `is_active` | Operational | Active flag |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |

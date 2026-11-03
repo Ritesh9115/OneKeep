@@ -18,13 +18,14 @@ class PaymentService {
    * @param {import('../repositories/OrderRepository')} params.orderRepo
    * @param {import('../repositories/FulfilmentRepository')} [params.fulfilmentRepo]
    */
-  constructor({ prisma, paymentRepo, inventoryRepo, ledgerRepo, orderRepo, fulfilmentRepo = null }) {
+  constructor({ prisma, paymentRepo, inventoryRepo, ledgerRepo, orderRepo, fulfilmentRepo = null, cashfreeAdapter = null }) {
     this.prisma = prisma;
     this.paymentRepo = paymentRepo;
     this.inventoryRepo = inventoryRepo;
     this.ledgerRepo = ledgerRepo;
     this.orderRepo = orderRepo;
     this.fulfilmentRepo = fulfilmentRepo;
+    this.cashfreeAdapter = cashfreeAdapter;
   }
 
   /**
@@ -32,18 +33,51 @@ class PaymentService {
    * If secret is not configured in current environment, allows processing with audit notice.
    * 
    * @param {Object} params
-   * @param {string} params.gatewayProvider - 'RAZORPAY', 'STRIPE', etc.
+   * @param {string} params.gatewayProvider - 'RAZORPAY', 'STRIPE', 'CASHFREE', etc.
    * @param {string|Buffer} params.rawBody - Raw webhook request body
    * @param {string} params.signature - Signature header from gateway
+   * @param {string|number} [params.timestamp] - Webhook timestamp header (required for Cashfree)
+   * @param {Object} [params.headers={}] - Full request headers
    * @returns {boolean}
    */
-  verifyWebhookSignature({ gatewayProvider, rawBody, signature }) {
+  verifyWebhookSignature({ gatewayProvider, rawBody, signature, timestamp = null, headers = {} }) {
     if (!signature) {
-      const secret = process.env[`${gatewayProvider}_WEBHOOK_SECRET`];
+      const secret =
+        process.env[`${gatewayProvider}_WEBHOOK_SECRET`] ||
+        (gatewayProvider === 'CASHFREE' ? process.env.CASHFREE_SECRET_KEY : null);
       if (secret) {
         throw new Error(`Missing ${gatewayProvider} webhook signature header`);
       }
       return true; // No secret configured in local/test environment
+    }
+
+    if (gatewayProvider === 'CASHFREE') {
+      const secret = process.env.CASHFREE_SECRET_KEY || process.env.CASHFREE_WEBHOOK_SECRET;
+      if (!secret) {
+        return process.env.NODE_ENV !== 'production';
+      }
+      const effectiveTimestamp =
+        timestamp || headers['x-webhook-timestamp'] || headers['X-Webhook-Timestamp'];
+      if (!effectiveTimestamp) {
+        throw new Error('Missing Cashfree webhook timestamp header (x-webhook-timestamp)');
+      }
+
+      const timestampMs =
+        effectiveTimestamp.toString().length === 10
+          ? Number(effectiveTimestamp) * 1000
+          : Number(effectiveTimestamp);
+      if (isNaN(timestampMs) || Math.abs(Date.now() - timestampMs) > 5 * 60 * 1000) {
+        const err = new Error('WEBHOOK_TIMESTAMP_EXPIRED: Timestamp exceeds 5-minute replay window');
+        err.code = 'WEBHOOK_TIMESTAMP_EXPIRED';
+        throw err;
+      }
+
+      const signedData = `${effectiveTimestamp}${typeof rawBody === 'string' ? rawBody : rawBody.toString('utf8')}`;
+      const expected = crypto.createHmac('sha256', secret).update(signedData).digest('base64');
+      const sigBuf = Buffer.from(signature, 'utf8');
+      const expBuf = Buffer.from(expected, 'utf8');
+      if (sigBuf.length !== expBuf.length) return false;
+      return crypto.timingSafeEqual(sigBuf, expBuf);
     }
 
     const secret = process.env[`${gatewayProvider}_WEBHOOK_SECRET`];
@@ -114,12 +148,119 @@ class PaymentService {
     // 2. Process within transaction
     try {
       const result = await this.prisma.$transaction(async (tx) => {
-        if (eventType === 'payment_intent.succeeded' || eventType === 'payment.captured') {
-          const paymentIntentId = payload.paymentIntentId || payload.id;
-          const gatewayTransactionId = payload.gatewayTransactionId || payload.transactionId || eventId;
+        // Handle Dynamic UPI QR doorstep credit events
+        if (eventType === 'qr_code.credited' || payload.qrCodeId || payload.qr_code_id || payload.qr_code?.id) {
+          const qrCodeId = payload.qrCodeId || payload.qr_code_id || payload.qr_code?.id;
+          const gatewayTransactionId =
+            payload.gatewayTransactionId || payload.payment?.id || payload.payment_id || payload.transactionId || eventId;
+
+          // 1. Fetch QR record with suborder and order details
+          const qrRecord = await this.paymentRepo.findDoorstepPodQr(qrCodeId, tx);
+          if (!qrRecord) {
+            throw new Error(`Doorstep QR code ${qrCodeId} not found`);
+          }
+
+          if (qrRecord.status === 'PAID') {
+            return { status: 'ALREADY_PAID', qrCodeId, vendorOrderId: qrRecord.vendorOrderId };
+          }
+
+          if (qrRecord.status === 'INVALIDATED') {
+            throw new Error(`Doorstep QR code ${qrCodeId} has been invalidated`);
+          }
+
+          // 2. Validate Amount and Currency
+          const capturedAmountRaw =
+            payload.amount !== undefined ? payload.amount : payload.payment?.amount;
+          if (capturedAmountRaw !== undefined) {
+            const capturedDecimal = new Prisma.Decimal(capturedAmountRaw);
+            const expectedDecimal = new Prisma.Decimal(qrRecord.amount);
+            const expectedMinor = expectedDecimal.mul(100);
+            const isMatch =
+              capturedDecimal.equals(expectedDecimal) || capturedDecimal.equals(expectedMinor);
+            if (!isMatch) {
+              throw new Error(
+                `QR_PAYMENT_AMOUNT_MISMATCH: Gateway captured amount (${capturedDecimal.toString()}) does not match expected QR amount (${expectedDecimal.toString()})`
+              );
+            }
+          }
+
+          const suborder = qrRecord.vendorOrder;
+
+          // 3. Atomically consume stock reservations committed for this vendor suborder
+          const checkoutSessionId = suborder.customerOrder?.checkoutSessionId;
+          let suborderReservations = [];
+          if (checkoutSessionId) {
+            suborderReservations = await tx.stockReservation.findMany({
+              where: {
+                checkoutSessionId,
+                branchId: suborder.branchId,
+                reservationStatus: { in: ['ORDER_COMMITTED', 'PENDING', 'ACTIVE'] },
+              },
+            });
+          }
+
+          for (const res of suborderReservations) {
+            await this.inventoryRepo.consumeReservation({
+              reservationId: res.id,
+              orderId: suborder.customerOrderId,
+              tx,
+            });
+          }
+
+          // 4. Mark suborder & QR as PAID and update parent order status
+          const suborderResult = await this.paymentRepo.recordSuborderPaymentSuccess({
+            vendorOrderId: suborder.id,
+            doorstepPodQrId: qrRecord.id,
+            paymentIntentId: qrRecord.paymentIntentId,
+            gatewayTransactionId,
+            paymentMethodType: 'DIGITAL_POD_UPI',
+            tx,
+          });
+
+          // 5. Post balanced double-entry ledger entries ONLY for this collected vendor suborder
+          await this.ledgerRepo.postOrderPaymentLedger({
+            vendorOrder: suborder,
+            tx,
+          });
+
+          return {
+            status: 'CAPTURED',
+            vendorOrderId: suborder.id,
+            suborderNumber: suborder.vendorOrderNumber,
+            parentPaymentStatus: suborderResult.parentPaymentStatus,
+            parentOrderStatus: suborderResult.parentOrderStatus,
+          };
+        }
+
+        const isPaymentSuccess =
+          eventType === 'payment_intent.succeeded' ||
+          eventType === 'payment.captured' ||
+          eventType === 'PAYMENT_SUCCESS_WEBHOOK' ||
+          eventType === 'order.payment.success';
+
+        const isPaymentFailed =
+          eventType === 'payment_intent.failed' ||
+          eventType === 'PAYMENT_FAILED_WEBHOOK' ||
+          eventType === 'order.payment.failed';
+
+        if (isPaymentSuccess) {
+          const paymentIntentId =
+            payload.paymentIntentId ||
+            payload.id ||
+            payload.data?.order?.order_id ||
+            payload.order?.order_id ||
+            payload.order_id;
+
+          const gatewayTransactionId =
+            payload.gatewayTransactionId ||
+            payload.transactionId ||
+            payload.data?.payment?.cf_payment_id ||
+            payload.payment?.cf_payment_id ||
+            payload.payment_id ||
+            eventId;
 
           // A. Fetch payment intent with order details
-          const intent = await tx.paymentIntent.findUnique({
+          let intent = await tx.paymentIntent.findUnique({
             where: { id: paymentIntentId },
             include: {
               customerOrder: {
@@ -131,12 +272,40 @@ class PaymentService {
           });
 
           if (!intent) {
+            intent = await tx.paymentIntent.findFirst({
+              where: {
+                OR: [
+                  { cashfreeOrderId: paymentIntentId },
+                  { gatewayOrderId: paymentIntentId },
+                ],
+              },
+              include: {
+                customerOrder: {
+                  include: {
+                    vendorOrders: true,
+                  },
+                },
+              },
+            });
+          }
+
+          if (!intent) {
             throw new Error(`Payment intent ${paymentIntentId} not found`);
           }
 
+          const canonicalPaymentIntentId = intent.id;
+
           // B. Gateway Captured Amount and Currency Verification (Audit Priority 1.1)
-          if (payload.amount !== undefined || payload.capturedAmount !== undefined) {
-            const capturedAmountRaw = payload.capturedAmount !== undefined ? payload.capturedAmount : payload.amount;
+          const capturedAmountRaw =
+            payload.capturedAmount !== undefined
+              ? payload.capturedAmount
+              : payload.data?.payment?.payment_amount !== undefined
+              ? payload.data?.payment?.payment_amount
+              : payload.data?.order?.order_amount !== undefined
+              ? payload.data?.order?.order_amount
+              : payload.amount;
+
+          if (capturedAmountRaw !== undefined) {
             const capturedDecimal = new Prisma.Decimal(capturedAmountRaw);
             const intentDecimal = new Prisma.Decimal(intent.amount);
             // Allow for major currency units (e.g. 500.00) or minor units / paise (e.g. 50000)
@@ -150,9 +319,14 @@ class PaymentService {
             }
           }
 
-          if (payload.currency && payload.currency.toUpperCase() !== intent.currency.toUpperCase()) {
+          const capturedCurrency =
+            payload.currency ||
+            payload.data?.payment?.payment_currency ||
+            payload.data?.order?.order_currency;
+
+          if (capturedCurrency && capturedCurrency.toUpperCase() !== intent.currency.toUpperCase()) {
             throw new Error(
-              `PAYMENT_CAPTURE_CURRENCY_MISMATCH: Gateway currency (${payload.currency}) does not match intent currency (${intent.currency})`
+              `PAYMENT_CAPTURE_CURRENCY_MISMATCH: Gateway currency (${capturedCurrency}) does not match intent currency (${intent.currency})`
             );
           }
 
@@ -172,15 +346,16 @@ class PaymentService {
           }
 
           // D. Detect Expired Reservations & Execute Idempotent Recovery Workflow (Audit Priority 1.4)
+          const now = new Date();
           const hasExpiredReservation = targetReservations.some(
-            (r) => r.reservationStatus !== 'ACTIVE'
+            (r) => (r.reservationStatus !== 'ACTIVE' && r.reservationStatus !== 'PENDING') || new Date(r.expiresAt) <= now
           );
 
           if (hasExpiredReservation) {
             // Money was captured, but stock was released and may no longer be available.
             // 1. Mark payment intent as captured
             await tx.paymentIntent.update({
-              where: { id: paymentIntentId },
+              where: { id: canonicalPaymentIntentId },
               data: {
                 status: 'SUCCEEDED',
                 gatewayTransactionId,
@@ -213,7 +388,7 @@ class PaymentService {
               if (this.fulfilmentRepo) {
                 await this.fulfilmentRepo.createRefund({
                   vendorOrderId: vo.id,
-                  paymentIntentId,
+                  paymentIntentId: canonicalPaymentIntentId,
                   amount: vo.totalAmount,
                   reason: 'Automated refund: stock reservation expired before payment confirmation',
                   idempotencyKey: `expired_reservation_refund_${vo.id}`,
@@ -240,11 +415,21 @@ class PaymentService {
 
           // F. Record payment capture success and vendor allocations
           await this.paymentRepo.recordPaymentSuccess({
-            paymentIntentId,
+            paymentIntentId: canonicalPaymentIntentId,
             gatewayTransactionId,
-            paymentMethodType: payload.method || 'UPI',
+            paymentMethodType: payload.data?.payment?.payment_group || payload.method || 'UPI',
             tx,
           });
+
+          // Mark vendor suborders as PAID
+          if (tx.vendorOrder?.update && intent.customerOrder?.vendorOrders) {
+            for (const vo of intent.customerOrder.vendorOrders) {
+              await tx.vendorOrder.update({
+                where: { id: vo.id },
+                data: { paymentStatus: 'PAID', updatedAt: new Date() },
+              });
+            }
+          }
 
           // G. Post balanced double-entry ledger entries for each vendor order
           for (const vo of intent.customerOrder.vendorOrders) {
@@ -254,16 +439,65 @@ class PaymentService {
             });
           }
 
+          // H. Easy Split post-payment splitting if enabled
+          const isCashfreeSplit =
+            (gatewayProvider === 'CASHFREE' || intent.gatewayProvider === 'CASHFREE') &&
+            process.env.CASHFREE_EASY_SPLIT_ENABLED === 'true' &&
+            this.cashfreeAdapter &&
+            intent.customerOrder?.vendorOrders?.length > 0;
+
+          if (isCashfreeSplit) {
+            try {
+              const splits = intent.customerOrder.vendorOrders.map((vo) => ({
+                vendorId: vo.vendorId,
+                amount: Number(vo.vendorPayoutAmount || vo.totalAmount),
+              }));
+              const splitRes = await this.cashfreeAdapter.splitAfterPayment({
+                orderId: intent.cashfreeOrderId || canonicalPaymentIntentId,
+                splits,
+              });
+
+              for (const vo of intent.customerOrder.vendorOrders) {
+                await this.paymentRepo.updatePaymentAllocationSplit({
+                  paymentIntentId: canonicalPaymentIntentId,
+                  vendorOrderId: vo.id,
+                  splitStatus: 'SPLIT_CREATED',
+                  cashfreeSplitId: splitRes.splitId,
+                  tx,
+                });
+              }
+            } catch (splitErr) {
+              console.error('[CashfreeEasySplit] Post-payment split failed:', splitErr.message);
+            }
+          }
+
           return { status: 'CAPTURED', customerOrderId: intent.customerOrderId };
-        } else if (eventType === 'payment_intent.failed') {
-          const paymentIntentId = payload.paymentIntentId || payload.id;
+        } else if (isPaymentFailed) {
+          const paymentIntentId =
+            payload.paymentIntentId ||
+            payload.id ||
+            payload.data?.order?.order_id ||
+            payload.order?.order_id ||
+            payload.order_id;
 
           // Resolve reservations to release
           let toRelease = [];
-          const intent = await tx.paymentIntent.findUnique({
+          let intent = await tx.paymentIntent.findUnique({
             where: { id: paymentIntentId },
             include: { customerOrder: true },
           });
+
+          if (!intent) {
+            intent = await tx.paymentIntent.findFirst({
+              where: {
+                OR: [
+                  { cashfreeOrderId: paymentIntentId },
+                  { gatewayOrderId: paymentIntentId },
+                ],
+              },
+              include: { customerOrder: true },
+            });
+          }
 
           if (intent?.customerOrder?.checkoutSessionId) {
             toRelease = await tx.stockReservation.findMany({
@@ -288,14 +522,16 @@ class PaymentService {
             }
           }
 
-          await tx.paymentIntent.update({
-            where: { id: paymentIntentId },
-            data: {
-              status: 'FAILED',
-              failureReason: payload.error || 'Payment failed at gateway',
-              updatedAt: new Date(),
-            },
-          });
+          if (intent) {
+            await tx.paymentIntent.update({
+              where: { id: intent.id },
+              data: {
+                status: 'FAILED',
+                failureReason: payload.error || payload.data?.payment?.payment_message || 'Payment failed at gateway',
+                updatedAt: new Date(),
+              },
+            });
+          }
 
           return { status: 'PAYMENT_FAILED' };
         }

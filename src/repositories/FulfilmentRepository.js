@@ -556,13 +556,26 @@ class FulfilmentRepository {
     }
 
     // 4. Validate return policy window
-    if (vendorOrder.policySnapshot?.returnWindowDays) {
-      const deliveredDate = vendorOrder.updatedAt || vendorOrder.acceptedAt || new Date();
-      const windowMs = vendorOrder.policySnapshot.returnWindowDays * 24 * 60 * 60 * 1000;
-      if (Date.now() - new Date(deliveredDate).getTime() > windowMs) {
-        throw new Error(
-          `Return policy window of ${vendorOrder.policySnapshot.returnWindowDays} days has expired`
-        );
+    if (vendorOrder.policySnapshot) {
+      const snap = vendorOrder.policySnapshot;
+      if (snap.returnDeadlineAt) {
+        if (Date.now() > new Date(snap.returnDeadlineAt).getTime()) {
+          throw new Error(
+            `Return policy window expired at ${new Date(snap.returnDeadlineAt).toISOString()}`
+          );
+        }
+      } else {
+        const deliveredDate = vendorOrder.updatedAt || vendorOrder.acceptedAt || new Date();
+        const windowMinutes = snap.returnWindowMinutes != null
+          ? snap.returnWindowMinutes
+          : (snap.returnWindowDays ? snap.returnWindowDays * 1440 : 2880);
+        const windowMs = windowMinutes * 60 * 1000;
+        if (Date.now() - new Date(deliveredDate).getTime() > windowMs) {
+          const displayStr = snap.returnWindowDays ? `${snap.returnWindowDays} days` : `${windowMinutes} minutes`;
+          throw new Error(
+            `Return policy window of ${displayStr} has expired`
+          );
+        }
       }
     }
 

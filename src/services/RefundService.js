@@ -86,12 +86,11 @@ class RefundService {
         tx,
       });
 
-      // 4. Update refund status to COMPLETED
+      // 4. Update refund status to SUCCEEDED
       const updatedRefund = await tx.refund.update({
         where: { id: refund.id },
         data: {
-          status: 'COMPLETED',
-          processedAt: new Date(),
+          status: 'SUCCEEDED',
         },
         include: {
           items: true,

@@ -32,6 +32,9 @@ class PaymentRepository {
     amount,
     currency = 'INR',
     gatewayOrderId = null,
+    cashfreeOrderId = null,
+    cashfreePaymentId = null,
+    cashfreePaymentSessionId = null,
     tx = null,
   }) {
     const client = tx || this.prisma;
@@ -73,6 +76,9 @@ class PaymentRepository {
         gatewayProvider,
         idempotencyKey,
         gatewayOrderId,
+        cashfreeOrderId,
+        cashfreePaymentId,
+        cashfreePaymentSessionId,
         amount: serverAmount,
         currency: serverCurrency,
         status: 'CREATED',
@@ -223,6 +229,299 @@ class PaymentRepository {
     }
 
     return { success: true, customerOrderId: intent.customerOrderId };
+  }
+
+  /**
+   * Create a dynamic single-use fixed-amount UPI QR code record for a vendor suborder.
+   * 
+   * @param {Object} params
+   * @param {string} params.vendorOrderId
+   * @param {string} params.customerOrderId
+   * @param {string} [params.paymentIntentId]
+   * @param {string} params.qrCodeId
+   * @param {string} params.qrPayload
+   * @param {number|string|Prisma.Decimal} params.amount
+   * @param {string} [params.currency='INR']
+   * @param {Date} params.expiresAt
+   * @param {string} [params.gatewayProvider='RAZORPAY']
+   * @param {import('@prisma/client').Prisma.TransactionClient} [params.tx]
+   */
+  async createDoorstepPodQr({
+    vendorOrderId,
+    customerOrderId,
+    paymentIntentId = null,
+    qrCodeId,
+    qrPayload,
+    amount,
+    currency = 'INR',
+    expiresAt,
+    gatewayProvider = 'RAZORPAY',
+    cashfreeOrderId = null,
+    tx = null,
+  }) {
+    const client = tx || this.prisma;
+    return client.doorstepPodQr.create({
+      data: {
+        vendorOrderId,
+        customerOrderId,
+        paymentIntentId,
+        qrCodeId,
+        qrPayload,
+        amount: new Prisma.Decimal(amount),
+        currency,
+        status: 'ACTIVE',
+        gatewayProvider,
+        cashfreeOrderId,
+        expiresAt,
+      },
+    });
+  }
+
+  /**
+   * Find a dynamic QR code record by its unique code ID.
+   * 
+   * @param {string} qrCodeId
+   * @param {import('@prisma/client').Prisma.TransactionClient} [tx]
+   */
+  async findDoorstepPodQr(qrCodeId, tx = null) {
+    const client = tx || this.prisma;
+    return client.doorstepPodQr.findUnique({
+      where: { qrCodeId },
+      include: {
+        vendorOrder: {
+          include: {
+            items: true,
+            customerOrder: {
+              include: { vendorOrders: true },
+            },
+          },
+        },
+        paymentIntent: true,
+      },
+    });
+  }
+
+  /**
+   * Retrieve active, unexpired QR code for a vendor suborder.
+   * 
+   * @param {string} vendorOrderId
+   * @param {import('@prisma/client').Prisma.TransactionClient} [tx]
+   */
+  async getActivePodQrForSuborder(vendorOrderId, tx = null) {
+    const client = tx || this.prisma;
+    return client.doorstepPodQr.findFirst({
+      where: {
+        vendorOrderId,
+        status: 'ACTIVE',
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /**
+   * Invalidate an active QR code (e.g. before replacement or upon order cancellation).
+   * 
+   * @param {Object} params
+   * @param {string} params.qrId
+   * @param {string} [params.reason='REPLACED_BY_NEW_QR']
+   * @param {import('@prisma/client').Prisma.TransactionClient} [params.tx]
+   */
+  async invalidateDoorstepPodQr({ qrId, reason = 'REPLACED_BY_NEW_QR', tx = null }) {
+    const client = tx || this.prisma;
+    return client.doorstepPodQr.update({
+      where: { id: qrId },
+      data: {
+        status: 'INVALIDATED',
+        invalidatedAt: new Date(),
+        invalidationReason: reason,
+        updatedAt: new Date(),
+      },
+    });
+  }
+
+  /**
+   * Record payment success for a specific vendor suborder collected via Digital POD dynamic QR.
+   * Updates suborder status, marks QR as PAID, evaluates parent order partial vs full payment status.
+   * 
+   * @param {Object} params
+   * @param {string} params.vendorOrderId
+   * @param {string} [params.doorstepPodQrId]
+   * @param {string} [params.paymentIntentId]
+   * @param {string} params.gatewayTransactionId
+   * @param {string} [params.paymentMethodType='DIGITAL_POD_UPI']
+   * @param {import('@prisma/client').Prisma.TransactionClient} [params.tx]
+   */
+  async recordSuborderPaymentSuccess({
+    vendorOrderId,
+    doorstepPodQrId = null,
+    paymentIntentId = null,
+    gatewayTransactionId,
+    paymentMethodType = 'DIGITAL_POD_UPI',
+    tx = null,
+  }) {
+    const client = tx || this.prisma;
+
+    // 1. Fetch suborder with sibling suborders under parent order
+    const suborder = await client.vendorOrder.findUnique({
+      where: { id: vendorOrderId },
+      include: {
+        customerOrder: {
+          include: {
+            vendorOrders: true,
+          },
+        },
+      },
+    });
+
+    if (!suborder) {
+      throw new Error(`Vendor suborder ${vendorOrderId} not found`);
+    }
+
+    if (suborder.paymentStatus === 'PAID') {
+      return { alreadyPaid: true, suborder };
+    }
+
+    // 2. Mark QR code as PAID if provided
+    if (doorstepPodQrId) {
+      await client.doorstepPodQr.update({
+        where: { id: doorstepPodQrId },
+        data: {
+          status: 'PAID',
+          paidAt: new Date(),
+          gatewayTransactionId,
+          updatedAt: new Date(),
+        },
+      });
+    }
+
+    // 3. Mark payment intent as SUCCEEDED if provided
+    if (paymentIntentId) {
+      await client.paymentIntent.update({
+        where: { id: paymentIntentId },
+        data: {
+          status: 'SUCCEEDED',
+          gatewayTransactionId,
+          paymentMethodType,
+          capturedAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
+    }
+
+    // 4. Mark VendorOrder as PAID
+    const updatedSuborder = await client.vendorOrder.update({
+      where: { id: vendorOrderId },
+      data: {
+        paymentStatus: 'PAID',
+        fulfillmentStatus: 'DELIVERED',
+        updatedAt: new Date(),
+      },
+    });
+
+    // 5. Check all sibling suborders to determine parent CustomerOrder paymentStatus
+    const allSiblings = suborder.customerOrder.vendorOrders.map((vo) =>
+      vo.id === vendorOrderId ? { ...vo, paymentStatus: 'PAID' } : vo
+    );
+
+    const payableSiblings = allSiblings.filter((vo) => vo.fulfillmentStatus !== 'CANCELLED' && vo.fulfillmentStatus !== 'REJECTED');
+    const allPaid = payableSiblings.length > 0 && payableSiblings.every((vo) => vo.paymentStatus === 'PAID');
+    const somePaid = payableSiblings.some((vo) => vo.paymentStatus === 'PAID');
+
+    let parentPaymentStatus = 'COLLECTION_DUE';
+    let parentOrderStatus = suborder.customerOrder.orderStatus;
+
+    if (allPaid) {
+      parentPaymentStatus = 'PAID';
+      parentOrderStatus = 'COMPLETED';
+    } else if (somePaid) {
+      parentPaymentStatus = 'PARTIALLY_PAID';
+    }
+
+    await client.customerOrder.update({
+      where: { id: suborder.customerOrderId },
+      data: {
+        paymentStatus: parentPaymentStatus,
+        orderStatus: parentOrderStatus,
+        updatedAt: new Date(),
+      },
+    });
+
+    return {
+      success: true,
+      suborder: updatedSuborder,
+      parentPaymentStatus,
+      parentOrderStatus,
+    };
+  }
+
+  /**
+   * Update PaymentAllocation split and settlement status
+   */
+  async updatePaymentAllocationSplit({
+    paymentIntentId,
+    vendorOrderId,
+    splitStatus = null,
+    cashfreeSplitId = null,
+    settlementStatus = null,
+    settledAt = null,
+    tx = null,
+  }) {
+    const client = tx || this.prisma;
+    const updateData = {};
+    if (splitStatus) updateData.splitStatus = splitStatus;
+    if (cashfreeSplitId) updateData.cashfreeSplitId = cashfreeSplitId;
+    if (settlementStatus) updateData.settlementStatus = settlementStatus;
+    if (settledAt) updateData.settledAt = settledAt;
+
+    return client.paymentAllocation.update({
+      where: {
+        paymentIntentId_vendorOrderId: {
+          paymentIntentId,
+          vendorOrderId,
+        },
+      },
+      data: updateData,
+    });
+  }
+
+  /**
+   * Update Vendor Cashfree onboarding status
+   */
+  async updateVendorCashfreeStatus({
+    vendorId,
+    cashfreeVendorId,
+    cashfreeStatus = 'ACTIVE',
+    tx = null,
+  }) {
+    const client = tx || this.prisma;
+    return client.vendor.update({
+      where: { id: vendorId },
+      data: {
+        cashfreeVendorId,
+        cashfreeStatus,
+        updatedAt: new Date(),
+      },
+    });
+  }
+
+  /**
+   * Get Vendor Cashfree status
+   */
+  async getVendorCashfreeStatus(vendorId, tx = null) {
+    const client = tx || this.prisma;
+    return client.vendor.findUnique({
+      where: { id: vendorId },
+      select: {
+        id: true,
+        legalName: true,
+        tradeName: true,
+        primaryContactEmail: true,
+        primaryContactPhone: true,
+        cashfreeVendorId: true,
+        cashfreeStatus: true,
+      },
+    });
   }
 }
 

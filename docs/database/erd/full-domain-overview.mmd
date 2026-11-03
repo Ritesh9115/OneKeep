@@ -59,7 +59,7 @@ erDiagram
     VENDORS ||--o{ IMPORT_JOBS : "uploads batches"
     IMPORT_JOBS ||--o{ IMPORT_ROWS : "parsed rows"
 
-    %% PART 2: COMMERCE & FULFILMENT DOMAINS (PLANNED)
+    %% PART 2: COMMERCE & FULFILMENT DOMAINS (IMPLEMENTED)
     USERS ||--o{ CARTS : "shops via"
     CARTS ||--o{ CART_ITEMS : "contains items"
     LISTING_VARIANTS ||--o{ CART_ITEMS : "item SKU"
@@ -76,14 +76,33 @@ erDiagram
     VENDOR_ORDERS ||--o{ INVOICES : "billed via"
     VENDORS ||--o{ VENDOR_LEDGER_ENTRIES : "credits debits"
 
-    %% PART 3: VERTICALS & MONETIZATION (PLANNED)
-    VENDOR_LISTINGS ||--o{ RESTAURANT_MENU_ITEMS : "extends menu"
-    VENDOR_LISTINGS ||--o{ SERVICE_OFFERINGS : "extends service"
-    VENDOR_LISTINGS ||--o{ RENTAL_OFFERINGS : "extends rental"
+    %% PART 3: VERTICALS & MONETIZATION (IMPLEMENTED)
+    VENDOR_BRANCHES ||--o{ RESTAURANT_MENUS : "schedules"
+    RESTAURANT_MENUS ||--o{ RESTAURANT_MENU_ITEMS : "contains items"
+    VENDOR_LISTINGS ||--o{ RESTAURANT_MENU_ITEMS : "menu offer"
+    RESTAURANT_MENU_ITEMS ||--o{ MENU_ITEM_MODIFIERS : "customization groups"
+    MENU_ITEM_MODIFIERS ||--o{ MODIFIER_OPTIONS : "options"
+    VENDOR_LISTINGS ||--|| SERVICE_OFFERINGS : "service spec"
+    SERVICE_OFFERINGS ||--o{ SERVICE_AVAILABILITY_SLOTS : "calendar slots"
+    VENDOR_BRANCHES ||--o{ SERVICE_AVAILABILITY_SLOTS : "branch slots"
     SERVICE_OFFERINGS ||--o{ SERVICE_BOOKINGS : "booked"
+    USERS ||--o{ SERVICE_BOOKINGS : "books"
+    USER_ADDRESSES ||--o{ SERVICE_BOOKINGS : "service location"
+    SERVICE_BOOKINGS ||--o{ SERVICE_QUOTATIONS : "estimates"
+    SERVICE_QUOTATIONS ||--o{ QUOTATION_LINE_ITEMS : "itemized"
+    VENDOR_LISTINGS ||--|| RENTAL_OFFERINGS : "rental spec"
+    RENTAL_OFFERINGS ||--o{ RENTAL_ASSETS : "physical units"
+    VENDOR_BRANCHES ||--o{ RENTAL_ASSETS : "located at"
     RENTAL_OFFERINGS ||--o{ RENTAL_BOOKINGS : "reserved"
+    RENTAL_ASSETS ||--o{ RENTAL_BOOKINGS : "exclusive unit"
+    RENTAL_BOOKINGS ||--|| RENTAL_DEPOSITS : "escrow hold"
+    RENTAL_BOOKINGS ||--o{ RENTAL_INSPECTIONS : "handover return inspection"
+    SUBSCRIPTION_PLANS ||--o{ VENDOR_SUBSCRIPTIONS : "plan tier"
     VENDORS ||--o{ VENDOR_SUBSCRIPTIONS : "subscribes"
+    VENDORS ||--o{ VERIFIED_LEADS : "receives leads"
+    VERIFIED_LEADS ||--|| LEAD_CHARGE_EVENTS : "monetized inquiry"
     VENDORS ||--o{ AD_CAMPAIGNS : "sponsors"
+    AD_CAMPAIGNS ||--o{ AD_SPEND_LEDGER : "daily impressions clicks spend"
 
     %% PART 4: COMMUNITY, AI & ANALYTICS (PLANNED)
     USERS ||--o{ SOCIAL_POSTS : "publishes"

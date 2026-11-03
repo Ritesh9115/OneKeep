@@ -281,6 +281,8 @@ Core vendor business identity (tenant).
 | `banner_media_id`|`bannerMediaId` | `UUID` | Yes | None | FK -> `media_assets(id)` ON DELETE SET NULL | Join index | Brand | Storefront banner asset |
 | `commission_rate_override`|`commissionRateOverride`|`DECIMAL(5, 2)`| Yes | None | `CHECK (commission_rate_override BETWEEN 0 AND 100)` | None | Financial | Custom commission % (`12.50%`) |
 | `is_verified` | `isVerified` | `BOOLEAN` | No | `false` | None | Index for search ranking filter | Operational | Platform verification badge flag |
+| `verification_status` | `verificationStatus` | `VARCHAR(30)` | No | `'PENDING'` | None | None | Operational | Compliance state (`'PENDING'`, `'UNDER_REVIEW'`, `'VERIFIED'`, `'ACTION_REQUIRED'`, `'REJECTED'`, `'NOT_REQUIRED'`) |
+| `pending_ownership_transfer` | `pendingOwnershipTransfer` | `JSONB` | Yes | None | None | None | Sensitive | Cryptographic bilateral ownership transfer state (`tokenHash`, `targetUserId`, `expiresAt`) |
 | `verified_at` | `verifiedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Auditable | Verification timestamp |
 | `verified_by_user_id`|`verifiedByUserId`|`UUID`| Yes | None | FK -> `users(id)` ON DELETE SET NULL | None | Audit | Admin user who verified |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
@@ -761,3 +763,72 @@ Row-by-row audit and validation tracking for bulk imports.
 | `matched_entity_id`|`matchedEntityId`|`VARCHAR(100)`| Yes | None | None | None | Traceability | Matched or generated entity UUID |
 | `validation_errors_json`|`validationErrorsJson`|`JSONB`| Yes | None | None | GIN index for error analytics | Diagnostics | Array of validation error messages `[{"col": "selling_price", "err": "exceeds mrp"}]`|
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Row creation timestamp |
+
+---
+
+# Domain 9: Vendor Compliance, Regulatory Rules & Security Audit
+
+### 39. `vendor_compliance_documents`
+Vendor statutory compliance evidence (GSTIN, PAN, FSSAI certificates) and administrative review state machine.
+- **Physical Table**: `vendor_compliance_documents` | **Prisma Model**: `VendorComplianceDocument`
+
+| Column Name | Prisma Field | Type & Precision | Nullable | Default | Keys & Constraints | Indexes & Justification | Audit / Sensitivity | Purpose & Example |
+|---|---|---|---|---|---|---|---|---|
+| `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal | Unique document UUID |
+| `vendor_id` | `vendorId` | `UUID` | No | None | FK -> `vendors(id)` ON DELETE CASCADE | Index on `vendor_id` | Tenant | Target vendor |
+| `document_type` | `documentType` | `VARCHAR(50)` | No | None | `CHECK (document_type IN ('GSTIN_CERTIFICATE', 'PAN_CARD', 'FSSAI_LICENSE', 'TRADE_LICENSE', 'DRUG_LICENSE', 'ID_PROOF', 'ADDRESS_PROOF', 'OTHER'))` | Filter index | Regulatory | Document classification |
+| `document_identifier` | `documentIdentifier` | `VARCHAR(100)` | Yes | None | None | B-tree index for deduplication search | Sensitive | Statutory registration string (e.g. GSTIN, PAN) |
+| `media_asset_id` | `mediaAssetId` | `UUID` | Yes | None | FK -> `media_assets(id)` ON DELETE SET NULL | None | Storage | Media asset reference |
+| `document_url` | `documentUrl` | `VARCHAR(500)` | Yes | None | None | None | Sensitive | External secure URL |
+| `status` | `status` | `VARCHAR(30)` | No | `'SUBMITTED'` | `CHECK (status IN ('SUBMITTED', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED', 'EXPIRED', 'ACTION_REQUIRED'))` | Review queue index `(status, created_at)` | Workflow | Adjudication lifecycle |
+| `rejection_reason` | `rejectionReason` | `TEXT` | Yes | None | None | None | Audit | Detailed rejection explanation |
+| `correction_notes` | `correctionNotes` | `TEXT` | Yes | None | None | None | Audit | Specific defect remediation instructions |
+| `verified_by_user_id`| `verifiedByUserId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | None | Audit | Adjudicating Core Admin UUID |
+| `verified_at` | `verifiedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Audit | Adjudication completion timestamp |
+| `expires_at` | `expiresAt` | `TIMESTAMPTZ` | Yes | None | None | Expiration monitoring index | Operational | Statutory validity expiry |
+| `metadata` | `metadata` | `JSONB` | No | `'{}'` | None | GIN index | Operational | Supplemental extracted metadata |
+| `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
+| `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |
+
+---
+
+### 40. `compliance_rules`
+Regulatory and vertical-specific document requirements catalog.
+- **Physical Table**: `compliance_rules` | **Prisma Model**: `ComplianceRule`
+
+| Column Name | Prisma Field | Type & Precision | Nullable | Default | Keys & Constraints | Indexes & Justification | Audit / Sensitivity | Purpose & Example |
+|---|---|---|---|---|---|---|---|---|
+| `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal | Rule UUID |
+| `business_type` | `businessType` | `VARCHAR(50)` | No | None | None | Index on `business_type` | Operational | Target vertical (`"RESTAURANT"`, `"GROCERY"`) |
+| `category_id` | `categoryId` | `UUID` | Yes | None | FK -> `categories(id)` ON DELETE SET NULL | Index on `category_id` | Operational | Category requirement scope |
+| `document_type` | `documentType` | `VARCHAR(50)` | No | None | None | Composite unique `(business_type, category_id, document_type)` | Operational | Required document type |
+| `is_mandatory` | `isMandatory` | `BOOLEAN` | No | `true` | None | None | Policy | Approval prerequisite flag |
+| `validation_regex` | `validationRegex` | `VARCHAR(255)` | Yes | None | None | None | Policy | Client/server validation regex pattern |
+| `description` | `description` | `TEXT` | Yes | None | None | None | Human | Human-readable requirement note |
+| `is_active` | `isActive` | `BOOLEAN` | No | `true` | None | None | Operational | Active rule toggle |
+| `status` | `status` | `VARCHAR(30)` | No | `'ACTIVE'` | None | Index on `status` | Governance | Rule lifecycle state (`'ACTIVE'`, `'PROPOSED'`, `'DEPRECATED'`) |
+| `version` | `version` | `INT` | No | `1` | None | None | Governance | Rule version counter incremented on amendment |
+| `proposed_by_user_id` | `proposedByUserId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | Index on `proposed_by_user_id` | Audit | District/Core Admin who proposed rule |
+| `approved_by_user_id` | `approvedByUserId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | Index on `approved_by_user_id` | Audit | Core Admin who approved rule |
+| `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Creation timestamp |
+| `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |
+
+---
+
+### 41. `security_audit_logs`
+Immutable system audit ledger for administrative actions, role assignments, user suspensions, and vendor lifecycle transitions.
+- **Physical Table**: `security_audit_logs` | **Prisma Model**: `SecurityAuditLog`
+
+| Column Name | Prisma Field | Type & Precision | Nullable | Default | Keys & Constraints | Indexes & Justification | Audit / Sensitivity | Purpose & Example |
+|---|---|---|---|---|---|---|---|---|
+| `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal | Audit entry UUID |
+| `actor_user_id` | `actorUserId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | Index on `actor_user_id` | Security Audit | Actor user performing action |
+| `actor_role` | `actorRole` | `VARCHAR(50)` | Yes | None | None | None | Security Audit | Role claimed at action (`"CORE_ADMIN"`, `"VENDOR_OWNER"`) |
+| `action` | `action` | `VARCHAR(100)` | No | None | None | Index on `(action, created_at)` | Security Audit | Action code (`"PLATFORM_ROLE_ASSIGNED"`) |
+| `target_entity_type` | `targetEntityType` | `VARCHAR(50)` | No | None | None | Index on `(target_entity_type, target_entity_id)` | Security Audit | Affected entity (`"USER"`, `"VENDOR"`) |
+| `target_entity_id` | `targetEntityId` | `VARCHAR(100)` | No | None | None | None | Security Audit | Affected entity UUID |
+| `changes` | `changes` | `JSONB` | Yes | None | None | GIN index | Security Audit | State delta / parameter snapshot |
+| `ip_address` | `ipAddress` | `VARCHAR(45)` | Yes | None | None | None | Security Audit | Client IP address |
+| `user_agent` | `userAgent` | `VARCHAR(500)` | Yes | None | None | None | Security Audit | Client user-agent string |
+| `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Immutable event timestamp |
+

@@ -1,0 +1,67 @@
+```mermaid
+erDiagram
+    %% =========================================================================
+    %% ONE KEEP — Part 3: Verticals, Bookings, Rentals & Monetization ERD
+    %% =========================================================================
+
+    %% 1. Restaurants & Menus
+    VENDOR_BRANCHES ||--o{ RESTAURANT_MENUS : "branch_id"
+    RESTAURANT_MENUS ||--o{ RESTAURANT_MENU_ITEMS : "menu_id"
+    VENDOR_LISTINGS ||--o{ RESTAURANT_MENU_ITEMS : "listing_id"
+    RESTAURANT_MENU_ITEMS ||--o{ MENU_ITEM_MODIFIERS : "menu_item_id"
+    MENU_ITEM_MODIFIERS ||--o{ MODIFIER_OPTIONS : "modifier_group_id"
+
+    %% 2. Service Offerings & Bookings
+    VENDOR_LISTINGS ||--|| SERVICE_OFFERINGS : "listing_id (1-to-1)"
+    SERVICE_OFFERINGS ||--o{ SERVICE_AVAILABILITY_SLOTS : "service_offering_id"
+    VENDOR_BRANCHES ||--o{ SERVICE_AVAILABILITY_SLOTS : "branch_id"
+    USERS ||--o{ SERVICE_AVAILABILITY_SLOTS : "staff_member_id"
+    SERVICE_OFFERINGS ||--o{ SERVICE_BOOKINGS : "service_offering_id"
+    VENDORS ||--o{ SERVICE_BOOKINGS : "vendor_id"
+    VENDOR_BRANCHES ||--o{ SERVICE_BOOKINGS : "branch_id"
+    USERS ||--o{ SERVICE_BOOKINGS : "customer_id"
+    USER_ADDRESSES ||--o{ SERVICE_BOOKINGS : "customer_address_id"
+    SERVICE_AVAILABILITY_SLOTS ||--o{ SERVICE_BOOKINGS : "slot_id"
+    SERVICE_BOOKINGS ||--o{ SERVICE_QUOTATIONS : "booking_id"
+    VENDORS ||--o{ SERVICE_QUOTATIONS : "vendor_id"
+    USERS ||--o{ SERVICE_QUOTATIONS : "customer_id"
+    SERVICE_QUOTATIONS ||--o{ QUOTATION_LINE_ITEMS : "quotation_id"
+
+    %% 3. Rentals & Asset Management
+    VENDOR_LISTINGS ||--|| RENTAL_OFFERINGS : "listing_id (1-to-1)"
+    RENTAL_OFFERINGS ||--o{ RENTAL_ASSETS : "rental_offering_id"
+    VENDOR_BRANCHES ||--o{ RENTAL_ASSETS : "branch_id"
+    RENTAL_OFFERINGS ||--o{ RENTAL_BOOKINGS : "rental_offering_id"
+    RENTAL_ASSETS ||--o{ RENTAL_BOOKINGS : "asset_id (range exclusion)"
+    VENDORS ||--o{ RENTAL_BOOKINGS : "vendor_id"
+    VENDOR_BRANCHES ||--o{ RENTAL_BOOKINGS : "branch_id"
+    USERS ||--o{ RENTAL_BOOKINGS : "customer_id"
+    RENTAL_BOOKINGS ||--o{ RENTAL_INSPECTIONS : "rental_booking_id"
+    RENTAL_ASSETS ||--o{ RENTAL_INSPECTIONS : "asset_id"
+    USERS ||--o{ RENTAL_INSPECTIONS : "inspector_user_id"
+    RENTAL_BOOKINGS ||--|| RENTAL_DEPOSITS : "rental_booking_id (1-to-1)"
+    VENDORS ||--o{ RENTAL_DEPOSITS : "vendor_id"
+    VENDOR_LEDGER_ENTRIES ||--o{ RENTAL_DEPOSITS : "ledger_entry_id"
+
+    %% 4. Vendor Subscriptions & Entitlements
+    SUBSCRIPTION_PLANS ||--o{ VENDOR_SUBSCRIPTIONS : "plan_id"
+    VENDORS ||--o{ VENDOR_SUBSCRIPTIONS : "vendor_id"
+
+    %% 5. Verified Leads & Monetization
+    VENDORS ||--o{ VERIFIED_LEADS : "vendor_id"
+    VENDOR_BRANCHES ||--o{ VERIFIED_LEADS : "branch_id"
+    SERVICE_OFFERINGS ||--o{ VERIFIED_LEADS : "service_offering_id"
+    USERS ||--o{ VERIFIED_LEADS : "customer_id"
+    VERIFIED_LEADS ||--|| LEAD_CHARGE_EVENTS : "lead_id (1-to-1)"
+    VENDORS ||--o{ LEAD_CHARGE_EVENTS : "vendor_id"
+    VENDOR_LEDGER_ENTRIES ||--o{ LEAD_CHARGE_EVENTS : "ledger_entry_id"
+
+    %% 6. Advertising & Campaigns
+    VENDORS ||--o{ AD_CAMPAIGNS : "vendor_id"
+    VENDOR_LISTINGS ||--o{ AD_CAMPAIGNS : "listing_id"
+    VENDOR_BRANCHES ||--o{ AD_CAMPAIGNS : "target_branch_id"
+    CATEGORIES ||--o{ AD_CAMPAIGNS : "target_category_id"
+    AD_CAMPAIGNS ||--o{ AD_SPEND_LEDGER : "campaign_id"
+    VENDOR_LEDGER_ENTRIES ||--o{ AD_SPEND_LEDGER : "ledger_entry_id"
+```
+

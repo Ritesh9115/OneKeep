@@ -1,0 +1,53 @@
+// =========================================================================
+// ONE KEEP — CORS Configuration
+// Multi-tenant web and mobile client origin policy with credential safety
+// =========================================================================
+
+const cors = require('cors');
+const config = require('./env');
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    // 1. Allow non-browser clients (React Native mobile apps, cURL, server-to-server)
+    // Mobile clients send native HTTP requests without an Origin header
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    // 2. Production Origin Security: strict allowlist matching
+    if (config.isProduction) {
+      if (config.allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    }
+
+    // 3. Development/Test: Allow configured origins, localhost, or wildcard
+    if (
+      config.allowedOrigins.includes('*') ||
+      config.allowedOrigins.includes(origin) ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    ) {
+      return callback(null, true);
+    }
+
+    return callback(null, false);
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Request-ID',
+    'X-Tenant-Vendor-ID',
+    'X-Branch-ID',
+    'Idempotency-Key',
+    'X-Internal-System-Key',
+    'X-Monitoring-Secret',
+    'X-Internal-Monitoring',
+  ],
+  exposedHeaders: ['X-Request-ID', 'Content-Disposition'],
+  credentials: true,
+  maxAge: 86400, // 24 hours
+};
+
+module.exports = cors(corsOptions);

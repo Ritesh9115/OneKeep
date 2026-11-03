@@ -1,0 +1,162 @@
+// =========================================================================
+// ONE KEEP — Vendor Service (Part 3)
+// Progressive onboarding, vendor lifecycle, staff invitations & ownership transfer
+// =========================================================================
+
+const VendorRepository = require('../../repositories/VendorRepository');
+const { getPrismaClient } = require('../../infrastructure/prisma/client');
+const AppError = require('../../shared/errors/AppError');
+const { ErrorCodes } = require('../../shared/errors/constants');
+
+const dynamicPrisma = new Proxy({}, {
+  get(target, prop) {
+    const client = getPrismaClient();
+    const val = client[prop];
+    if (typeof val === 'function') return val.bind(client);
+    return val;
+  },
+});
+
+class VendorService {
+  /**
+   * @param {Object|VendorRepository} [vendorRepositoryOrOptions]
+   */
+  constructor(vendorRepositoryOrOptions = null) {
+    if (vendorRepositoryOrOptions && vendorRepositoryOrOptions.vendorRepository) {
+      this.vendorRepo = vendorRepositoryOrOptions.vendorRepository;
+    } else if (vendorRepositoryOrOptions instanceof VendorRepository) {
+      this.vendorRepo = vendorRepositoryOrOptions;
+    } else {
+      this.vendorRepo = new VendorRepository(dynamicPrisma);
+    }
+  }
+
+  /**
+   * Progressive Onboarding: Register a draft vendor profile
+   */
+  async onboardVendor(ownerUserId, data) {
+    return this.vendorRepo.createVendorDraft({
+      ...data,
+      ownerUserId,
+    });
+  }
+
+  /**
+   * Get vendor profile by ID
+   */
+  async getVendor(vendorId) {
+    const vendor = await this.vendorRepo.getVendorById(vendorId);
+    if (!vendor) {
+      throw new AppError('Vendor not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    return vendor;
+  }
+
+  /**
+   * Get vendor profile by slug
+   */
+  async getVendorBySlug(slug) {
+    const vendor = await this.vendorRepo.getVendorBySlug(slug);
+    if (!vendor) {
+      throw new AppError('Vendor not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    return vendor;
+  }
+
+  /**
+   * Update vendor business profile
+   */
+  async updateVendorProfile(vendorId, data, actorUserId) {
+    return this.vendorRepo.updateVendorProfile(vendorId, data, actorUserId);
+  }
+
+  /**
+   * Update vendor lifecycle status with transaction gating checks
+   */
+  async updateVendorStatus(vendorId, { status, reason, actorUserId, actorRole }) {
+    return this.vendorRepo.updateVendorStatus(vendorId, {
+      status,
+      reason,
+      actorUserId,
+      actorRole,
+    });
+  }
+
+  /**
+   * Bilateral Ownership Transfer Step 1: Current owner initiates request
+   */
+  async requestOwnershipTransfer({ vendorId, currentOwnerUserId, targetUserId }) {
+    return this.vendorRepo.initiateVendorOwnershipTransfer({
+      vendorId,
+      currentOwnerUserId,
+      targetUserId,
+    });
+  }
+
+  /**
+   * Bilateral Ownership Transfer Step 2: Recipient accepts transfer with token
+   */
+  async acceptOwnershipTransfer({ vendorId, targetUserId, transferToken }) {
+    return this.vendorRepo.acceptVendorOwnershipTransfer({
+      vendorId,
+      targetUserId,
+      transferToken,
+    });
+  }
+
+  /**
+   * Transfer vendor business ownership to another user (bilateral consent protocol enforced)
+   */
+  async transferOwnership({ vendorId, currentOwnerUserId, newOwnerUserId, transferToken = null }) {
+    return this.vendorRepo.transferVendorOwnership({
+      vendorId,
+      currentOwnerUserId,
+      newOwnerUserId,
+      transferToken,
+    });
+  }
+
+  /**
+   * Invite a staff member
+   */
+  async inviteStaff({ vendorId, invitedByUserId, roleCode, email, phone, branchIds }) {
+    return this.vendorRepo.inviteStaffMember({
+      vendorId,
+      invitedByUserId,
+      roleCode,
+      email,
+      phone,
+      branchIds,
+    });
+  }
+
+  /**
+   * Accept a staff invitation
+   */
+  async acceptStaffInvite({ token, userId }) {
+    return this.vendorRepo.acceptStaffInvite({ token, userId });
+  }
+
+  /**
+   * Revoke a staff invitation
+   */
+  async revokeStaffInvite({ membershipId, revokedByUserId }) {
+    return this.vendorRepo.revokeStaffInvite({ membershipId, revokedByUserId });
+  }
+
+  /**
+   * Remove a staff member
+   */
+  async removeStaffMember({ membershipId, removedByUserId }) {
+    return this.vendorRepo.removeStaffMember({ membershipId, removedByUserId });
+  }
+
+  /**
+   * List vendor staff members
+   */
+  async listStaff(vendorId) {
+    return this.vendorRepo.listVendorStaff(vendorId);
+  }
+}
+
+module.exports = VendorService;

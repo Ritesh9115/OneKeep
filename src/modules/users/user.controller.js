@@ -1,0 +1,116 @@
+// =========================================================================
+// ONE KEEP — User Controller (Part 3)
+// HTTP request handling for profile, sensitive identity changes, deactivation
+// =========================================================================
+
+const UserService = require('./user.service');
+
+class UserController {
+  /**
+   * @param {UserService} [userService]
+   */
+  constructor(userService = null) {
+    this.service = userService || new UserService();
+    this.getPublicProfile = this.getPublicProfile.bind(this);
+    this.getPrivateProfile = this.getPrivateProfile.bind(this);
+    this.updateProfile = this.updateProfile.bind(this);
+    this.requestSensitiveChange = this.requestSensitiveChange.bind(this);
+    this.verifySensitiveChange = this.verifySensitiveChange.bind(this);
+    this.deactivateAccount = this.deactivateAccount.bind(this);
+    this.suspendUser = this.suspendUser.bind(this);
+    this.reactivateUser = this.reactivateUser.bind(this);
+  }
+
+  async getPublicProfile(req, res, next) {
+    try {
+      const profile = await this.service.getPublicProfile(req.params.userId);
+      return res.status(200).json({ status: 'success', data: profile });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async getPrivateProfile(req, res, next) {
+    try {
+      const profile = await this.service.getPrivateProfile(req.auth.userId);
+      return res.status(200).json({ status: 'success', data: profile });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateProfile(req, res, next) {
+    try {
+      const updated = await this.service.updateProfile(req.auth.userId, req.body);
+      return res.status(200).json({ status: 'success', data: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async requestSensitiveChange(req, res, next) {
+    try {
+      const { type, newValue } = req.body;
+      const result = await this.service.requestSensitiveChange(req.auth.userId, {
+        type,
+        newValue,
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async verifySensitiveChange(req, res, next) {
+    try {
+      const { type, newValue, otp } = req.body;
+      const user = await this.service.verifySensitiveChange(req.auth.userId, {
+        type,
+        newValue,
+        otp,
+      });
+      return res.status(200).json({ status: 'success', data: user });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async deactivateAccount(req, res, next) {
+    try {
+      const { reason } = req.body;
+      const result = await this.service.deactivateAccount(req.auth.userId, { reason });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async suspendUser(req, res, next) {
+    try {
+      const { reason } = req.body;
+      const user = await this.service.suspendUser(req.params.userId, {
+        reason,
+        actorUserId: req.auth.userId,
+      });
+      return res.status(200).json({ status: 'success', data: user });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async reactivateUser(req, res, next) {
+    try {
+      const user = await this.service.reactivateUser(req.params.userId, {
+        actorUserId: req.auth.userId,
+      });
+      return res.status(200).json({ status: 'success', data: user });
+    } catch (err) {
+      return next(err);
+    }
+  }
+}
+
+module.exports = UserController;
+

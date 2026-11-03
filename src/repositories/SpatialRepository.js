@@ -4,13 +4,18 @@
 // =========================================================================
 
 const { Prisma } = require('@prisma/client');
+const { getPrismaClient } = require('../infrastructure/prisma/client');
 
 class SpatialRepository {
   /**
-   * @param {import('@prisma/client').PrismaClient} prisma
+   * @param {import('@prisma/client').PrismaClient} [prisma]
    */
   constructor(prisma) {
-    this.prisma = prisma;
+    this._prisma = prisma;
+  }
+
+  get prisma() {
+    return this._prisma || getPrismaClient();
   }
 
   /**
@@ -90,6 +95,7 @@ class SpatialRepository {
     const whereClause = Prisma.join(conditions, ' AND ');
 
     // PostGIS ST_MakePoint requires (longitude, latitude) coordinate order
+    // Address Privacy: Exact street address and high-precision GPS are exposed ONLY when is_pickup_enabled = true
     return this.prisma.$queryRaw`
       SELECT 
         b.id,
@@ -100,11 +106,11 @@ class SpatialRepository {
         b.name AS "branchName",
         b.slug AS "branchSlug",
         b.phone_number AS "phoneNumber",
-        b.address_line1 AS "addressLine1",
+        CASE WHEN b.is_pickup_enabled = true THEN b.address_line1 ELSE NULL END AS "addressLine1",
         b.city,
         b.postal_code AS "postalCode",
-        b.latitude::float AS "latitude",
-        b.longitude::float AS "longitude",
+        CASE WHEN b.is_pickup_enabled = true THEN b.latitude::float ELSE ROUND(b.latitude::numeric, 2)::float END AS "latitude",
+        CASE WHEN b.is_pickup_enabled = true THEN b.longitude::float ELSE ROUND(b.longitude::numeric, 2)::float END AS "longitude",
         b.delivery_radius_km::float AS "deliveryRadiusKm",
         b.is_pickup_enabled AS "isPickupEnabled",
         b.is_delivery_enabled AS "isDeliveryEnabled",
@@ -163,6 +169,149 @@ class SpatialRepository {
       isWithinDelivery,
       distanceMeters: Math.round(Number(distanceMeters)),
       maxRadiusMeters: Number(maxRadiusMeters),
+    };
+  }
+
+  /**
+   * Calculate real-time delivery fee quote using PostGIS distance between branch and drop coordinates.
+   * Matches delivery fee rules hierarchically and calculates surge pricing.
+   * 
+   * @param {Object} params
+   * @param {string} params.branchId - Vendor branch UUID
+   * @param {number} params.dropLatitude - Customer delivery latitude (-90 to 90)
+   * @param {number} params.dropLongitude - Customer delivery longitude (-180 to 180)
+   * @param {string} [params.deliveryType='STANDARD'] - 'STANDARD' | 'EXPRESS'
+   * @param {number} [params.orderAmount=0] - Cart/suborder amount for free delivery threshold
+   * @param {Object} [params.feeRuleRepo] - Optional injected DeliveryFeeRuleRepository
+   * @returns {Promise<Object>} Delivery quote result
+   */
+  async calculateDeliveryQuote({
+    branchId,
+    dropLatitude,
+    dropLongitude,
+    deliveryType = 'STANDARD',
+    orderAmount = 0,
+    feeRuleRepo = null,
+  }) {
+    if (!branchId || typeof branchId !== 'string') {
+      throw new Error('Invalid branchId: must be a non-empty string');
+    }
+    if (typeof dropLatitude !== 'number' || Number.isNaN(dropLatitude) || dropLatitude < -90 || dropLatitude > 90) {
+      throw new Error('Invalid dropLatitude: must be a number between -90 and 90');
+    }
+    if (typeof dropLongitude !== 'number' || Number.isNaN(dropLongitude) || dropLongitude < -180 || dropLongitude > 180) {
+      throw new Error('Invalid dropLongitude: must be a number between -180 and 180');
+    }
+
+    const normalizedDeliveryType = (deliveryType || 'STANDARD').toUpperCase();
+
+    // Query branch and calculate PostGIS geodesic distance
+    const rows = await this.prisma.$queryRaw`
+      SELECT 
+        b.id,
+        b.vendor_id AS "vendorId",
+        b.name AS "branchName",
+        b.is_delivery_enabled AS "isDeliveryEnabled",
+        b.delivery_radius_km::float AS "deliveryRadiusKm",
+        (b.delivery_radius_km * 1000.0)::numeric AS "maxRadiusMeters",
+        ST_Distance(
+          b.location_geog,
+          ST_SetSRID(ST_MakePoint(${dropLongitude}, ${dropLatitude}), 4326)::geography
+        )::numeric AS "distanceMeters"
+      FROM vendor_branches b
+      WHERE b.id = ${branchId}::uuid
+      LIMIT 1;
+    `;
+
+    if (!rows || rows.length === 0) {
+      return { serviceable: false, reason: `Branch ${branchId} not found` };
+    }
+
+    const branch = rows[0];
+    if (!branch.isDeliveryEnabled) {
+      return { serviceable: false, reason: 'Delivery is not enabled for this branch' };
+    }
+
+    const distanceMeters = Math.round(Number(branch.distanceMeters));
+    const distanceKm = Number((distanceMeters / 1000.0).toFixed(2));
+    const maxRadiusKm = Number(branch.deliveryRadiusKm);
+
+    if (distanceMeters > Number(branch.maxRadiusMeters)) {
+      return {
+        serviceable: false,
+        distanceMeters,
+        distanceKm,
+        maxRadiusKm,
+        reason: `Delivery location (${distanceKm} km) exceeds maximum delivery radius (${maxRadiusKm} km)`,
+      };
+    }
+
+    // Lookup matching fee rule
+    const DeliveryFeeRuleRepository = require('./DeliveryFeeRuleRepository');
+    const ruleRepo = feeRuleRepo || new DeliveryFeeRuleRepository(this.prisma);
+
+    const matchedRule = await ruleRepo.findMatchingRule({
+      vendorId: branch.vendorId,
+      branchId: branch.id,
+      deliveryType: normalizedDeliveryType,
+      distanceKm,
+    });
+
+    const feeCalculation = DeliveryFeeRuleRepository.computeFee({
+      rule: matchedRule,
+      distanceKm,
+      orderAmount,
+    });
+
+    const transitMinutes = normalizedDeliveryType === 'EXPRESS'
+      ? Math.max(15, Math.round(distanceKm * 5 + 10))
+      : Math.max(30, Math.round(distanceKm * 7 + 20));
+
+    return {
+      serviceable: true,
+      branchId: branch.id,
+      vendorId: branch.vendorId,
+      deliveryType: normalizedDeliveryType,
+      distanceMeters,
+      distanceKm,
+      estimatedTransitMinutes: transitMinutes,
+      ...feeCalculation,
+    };
+  }
+
+  /**
+   * Project a branch record into a privacy-preserving public customer DTO.
+   * If isPickupEnabled is false, exact street address is omitted and coordinates are rounded.
+   * 
+   * @param {Object} branch
+   * @returns {Object} Publicly safe branch DTO
+   */
+  static toPublicBranchDto(branch) {
+    if (!branch) return null;
+    const isPickup = Boolean(branch.isPickupEnabled);
+    return {
+      id: branch.id,
+      vendorId: branch.vendorId,
+      vendorTradeName: branch.vendorTradeName,
+      vendorSlug: branch.vendorSlug,
+      branchCode: branch.branchCode,
+      branchName: branch.branchName,
+      branchSlug: branch.branchSlug,
+      phoneNumber: branch.phoneNumber,
+      addressLine1: isPickup ? branch.addressLine1 : null,
+      city: branch.city,
+      postalCode: branch.postalCode,
+      latitude: isPickup
+        ? (branch.latitude != null ? Number(branch.latitude) : null)
+        : (branch.latitude != null ? Number(Number(branch.latitude).toFixed(2)) : null),
+      longitude: isPickup
+        ? (branch.longitude != null ? Number(branch.longitude) : null)
+        : (branch.longitude != null ? Number(Number(branch.longitude).toFixed(2)) : null),
+      deliveryRadiusKm: branch.deliveryRadiusKm != null ? Number(branch.deliveryRadiusKm) : null,
+      isPickupEnabled: isPickup,
+      isDeliveryEnabled: Boolean(branch.isDeliveryEnabled),
+      isTemporarilyClosed: Boolean(branch.isTemporarilyClosed),
+      distanceMeters: branch.distanceMeters != null ? Number(branch.distanceMeters) : null,
     };
   }
 }

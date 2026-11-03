@@ -1,0 +1,3559 @@
+openapi: 3.0.3
+info:
+  title: ONE KEEP API Specification
+  description: >-
+    Unified backend API for ONE KEEP local commerce, products, food, service bookings,
+    rentals, vendor management, and multi-tenant operations.
+  version: 1.0.0
+  contact:
+    name: ONE KEEP Engineering Team
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local Development Environment
+  - url: https://api-dev.onekeep.com/api/v1
+    description: Staging Environment
+  - url: https://api.onekeep.com/api/v1
+    description: Production Environment
+
+tags:
+  - name: Health & Readiness
+    description: Container lifecycle, health monitoring, and downstream database readiness probes
+  - name: Authentication & Sessions
+    description: Supabase Auth identity verification, session bootstrap, active device tracking, and logout flows
+  - name: Users & Profile
+    description: Canonical user profiles, sensitive identity updates, self-deactivation & admin suspension
+  - name: Platform RBAC
+    description: Platform role assignments, system permissions introspection & administrative governance
+  - name: Vendors & Operations
+    description: Progressive vendor onboarding, lifecycle states, single-use staff invitations & ownership transfer
+  - name: Branches & Operating Hours
+    description: Physical branch management, IANA timezone validation, operating hours & customer privacy
+  - name: Regulatory Compliance
+    description: Statutory business document submissions (GSTIN, PAN, FSSAI), review adjudication & audit logs
+  - name: Categories & Taxonomy
+    description: Hierarchical category tree management (depth <= 3) and dynamic attribute definitions
+  - name: Canonical Catalogue
+    description: Universal platform brands, canonical products, variants & barcode identifiers
+  - name: Vendor Listings
+    description: Vendor sellable listings, variants, pricing integrity (sellingPrice <= MRP) & publication gate
+  - name: Media Pipeline
+    description: Pre-signed upload intents, exact SHA-256 deduplication & responsive derivatives
+  - name: Geospatial Discovery
+    description: PostGIS customer location discovery, nearby branches, coverage & privacy masking
+  - name: AI Search & Autocomplete
+    description: Natural language semantic catalog search, intent parsing & typeahead suggestions
+  - name: Restaurant & Kitchen Operations
+    description: Digital menus, dietary classifications, allergen declarations, dynamic modifiers, instant 86ing, and Kitchen Order Tickets (KOT)
+  - name: Service Appointments
+    description: Capacity-controlled service offerings, recurring weekly slots, appointments & itemized custom quotations
+  - name: Equipment & Vehicle Rentals
+    description: Serialized rental assets, overlap-free booking reservations (btree_gist), condition inspections & escrow security deposits
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health & Readiness
+      summary: Basic Health Overview
+      operationId: getHealthOverview
+      description: Returns service status, uptime, Node.js process metrics, and running version.
+      responses:
+        '200':
+          description: Service is online and operational.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+              description: Unique request correlation ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '500':
+          description: Internal service error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /health/liveness:
+    get:
+      tags:
+        - Health & Readiness
+      summary: Process Liveness Probe
+      operationId: getProcessLiveness
+      description: Kubernetes/ECS liveness probe to verify event loop responsiveness.
+      responses:
+        '200':
+          description: Process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /health/readiness:
+    get:
+      tags:
+        - Health & Readiness
+      summary: Database & Dependency Readiness Probe
+      operationId: getSystemReadiness
+      description: Checks connectivity and response latency to the PostgreSQL database.
+      responses:
+        '200':
+          description: System and database connections are ready to receive traffic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '503':
+          description: Downstream database check failed; service not ready for traffic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/me:
+    get:
+      tags:
+        - Authentication & Sessions
+      summary: Get Current User Context & Profile
+      operationId: getCurrentUserContext
+      description: Returns the authenticated user's canonical identity, roles, permissions, vendor memberships, and active session summary.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Successfully retrieved user profile.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          description: Missing, expired, or invalid Bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Account is suspended or inactive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/session/bootstrap:
+    post:
+      tags:
+        - Authentication & Sessions
+      summary: Bootstrap Application Session
+      operationId: bootstrapSession
+      description: Exchanges a verified Supabase JWT for an application session, storing a hashed token in the session registry.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BootstrapSessionRequest'
+      responses:
+        '201':
+          description: Application session successfully created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BootstrapSessionResponse'
+        '401':
+          description: Invalid or expired Supabase token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/sessions:
+    get:
+      tags:
+        - Authentication & Sessions
+      summary: List Active Device Sessions
+      operationId: listSessions
+      description: Lists active, non-expired, and non-revoked device sessions for the authenticated user.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Active sessions returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionListResponse'
+        '401':
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/sessions/{sessionId}:
+    delete:
+      tags:
+        - Authentication & Sessions
+      summary: Revoke Device Session
+      operationId: revokeSession
+      description: Remotely revokes a specific device session owned by the authenticated user.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Session successfully revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevokeSessionResponse'
+        '403':
+          description: Cannot revoke session owned by another user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      tags:
+        - Authentication & Sessions
+      summary: Logout Current Session
+      operationId: logout
+      description: Immediately revokes the current application session.
+      security:
+        - BearerAuth: []
+        - SessionId: []
+      responses:
+        '200':
+          description: Successfully logged out.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutResponse'
+        '401':
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout-all:
+    post:
+      tags:
+        - Authentication & Sessions
+      summary: Logout All Devices
+      operationId: logoutAll
+      description: Revokes all active sessions across all devices for the authenticated user.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: All sessions revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutAllResponse'
+        '401':
+          description: Unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /users/me:
+    get:
+      tags:
+        - Users & Profile
+      summary: Get Private Profile
+      operationId: getCurrentUserProfile
+      description: Returns full private profile of authenticated user including addresses and roles.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User profile retrieved successfully.
+        '401':
+          description: Unauthorized.
+    patch:
+      tags:
+        - Users & Profile
+      summary: Update User Profile
+      operationId: updateCurrentUserProfile
+      description: Updates editable profile fields (displayName, preferredLanguage, marketingOptIn).
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Profile updated successfully.
+    delete:
+      tags:
+        - Users & Profile
+      summary: Deactivate Own Account
+      operationId: deactivateCurrentUserAccount
+      description: Soft-deactivates account and terminates all active device sessions.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Account deactivated.
+
+  /users/me/sensitive-change/request:
+    post:
+      tags:
+        - Users & Profile
+      summary: Request Sensitive Identity Change
+      operationId: requestSensitiveChange
+      description: Issues HMAC-SHA256 salted OTP challenge for email or phone change. Plaintext OTP never stored.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Challenge issued.
+
+  /users/me/sensitive-change/verify:
+    post:
+      tags:
+        - Users & Profile
+      summary: Verify Sensitive Identity Change
+      operationId: verifySensitiveChange
+      description: Verifies OTP challenge and applies sensitive identity update.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Sensitive field updated.
+
+  /users/{userId}/public:
+    get:
+      tags:
+        - Users & Profile
+      summary: Get Public Profile
+      operationId: getPublicProfile
+      description: Sanitized public profile masking all personal contact and address information.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Public profile.
+
+  /rbac/roles:
+    get:
+      tags:
+        - Platform RBAC
+      summary: List Platform Roles
+      operationId: listPlatformRoles
+      description: Lists system roles (CORE_ADMIN, DISTRICT_ADMIN, CUSTOMER_CARE, FINANCE_ADMIN).
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Roles list.
+
+  /rbac/assign-role:
+    post:
+      tags:
+        - Platform RBAC
+      summary: Assign Platform Role
+      operationId: assignPlatformRole
+      description: Assigns platform role. District Admin strictly requires valid districtJurisdictionCode FK. Core Admin + MFA.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Role assigned.
+
+  /rbac/revoke-role:
+    post:
+      tags:
+        - Platform RBAC
+      summary: Revoke Platform Role
+      operationId: revokePlatformRole
+      description: Revokes platform role with immediate request-level reflection. Core Admin + MFA.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Role revoked.
+
+  /vendors/onboard:
+    post:
+      tags:
+        - Vendors & Operations
+      summary: Register Draft Vendor
+      operationId: registerVendorDraft
+      description: Step 1 of Progressive Onboarding. Creates vendor in DRAFT status and assigns VENDOR_OWNER.
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Vendor draft created.
+
+  /vendors/{vendorId}:
+    get:
+      tags:
+        - Vendors & Operations
+      summary: Get Vendor Details
+      operationId: getVendorDetails
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Vendor details.
+    patch:
+      tags:
+        - Vendors & Operations
+      summary: Update Vendor Profile
+      operationId: updateVendorProfile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Vendor profile updated.
+
+  /vendors/{vendorId}/status:
+    post:
+      tags:
+        - Vendors & Operations
+      summary: Update Vendor Status
+      operationId: updateVendorStatus
+      description: Transitions vendor lifecycle. Enforces transaction gating preventing unverified activation.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Status updated.
+
+  /vendors/{vendorId}/transfer-ownership:
+    post:
+      tags:
+        - Vendors & Operations
+      summary: Transfer Vendor Ownership
+      operationId: transferVendorOwnership
+      description: Atomically transfers ownership to new user using bilateral secret token. Demotes current owner to manager. MFA required.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Ownership transferred.
+
+  /vendors/{vendorId}/transfer-ownership/request:
+    post:
+      tags:
+        - Vendors & Operations
+      summary: Initiate Bilateral Ownership Transfer
+      operationId: requestVendorOwnershipTransfer
+      description: Step 1 of bilateral transfer. Owner initiates transfer to target user and generates 32-byte secret token. MFA required.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Transfer request initiated.
+
+  /vendors/{vendorId}/transfer-ownership/accept:
+    post:
+      tags:
+        - Vendors & Operations
+      summary: Accept Bilateral Ownership Transfer
+      operationId: acceptVendorOwnershipTransfer
+      description: Step 2 of bilateral transfer. Target recipient presents secret transfer token to claim ownership. MFA required.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Ownership accepted and transferred.
+
+  /vendors/{vendorId}/staff/invite:
+    post:
+      tags:
+        - Vendors & Operations
+      summary: Invite Staff Member
+      operationId: inviteStaffMember
+      description: Generates single-use expiring invitation token. Token hash stored in DB.
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Invitation issued.
+
+  /vendors/staff/accept-invite:
+    post:
+      tags:
+        - Vendors & Operations
+      summary: Accept Staff Invitation
+      operationId: acceptStaffInvite
+      description: Consumes invitation token and activates membership. Prevents token reuse.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Invitation accepted.
+
+  /vendors/{vendorId}/staff:
+    get:
+      tags:
+        - Vendors & Operations
+      summary: List Vendor Staff
+      operationId: listVendorStaff
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Staff list.
+
+  /branches:
+    post:
+      tags:
+        - Branches & Operating Hours
+      summary: Create Vendor Branch
+      operationId: createBranch
+      description: Creates branch with validated IANA timezone (default Asia/Kolkata) and district FK.
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Branch created.
+
+  /branches/{branchId}:
+    get:
+      tags:
+        - Branches & Operating Hours
+      summary: Get Branch Details
+      operationId: getBranchDetails
+      description: Retrieves branch details. Masks exact street address when pickup is disabled.
+      responses:
+        '200':
+          description: Branch details.
+
+  /branches/{branchId}/hours:
+    post:
+      tags:
+        - Branches & Operating Hours
+      summary: Set Branch Operating Hours
+      operationId: setOperatingHours
+      description: Validates intervals (dayOfWeek in 0..6, openTime < closeTime) and strictly rejects overlaps on same day.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Operating hours updated.
+
+  /branches/{branchId}/closures:
+    post:
+      tags:
+        - Branches & Operating Hours
+      summary: Schedule Temporary Closure
+      operationId: scheduleClosure
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Closure scheduled.
+
+  /compliance/vendors/{vendorId}/documents:
+    post:
+      tags:
+        - Regulatory Compliance
+      summary: Submit Compliance Document
+      operationId: submitComplianceDoc
+      description: Submits statutory evidence. Format validates GSTIN (15-char), PAN (10-char), and FSSAI (14-digit).
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Document submitted.
+    get:
+      tags:
+        - Regulatory Compliance
+      summary: List Vendor Compliance Documents
+      operationId: listComplianceDocs
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Document list.
+
+  /compliance/documents/{documentId}/review:
+    post:
+      tags:
+        - Regulatory Compliance
+      summary: Review Compliance Document
+      operationId: reviewComplianceDoc
+      description: Core Admin reviews document (VERIFIED, REJECTED, ACTION_REQUIRED). MFA required.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Review completed.
+
+  /compliance/rules:
+    get:
+      tags:
+        - Regulatory Compliance
+      summary: List Compliance Rules
+      operationId: listComplianceRules
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Rules list.
+
+  /compliance/rules/propose:
+    post:
+      tags:
+        - Regulatory Compliance
+      summary: Propose Compliance Rule
+      operationId: proposeComplianceRule
+      description: District Admin or Core Admin proposes a new statutory compliance rule in PROPOSED status.
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Rule proposed.
+
+  /compliance/rules/{ruleId}/approve:
+    post:
+      tags:
+        - Regulatory Compliance
+      summary: Approve Compliance Rule
+      operationId: approveComplianceRule
+      description: Core Admin approves rule, activating it and triggering vendor batch re-evaluation. MFA required.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Rule approved.
+
+  /compliance/vendors/{vendorId}/evaluate:
+    get:
+      tags:
+        - Regulatory Compliance
+      summary: Evaluate Vendor Compliance
+      operationId: evaluateVendorCompliance
+      description: Evaluates vendor compliance against active rules, documents, and account health.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Compliance evaluation report.
+
+  # ---------------------------------------------------------------------------
+  # Part 4: Categories & Dynamic Taxonomy
+  # ---------------------------------------------------------------------------
+  /categories:
+    get:
+      tags:
+        - Categories & Taxonomy
+      summary: Public Category Hierarchy Tree
+      operationId: getCategoryTree
+      description: Retrieves nested taxonomy tree up to depth 3 with attribute definitions.
+      parameters:
+        - name: verticalType
+          in: query
+          schema:
+            type: string
+            enum: [PRODUCT, RESTAURANT, SERVICE, RENTAL]
+        - name: onlyEnabled
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Category hierarchy tree.
+    post:
+      tags:
+        - Categories & Taxonomy
+      summary: Create Category (Admin)
+      operationId: createCategory
+      description: Creates root or child category adhering to max depth 3 constraint.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name:
+                  type: string
+                slug:
+                  type: string
+                parentId:
+                  type: string
+                  format: uuid
+                verticalType:
+                  type: string
+      responses:
+        '201':
+          description: Category created.
+        '400':
+          description: Depth exceeded (> 3) or validation error.
+        '403':
+          description: Non-admin forbidden.
+
+  /categories/{categoryId}:
+    get:
+      tags:
+        - Categories & Taxonomy
+      summary: Get Category Details
+      operationId: getCategoryById
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Category details.
+    patch:
+      tags:
+        - Categories & Taxonomy
+      summary: Update Category (Admin)
+      operationId: updateCategory
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Category updated.
+    delete:
+      tags:
+        - Categories & Taxonomy
+      summary: Delete Category (Admin)
+      operationId: deleteCategory
+      description: Deletes an unused category. Rejects with 409 Conflict if category has children, products, or listings.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Category deleted.
+        '409':
+          description: Category is currently in use.
+
+  /categories/{categoryId}/disable:
+    patch:
+      tags:
+        - Categories & Taxonomy
+      summary: Soft-Disable Category (Admin)
+      operationId: softDisableCategory
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Category soft-disabled.
+
+  /categories/merge:
+    post:
+      tags:
+        - Categories & Taxonomy
+      summary: Merge Categories (Admin)
+      operationId: mergeCategories
+      description: Non-destructively relinks products, listings, and children from source to target category and soft-disables source.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceCategoryId, targetCategoryId]
+              properties:
+                sourceCategoryId:
+                  type: string
+                  format: uuid
+                targetCategoryId:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Categories merged successfully.
+
+  /categories/proposals:
+    post:
+      tags:
+        - Categories & Taxonomy
+      summary: Propose Category Taxonomy Change (District Admin)
+      operationId: proposeCategoryChange
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, verticalType, reason]
+              properties:
+                name:
+                  type: string
+                parentId:
+                  type: string
+                  format: uuid
+                verticalType:
+                  type: string
+                  enum: [PRODUCT, RESTAURANT, SERVICE, RENTAL]
+                reason:
+                  type: string
+      responses:
+        '201':
+          description: Category change proposal recorded.
+
+  /categories/proposals/{proposalId}/approve:
+    post:
+      tags:
+        - Categories & Taxonomy
+      summary: Approve Category Proposal (Core Admin)
+      operationId: approveCategoryProposal
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Proposal approved and category activated.
+
+  /categories/requests:
+    post:
+      tags:
+        - Categories & Taxonomy
+      summary: Request Missing Category (Authenticated User/Vendor)
+      operationId: requestMissingCategory
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestedName, verticalType]
+              properties:
+                requestedName:
+                  type: string
+                verticalType:
+                  type: string
+                suggestedParentName:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        '201':
+          description: Missing category request submitted for review.
+
+  /categories/{categoryId}/attributes:
+    post:
+      tags:
+        - Categories & Taxonomy
+      summary: Add Category Attribute Definition (Admin)
+      operationId: addCategoryAttributeDefinition
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attributeKey, name]
+              properties:
+                attributeKey:
+                  type: string
+                name:
+                  type: string
+                attributeType:
+                  type: string
+                  enum: [TEXT, NUMBER, BOOLEAN, OPTIONS]
+                isRequired:
+                  type: boolean
+                optionsJson:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '201':
+          description: Attribute definition registered.
+
+  # ---------------------------------------------------------------------------
+  # Part 4: Canonical Catalogue & Brands
+  # ---------------------------------------------------------------------------
+  /catalog/brands:
+    get:
+      tags:
+        - Canonical Catalogue
+      summary: Public Brands List
+      operationId: getBrands
+      responses:
+        '200':
+          description: List of brands.
+    post:
+      tags:
+        - Canonical Catalogue
+      summary: Create Brand (Admin)
+      operationId: createBrand
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name:
+                  type: string
+                slug:
+                  type: string
+                isVerified:
+                  type: boolean
+      responses:
+        '201':
+          description: Brand created.
+
+  /catalog/products:
+    get:
+      tags:
+        - Canonical Catalogue
+      summary: Public Canonical Products List
+      operationId: getCatalogProducts
+      parameters:
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: brandId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Canonical products list.
+    post:
+      tags:
+        - Canonical Catalogue
+      summary: Create Canonical Product (Admin)
+      operationId: createCatalogProduct
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [categoryId, canonicalTitle, slug]
+              properties:
+                categoryId:
+                  type: string
+                  format: uuid
+                brandId:
+                  type: string
+                  format: uuid
+                canonicalTitle:
+                  type: string
+                slug:
+                  type: string
+                description:
+                  type: string
+      responses:
+        '201':
+          description: Canonical product created.
+
+  /catalog/products/{productId}/variants:
+    post:
+      tags:
+        - Canonical Catalogue
+      summary: Create Canonical Variant (Admin)
+      operationId: createCatalogVariant
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variantName, skuCanonical]
+              properties:
+                variantName:
+                  type: string
+                skuCanonical:
+                  type: string
+                attributesJson:
+                  type: object
+      responses:
+        '201':
+          description: Canonical variant created.
+
+  /catalog/identifiers:
+    post:
+      tags:
+        - Canonical Catalogue
+      summary: Register Barcode Identifier (Admin)
+      operationId: addProductIdentifier
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idType, idValue]
+              properties:
+                catalogVariantId:
+                  type: string
+                  format: uuid
+                listingVariantId:
+                  type: string
+                  format: uuid
+                idType:
+                  type: string
+                  enum: [GTIN, EAN, UPC, ISBN, BARCODE]
+                idValue:
+                  type: string
+      responses:
+        '201':
+          description: Barcode identifier registered.
+
+  # ---------------------------------------------------------------------------
+  # Part 4: Vendor Listings & Variants
+  # ---------------------------------------------------------------------------
+  /listings:
+    get:
+      tags:
+        - Vendor Listings
+      summary: Public Listings Browse
+      operationId: getListings
+      responses:
+        '200':
+          description: Published listings list.
+    post:
+      tags:
+        - Vendor Listings
+      summary: Create Vendor Listing
+      operationId: createListing
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vendorId, categoryId, title]
+              properties:
+                vendorId:
+                  type: string
+                  format: uuid
+                categoryId:
+                  type: string
+                  format: uuid
+                catalogProductId:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                description:
+                  type: string
+      responses:
+        '201':
+          description: Vendor listing created in DRAFT.
+
+  /listings/{listingId}/variants:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Create Listing Sellable Variant
+      operationId: createListingVariant
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vendorSku, variantTitle, mrp, sellingPrice]
+              properties:
+                vendorSku:
+                  type: string
+                variantTitle:
+                  type: string
+                mrp:
+                  type: number
+                sellingPrice:
+                  type: number
+      responses:
+        '201':
+          description: Listing variant created.
+        '400':
+          description: Invalid pricing (sellingPrice > MRP or <= 0).
+
+  /listings/variants/{variantId}/price:
+    patch:
+      tags:
+        - Vendor Listings
+      summary: Update Variant Pricing
+      operationId: updateVariantPricing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: variantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mrp:
+                  type: number
+                sellingPrice:
+                  type: number
+      responses:
+        '200':
+          description: Pricing updated maintaining sellingPrice <= MRP.
+
+  /listings/{listingId}/attributes:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Set Listing Dynamic Attributes
+      operationId: setListingAttributes
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [values]
+              properties:
+                values:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '200':
+          description: Dynamic attributes saved.
+
+  /listings/{listingId}/eligibility:
+    get:
+      tags:
+        - Vendor Listings
+      summary: Check Listing Publication Eligibility
+      operationId: checkListingEligibility
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Publication eligibility gate determination.
+
+  /listings/{listingId}/publish:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Publish Vendor Listing
+      operationId: publishListing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Listing published successfully.
+        '422':
+          description: Publication gate rejected listing.
+
+  /listings/draft:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Save Draft Listing (Autosave)
+      operationId: saveDraftListing
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vendorId, title]
+              properties:
+                vendorId:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                description:
+                  type: string
+                categoryId:
+                  type: string
+                  format: uuid
+                catalogProductId:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Draft listing saved successfully.
+
+  /listings/{listingId}/branches:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Associate Listing Branches
+      operationId: associateListingBranches
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [branchIds]
+              properties:
+                branchIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          description: Listing branches associated and stock balances initialized.
+
+  /listings/variants/{variantId}/branches/{branchId}/price:
+    put:
+      tags:
+        - Vendor Listings
+      summary: Set Branch-Specific Pricing
+      operationId: setBranchPricing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: variantId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sellingPrice, mrp]
+              properties:
+                sellingPrice:
+                  type: number
+                mrp:
+                  type: number
+      responses:
+        '200':
+          description: Branch price updated with sellingPrice <= MRP check.
+        '400':
+          description: Invariant violation (sellingPrice > MRP).
+
+  /listings/{listingId}/versioned:
+    patch:
+      tags:
+        - Vendor Listings
+      summary: Material Edit with Versioning
+      operationId: updateListingWithVersioning
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                categoryId:
+                  type: string
+                  format: uuid
+                description:
+                  type: string
+      responses:
+        '200':
+          description: Listing updated. If title or category changed, auto-transitions to PENDING_APPROVAL.
+
+  /listings/{listingId}/pause:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Pause Listing
+      operationId: pauseListing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Listing paused while preserving active orders and commitments.
+
+  /listings/{listingId}/resume:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Resume Listing
+      operationId: resumeListing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Listing resumed to PUBLISHED after validation.
+
+  /listings/{listingId}/archive:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Archive Listing
+      operationId: archiveListing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Listing archived, preserving historical orders and reviews.
+
+  /listings/{listingId}/reactivate:
+    post:
+      tags:
+        - Vendor Listings
+      summary: Reactivate Listing
+      operationId: reactivateListing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: listingId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Listing reactivated to PUBLISHED status via publication gate.
+
+  # ---------------------------------------------------------------------------
+  # Part 4: Media Pipeline
+  # ---------------------------------------------------------------------------
+  /media/upload-intent:
+    post:
+      tags:
+        - Media Pipeline
+      summary: Create Upload Intent & Deduplication
+      operationId: createMediaUploadIntent
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, mimeType, contentSha256]
+              properties:
+                filename:
+                  type: string
+                mimeType:
+                  type: string
+                fileSizeBytes:
+                  type: integer
+                contentSha256:
+                  type: string
+      responses:
+        '201':
+          description: Upload required, pre-signed URL generated.
+        '200':
+          description: Existing asset reused (exact SHA-256 deduplicated).
+
+  /media/{assetId}/confirm:
+    post:
+      tags:
+        - Media Pipeline
+      summary: Confirm Upload & Generate Derivatives
+      operationId: confirmMediaUpload
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: assetId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                width:
+                  type: integer
+                height:
+                  type: integer
+                perceptualHash:
+                  type: string
+      responses:
+        '200':
+          description: Upload confirmed, derivatives registered.
+
+  /media/link:
+    post:
+      tags:
+        - Media Pipeline
+      summary: Link Media to Product or Listing
+      operationId: linkMedia
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mediaAssetId]
+              properties:
+                catalogProductId:
+                  type: string
+                  format: uuid
+                listingId:
+                  type: string
+                  format: uuid
+                mediaAssetId:
+                  type: string
+                  format: uuid
+                isPrimary:
+                  type: boolean
+                displayOrder:
+                  type: integer
+      responses:
+        '200':
+          description: Media linked.
+
+  /media/cleanup-expired:
+    post:
+      tags:
+        - Media Pipeline
+      summary: Purge Expired Upload Intents (Internal System / Admin)
+      operationId: cleanupExpiredUploadIntents
+      description: Purges unconfirmed upload intents older than TTL. Restricted to authorized internal/system workers (via X-Internal-System-Key / X-Monitoring-Secret) or authenticated CORE_ADMIN / SYSTEM users.
+      security:
+        - BearerAuth: []
+        - InternalSystemKey: []
+      responses:
+        '200':
+          description: Expired unconfirmed upload intents purged.
+        '401':
+          description: Authentication required (missing internal key or Bearer token).
+        '403':
+          description: Access denied (caller lacks CORE_ADMIN or SYSTEM role).
+
+  # ---------------------------------------------------------------------------
+  # Part 4: Geospatial Discovery
+  # ---------------------------------------------------------------------------
+  /discovery/branches/nearby:
+    get:
+      tags:
+        - Geospatial Discovery
+      summary: Discover Nearby Branches
+      operationId: getNearbyBranches
+      parameters:
+        - name: latitude
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: longitude
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: radiusKm
+          in: query
+          schema:
+            type: number
+            default: 10
+      responses:
+        '200':
+          description: Nearby branches with privacy masking when pickup disabled.
+
+  /discovery/listings/nearby:
+    get:
+      tags:
+        - Geospatial Discovery
+      summary: Discover Nearby Published Listings
+      operationId: getNearbyListings
+      parameters:
+        - name: latitude
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: longitude
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: radiusKm
+          in: query
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Published listings from nearby serviceable branches.
+
+  /discovery/coverage:
+    get:
+      tags:
+        - Geospatial Discovery
+      summary: Check Delivery Coverage
+      operationId: checkCoverage
+      parameters:
+        - name: branchId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: latitude
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: longitude
+          in: query
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Delivery serviceability determination.
+
+  # ---------------------------------------------------------------------------
+  # Part 4: AI Search & Autocomplete
+  # ---------------------------------------------------------------------------
+  /search:
+    get:
+      tags:
+        - AI Search & Autocomplete
+      summary: Hybrid Retrieval (Exact, Lexical FTS, Vector & Geospatial)
+      operationId: executeAiSearch
+      description: Multi-layered hybrid search combining Layer A (exact barcode/SKU/GTIN/title with deterministic rank priority), Layer B (PostgreSQL FTS & pg_trgm lexical search with Hindi/Hinglish vocabulary), Layer C (pgvector 1536-dim semantic cosine similarity using Gemini Embedding 2 / text-embedding-3-small), Layer D (PostGIS geospatial branch distance filtering), and Layer E (Reciprocal Rank Fusion - RRF ranking with exact match bonus). Includes natural language query understanding via deterministic fast-path and Gemini gemini-3.5-flash-lite (with gemini-3.8-flash fallback). Duplicate scalar query parameters (e.g. ?q=a&q=b) are rejected with HTTP 400 VALIDATION_ERROR. Rate limited to 60 req/min.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: lat
+          in: query
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+          description: Customer latitude for hybrid geospatial ranking.
+        - name: lng
+          in: query
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+          description: Customer longitude for hybrid geospatial ranking.
+        - name: radiusMeters
+          in: query
+          schema:
+            type: integer
+            minimum: 100
+            maximum: 50000
+            default: 10000
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: maxPrice
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: minPrice
+          in: query
+          schema:
+            type: number
+            minimum: 0
+        - name: useHybrid
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: useGenerative
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Hybrid search results with parsed intent, fused RRF scores, and diagnostics.
+        '400':
+          description: Invalid request parameters (Zod validation error).
+        '429':
+          description: Rate limit exceeded (60 requests/minute exceeded). Includes Retry-After header.
+
+  /search/autocomplete:
+    get:
+      tags:
+        - AI Search & Autocomplete
+      summary: Autocomplete Typeahead
+      operationId: getAutocompleteSuggestions
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+      responses:
+        '200':
+          description: Autocomplete suggestions across categories, brands, and listings.
+        '400':
+          description: Invalid query prefix.
+        '429':
+          description: Rate limit exceeded.
+
+  /inventory/branches/{branchId}:
+    get:
+      tags:
+        - Inventory & Stock
+      summary: List Branch Inventory Balances
+      description: Lists branch stock balances including on-hand, reserved, transfer-reserved, damaged quarantine, in-transit, and available stock.
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: lowStockOnly
+          in: query
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Branch inventory positions with calculated available quantities.
+        '401':
+          description: Authentication required.
+        '403':
+          description: Access denied for branch scope.
+
+  /inventory/branches/{branchId}/adjust:
+    post:
+      tags:
+        - Inventory & Stock
+      summary: Operational Stock Adjustment
+      description: Performs stock adjustments (cycle count corrections, damage quarantine, quarantine restore, write-off, expiry disposal).
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - listingVariantId
+                - adjustmentType
+                - quantityDelta
+                - reason
+              properties:
+                listingVariantId:
+                  type: string
+                  format: uuid
+                adjustmentType:
+                  type: string
+                  enum: [MANUAL_ADJUSTMENT, DAMAGED_QUARANTINE, QUARANTINE_RESTORE, DAMAGE_WRITE_OFF, EXPIRY_DISPOSAL]
+                quantityDelta:
+                  type: string
+                reason:
+                  type: string
+                idempotencyKey:
+                  type: string
+      responses:
+        '200':
+          description: Adjustment applied and movement ledger entry recorded.
+        '400':
+          description: Validation error or insufficient stock.
+        '401':
+          description: Authentication required.
+        '403':
+          description: Forbidden.
+
+  /inventory/reservations:
+    post:
+      tags:
+        - Inventory & Stock
+      summary: Create Checkout Stock Reservation
+      description: Atomically locks stock units for a 5-minute checkout session with zero-overselling guarantee.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - branchId
+                - listingVariantId
+                - requestedQty
+                - checkoutSessionId
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                listingVariantId:
+                  type: string
+                  format: uuid
+                requestedQty:
+                  type: string
+                checkoutSessionId:
+                  type: string
+                ttlMinutes:
+                  type: integer
+                  default: 5
+      responses:
+        '201':
+          description: Reservation created with expiresAt timestamp.
+        '409':
+          description: Insufficient stock available.
+
+  /inventory/transfers:
+    post:
+      tags:
+        - Branch Transfers
+      summary: Initiate Branch Stock Transfer
+      description: Creates an intra-vendor stock transfer request in REQUESTED status.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - sourceBranchId
+                - targetBranchId
+                - items
+              properties:
+                sourceBranchId:
+                  type: string
+                  format: uuid
+                targetBranchId:
+                  type: string
+                  format: uuid
+                notes:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - listingVariantId
+                      - requestedQty
+                    properties:
+                      listingVariantId:
+                        type: string
+                        format: uuid
+                      requestedQty:
+                        type: string
+      responses:
+        '201':
+          description: Transfer request created.
+
+    get:
+      tags:
+        - Branch Transfers
+      summary: List Transfers
+      description: Lists vendor branch transfers with status and branch filtering.
+      parameters:
+        - name: branchId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: List of transfers.
+
+  /inventory/pos/webhook:
+    post:
+      tags:
+        - POS Integration
+      summary: Ingest POS Webhook Event
+      description: Webhook receiver for physical store POS events (SALE, RETURN, INVENTORY_SYNC) with HMAC signature and replay verification.
+      parameters:
+        - name: x-pos-signature
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: x-pos-timestamp
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - externalEventId
+                - eventType
+                - externalSku
+                - quantityDelta
+              properties:
+                externalEventId:
+                  type: string
+                eventType:
+                  type: string
+                  enum: [SALE, RETURN, INVENTORY_SYNC]
+                externalSku:
+                  type: string
+                quantityDelta:
+                  type: number
+      responses:
+        '200':
+          description: Event ingested and balance synchronized.
+        '401':
+          description: Signature or timestamp verification failed.
+
+  /inventory/imports/preview:
+    post:
+      tags:
+        - Bulk Ingestion
+      summary: Bulk Inventory Import Preview (Phase 1)
+      description: Validates CSV/Excel inventory rows and returns projected delta preview without modifying stock.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - branchId
+                - fileName
+                - rows
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                fileName:
+                  type: string
+                fileFormat:
+                  type: string
+                  enum: [CSV, EXCEL]
+                rows:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '200':
+          description: Preview summary generated with validation results.
+
+  /inventory/reconciliations/audit:
+    post:
+      tags:
+        - Reconciliation
+      summary: Submit Cycle Count Audit
+      description: Submits physical inventory count and creates reconciliation records for detected discrepancies.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - branchId
+                - physicalCounts
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                notes:
+                  type: string
+                physicalCounts:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - listingVariantId
+                      - countedQty
+                    properties:
+                      listingVariantId:
+                        type: string
+                        format: uuid
+                      countedQty:
+                        type: string
+      responses:
+        '200':
+          description: Audit processed and discrepancies recorded.
+
+  /api/v1/payments/initiate:
+    post:
+      summary: Initiate Payment Intent
+      description: Initiates a payment attempt for a checkout session or customer order via Cashfree or Digital POD.
+      tags:
+        - Payments
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                checkoutSessionId:
+                  type: string
+                  format: uuid
+                customerOrderId:
+                  type: string
+                  format: uuid
+                gatewayProvider:
+                  type: string
+                  enum: [CASHFREE, RAZORPAY, STRIPE, INTERNAL_MOCK]
+                  default: CASHFREE
+                paymentMethodType:
+                  type: string
+                  enum: [UPI, CARD, NETBANKING, WALLET, DIGITAL_POD, COD]
+                  default: UPI
+      responses:
+        '200':
+          description: Payment intent initiated successfully.
+
+  /api/v1/payments/webhooks/cashfree:
+    post:
+      summary: Cashfree Payment Gateway Webhook
+      description: Ingests authenticated Cashfree PG payment and split notifications.
+      tags:
+        - Payments
+      parameters:
+        - in: header
+          name: x-webhook-signature
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: x-webhook-timestamp
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Webhook processed idempotently.
+
+  /api/v1/payments/vendors/onboard-split:
+    post:
+      summary: Onboard Vendor for Cashfree Easy Split
+      description: Registers vendor beneficiary banking or UPI details for automated marketplace payouts.
+      tags:
+        - Payments
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - vendorId
+              properties:
+                vendorId:
+                  type: string
+                  format: uuid
+                bankAccount:
+                  type: string
+                ifsc:
+                  type: string
+                upiId:
+                  type: string
+      responses:
+        '200':
+          description: Vendor onboarded to Easy Split successfully.
+
+  /restaurants/menus:
+    post:
+      summary: Create Digital Restaurant Menu
+      operationId: createRestaurantMenu
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - vendorId
+                - branchId
+                - name
+              properties:
+                vendorId:
+                  type: string
+                  format: uuid
+                branchId:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                  example: All Day Dining
+                description:
+                  type: string
+                mealType:
+                  type: string
+                  enum: [BREAKFAST, LUNCH, DINNER, ALL_DAY, SNACKS, BEVERAGES, LATE_NIGHT]
+                  default: ALL_DAY
+                operatingHours:
+                  type: object
+                  example: {"opens": "07:00", "closes": "23:00"}
+                daysAvailable:
+                  type: array
+                  items:
+                    type: integer
+                  example: [1, 2, 3, 4, 5, 6, 7]
+                isActive:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Digital menu created successfully.
+    get:
+      summary: List Branch Digital Menus
+      operationId: listRestaurantMenus
+      tags:
+        - Restaurant & Kitchen Operations
+      parameters:
+        - in: query
+          name: branchId
+          schema:
+            type: string
+            format: uuid
+          description: Filter menus by physical branch UUID
+        - in: query
+          name: mealType
+          schema:
+            type: string
+          description: Filter by meal type
+        - in: query
+          name: activeOnly
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: List of restaurant digital menus.
+
+  /restaurants/menus/{id}:
+    get:
+      summary: Get Full Menu Details
+      operationId: getRestaurantMenu
+      tags:
+        - Restaurant & Kitchen Operations
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Digital menu details with items and modifier groups.
+
+  /restaurants/menus/{id}/items:
+    post:
+      summary: Add Item to Restaurant Menu
+      operationId: addRestaurantMenuItem
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - listingVariantId
+              properties:
+                listingVariantId:
+                  type: string
+                  format: uuid
+                sortOrder:
+                  type: integer
+                  default: 0
+                dietaryClassification:
+                  type: string
+                  enum: [VEG, NON_VEG, VEGAN, EGG]
+                  default: VEG
+                allergenDeclarations:
+                  type: array
+                  items:
+                    type: string
+                  example: [DAIRY, GLUTEN]
+                spiceLevel:
+                  type: integer
+                  minimum: 0
+                  maximum: 5
+                  default: 0
+                isChefSpecial:
+                  type: boolean
+                  default: false
+      responses:
+        '201':
+          description: Menu item added successfully.
+
+  /restaurants/items/{id}/availability:
+    patch:
+      summary: Toggle Menu Item Availability (Instant 86ing)
+      operationId: updateRestaurantItemAvailability
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - isAvailable
+              properties:
+                isAvailable:
+                  type: boolean
+                outOfStockReason:
+                  type: string
+                  example: Ran out of fresh truffles
+      responses:
+        '200':
+          description: Menu item availability toggled and cache purged.
+
+  /restaurants/items/{id}/modifiers:
+    post:
+      summary: Add Modifier Group to Menu Item
+      operationId: addRestaurantModifierGroup
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+              properties:
+                title:
+                  type: string
+                  example: Choose Pasta Type
+                minSelections:
+                  type: integer
+                  default: 0
+                maxSelections:
+                  type: integer
+                  default: 1
+                isRequired:
+                  type: boolean
+                  default: false
+                sortOrder:
+                  type: integer
+                  default: 0
+      responses:
+        '201':
+          description: Modifier group created successfully.
+
+  /restaurants/items/{id}/modifier-groups:
+    post:
+      summary: Add Modifier Group to Menu Item (Route Alias)
+      operationId: addRestaurantModifierGroupAlias
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+              properties:
+                title:
+                  type: string
+                  example: Choose Pasta Type
+                minSelections:
+                  type: integer
+                  default: 0
+                maxSelections:
+                  type: integer
+                  default: 1
+                isRequired:
+                  type: boolean
+                  default: false
+                sortOrder:
+                  type: integer
+                  default: 0
+      responses:
+        '201':
+          description: Modifier group created successfully.
+
+  /restaurants/modifiers/{id}/options:
+    post:
+      summary: Add Option to Modifier Group
+      operationId: addRestaurantModifierOption
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  example: Gluten-Free Penne
+                priceDelta:
+                  type: number
+                  format: decimal
+                  default: 0.00
+                isDefault:
+                  type: boolean
+                  default: false
+                sortOrder:
+                  type: integer
+                  default: 0
+                dietaryClassification:
+                  type: string
+                  enum: [VEG, NON_VEG, VEGAN, EGG]
+                allergenDeclarations:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '201':
+          description: Modifier option added successfully.
+
+  /restaurants/modifiers/options/{optionId}/availability:
+    patch:
+      summary: Toggle Modifier Option Availability (Instant 86ing)
+      operationId: updateRestaurantOptionAvailability
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: optionId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - isAvailable
+              properties:
+                isAvailable:
+                  type: boolean
+      responses:
+        '200':
+          description: Modifier option availability toggled.
+
+  /restaurants/orders/{suborderId}/kot:
+    post:
+      summary: Generate Kitchen Order Ticket (KOT)
+      operationId: generateRestaurantKot
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: suborderId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kitchenStation:
+                  type: string
+                  default: MAIN_KITCHEN
+                priority:
+                  type: string
+                  enum: [STANDARD, URGENT, VIP]
+                  default: STANDARD
+                preparationNotes:
+                  type: string
+      responses:
+        '201':
+          description: KOT generated with sequential number.
+        '200':
+          description: Existing KOT returned idempotently.
+
+  /restaurants/branches/{branchId}/kots:
+    get:
+      summary: Kitchen Display System (KDS) Live Feed
+      operationId: getRestaurantKitchenDisplayFeed
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: branchId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: activeOnly
+          schema:
+            type: boolean
+            default: true
+        - in: query
+          name: station
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Active kitchen order tickets sorted by priority and FIFO.
+
+  /restaurants/kots/{kotId}/status:
+    patch:
+      summary: Update Kitchen Order Ticket Status
+      operationId: updateRestaurantKotStatus
+      tags:
+        - Restaurant & Kitchen Operations
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: kotId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - newStatus
+              properties:
+                newStatus:
+                  type: string
+                  enum: [QUEUED, IN_PREPARATION, READY_FOR_HANDOVER, CANCELLED]
+                cancellationReason:
+                  type: string
+      responses:
+        '200':
+          description: KOT status updated; suborder readiness evaluated.
+
+  /services/offerings:
+    post:
+      tags:
+        - Service Appointments
+      summary: Create Service Offering Extension
+      operationId: createServiceOffering
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - listingId
+                - pricingModel
+                - durationMinutes
+                - locationType
+              properties:
+                listingId:
+                  type: string
+                  format: uuid
+                pricingModel:
+                  type: string
+                  enum: [FIXED, STARTING_AT, HOURLY, QUOTE_REQUIRED]
+                durationMinutes:
+                  type: integer
+                  minimum: 5
+                  maximum: 1440
+                bufferMinutes:
+                  type: integer
+                  default: 0
+                locationType:
+                  type: string
+                  enum: [AT_BRANCH, AT_CUSTOMER_HOME, ONLINE, HYBRID]
+                isQuoteRequired:
+                  type: boolean
+                  default: false
+                maxParallelBookings:
+                  type: integer
+                  default: 1
+                cancellationWindowHours:
+                  type: integer
+                  default: 24
+                advanceBookingDays:
+                  type: integer
+                  default: 30
+      responses:
+        '201':
+          description: Service offering created successfully.
+
+  /services/offerings/{id}:
+    get:
+      tags:
+        - Service Appointments
+      summary: Get Service Offering Details & Availability
+      operationId: getServiceOffering
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: date
+          required: false
+          schema:
+            type: string
+            example: '2026-11-20'
+        - in: query
+          name: branchId
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Service offering details with slots and live availability.
+
+  /services/offerings/{id}/slots:
+    post:
+      tags:
+        - Service Appointments
+      summary: Configure Weekly Availability Slot
+      operationId: createServiceAvailabilitySlot
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - branchId
+                - dayOfWeek
+                - startTime
+                - endTime
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                staffMemberId:
+                  type: string
+                  format: uuid
+                dayOfWeek:
+                  type: integer
+                  minimum: 1
+                  maximum: 7
+                startTime:
+                  type: string
+                  format: date-time
+                endTime:
+                  type: string
+                  format: date-time
+                slotCapacity:
+                  type: integer
+                  default: 1
+                isActive:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Availability slot created successfully.
+
+  /services/offerings/{id}/availability:
+    get:
+      tags:
+        - Service Appointments
+      summary: Query Slot Availability & Remaining Capacity
+      operationId: getServiceOfferingAvailability
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: branchId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: date
+          required: true
+          schema:
+            type: string
+            example: '2026-11-20'
+      responses:
+        '200':
+          description: Slot availability and remaining booking capacity for date.
+
+  /services/bookings:
+    post:
+      tags:
+        - Service Appointments
+      summary: Request Service Appointment Booking
+      operationId: createServiceBooking
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - serviceOfferingId
+                - branchId
+                - scheduledStartTime
+                - scheduledEndTime
+              properties:
+                serviceOfferingId:
+                  type: string
+                  format: uuid
+                branchId:
+                  type: string
+                  format: uuid
+                customerId:
+                  type: string
+                  format: uuid
+                customerAddressId:
+                  type: string
+                  format: uuid
+                slotId:
+                  type: string
+                  format: uuid
+                scheduledStartTime:
+                  type: string
+                  format: date-time
+                scheduledEndTime:
+                  type: string
+                  format: date-time
+                agreedPrice:
+                  type: number
+                currency:
+                  type: string
+                  default: INR
+                customerNotes:
+                  type: string
+      responses:
+        '201':
+          description: Appointment booking requested with slot capacity locking.
+    get:
+      tags:
+        - Service Appointments
+      summary: List Service Bookings
+      operationId: listServiceBookings
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: customerId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: branchId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [REQUESTED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW]
+      responses:
+        '200':
+          description: List of service bookings with tenant scoping.
+
+  /services/bookings/{id}/status:
+    patch:
+      tags:
+        - Service Appointments
+      summary: Update Service Booking Status
+      operationId: updateServiceBookingStatus
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - newStatus
+              properties:
+                newStatus:
+                  type: string
+                  enum: [CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, DECLINED]
+                reason:
+                  type: string
+                providerNotes:
+                  type: string
+      responses:
+        '200':
+          description: Service booking status updated.
+
+  /services/quotations:
+    post:
+      tags:
+        - Service Appointments
+      summary: Create Custom Service Quotation
+      operationId: createServiceQuotation
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - customerId
+                - validUntil
+                - lineItems
+              properties:
+                customerId:
+                  type: string
+                  format: uuid
+                bookingId:
+                  type: string
+                  format: uuid
+                validUntil:
+                  type: string
+                  format: date-time
+                notes:
+                  type: string
+                lineItems:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - description
+                      - unitPrice
+                    properties:
+                      description:
+                        type: string
+                      quantity:
+                        type: number
+                        default: 1
+                      unitPrice:
+                        type: number
+      responses:
+        '201':
+          description: Quotation created with line items and computed total.
+
+  /services/quotations/{id}/accept:
+    post:
+      tags:
+        - Service Appointments
+      summary: Accept Service Quotation
+      operationId: acceptServiceQuotation
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Quotation accepted and associated booking confirmed.
+
+  /rentals/offerings:
+    post:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: Create Rental Offering
+      operationId: createRentalOffering
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - listingId
+                - billingCycle
+                - ratePerCycle
+              properties:
+                listingId:
+                  type: string
+                  format: uuid
+                billingCycle:
+                  type: string
+                  enum: [HOURLY, DAILY, WEEKLY, MONTHLY]
+                ratePerCycle:
+                  type: number
+                securityDepositAmount:
+                  type: number
+                  default: 0
+                minRentalCycles:
+                  type: integer
+                  default: 1
+                maxRentalCycles:
+                  type: integer
+                lateReturnPenaltyPerCycle:
+                  type: number
+                  default: 0
+                requiresInspection:
+                  type: boolean
+                  default: true
+                cancellationWindowHours:
+                  type: integer
+                  default: 24
+      responses:
+        '201':
+          description: Rental offering created.
+    get:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: List Rental Offerings
+      operationId: listRentalOfferings
+      responses:
+        '200':
+          description: Paginated list of rental offerings.
+
+  /rentals/offerings/{id}:
+    get:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: Get Rental Offering Details
+      operationId: getRentalOffering
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Rental offering details and registered assets.
+
+  /rentals/offerings/{id}/assets:
+    post:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: Register Serialized Rental Asset
+      operationId: registerRentalAsset
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - branchId
+                - assetTag
+                - assetName
+              properties:
+                branchId:
+                  type: string
+                  format: uuid
+                assetTag:
+                  type: string
+                serialNumber:
+                  type: string
+                assetName:
+                  type: string
+                assetCondition:
+                  type: string
+                  enum: [BRAND_NEW, EXCELLENT, GOOD, FAIR, MAINTENANCE_REQUIRED, DECOMMISSIONED]
+                  default: EXCELLENT
+                isExclusive:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Serialized rental unit registered under branch.
+
+  /rentals/offerings/{id}/availability:
+    get:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: Query Rental Asset Availability & Overlaps
+      operationId: getRentalOfferingAvailability
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: startTime
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: endTime
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: assetId
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Overlap evaluation for requested rental window.
+
+  /rentals/bookings:
+    post:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: Create Rental Booking
+      operationId: createRentalBooking
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - rentalOfferingId
+                - branchId
+                - rentalStartTime
+                - rentalEndTime
+              properties:
+                rentalOfferingId:
+                  type: string
+                  format: uuid
+                branchId:
+                  type: string
+                  format: uuid
+                assetId:
+                  type: string
+                  format: uuid
+                customerId:
+                  type: string
+                  format: uuid
+                rentalStartTime:
+                  type: string
+                  format: date-time
+                rentalEndTime:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Rental booking created with exclusion overlap protection and escrow deposit.
+    get:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: List Rental Bookings
+      operationId: listRentalBookings
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Filtered list of rental bookings.
+
+  /rentals/bookings/{id}/inspections:
+    post:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: Record Rental Condition Inspection
+      operationId: recordRentalInspection
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - inspectionType
+              properties:
+                inspectionType:
+                  type: string
+                  enum: [PRE_HANDOVER, POST_RETURN]
+                fuelOrBatteryLevel:
+                  type: number
+                hasDamageReported:
+                  type: boolean
+                  default: false
+                damageDescription:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        '201':
+          description: Inspection logged and booking lifecycle advanced.
+
+  /rentals/deposits/{id}/settle:
+    post:
+      tags:
+        - Equipment & Vehicle Rentals
+      summary: Settle Security Deposit from Escrow
+      operationId: settleRentalDeposit
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                deductedAmount:
+                  type: number
+                  default: 0
+                refundedAmount:
+                  type: number
+                  default: 0
+      responses:
+        '200':
+          description: Escrow deposit settled enforcing deducted + refunded <= held.
+
+components:
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          example: true
+
+    ErrorEnvelope:
+      type: object
+      required:
+        - success
+        - error
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              example: BAD_REQUEST
+            message:
+              type: string
+              example: Human readable error message
+            details:
+              type: object
+              nullable: true
+
+    HealthData:
+      type: object
+      required:
+        - status
+        - timestamp
+      properties:
+        status:
+          type: string
+          example: UP
+        timestamp:
+          type: string
+          format: date-time
+        uptimeSeconds:
+          type: integer
+          description: Returned only for authorized internal monitoring
+          example: 120
+        pid:
+          type: integer
+          description: Returned only for authorized internal monitoring
+          example: 32339
+        environment:
+          type: string
+          description: Returned only for authorized internal monitoring
+          example: development
+        version:
+          type: string
+          description: Returned only for authorized internal monitoring
+          example: 1.0.0
+        memory:
+          type: object
+          description: Returned only for authorized internal monitoring
+          properties:
+            rssMb:
+              type: integer
+              example: 68
+            heapUsedMb:
+              type: integer
+              example: 14
+            heapTotalMb:
+              type: integer
+              example: 20
+
+    HealthResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              $ref: '#/components/schemas/HealthData'
+
+    ReadinessChecks:
+      type: object
+      required:
+        - database
+      properties:
+        database:
+          type: object
+          required:
+            - status
+            - latencyMs
+          properties:
+            status:
+              type: string
+              enum: [CONNECTED, DISCONNECTED]
+              example: CONNECTED
+            latencyMs:
+              type: integer
+              example: 4
+            error:
+              type: string
+
+    ReadinessData:
+      type: object
+      required:
+        - status
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: [READY, UNHEALTHY]
+          example: READY
+        timestamp:
+          type: string
+          format: date-time
+        environment:
+          type: string
+          description: Returned only for authorized internal monitoring
+          example: development
+        uptimeSeconds:
+          type: integer
+          description: Returned only for authorized internal monitoring
+          example: 120
+        version:
+          type: string
+          description: Returned only for authorized internal monitoring
+          example: 1.0.0
+        checks:
+          $ref: '#/components/schemas/ReadinessChecks'
+
+    ReadinessResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          required:
+            - data
+          properties:
+            data:
+              $ref: '#/components/schemas/ReadinessData'
+
+    ErrorResponse:
+      $ref: '#/components/schemas/ErrorEnvelope'
+
+    UserContext:
+      type: object
+      properties:
+        user:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            email:
+              type: string
+              format: email
+            phoneNumber:
+              type: string
+            displayName:
+              type: string
+            isActive:
+              type: boolean
+            profile:
+              type: object
+        platformRoles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        vendorMemberships:
+          type: array
+          items:
+            type: object
+        activeSession:
+          type: object
+
+    MeResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/UserContext'
+
+    BootstrapSessionRequest:
+      type: object
+      properties:
+        deviceType:
+          type: string
+          enum: [MOBILE, DESKTOP, TABLET, POS_TERMINAL, UNKNOWN]
+          default: UNKNOWN
+        deviceLabel:
+          type: string
+          example: Pixel 8 Pro
+
+    BootstrapSessionResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                user:
+                  type: object
+                session:
+                  type: object
+                  properties:
+                    sessionId:
+                      type: string
+                      format: uuid
+                    sessionToken:
+                      type: string
+                    deviceType:
+                      type: string
+                    expiresAt:
+                      type: string
+                      format: date-time
+
+    SessionSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceType:
+          type: string
+        deviceLabel:
+          type: string
+        lastActivityAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        isCurrent:
+          type: boolean
+
+    SessionListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                sessions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SessionSummary'
+
+    RevokeSessionResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                revoked:
+                  type: boolean
+                sessionId:
+                  type: string
+                  format: uuid
+
+    LogoutResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                loggedOut:
+                  type: boolean
+
+    LogoutAllResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                revokedCount:
+                  type: integer
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Supabase Auth JWT token
+    SessionId:
+      type: apiKey
+      in: header
+      name: X-Session-ID
+      description: Application device session UUID
+

@@ -1,20 +1,30 @@
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { Pool } = require('pg');
+const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
 require('dotenv').config();
 
 const { SpatialRepository } = require('../src/repositories/SpatialRepository');
+const ServiceBookingRepository = require('../src/repositories/ServiceBookingRepository');
+const NotificationOutboxRepository = require('../src/repositories/NotificationOutboxRepository');
 
 const isLiveDb = Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.includes('supabase.co'));
 
 describe('ONE KEEP — Real Supabase PostgreSQL Integration Suite', { skip: !isLiveDb }, () => {
   let pool;
+  let prisma;
 
   before(async () => {
     pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+    prisma = new PrismaClient({ adapter });
   });
 
   after(async () => {
+    if (prisma) {
+      await prisma.$disconnect();
+    }
     if (pool) {
       await pool.end();
     }
@@ -106,7 +116,7 @@ describe('ONE KEEP — Real Supabase PostgreSQL Integration Suite', { skip: !isL
   // 1. SCHEMA & PHYSICAL TABLE INTEGRITY
   // =========================================================================
   describe('1. Schema & Physical Table Integrity', () => {
-    test('all 65 authoritative application tables exist in public schema', async () => {
+    test('all 108 authoritative application tables exist in public schema', async () => {
       const res = await pool.query(`
         SELECT table_name 
         FROM information_schema.tables 
@@ -137,7 +147,25 @@ describe('ONE KEEP — Real Supabase PostgreSQL Integration Suite', { skip: !isL
         'vendor_payout_accounts', 'settlement_batches', 'payout_requests'
       ];
 
-      for (const t of [...expectedPart1Tables, ...expectedPart2Tables]) {
+      const expectedPart3Tables = [
+        'restaurant_menus', 'restaurant_menu_items', 'menu_item_modifiers', 'modifier_options',
+        'service_offerings', 'service_availability_slots', 'service_bookings', 'service_quotations',
+        'quotation_line_items', 'rental_offerings', 'rental_assets', 'rental_bookings',
+        'rental_inspections', 'rental_deposits', 'subscription_plans', 'vendor_subscriptions',
+        'verified_leads', 'lead_charge_events', 'ad_campaigns', 'ad_spend_ledger'
+      ];
+
+      const expectedPart4Tables = [
+        'social_posts', 'post_media', 'post_listing_tags', 'user_follows',
+        'post_reactions', 'post_comments', 'hashtags', 'post_hashtags',
+        'content_reports', 'moderation_actions', 'verified_reviews', 'review_responses',
+        'vendor_conversations', 'conversation_messages', 'conversation_participants',
+        'user_notifications', 'notification_preferences', 'transactional_outbox_events',
+        'discovery_trending_snapshots', 'ai_interaction_sessions', 'ai_interaction_messages',
+        'ai_tool_executions', 'ai_search_query_logs'
+      ];
+
+      for (const t of [...expectedPart1Tables, ...expectedPart2Tables, ...expectedPart3Tables, ...expectedPart4Tables]) {
         assert.ok(tableNames.has(t), `Expected table "${t}" to exist in PostgreSQL public schema`);
       }
     });
@@ -663,6 +691,436 @@ describe('ONE KEEP — Real Supabase PostgreSQL Integration Suite', { skip: !isL
       `);
       assert.equal(res.rows[0].rolname, 'postgres');
       assert.equal(res.rows[0].rolbypassrls, true, 'User postgres in Supabase has rolbypassrls = true');
+    });
+
+    test('verifies public schema has active RLS policies protecting tenant data for runtime role', async () => {
+      const res = await pool.query(`
+        SELECT count(*)::int as policy_count
+        FROM pg_policies
+        WHERE schemaname = 'public';
+      `);
+      assert.ok(res.rows[0].policy_count >= 24, 'Active RLS policies exist in public schema');
+    });
+  });
+
+  // =========================================================================
+  // 7. PART 3 VERTICALS, CONSTRAINTS & TRIGGERS
+  // =========================================================================
+  describe('7. Part 3 Verticals, Exclusion Constraints & Cross-Tenant Triggers', () => {
+    test('ex_rental_bookings_no_overlap exclusion constraint exists and uses btree_gist', async () => {
+      const res = await pool.query(`
+        SELECT conname, pg_get_constraintdef(c.oid) as condef
+        FROM pg_constraint c
+        JOIN pg_class t ON c.conrelid = t.oid
+        WHERE t.relname = 'rental_bookings' AND c.conname = 'ex_rental_bookings_no_overlap';
+      `);
+      assert.ok(res.rows.length > 0, 'Exclusion constraint ex_rental_bookings_no_overlap exists');
+      assert.match(res.rows[0].condef, /EXCLUDE USING gist/i, 'Must use GiST with btree_gist');
+      assert.match(res.rows[0].condef, /rental_start_time.*rental_end_time/i, 'Must check start and end time range');
+    });
+
+    test('trg_check_service_booking_branch_tenant strictly blocks cross-tenant service bookings', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const vendorAId = await createTestVendor(client, 'SvcVendorA');
+        const vendorBId = await createTestVendor(client, 'SvcVendorB');
+        const branchB = await createTestBranch(client, vendorBId);
+        const userId = await createTestUser(client);
+
+        const { listingId } = await createTestProductHierarchy(client, vendorAId);
+        const so = await client.query(`
+          INSERT INTO service_offerings (listing_id, pricing_model) VALUES ($1, 'FIXED') RETURNING id;
+        `, [listingId]);
+        const serviceOfferingId = so.rows[0].id;
+
+        await client.query('SAVEPOINT sp_svc_tenant');
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO service_bookings (
+              booking_number, service_offering_id, vendor_id, branch_id, customer_id,
+              scheduled_start_time, scheduled_end_time, agreed_price
+            ) VALUES (
+              $1, $2, $3, $4, $5, NOW() + interval '1 day', NOW() + interval '1 day 2 hours', 500.00
+            );
+          `, [`SB-${Date.now()}`, serviceOfferingId, vendorAId, branchB.id, userId]);
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /Cross-tenant violation/i);
+          await client.query('ROLLBACK TO SAVEPOINT sp_svc_tenant');
+        }
+        assert.ok(errorThrown, 'Database trigger MUST reject service booking with branch of another vendor');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('trg_check_rental_booking_branch_tenant strictly blocks cross-tenant rental bookings', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const vendorAId = await createTestVendor(client, 'RentVendorA');
+        const vendorBId = await createTestVendor(client, 'RentVendorB');
+        const branchB = await createTestBranch(client, vendorBId);
+        const userId = await createTestUser(client);
+
+        const { listingId } = await createTestProductHierarchy(client, vendorAId);
+        const ro = await client.query(`
+          INSERT INTO rental_offerings (listing_id, rate_per_cycle) VALUES ($1, 100.00) RETURNING id;
+        `, [listingId]);
+        const rentalOfferingId = ro.rows[0].id;
+
+        await client.query('SAVEPOINT sp_rent_tenant');
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO rental_bookings (
+              booking_number, rental_offering_id, vendor_id, branch_id, customer_id,
+              rental_start_time, rental_end_time, rental_charge_amount, deposit_required_amount
+            ) VALUES (
+              $1, $2, $3, $4, $5, NOW() + interval '2 days', NOW() + interval '3 days', 200.00, 500.00
+            );
+          `, [`RB-${Date.now()}`, rentalOfferingId, vendorAId, branchB.id, userId]);
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /Cross-tenant violation/i);
+          await client.query('ROLLBACK TO SAVEPOINT sp_rent_tenant');
+        }
+        assert.ok(errorThrown, 'Database trigger MUST reject rental booking with branch of another vendor');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('chk_rd_escrow_amounts CHECK constraint prevents over-settlement of rental deposits', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const vendorId = await createTestVendor(client, 'EscrowVendor');
+        const branch = await createTestBranch(client, vendorId);
+        const userId = await createTestUser(client);
+        const { listingId } = await createTestProductHierarchy(client, vendorId);
+
+        const ro = await client.query(`
+          INSERT INTO rental_offerings (listing_id, rate_per_cycle) VALUES ($1, 50.00) RETURNING id;
+        `, [listingId]);
+        const rentalOfferingId = ro.rows[0].id;
+
+        const rb = await client.query(`
+          INSERT INTO rental_bookings (
+            booking_number, rental_offering_id, vendor_id, branch_id, customer_id,
+            rental_start_time, rental_end_time, rental_charge_amount, deposit_required_amount
+          ) VALUES (
+            $1, $2, $3, $4, $5, NOW() + interval '10 days', NOW() + interval '11 days', 100.00, 1000.00
+          ) RETURNING id;
+        `, [`RB-DEP-${Date.now()}`, rentalOfferingId, vendorId, branch.id, userId]);
+        const bookingId = rb.rows[0].id;
+
+        // Held amount = 1000, attempt deducted (800) + refunded (400) = 1200 > 1000
+        await client.query('SAVEPOINT sp_over_dep');
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO rental_deposits (
+              rental_booking_id, vendor_id, held_amount, deducted_amount, refunded_amount
+            ) VALUES (
+              $1, $2, 1000.00, 800.00, 400.00
+            );
+          `, [bookingId, vendorId]);
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /chk_rd_escrow_amounts/i);
+          await client.query('ROLLBACK TO SAVEPOINT sp_over_dep');
+        }
+        assert.ok(errorThrown, 'CHECK constraint chk_rd_escrow_amounts MUST reject deposit settlement > held amount');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('service booking slot concurrency: prevents overbooking via row locking (SELECT ... FOR UPDATE)', async () => {
+      const client = await pool.connect();
+      let vendorId, branch, userId1, userId2, listingId, serviceOfferingId, slotId;
+      try {
+        await client.query('BEGIN');
+        vendorId = await createTestVendor(client, 'SvcVendor');
+        branch = await createTestBranch(client, vendorId);
+        userId1 = await createTestUser(client);
+        userId2 = await createTestUser(client);
+        const hierarchy = await createTestProductHierarchy(client, vendorId);
+        listingId = hierarchy.listingId;
+
+        const so = await client.query(`
+          INSERT INTO service_offerings (listing_id, pricing_model, duration_minutes, max_parallel_bookings)
+          VALUES ($1, 'FIXED', 60, 1)
+          RETURNING id;
+        `, [listingId]);
+        serviceOfferingId = so.rows[0].id;
+
+        const slot = await client.query(`
+          INSERT INTO service_availability_slots (
+            service_offering_id, branch_id, day_of_week, start_time, end_time, slot_capacity, is_active
+          ) VALUES ($1, $2, 1, '10:00:00', '11:00:00', 1, true)
+          RETURNING id;
+        `, [serviceOfferingId, branch.id]);
+        slotId = slot.rows[0].id;
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        client.release();
+        throw err;
+      }
+      client.release();
+
+      const serviceRepo = new ServiceBookingRepository(prisma);
+      const scheduledStart = new Date('2026-11-02T10:00:00.000Z');
+      const scheduledEnd = new Date('2026-11-02T11:00:00.000Z');
+
+      try {
+        // Fire two concurrent booking requests simultaneously against slot capacity = 1
+        const [res1, res2] = await Promise.allSettled([
+          serviceRepo.requestServiceBooking({
+            bookingNumber: `SB-CONC-A-${Date.now()}`,
+            serviceOfferingId,
+            vendorId,
+            branchId: branch.id,
+            customerId: userId1,
+            slotId,
+            scheduledStartTime: scheduledStart,
+            scheduledEndTime: scheduledEnd,
+            agreedPrice: '250.00',
+          }),
+          serviceRepo.requestServiceBooking({
+            bookingNumber: `SB-CONC-B-${Date.now()}`,
+            serviceOfferingId,
+            vendorId,
+            branchId: branch.id,
+            customerId: userId2,
+            slotId,
+            scheduledStartTime: scheduledStart,
+            scheduledEndTime: scheduledEnd,
+            agreedPrice: '250.00',
+          }),
+        ]);
+
+        const fulfilled = [res1, res2].filter((r) => r.status === 'fulfilled');
+        const rejected = [res1, res2].filter((r) => r.status === 'rejected');
+
+        assert.equal(fulfilled.length, 1, 'Exactly one concurrent booking request must succeed');
+        assert.equal(rejected.length, 1, 'Exactly one concurrent booking request must be rejected');
+        assert.match(rejected[0].reason.message, /Slot capacity exceeded/i);
+
+        // Verify physical database state: exactly 1 booking exists for this slot
+        const countRes = await pool.query(
+          'SELECT count(*)::int AS count FROM service_bookings WHERE slot_id = $1::uuid',
+          [slotId]
+        );
+        assert.equal(countRes.rows[0].count, 1, 'Physical database must contain exactly 1 booking row for slot');
+      } finally {
+        // Cleanup test data
+        try {
+          await pool.query('DELETE FROM service_bookings WHERE slot_id = $1::uuid', [slotId]);
+          await pool.query('DELETE FROM service_availability_slots WHERE id = $1::uuid', [slotId]);
+          await pool.query('DELETE FROM service_offerings WHERE id = $1::uuid', [serviceOfferingId]);
+          await pool.query('DELETE FROM vendor_listings WHERE id = $1::uuid', [listingId]);
+          await pool.query('DELETE FROM vendor_branches WHERE id = $1::uuid', [branch.id]);
+          await pool.query('DELETE FROM vendors WHERE id = $1::uuid', [vendorId]);
+          await pool.query('DELETE FROM users WHERE id IN ($1::uuid, $2::uuid)', [userId1, userId2]);
+        } catch (_) {}
+      }
+    });
+  });
+
+  // =========================================================================
+  // 8. PART 4: COMMUNITY, REVIEWS, MESSAGING, NOTIFICATIONS & AI
+  // =========================================================================
+  describe('8. Part 4: Community, Reviews, Messaging, Notifications & AI', () => {
+    test('chk_uf_no_self_follow CHECK constraint strictly blocks self-following', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const userId = await createTestUser(client);
+
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO user_follows (follower_user_id, following_user_id)
+            VALUES ($1, $1);
+          `, [userId]);
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /chk_uf_no_self_follow/i);
+        }
+        assert.ok(errorThrown, 'CHECK constraint chk_uf_no_self_follow MUST reject self-following');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('uq_uf_follower_user partial unique index strictly prevents duplicate user follows', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const userA = await createTestUser(client);
+        const userB = await createTestUser(client);
+
+        await client.query(`
+          INSERT INTO user_follows (follower_user_id, following_user_id)
+          VALUES ($1, $2);
+        `, [userA, userB]);
+
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO user_follows (follower_user_id, following_user_id)
+            VALUES ($1, $2);
+          `, [userA, userB]);
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /uq_uf_follower_user/i);
+        }
+        assert.ok(errorThrown, 'Unique index uq_uf_follower_user MUST prevent duplicate follow');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('chk_vr_rating_range CHECK constraint strictly blocks rating outside [1, 5]', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const user = await createTestUser(client);
+        const vendor = await createTestVendor(client, 'RevVendor');
+
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO verified_reviews (reviewer_user_id, vendor_id, review_type, rating_value)
+            VALUES ($1, $2, 'VENDOR_EXPERIENCE', 6);
+          `, [user, vendor]);
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /chk_vr_rating_range/i);
+        }
+        assert.ok(errorThrown, 'CHECK constraint chk_vr_rating_range MUST reject rating 6');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('trg_check_verified_review_vendor_match trigger blocks review with mismatched listing vendor', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const user = await createTestUser(client);
+        const vendorA = await createTestVendor(client, 'RevVendorA');
+        const vendorB = await createTestVendor(client, 'RevVendorB');
+        const { listingId } = await createTestProductHierarchy(client, vendorB); // Listing belongs to vendor B!
+
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO verified_reviews (
+              reviewer_user_id, vendor_id, vendor_listing_id, review_type, rating_value
+            ) VALUES (
+              $1, $2, $3, 'VENDOR_EXPERIENCE', 5
+            );
+          `, [user, vendorA, listingId]); // Claimed vendor is vendor A!
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /Cross-tenant violation/i);
+        }
+        assert.ok(errorThrown, 'Trigger trg_check_verified_review_vendor_match MUST reject review with mismatched listing vendor');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('trg_check_conversation_branch_tenant trigger blocks conversation with mismatched branch vendor', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const user = await createTestUser(client);
+        const vendorA = await createTestVendor(client, 'ConvVendorA');
+        const vendorB = await createTestVendor(client, 'ConvVendorB');
+        const branchB = await createTestBranch(client, vendorB); // Branch belongs to vendor B!
+
+        let errorThrown = false;
+        try {
+          await client.query(`
+            INSERT INTO vendor_conversations (
+              conversation_number, customer_user_id, vendor_id, branch_id
+            ) VALUES (
+              $1, $2, $3, $4
+            );
+          `, [`CONV-TEST-${Date.now()}`, user, vendorA, branchB.id]); // Claimed vendor is vendor A!
+        } catch (err) {
+          errorThrown = true;
+          assert.match(err.message, /Cross-tenant violation/i);
+        }
+        assert.ok(errorThrown, 'Trigger trg_check_conversation_branch_tenant MUST reject conversation with mismatched branch vendor');
+      } finally {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        client.release();
+      }
+    });
+
+    test('transactional_outbox_events concurrent worker claiming via SELECT ... FOR UPDATE SKIP LOCKED', async () => {
+      const client = await pool.connect();
+      const testIdemKey = `idem-outbox-test-${Date.now()}`;
+      let eventId;
+
+      try {
+        const ins = await client.query(`
+          INSERT INTO transactional_outbox_events (
+            aggregate_type, aggregate_id, event_type, idempotency_key, payload, status, next_retry_at
+          ) VALUES (
+            'ORDER', gen_random_uuid(), 'order.dispatched', $1, '{"status": "dispatched"}'::jsonb, 'PENDING', NOW() - interval '1 minute'
+          ) RETURNING id;
+        `, [testIdemKey]);
+        eventId = ins.rows[0].id;
+      } finally {
+        client.release();
+      }
+
+      const outboxRepo = new NotificationOutboxRepository(prisma);
+
+      try {
+        // Claim the event concurrently with worker ID
+        const claimed = await outboxRepo.claimOutboxEvents({ batchSize: 10, claimedBy: 'worker-integration-test' });
+        const target = claimed.find((c) => c.id === eventId);
+
+        assert.ok(target, 'Worker must successfully claim pending outbox event');
+
+        // Verify status in PostgreSQL transitioned to PROCESSING
+        const checkRes = await pool.query(
+          'SELECT status, claimed_by FROM transactional_outbox_events WHERE id = $1::uuid',
+          [eventId]
+        );
+        assert.equal(checkRes.rows[0].status, 'PROCESSING');
+        assert.equal(checkRes.rows[0].claimed_by, 'worker-integration-test');
+
+        // Mark as published
+        await outboxRepo.completeOutboxEvent({ eventId });
+        const finalRes = await pool.query(
+          'SELECT status, processed_at FROM transactional_outbox_events WHERE id = $1::uuid',
+          [eventId]
+        );
+        assert.equal(finalRes.rows[0].status, 'PUBLISHED');
+        assert.ok(finalRes.rows[0].processed_at, 'processed_at must be populated');
+      } finally {
+        try {
+          await pool.query('DELETE FROM transactional_outbox_events WHERE id = $1::uuid', [eventId]);
+        } catch (_) {}
+      }
     });
   });
 });

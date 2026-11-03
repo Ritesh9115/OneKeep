@@ -173,7 +173,63 @@ class CheckoutRepository {
         throw new Error(`Variant ${item.listingVariantId} is inactive or not found`);
       }
 
-      const unitPrice = variant.sellingPrice;
+      let unitPrice = variant.sellingPrice;
+      const selectedOptionsSnapshot = item.selectedOptions || null;
+
+      // Check restaurant menu item availability & modifier additions (Part 9 / MOD-09)
+      if (client.restaurantMenuItem) {
+        const restaurantMenuItem = await client.restaurantMenuItem.findFirst({
+          where: { listingId: variant.listing.id },
+          include: {
+            modifierGroups: {
+              include: { options: true },
+            },
+          },
+        });
+
+        if (restaurantMenuItem) {
+          if (restaurantMenuItem.isAvailable === false) {
+            throw new Error(
+              `ITEM_UNAVAILABLE: Menu item "${variant.listing.title}" is currently out of stock (86ed)`
+            );
+          }
+
+          if (item.selectedOptions && (item.selectedOptions.optionIds || item.selectedOptions.modifierGroups)) {
+            const optIds = item.selectedOptions.optionIds || [];
+            let modifierSum = new Prisma.Decimal('0.00');
+
+            for (const group of restaurantMenuItem.modifierGroups) {
+              const chosen = optIds.filter((id) => group.options.some((o) => o.id === id));
+
+              if (group.isRequired && chosen.length < group.minSelections) {
+                throw new Error(
+                  `Modifier group "${group.groupName}" requires at least ${group.minSelections} selection(s)`
+                );
+              }
+              if (chosen.length > group.maxSelections) {
+                throw new Error(
+                  `Modifier group "${group.groupName}" allows at most ${group.maxSelections} selection(s)`
+                );
+              }
+
+              for (const optId of chosen) {
+                const opt = group.options.find((o) => o.id === optId);
+                if (opt && opt.isAvailable === false) {
+                  throw new Error(
+                    `MODIFIER_UNAVAILABLE: Modifier option "${opt.optionName}" is out of stock (86ed)`
+                  );
+                }
+                if (opt) {
+                  modifierSum = modifierSum.add(opt.priceAdjustment || '0.00');
+                }
+              }
+            }
+
+            unitPrice = unitPrice.add(modifierSum);
+          }
+        }
+      }
+
       const itemSubtotal = unitPrice.mul(qty);
       // For Part 1/2 standard items without custom tax rules, tax is inclusive or modeled line-by-line
       const itemTax = new Prisma.Decimal(0);
@@ -194,6 +250,7 @@ class CheckoutRepository {
         currency: variant.currency,
         itemTitleSnapshot: variant.variantTitle || variant.listing.title,
         vendorSkuSnapshot: variant.vendorSku,
+        selectedOptions: selectedOptionsSnapshot,
       });
     }
 

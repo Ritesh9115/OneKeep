@@ -1,0 +1,179 @@
+// =========================================================================
+// ONE KEEP — Vendor Controller (Part 3)
+// HTTP request handling for vendor onboarding, profile, status, staff & ownership
+// =========================================================================
+
+const VendorService = require('./vendor.service');
+
+class VendorController {
+  /**
+   * @param {VendorService} [vendorService]
+   */
+  constructor(vendorService = null) {
+    this.service = vendorService || new VendorService();
+    this.onboard = this.onboard.bind(this);
+    this.getVendor = this.getVendor.bind(this);
+    this.updateProfile = this.updateProfile.bind(this);
+    this.updateStatus = this.updateStatus.bind(this);
+    this.transferOwnership = this.transferOwnership.bind(this);
+    this.requestOwnershipTransfer = this.requestOwnershipTransfer.bind(this);
+    this.acceptOwnershipTransfer = this.acceptOwnershipTransfer.bind(this);
+    this.inviteStaff = this.inviteStaff.bind(this);
+    this.acceptInvite = this.acceptInvite.bind(this);
+    this.revokeInvite = this.revokeInvite.bind(this);
+    this.removeStaff = this.removeStaff.bind(this);
+    this.listStaff = this.listStaff.bind(this);
+  }
+
+  async onboard(req, res, next) {
+    try {
+      const vendor = await this.service.onboardVendor(req.auth.userId, req.body);
+      return res.status(201).json({ status: 'success', data: vendor });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async getVendor(req, res, next) {
+    try {
+      const vendor = await this.service.getVendor(req.params.vendorId);
+      return res.status(200).json({ status: 'success', data: vendor });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateProfile(req, res, next) {
+    try {
+      const updated = await this.service.updateVendorProfile(req.params.vendorId, req.body, req.auth.userId);
+      return res.status(200).json({ status: 'success', data: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateStatus(req, res, next) {
+    try {
+      const { status, reason } = req.body;
+      const actorRole = req.auth.isCoreAdmin ? 'CORE_ADMIN' : 'VENDOR_OWNER';
+      const updated = await this.service.updateVendorStatus(req.params.vendorId, {
+        status,
+        reason,
+        actorUserId: req.auth.userId,
+        actorRole,
+      });
+      return res.status(200).json({ status: 'success', data: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async transferOwnership(req, res, next) {
+    try {
+      const { newOwnerUserId, transferToken } = req.body;
+      const result = await this.service.transferOwnership({
+        vendorId: req.params.vendorId,
+        currentOwnerUserId: req.auth.userId,
+        newOwnerUserId,
+        transferToken,
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async requestOwnershipTransfer(req, res, next) {
+    try {
+      const { targetUserId } = req.body;
+      const result = await this.service.requestOwnershipTransfer({
+        vendorId: req.params.vendorId,
+        currentOwnerUserId: req.auth.userId,
+        targetUserId,
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async acceptOwnershipTransfer(req, res, next) {
+    try {
+      const { transferToken } = req.body;
+      const result = await this.service.acceptOwnershipTransfer({
+        vendorId: req.params.vendorId,
+        targetUserId: req.auth.userId,
+        transferToken,
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async inviteStaff(req, res, next) {
+    try {
+      const { roleCode, email, phone, branchIds } = req.body;
+      const result = await this.service.inviteStaff({
+        vendorId: req.params.vendorId,
+        invitedByUserId: req.auth.userId,
+        roleCode,
+        email,
+        phone,
+        branchIds: branchIds || [],
+      });
+      return res.status(201).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async acceptInvite(req, res, next) {
+    try {
+      const { token } = req.body;
+      const membership = await this.service.acceptStaffInvite({
+        token,
+        userId: req.auth.userId,
+      });
+      return res.status(200).json({ status: 'success', data: membership });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async revokeInvite(req, res, next) {
+    try {
+      const result = await this.service.revokeStaffInvite({
+        membershipId: req.params.membershipId,
+        revokedByUserId: req.auth.userId,
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async removeStaff(req, res, next) {
+    try {
+      const result = await this.service.removeStaffMember({
+        membershipId: req.params.membershipId,
+        removedByUserId: req.auth.userId,
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listStaff(req, res, next) {
+    try {
+      const staff = await this.service.listStaff(req.params.vendorId);
+      return res.status(200).json({ status: 'success', data: staff });
+    } catch (err) {
+      return next(err);
+    }
+  }
+}
+
+module.exports = VendorController;
+

@@ -1,0 +1,44 @@
+// =========================================================================
+// ONE KEEP — Apply Part 4 Embedding Space Consistency Migration
+// =========================================================================
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { Pool } = require('pg');
+require('dotenv').config();
+
+async function run() {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const migrationName = '20261102070000_part4_embedding_space_consistency';
+  const sqlPath = path.join(__dirname, '../prisma/migrations', migrationName, 'migration.sql');
+  const sql = fs.readFileSync(sqlPath, 'utf8');
+
+  console.log(`Applying migration: ${migrationName}...`);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(sql);
+
+    // Record migration in _prisma_migrations
+    const checksum = crypto.createHash('sha256').update(sql).digest('hex');
+    await client.query(`
+      INSERT INTO _prisma_migrations (id, checksum, finished_at, migration_name, logs, rolled_back_at, started_at, applied_steps_count)
+      VALUES ($1, $2, now(), $3, NULL, NULL, now(), 1)
+      ON CONFLICT (id) DO NOTHING;
+    `, [crypto.randomUUID(), checksum, migrationName]);
+
+    await client.query('COMMIT');
+    console.log(`Migration ${migrationName} successfully applied and recorded!`);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Migration failed:', err);
+    process.exit(1);
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
+
+run();
+

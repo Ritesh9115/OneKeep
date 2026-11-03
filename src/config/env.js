@@ -1,0 +1,80 @@
+// =========================================================================
+// ONE KEEP — Environment Configuration & Validation
+// Validates process.env variables and masks sensitive secrets
+// =========================================================================
+
+const dotenv = require('dotenv');
+const path = require('path');
+
+// Load environment variables from .env if present
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+
+const NODE_ENV = process.env.NODE_ENV || 'development';
+const PORT = parseInt(process.env.PORT || '4000', 10);
+const DATABASE_URL = process.env.DATABASE_URL || '';
+const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()) : ['*'];
+
+/**
+ * Validate that mandatory environment variables exist
+ */
+function validateEnv() {
+  const missing = [];
+  if (!DATABASE_URL) {
+    missing.push('DATABASE_URL');
+  }
+
+  if (NODE_ENV === 'production') {
+    if (!process.env.SUPABASE_URL && !process.env.SUPABASE_ISSUER) {
+      missing.push('SUPABASE_URL or SUPABASE_ISSUER');
+    } else {
+      const url = process.env.SUPABASE_ISSUER || process.env.SUPABASE_URL;
+      if (url.includes('wvsytgquphupjitscwoe.supabase.co')) {
+        throw new Error('[EnvConfig] Production environment cannot use development Supabase project URL');
+      }
+    }
+  }
+
+  if (NODE_ENV === 'production' && missing.length > 0) {
+    throw new Error(`[EnvConfig] Missing mandatory environment variables in production: ${missing.join(', ')}`);
+  }
+
+  return {
+    valid: missing.length === 0,
+    missing,
+  };
+}
+
+/**
+ * Redact secret strings (e.g. database credentials, api keys)
+ * 
+ * @param {string} val
+ * @returns {string}
+ */
+function maskSecret(val) {
+  if (!val || typeof val !== 'string') return '';
+  if (val.length <= 8) return '********';
+  return `${val.substring(0, 4)}...${val.substring(val.length - 4)}`;
+}
+
+const config = {
+  env: NODE_ENV,
+  isProduction: NODE_ENV === 'production',
+  isDevelopment: NODE_ENV === 'development',
+  isTest: NODE_ENV === 'test',
+  port: isNaN(PORT) ? 4000 : PORT,
+  databaseUrl: DATABASE_URL,
+  allowedOrigins: ALLOWED_ORIGINS,
+  validateEnv,
+  getSafeSummary() {
+    return {
+      NODE_ENV,
+      PORT,
+      DATABASE_CONFIGURED: Boolean(DATABASE_URL),
+      DATABASE_URL_MASKED: maskSecret(DATABASE_URL),
+      ALLOWED_ORIGINS,
+    };
+  },
+};
+
+module.exports = config;
+

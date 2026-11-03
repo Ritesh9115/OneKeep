@@ -328,6 +328,136 @@ class LedgerRepository {
       currency,
     };
   }
+
+  /**
+   * Post double-entry journal for a vendor payout disbursement.
+   * Balanced accounting equation:
+   *   Debit:  LIABILITY_VENDOR_PAYABLE   (decreases platform liability owed to vendor)
+   *   Credit: ASSET_GATEWAY_CLEARING     (clearing balance disbursed to vendor bank account)
+   * 
+   * @param {Object} params
+   * @param {string} params.vendorId
+   * @param {string} params.payoutRequestId
+   * @param {number|string|Decimal} params.amount
+   * @param {string} [params.currency='INR']
+   * @param {import('@prisma/client').Prisma.TransactionClient} [params.tx]
+   */
+  async postPayoutLedger({ vendorId, payoutRequestId, amount, currency = 'INR', tx = null }) {
+    const entries = [
+      {
+        accountType: 'LIABILITY_VENDOR_PAYABLE',
+        entryType: 'DEBIT',
+        amount,
+        currency,
+        description: `Disbursement transfer for payout request ${payoutRequestId}`,
+      },
+      {
+        accountType: 'ASSET_GATEWAY_CLEARING',
+        entryType: 'CREDIT',
+        amount,
+        currency,
+        description: `Nodal bank transfer payout for request ${payoutRequestId}`,
+      },
+    ];
+
+    return this.postBalancedJournalBatch({
+      vendorId,
+      referenceType: 'PAYOUT_DISBURSEMENT',
+      referenceId: payoutRequestId,
+      entries,
+      tx,
+    });
+  }
+
+  /**
+   * Post double-entry journal to hold/freeze vendor payable on chargeback/dispute.
+   */
+  async postDisputeHoldLedger({ vendorId, disputeId, amount, currency = 'INR', tx = null }) {
+    const entries = [
+      {
+        accountType: 'LIABILITY_VENDOR_PAYABLE',
+        entryType: 'DEBIT',
+        amount,
+        currency,
+        description: `Vendor balance hold for payment dispute ${disputeId}`,
+      },
+      {
+        accountType: 'LIABILITY_DISPUTE_HOLD',
+        entryType: 'CREDIT',
+        amount,
+        currency,
+        description: `Escrow hold for payment dispute ${disputeId}`,
+      },
+    ];
+
+    return this.postBalancedJournalBatch({
+      vendorId,
+      referenceType: 'DISPUTE_HOLD',
+      referenceId: disputeId,
+      entries,
+      tx,
+    });
+  }
+
+  /**
+   * Release dispute hold back to vendor payable when merchant wins dispute.
+   */
+  async releaseDisputeHoldLedger({ vendorId, disputeId, amount, currency = 'INR', tx = null }) {
+    const entries = [
+      {
+        accountType: 'LIABILITY_DISPUTE_HOLD',
+        entryType: 'DEBIT',
+        amount,
+        currency,
+        description: `Release escrow hold: dispute won for ${disputeId}`,
+      },
+      {
+        accountType: 'LIABILITY_VENDOR_PAYABLE',
+        entryType: 'CREDIT',
+        amount,
+        currency,
+        description: `Reinstated vendor earnings: dispute won for ${disputeId}`,
+      },
+    ];
+
+    return this.postBalancedJournalBatch({
+      vendorId,
+      referenceType: 'DISPUTE_RELEASE',
+      referenceId: disputeId,
+      entries,
+      tx,
+    });
+  }
+
+  /**
+   * Confirm chargeback debit when merchant loses dispute.
+   */
+  async confirmDisputeChargebackLedger({ vendorId, disputeId, amount, currency = 'INR', tx = null }) {
+    const entries = [
+      {
+        accountType: 'LIABILITY_DISPUTE_HOLD',
+        entryType: 'DEBIT',
+        amount,
+        currency,
+        description: `Dispute lost chargeback debit for ${disputeId}`,
+      },
+      {
+        accountType: 'ASSET_GATEWAY_CLEARING',
+        entryType: 'CREDIT',
+        amount,
+        currency,
+        description: `Dispute lost gateway clearing deduction for ${disputeId}`,
+      },
+    ];
+
+    return this.postBalancedJournalBatch({
+      vendorId,
+      referenceType: 'DISPUTE_CHARGEBACK',
+      referenceId: disputeId,
+      entries,
+      tx,
+    });
+  }
 }
 
 module.exports = LedgerRepository;

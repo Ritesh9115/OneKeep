@@ -80,21 +80,21 @@ class CheckoutService {
       // 2. Atomically reserve inventory for each checkout item
       const reservations = [];
       for (const item of session.items) {
-        try {
-          const reservation = await this.inventoryRepo.atomicReserveStock({
-            branchId: item.branchId,
-            listingVariantId: item.listingVariantId,
-            quantity: item.quantity,
-            cartId: session.id, // Using checkout session ID as checkout session reference
-            ttlMinutes: reservationTtlMinutes,
-            tx,
-          });
-          reservations.push(reservation);
-        } catch (err) {
+        const reservation = await this.inventoryRepo.atomicReserveStock({
+          branchId: item.branchId,
+          listingVariantId: item.listingVariantId,
+          quantity: item.quantity,
+          cartId: session.id, // Using checkout session ID as checkout session reference
+          ttlMinutes: reservationTtlMinutes,
+          tx,
+        });
+
+        if (!reservation || reservation.success === false) {
           throw new Error(
-            `INSUFFICIENT_STOCK: Failed to reserve stock for item ${item.itemTitleSnapshot || item.listingVariantId}: ${err.message}`
+            `INSUFFICIENT_STOCK: Failed to reserve stock for item ${item.itemTitleSnapshot || item.listingVariantId}: ${reservation?.error || 'INSUFFICIENT_STOCK'}`
           );
         }
+        reservations.push(reservation);
       }
 
       return {
