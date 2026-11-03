@@ -349,29 +349,25 @@ class RentalService {
       throw new AppError('Deducted and refunded amounts cannot be negative', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    // Determine target amounts considering incremental vs cumulative
+    // Determine target amounts with explicit semantics - NO silent guessing
+    const isInc = data.isIncremental === true || data.operation === 'INCREMENTAL';
     let targetDeducted;
     let targetRefunded;
 
-    if (data.isIncremental === true) {
+    if (isInc) {
       targetDeducted = prevDeducted.plus(inputDeducted);
       targetRefunded = prevRefunded.plus(inputRefunded);
-    } else if (data.isIncremental === false) {
+    } else {
+      // Strict cumulative mode
       targetDeducted = inputDeducted;
       targetRefunded = inputRefunded;
-    } else {
-      // Auto-detect incremental if partial prior settlement exists
-      if (!prevDeducted.isZero() || !prevRefunded.isZero()) {
-        if (inputDeducted.lessThan(prevDeducted) || inputRefunded.lessThan(prevRefunded)) {
-          targetDeducted = prevDeducted.plus(inputDeducted);
-          targetRefunded = prevRefunded.plus(inputRefunded);
-        } else {
-          targetDeducted = inputDeducted;
-          targetRefunded = inputRefunded;
-        }
-      } else {
-        targetDeducted = inputDeducted;
-        targetRefunded = inputRefunded;
+
+      if (targetDeducted.lessThan(prevDeducted) || targetRefunded.lessThan(prevRefunded)) {
+        throw new AppError(
+          `Settlement amounts cannot decrease previously settled amounts in cumulative mode (deducted: ${prevDeducted.toFixed(2)} -> ${targetDeducted.toFixed(2)}, refunded: ${prevRefunded.toFixed(2)} -> ${targetRefunded.toFixed(2)}). Set isIncremental: true or operation: 'INCREMENTAL' to disburse incremental deltas.`,
+          400,
+          ErrorCodes.VALIDATION_ERROR
+        );
       }
     }
 

@@ -126,3 +126,4 @@ class SubscriptionController {
 }
 
 module.exports = SubscriptionController;
+

@@ -1264,3 +1264,239 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **Source Files** | `src/modules/rentals/rental.controller.js`, `src/services/RentalService.js`, `src/repositories/RentalRepository.js` |
 | **Tests** | `tests/part10-service-appointments-and-rentals.test.js` |
 | **Status** | `IMPLEMENTED (TESTED)` |
+
+
+---
+
+## 13. Module 11: Subscriptions, Leads & Monetization APIs (MOD-11)
+
+### Subdomain 1: Subscriptions (4 APIs)
+
+#### API-SUB-01: List Subscription Plans
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SUB-01` |
+| **Module** | `MOD-11` (Subscriptions, Leads & Monetization) |
+| **API Name** | List Subscription Plans |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/subscriptions/plans` |
+| **Purpose** | Lists available vendor subscription tiers, pricing intervals (MONTHLY, QUARTERLY, ANNUAL), listing/branch limits, and commission discount rates. |
+| **Authentication**| `Public` / `Optional Bearer` |
+| **Query Parameters**| `isActive` (boolean), `skip` (integer), `take` (integer) |
+| **Success Response**| `200 OK` `{"success": true, "data": {"plans": [{"id": "uuid", "planCode": "STARTER_999", "name": "Starter", "price": "999.00", "currency": "INR", "maxListings": 100, "maxBranches": 2, "commissionDiscountRate": "0.0500"}]}}` |
+| **Source Files** | `src/modules/subscriptions/subscription.controller.js`, `src/services/SubscriptionService.js`, `src/repositories/SubscriptionRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SUB-02: Get Subscription Plan Details
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SUB-02` |
+| **Module** | `MOD-11` |
+| **API Name** | Get Subscription Plan by ID |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/subscriptions/plans/:id` |
+| **Purpose** | Retrieves complete details for a specific subscription plan tier including entitlement parameters and features JSON. |
+| **Authentication**| `Public` / `Optional Bearer` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "planCode": "PRO", "price": "1999.00", "featuresJson": {...}}}` |
+| **Source Files** | `src/modules/subscriptions/subscription.controller.js`, `src/services/SubscriptionService.js`, `src/repositories/SubscriptionRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SUB-03: Subscribe Vendor to Plan
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SUB-03` |
+| **Module** | `MOD-11` |
+| **API Name** | Subscribe Vendor to Plan |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/subscriptions/vendor-subscriptions` |
+| **Purpose** | Subscribes vendor to a plan. Enforces launch monetization invariant: introductory price is discounted 100% to ₹0.00 (no Cashfree charge invoked). Automatically expires previous subscription on upgrade. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_ADMIN`, `ADMIN`) |
+| **Request Body** | `{"planId": "uuid", "billingInterval": "MONTHLY", "autoRenew": true}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "vendorId": "uuid", "planId": "uuid", "status": "ACTIVE", "pricingDetails": {"listPrice": "999.00", "effectivePrice": "0.00", "isLaunchPromotionApplied": true}}}` |
+| **Source Files** | `src/modules/subscriptions/subscription.controller.js`, `src/services/SubscriptionService.js`, `src/repositories/SubscriptionRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SUB-04: Update Vendor Subscription
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SUB-04` |
+| **Module** | `MOD-11` |
+| **API Name** | Update Vendor Subscription Lifecycle |
+| **HTTP Method** | `PATCH` |
+| **Endpoint URL** | `/api/v1/subscriptions/vendor-subscriptions/:id` |
+| **Purpose** | Updates vendor subscription flags (e.g. `cancelAtPeriodEnd: true`) or performs immediate cancellation (`status: CANCELLED`). Scoped to authenticated vendor tenant. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_ADMIN`, `ADMIN`) |
+| **Request Body** | `{"cancelAtPeriodEnd": true, "status": "CANCELLED"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "status": "CANCELLED", "cancelAtPeriodEnd": true}}` |
+| **Source Files** | `src/modules/subscriptions/subscription.controller.js`, `src/services/SubscriptionService.js`, `src/repositories/SubscriptionRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### Subdomain 2: Verified Leads (4 APIs)
+
+#### API-LED-01: Create Verified Customer Lead
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-LED-01` |
+| **Module** | `MOD-11` |
+| **API Name** | Submit Verified Customer Lead Inquiry |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/leads` |
+| **Purpose** | Customer submits lead inquiry to a vendor. Enforces mandatory statutory customer consent (`consentGiven: true`), validates phone number (10+ digits), checks cross-tenant alignment of branch/service, and generates sequential lead number `LED-YYYYMMDD-XXXX`. |
+| **Authentication**| `Bearer Token` (`CUSTOMER`) |
+| **Request Body** | `{"vendorId": "uuid", "branchId": "uuid", "customerName": "Rahul Verma", "customerPhone": "+919876543210", "inquiryDetails": "Custom dining table quotation", "consentGiven": true}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "leadNumber": "LED-20261104-1234", "status": "NEW", "isCharged": false}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-LED-02: List Vendor Verified Leads
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-LED-02` |
+| **Module** | `MOD-11` |
+| **API Name** | Query Received Leads for Vendor |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/leads` |
+| **Purpose** | Vendor or permitted branch staff queries inquiries received with tenant isolation. Supports filtering by disposition status, charged state, and creation dates. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `BRANCH_STAFF`, `ADMIN`) |
+| **Query Parameters**| `status` (NEW/CONTACTED/QUOTED/WON/LOST/SPAM), `isCharged` (boolean), `skip`, `take` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"leads": [...], "totalCount": 12}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-LED-03: Update Lead Disposition Status
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-LED-03` |
+| **Module** | `MOD-11` |
+| **API Name** | Update Lead Disposition Status |
+| **HTTP Method** | `PATCH` |
+| **Endpoint URL** | `/api/v1/leads/:id/status` |
+| **Purpose** | Transitions lead status through the sales pipeline: `NEW -> CONTACTED -> QUOTED -> WON / LOST / SPAM`. Prevents cross-tenant tampering. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `BRANCH_STAFF`, `ADMIN`) |
+| **Request Body** | `{"status": "CONTACTED", "notes": "Called customer, meeting scheduled"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "status": "CONTACTED"}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-LED-04: Charge Vendor for Verified Lead
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-LED-04` |
+| **Module** | `MOD-11` |
+| **API Name** | Charge Vendor for Qualified Lead (1-to-1 Idempotency) |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/leads/:id/charge` |
+| **Purpose** | Debits vendor payable balance for a verified inquiry. Enforces strict 1-to-1 single-charge idempotency (lead cannot be charged twice; concurrent attempts return idempotent replay). Rejects SPAM leads. Posts double-entry ledger entries (DEBIT `VENDOR_PAYABLE`, CREDIT `PLATFORM_REVENUE`). |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `ADMIN`, `SUPER_ADMIN`) |
+| **Request Body** | `{"chargeAmount": 50.00, "currency": "INR"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "leadId": "uuid", "chargeAmount": "50.00", "chargeStatus": "CHARGED", "isIdempotentReplay": false}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+### Subdomain 3: Advertising & Campaigns (4 APIs)
+
+#### API-ADV-01: Create Advertising Campaign
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-ADV-01` |
+| **Module** | `MOD-11` |
+| **API Name** | Create Sponsored Listing or Banner Ad Campaign |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/advertising/campaigns` |
+| **Purpose** | Creates ad campaign with daily budget and total budget pacing. Enforces strict database invariants: `dailyBudget > 0`, `totalBudget >= dailyBudget`, and `endDate >= startDate`. Cross-tenant checks ensure listings and branches belong to the creating vendor. Generates sequential campaign number `CMP-YYYYMMDD-XXXX`. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `ADMIN`) |
+| **Request Body** | `{"campaignName": "Festive Sale", "campaignType": "SPONSORED_LISTING", "listingId": "uuid", "dailyBudget": 500.00, "totalBudget": 5000.00, "startDate": "2026-11-10T00:00:00Z", "endDate": "2026-11-20T00:00:00Z"}` |
+| **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "campaignNumber": "CMP-20261104-5678", "status": "ACTIVE", "spentAmount": "0.00"}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-ADV-02: List Advertising Campaigns
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-ADV-02` |
+| **Module** | `MOD-11` |
+| **API Name** | List Vendor Ad Campaigns with Spend Stats |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/advertising/campaigns` |
+| **Purpose** | Queries vendor's campaigns with status filters, cumulative spent amount, and aggregated metrics from `ad_spend_ledger`. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `BRANCH_STAFF`, `ADMIN`) |
+| **Query Parameters**| `status`, `campaignType`, `skip`, `take` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"campaigns": [...], "totalCount": 5}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-ADV-03: Update Advertising Campaign
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-ADV-03` |
+| **Module** | `MOD-11` |
+| **API Name** | Manage Ad Campaign Status & Budget |
+| **HTTP Method** | `PATCH` |
+| **Endpoint URL** | `/api/v1/advertising/campaigns/:id` |
+| **Purpose** | Updates campaign name, flight dates, or pauses/resumes campaign (`ACTIVE <-> PAUSED`). Strictly prevents reducing total budget below currently spent amount. |
+| **Authentication**| `Bearer Token` (`VENDOR_OWNER`, `VENDOR_MANAGER`, `ADMIN`) |
+| **Request Body** | `{"status": "PAUSED", "totalBudget": 6000.00}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"id": "uuid", "status": "PAUSED", "totalBudget": "6000.00"}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-ADV-04: Record Qualified Ad Spend
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-ADV-04` |
+| **Module** | `MOD-11` |
+| **API Name** | Record Ad Event & Aggregate Daily Spend |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/advertising/campaigns/:id/spend` |
+| **Purpose** | Records ad delivery event (IMPRESSION, CLICK, CONVERSION). Validates MRC viewability standards (display: >=50% pixels in view for >=1s; video: >=2s). Enforces frequency capping (max 3 impressions per user per 24 hours). Enforces concurrency-safe daily and total budget caps. Transitions campaign to `BUDGET_EXHAUSTED` when total budget reached. Aggregates daily spend into `ad_spend_ledger` for `(campaignId, eventDate)`. |
+| **Authentication**| `System Secret` / `Internal Gateway` |
+| **Request Body** | `{"eventType": "IMPRESSION", "visibilityPercent": 100, "durationMs": 1200, "costAmount": 0.50, "userId": "uuid"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"qualified": true, "recorded": true, "eventRecorded": {"eventType": "IMPRESSION", "cost": "0.50"}}}` |
+| **Source Files** | `src/modules/monetization/monetization.controller.js`, `src/services/MonetizationService.js`, `src/repositories/MonetizationRepository.js` |
+| **Tests** | `tests/part11-subscriptions-leads-monetization.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |

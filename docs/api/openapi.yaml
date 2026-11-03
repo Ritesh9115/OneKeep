@@ -48,6 +48,12 @@ tags:
     description: Capacity-controlled service offerings, recurring weekly slots, appointments & itemized custom quotations
   - name: Equipment & Vehicle Rentals
     description: Serialized rental assets, overlap-free booking reservations (btree_gist), condition inspections & escrow security deposits
+  - name: Vendor Subscriptions
+    description: Vendor SaaS subscription tiers, entitlements, feature flags, and launch pricing
+  - name: Verified Leads
+    description: Verified customer inquiries with explicit consent, pipeline management, and single-charge monetization
+  - name: Advertising & Campaigns
+    description: Self-serve sponsored listings and banner campaigns with MRC viewability qualification and budget capping
 
 paths:
   /health:
@@ -3248,6 +3254,343 @@ paths:
       responses:
         '200':
           description: Escrow deposit settled enforcing deducted + refunded <= held.
+
+  # =========================================================================
+  # MOD-11: Subscriptions, Leads & Monetization
+  # =========================================================================
+  /subscriptions/plans:
+    get:
+      tags:
+        - Vendor Subscriptions
+      summary: List Subscription Plans
+      operationId: listSubscriptionPlans
+      description: Lists active vendor subscription plans, intervals, limits, and pricing.
+      responses:
+        '200':
+          description: List of subscription plans.
+
+  /subscriptions/plans/{id}:
+    get:
+      tags:
+        - Vendor Subscriptions
+      summary: Get Subscription Plan by ID
+      operationId: getSubscriptionPlanById
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Subscription plan details.
+
+  /subscriptions/vendor-subscriptions:
+    post:
+      tags:
+        - Vendor Subscriptions
+      summary: Subscribe Vendor to Plan
+      operationId: subscribeVendor
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - planId
+              properties:
+                planId:
+                  type: string
+                  format: uuid
+                billingInterval:
+                  type: string
+                  enum: [MONTHLY, QUARTERLY, ANNUAL]
+      responses:
+        '201':
+          description: Vendor subscribed to plan (Launch ₹0 promotion applied).
+
+  /subscriptions/vendor-subscriptions/{id}:
+    patch:
+      tags:
+        - Vendor Subscriptions
+      summary: Update Vendor Subscription
+      operationId: updateVendorSubscription
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cancelAtPeriodEnd:
+                  type: boolean
+                status:
+                  type: string
+                  enum: [TRIAL, ACTIVE, PAST_DUE, CANCELLED, EXPIRED]
+      responses:
+        '200':
+          description: Vendor subscription updated.
+
+  /leads:
+    post:
+      tags:
+        - Verified Leads
+      summary: Submit Verified Customer Lead
+      operationId: createVerifiedLead
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - vendorId
+                - customerName
+                - customerPhone
+                - inquiryDetails
+                - consentGiven
+              properties:
+                vendorId:
+                  type: string
+                  format: uuid
+                branchId:
+                  type: string
+                  format: uuid
+                serviceOfferingId:
+                  type: string
+                  format: uuid
+                customerName:
+                  type: string
+                customerPhone:
+                  type: string
+                customerEmail:
+                  type: string
+                inquiryDetails:
+                  type: string
+                consentGiven:
+                  type: boolean
+      responses:
+        '201':
+          description: Verified lead created with customer consent.
+    get:
+      tags:
+        - Verified Leads
+      summary: List Vendor Verified Leads
+      operationId: listVerifiedLeads
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Paginated verified leads for authenticated vendor.
+
+  /leads/{id}/status:
+    patch:
+      tags:
+        - Verified Leads
+      summary: Update Lead Disposition Status
+      operationId: updateLeadStatus
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum: [NEW, CONTACTED, QUOTED, WON, LOST, SPAM]
+                notes:
+                  type: string
+      responses:
+        '200':
+          description: Lead disposition status updated.
+
+  /leads/{id}/charge:
+    post:
+      tags:
+        - Verified Leads
+      summary: Charge Vendor for Lead (1-to-1 Idempotency)
+      operationId: chargeVerifiedLead
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Vendor charged for lead with balanced ledger entry.
+
+  /advertising/campaigns:
+    post:
+      tags:
+        - Advertising & Campaigns
+      summary: Create Advertising Campaign
+      operationId: createAdCampaign
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - campaignName
+                - dailyBudget
+                - totalBudget
+                - startDate
+                - endDate
+              properties:
+                campaignName:
+                  type: string
+                campaignType:
+                  type: string
+                  enum: [SPONSORED_LISTING, BANNER_AD, FEATURED_BRANCH]
+                  default: SPONSORED_LISTING
+                listingId:
+                  type: string
+                  format: uuid
+                targetBranchId:
+                  type: string
+                  format: uuid
+                dailyBudget:
+                  type: number
+                totalBudget:
+                  type: number
+                startDate:
+                  type: string
+                  format: date-time
+                endDate:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Ad campaign created with budget pacing.
+    get:
+      tags:
+        - Advertising & Campaigns
+      summary: List Vendor Ad Campaigns
+      operationId: listAdCampaigns
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of ad campaigns with performance statistics.
+
+  /advertising/campaigns/{id}:
+    get:
+      tags:
+        - Advertising & Campaigns
+      summary: Get Ad Campaign Details
+      operationId: getAdCampaignById
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Campaign details with daily spend ledger.
+    patch:
+      tags:
+        - Advertising & Campaigns
+      summary: Update Ad Campaign Status & Budget
+      operationId: updateAdCampaign
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                campaignName:
+                  type: string
+                status:
+                  type: string
+                  enum: [DRAFT, PENDING_REVIEW, ACTIVE, PAUSED, COMPLETED, BUDGET_EXHAUSTED]
+                dailyBudget:
+                  type: number
+                totalBudget:
+                  type: number
+      responses:
+        '200':
+          description: Ad campaign updated.
+
+  /advertising/campaigns/{id}/spend:
+    post:
+      tags:
+        - Advertising & Campaigns
+      summary: Record Qualified Ad Spend Event
+      operationId: recordAdSpend
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - eventType
+              properties:
+                eventType:
+                  type: string
+                  enum: [IMPRESSION, CLICK, CONVERSION]
+                visibilityPercent:
+                  type: number
+                durationMs:
+                  type: number
+                costAmount:
+                  type: number
+      responses:
+        '200':
+          description: Ad spend event recorded with MRC qualification and budget capping.
 
 components:
   schemas:

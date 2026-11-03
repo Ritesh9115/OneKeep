@@ -336,34 +336,80 @@ class MonetizationService {
         };
       }
 
-      // 2. Frequency Capping Guard
+      // 2. Frequency Capping Guard (Daily max 3, Rolling 7-day max 10)
       const userId = eventData.userId || userContext.userId;
       if (userId) {
         const todayStr = new Date().toISOString().split('T')[0];
-        const freqKey = `ads:freq:${campaignId}:${userId}:${todayStr}`;
-        const currentCount = await this.cacheService.get(freqKey) || 0;
+        const freqDailyKey = `ads:freq:daily:${campaignId}:${userId}:${todayStr}`;
+        const freq7dKey = `ads:freq:7d:${campaignId}:${userId}`;
 
-        if (Number(currentCount) >= 3) {
+        const dailyCount = await this.cacheService.get(freqDailyKey) || 0;
+        if (Number(dailyCount) >= 3) {
           return {
             qualified: false,
             reason: 'FREQUENCY_CAP_EXCEEDED',
-            message: `Frequency cap exceeded: Maximum 3 impressions per user per day allowed for campaign ${campaignId}`,
+            capType: 'DAILY',
+            message: `Daily frequency cap exceeded: Maximum 3 impressions per user per day allowed for campaign ${campaignId}`,
             recorded: false,
           };
         }
 
-        // Increment user daily impression frequency
-        await this.cacheService.set(freqKey, Number(currentCount) + 1, 86400); // 24h TTL
+        const rolling7dCount = await this.cacheService.get(freq7dKey) || 0;
+        if (Number(rolling7dCount) >= 10) {
+          return {
+            qualified: false,
+            reason: 'FREQUENCY_CAP_EXCEEDED',
+            capType: 'ROLLING_7_DAY',
+            message: `Rolling 7-day frequency cap exceeded: Maximum 10 impressions per user per 7-day window allowed for campaign ${campaignId}`,
+            recorded: false,
+          };
+        }
+
+        // Increment user daily impression frequency (24h TTL)
+        await this.cacheService.set(freqDailyKey, Number(dailyCount) + 1, 86400);
+        // Increment user rolling 7-day frequency (7 days = 604800s TTL)
+        await this.cacheService.set(freq7dKey, Number(rolling7dCount) + 1, 604800);
       }
     }
 
-    // 3. Compute cost per event based on campaign type and event type
-    // Default rates: Sponsored impression = ₹0.50, Click = ₹2.00, Conversion = ₹10.00
+    // 2b. Click Validation & Deduplication Guard
+    if (eventType === 'CLICK') {
+      if (eventData.isBot) {
+        return {
+          qualified: false,
+          reason: 'BOT_TRAFFIC_REJECTED',
+          message: 'Automated bot traffic rejected from billing',
+          recorded: false,
+        };
+      }
+
+      const clickDedupeId = eventData.eventId || eventData.clickId;
+      if (clickDedupeId) {
+        const clickDedupKey = `ads:click:dedup:${campaignId}:${clickDedupeId}`;
+        const alreadySeen = await this.cacheService.get(clickDedupKey);
+        if (alreadySeen) {
+          return {
+            qualified: false,
+            reason: 'DUPLICATE_CLICK',
+            message: 'Duplicate click event deduplicated and rejected from double-billing',
+            recorded: false,
+          };
+        }
+        await this.cacheService.set(clickDedupKey, '1', 3600); // 1h dedupe window
+      }
+    }
+
+    // 3. Compute cost per event based on approved pricing tariff (or configurable defaults)
+    // Authoritative tariffs: Sponsored impression = ₹0.50, Click = ₹2.00, Conversion = ₹10.00
+    const defaultImpressionRate = process.env.AD_IMPRESSION_RATE || '0.50';
+    const defaultClickRate = process.env.AD_CLICK_RATE || '2.00';
+    const defaultConversionRate = process.env.AD_CONVERSION_RATE || '10.00';
+
     let costAmount = eventData.costAmount;
     if (!costAmount) {
-      if (eventType === 'IMPRESSION') costAmount = '0.50';
-      else if (eventType === 'CLICK') costAmount = '2.00';
-      else if (eventType === 'CONVERSION') costAmount = '10.00';
+      if (eventType === 'IMPRESSION') costAmount = defaultImpressionRate;
+      else if (eventType === 'CLICK') costAmount = defaultClickRate;
+      else if (eventType === 'CONVERSION') costAmount = defaultConversionRate;
       else costAmount = '0.00';
     }
 
@@ -385,3 +431,4 @@ class MonetizationService {
 }
 
 module.exports = MonetizationService;
+

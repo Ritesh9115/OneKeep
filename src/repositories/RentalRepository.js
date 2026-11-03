@@ -338,12 +338,24 @@ class RentalRepository {
    * Differentiates cumulative vs incremental settlements using exact Prisma.Decimal arithmetic.
    * Ensures deducted + refunded <= heldAmount.
    */
+  /**
+   * Settle security deposit held in escrow post-return.
+   * Explicit semantics:
+   * - Cumulative mode (default, isIncremental === false):
+   *   deductedAmount and refundedAmount represent cumulative target amounts.
+   *   Settled amounts cannot decrease previously settled amounts.
+   * - Incremental mode (isIncremental === true or operation === 'INCREMENTAL'):
+   *   deductedAmount and refundedAmount represent incremental disbursements to add to previous totals.
+   *
+   * Exact Prisma.Decimal arithmetic is enforced; silent inference is strictly prohibited.
+   */
   async settleRentalDeposit({
     depositId,
     vendorId,
     deductedAmount = '0.00',
     refundedAmount = '0.00',
-    isIncremental = undefined,
+    isIncremental = false,
+    operation = null,
     ledgerEntryId = null,
     now = new Date(),
   }) {
@@ -372,31 +384,24 @@ class RentalRepository {
         throw new Error('Deducted and refunded amounts cannot be negative');
       }
 
-      // Check whether this settlement is incremental or cumulative
+      // Explicit operation semantics - NO silent guessing
+      const isInc = isIncremental === true || operation === 'INCREMENTAL';
+
       let targetDeducted;
       let targetRefunded;
 
-      if (isIncremental === true) {
+      if (isInc) {
         targetDeducted = prevDeducted.plus(inputDeducted);
         targetRefunded = prevRefunded.plus(inputRefunded);
-      } else if (isIncremental === false) {
+      } else {
+        // Strict cumulative mode
         targetDeducted = inputDeducted;
         targetRefunded = inputRefunded;
-      } else {
-        // Automatic determination:
-        // If prior deductions/refunds exist, and either input amount is less than previously recorded,
-        // it cannot be cumulative without illegal deduction reversals, so treat as incremental delta.
-        if (!prevDeducted.isZero() || !prevRefunded.isZero()) {
-          if (inputDeducted.lessThan(prevDeducted) || inputRefunded.lessThan(prevRefunded)) {
-            targetDeducted = prevDeducted.plus(inputDeducted);
-            targetRefunded = prevRefunded.plus(inputRefunded);
-          } else {
-            targetDeducted = inputDeducted;
-            targetRefunded = inputRefunded;
-          }
-        } else {
-          targetDeducted = inputDeducted;
-          targetRefunded = inputRefunded;
+
+        if (targetDeducted.lessThan(prevDeducted) || targetRefunded.lessThan(prevRefunded)) {
+          throw new Error(
+            `Cannot decrease previously settled amounts in cumulative mode (deducted: ${prevDeducted.toFixed(2)} -> ${targetDeducted.toFixed(2)}, refunded: ${prevRefunded.toFixed(2)} -> ${targetRefunded.toFixed(2)}). Set isIncremental: true or operation: 'INCREMENTAL' to disburse incremental deltas.`
+          );
         }
       }
 
@@ -475,6 +480,8 @@ class RentalRepository {
    * Background reaper / expiration: Release expired pending rental reservations.
    * Unfulfilled or unpaid reservations older than specified threshold transition
    * to CANCELLED with reason 'RESERVATION_EXPIRED', releasing the GiST exclusion lock.
+   * Reconciles provider/payment state to avoid prematurely cancelling reservations
+   * where payment has been captured, authorized, or is currently in flight awaiting webhook.
    */
   async expireStaleRentalReservations({ olderThanMinutes = 15, now = new Date() } = {}) {
     const cutoff = new Date(now.getTime() - olderThanMinutes * 60 * 1000);
@@ -490,7 +497,14 @@ class RentalRepository {
             { vendorOrder: { status: { in: ['PENDING', 'CANCELLED'] } } },
           ],
         },
-        include: { deposit: true },
+        include: {
+          deposit: true,
+          vendorOrder: {
+            include: {
+              paymentIntents: true,
+            },
+          },
+        },
       });
 
       if (staleBookings.length === 0) {
@@ -499,6 +513,35 @@ class RentalRepository {
 
       let expiredCount = 0;
       for (const booking of staleBookings) {
+        // Provider/payment reconciliation:
+        // Do NOT expire if:
+        // 1. vendorOrder paymentStatus is 'PAID' or 'AUTHORIZED'
+        // 2. vendorOrder has any paymentIntent with status in ['CAPTURED', 'AUTHORIZED', 'SUCCESS']
+        // 3. vendorOrder has an in-flight payment intent updated within the last 5 minutes (awaiting webhook)
+        if (booking.vendorOrder) {
+          const vo = booking.vendorOrder;
+          if (['PAID', 'AUTHORIZED'].includes(vo.paymentStatus)) {
+            continue; // Paid or authorized - do not expire!
+          }
+
+          const hasSuccessfulPayment = vo.paymentIntents?.some((pi) =>
+            ['CAPTURED', 'AUTHORIZED', 'SUCCESS'].includes(pi.status)
+          );
+          if (hasSuccessfulPayment) {
+            continue; // Payment captured/authorized - do not cancel!
+          }
+
+          const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000);
+          const hasInFlightIntent = vo.paymentIntents?.some(
+            (pi) =>
+              ['PROCESSING', 'INITIATED', 'PENDING'].includes(pi.status) &&
+              new Date(pi.updatedAt) > fiveMinAgo
+          );
+          if (hasInFlightIntent) {
+            continue; // Active in-flight payment intent within grace window
+          }
+        }
+
         await tx.rentalBooking.update({
           where: { id: booking.id },
           data: {

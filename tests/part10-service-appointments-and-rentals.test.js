@@ -1589,6 +1589,29 @@ describe('WYNKIE — Part 10: Service Appointments & Rentals Test Suite (MOD-10)
       assert.strictEqual(new Prisma.Decimal(res6b.deductedAmount).toFixed(2), '200.00');
       assert.strictEqual(new Prisma.Decimal(res6b.refundedAmount).toFixed(2), '800.00');
 
+      // Case 6c (Explicit semantics: No silent inference on ambiguous cumulative reduction):
+      // Attempting to send a smaller amount in cumulative mode throws instead of guessing incremental
+      const dep6c = await createTestDeposit(66);
+      await rentalRepo.settleRentalDeposit({
+        depositId: dep6c.id,
+        vendorId: vendorId2,
+        deductedAmount: 300.00,
+        refundedAmount: 200.00,
+      });
+      await assert.rejects(
+        () => rentalRepo.settleRentalDeposit({
+          depositId: dep6c.id,
+          vendorId: vendorId2,
+          deductedAmount: 100.00, // smaller than 300 in cumulative mode!
+          refundedAmount: 200.00,
+          isIncremental: false,
+        }),
+        (err) => {
+          assert.ok(err.message.includes('Cannot decrease previously settled amounts in cumulative mode'));
+          return true;
+        }
+      );
+
       // Case 7: Deduction without reason is rejected by service
       const dep7 = await createTestDeposit(7);
       await assert.rejects(

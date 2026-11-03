@@ -504,6 +504,31 @@ describe('WYNKIE — Part 11: Subscriptions, Leads & Monetization Test Suite (MO
       assert.ok(end > start, 'Period end must be strictly in the future');
     });
 
+    it('LAUNCH MONETIZATION CONFIG: respects LAUNCH_PROMO_ENABLED=false and charges list price when launch promo is disabled', async () => {
+      const plan = await subRepo.createSubscriptionPlan({
+        planCode: 'POST_LAUNCH_999',
+        name: 'Standard Paid Plan',
+        price: '999.00',
+        billingInterval: 'MONTHLY',
+      });
+
+      const prevEnv = process.env.LAUNCH_PROMO_ENABLED;
+      try {
+        process.env.LAUNCH_PROMO_ENABLED = 'false';
+
+        const subResult = await subService.subscribeVendor({
+          planId: plan.id,
+        }, { vendorId: vendorId2, role: 'VENDOR_OWNER' });
+
+        assert.strictEqual(subResult.pricingDetails.listPrice, '999.00');
+        assert.strictEqual(subResult.pricingDetails.launchDiscountAmount, '0.00');
+        assert.strictEqual(subResult.pricingDetails.effectivePrice, '999.00');
+        assert.strictEqual(subResult.pricingDetails.isLaunchPromotionApplied, false);
+      } finally {
+        process.env.LAUNCH_PROMO_ENABLED = prevEnv;
+      }
+    });
+
     it('updates vendor subscription cancelAtPeriodEnd and manages lifecycle cancellation', async () => {
       const plan = await subRepo.createSubscriptionPlan({
         planCode: 'BASIC',
@@ -866,7 +891,67 @@ describe('WYNKIE — Part 11: Subscriptions, Leads & Monetization Test Suite (MO
       const i4 = await monService.recordAdSpend(campaign.id, { eventType: 'IMPRESSION', userId: userTargetId });
       assert.strictEqual(i4.qualified, false);
       assert.strictEqual(i4.reason, 'FREQUENCY_CAP_EXCEEDED');
+      assert.strictEqual(i4.capType, 'DAILY');
       assert.strictEqual(i4.recorded, false);
+    });
+
+    it('FREQUENCY CAPPING (7-Day Rolling): enforces maximum 10 impressions across rolling 7-day window', async () => {
+      const now = new Date();
+      const campaign = await monRepo.createCampaign({
+        vendorId: vendorId1,
+        campaignName: 'Rolling Window Campaign',
+        dailyBudget: '100.00',
+        totalBudget: '1000.00',
+        startDate: new Date(now.getTime() - 86400000),
+        endDate: new Date(now.getTime() + 86400000),
+      });
+
+      const userTargetId = 'usr-rolling-test';
+      // Pre-populate 7-day counter to 10 in cache
+      await monService.cacheService.set(`ads:freq:7d:${campaign.id}:${userTargetId}`, 10, 604800);
+
+      // Impression should now be rejected by rolling 7-day frequency cap
+      const result = await monService.recordAdSpend(campaign.id, { eventType: 'IMPRESSION', userId: userTargetId });
+      assert.strictEqual(result.qualified, false);
+      assert.strictEqual(result.reason, 'FREQUENCY_CAP_EXCEEDED');
+      assert.strictEqual(result.capType, 'ROLLING_7_DAY');
+      assert.strictEqual(result.recorded, false);
+    });
+
+    it('CLICK INTEGRITY: rejects bot traffic and deduplicates identical click events', async () => {
+      const now = new Date();
+      const campaign = await monRepo.createCampaign({
+        vendorId: vendorId1,
+        campaignName: 'Click Integrity Campaign',
+        dailyBudget: '100.00',
+        totalBudget: '1000.00',
+        startDate: new Date(now.getTime() - 86400000),
+        endDate: new Date(now.getTime() + 86400000),
+      });
+
+      // 1. Bot click is rejected
+      const botClick = await monService.recordAdSpend(campaign.id, {
+        eventType: 'CLICK',
+        isBot: true,
+      });
+      assert.strictEqual(botClick.qualified, false);
+      assert.strictEqual(botClick.reason, 'BOT_TRAFFIC_REJECTED');
+
+      // 2. Initial genuine click with eventId succeeds
+      const genuineClick = await monService.recordAdSpend(campaign.id, {
+        eventType: 'CLICK',
+        eventId: 'evt-unique-click-123',
+      });
+      assert.strictEqual(genuineClick.qualified, true);
+      assert.strictEqual(genuineClick.recorded, true);
+
+      // 3. Duplicate click with same eventId is deduplicated
+      const dupeClick = await monService.recordAdSpend(campaign.id, {
+        eventType: 'CLICK',
+        eventId: 'evt-unique-click-123',
+      });
+      assert.strictEqual(dupeClick.qualified, false);
+      assert.strictEqual(dupeClick.reason, 'DUPLICATE_CLICK');
     });
 
     it('CONCURRENCY-SAFE BUDGET CAPPING: 100 parallel clicks against remaining budget ₹20.00 (at ₹2.00/click) results in exactly 10 accepted and 90 rejected', async () => {

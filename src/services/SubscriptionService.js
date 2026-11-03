@@ -91,11 +91,15 @@ class SubscriptionService {
       throw new AppError(`Subscription plan ${plan.name} is inactive`, 400, ErrorCodes.BAD_REQUEST);
     }
 
-    // Determine launch promotion pricing:
-    // Effective price is ₹0.00 during platform launch phase
-    const isLaunchPromo = true; // Launch phase active
+    // Server-side launch promotion control:
+    // Configurable via process.env.LAUNCH_PROMO_ENABLED (defaults to true for launch phase)
+    // List price: plan list price (e.g. ₹999).
+    // Promotional discount: 100% list price discount during introductory launch.
+    // Effective price: ₹0.00 during launch; full list price if launch promotion is explicitly disabled.
+    const isLaunchPromo = process.env.LAUNCH_PROMO_ENABLED !== 'false';
     const listPrice = new Prisma.Decimal(plan.price);
-    const effectivePrice = isLaunchPromo ? new Prisma.Decimal('0.00') : listPrice;
+    const promotionalDiscount = isLaunchPromo ? listPrice : new Prisma.Decimal('0.00');
+    const effectivePrice = listPrice.minus(promotionalDiscount);
 
     const subscription = await this.subscriptionRepo.createVendorSubscription({
       vendorId,
@@ -158,3 +162,4 @@ class SubscriptionService {
 }
 
 module.exports = SubscriptionService;
+
