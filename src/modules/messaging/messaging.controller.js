@@ -22,6 +22,8 @@ class MessagingController {
     this.listConversations = this.listConversations.bind(this);
     this.getMessages = this.getMessages.bind(this);
     this.sendMessage = this.sendMessage.bind(this);
+    this.streamConversation = this.streamConversation.bind(this);
+    this.streamUserUpdates = this.streamUserUpdates.bind(this);
   }
 
   /**
@@ -98,6 +100,32 @@ class MessagingController {
 
       const result = await this.messagingService.sendMessage(req.params.id, parsed.data, req.user || {});
       return res.status(201).json(formatSuccessResponse(result, 'Message delivered successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/messaging/conversations/:id/stream (SSE Real-Time Channel)
+   */
+  async streamConversation(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid conversation ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      await this.messagingService.subscribeConversationStream(req.params.id, req, res, req.user || {});
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/messaging/stream (SSE User-Level Channel)
+   */
+  async streamUserUpdates(req, res, next) {
+    try {
+      await this.messagingService.subscribeUserStream(req, res, req.user || {});
     } catch (err) {
       next(err);
     }

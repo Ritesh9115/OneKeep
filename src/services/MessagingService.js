@@ -6,6 +6,7 @@
 
 const MessagingRepository = require('../repositories/MessagingRepository');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
+const { sseManager } = require('../infrastructure/realtime/sseManager');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 
@@ -13,9 +14,11 @@ class MessagingService {
   constructor({
     messagingRepo = null,
     prisma = null,
+    sse = null,
   } = {}) {
     this.prisma = prisma || getPrismaClient();
     this.messagingRepo = messagingRepo || new MessagingRepository(this.prisma);
+    this.sse = sse || sseManager;
   }
 
   /**
@@ -124,6 +127,7 @@ class MessagingService {
     return this.messagingRepo.getUserConversations({
       userId: userContext.id,
       vendorId: userContext.vendorId || null,
+      userContext,
       cursor: query.cursor || null,
       limit: query.limit || 20,
     });
@@ -143,8 +147,13 @@ class MessagingService {
     }
 
     // Participant authorization guard
-    const isParticipant = await this.messagingRepo.isParticipant(conversationId, userContext.id, userContext.vendorId);
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isParticipant = await this.messagingRepo.isParticipant(
+      conversationId,
+      userContext.id,
+      userContext.vendorId,
+      userContext
+    );
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'CORE_ADMIN'].includes(userContext.role) || Boolean(userContext.isCoreAdmin);
     if (!isParticipant && !isAdmin) {
       throw new AppError('Forbidden: You are not an authorized participant in this conversation', 403, ErrorCodes.FORBIDDEN);
     }
@@ -184,8 +193,13 @@ class MessagingService {
     }
 
     // Participant authorization guard
-    const isParticipant = await this.messagingRepo.isParticipant(conversationId, userContext.id, userContext.vendorId);
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isParticipant = await this.messagingRepo.isParticipant(
+      conversationId,
+      userContext.id,
+      userContext.vendorId,
+      userContext
+    );
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'CORE_ADMIN'].includes(userContext.role) || Boolean(userContext.isCoreAdmin);
     if (!isParticipant && !isAdmin) {
       throw new AppError('Forbidden: You are not authorized to send messages in this conversation', 403, ErrorCodes.FORBIDDEN);
     }
@@ -203,7 +217,7 @@ class MessagingService {
     }
 
     try {
-      return await this.messagingRepo.sendMessage({
+      const result = await this.messagingRepo.sendMessage({
         conversationId,
         senderUserId: userContext.id,
         senderType,
@@ -211,12 +225,73 @@ class MessagingService {
         mediaAssetId: data.mediaAssetId || null,
         clientMessageId: data.clientMessageId || null,
       });
+
+      // Broadcast message.created via SSE if it's not a duplicate
+      if (this.sse && !result.isDuplicate) {
+        await this.sse.broadcastToConversation(
+          conversationId,
+          'message.created',
+          result.message,
+          { branchId: conv.branchId }
+        ).catch(() => {});
+      }
+
+      return result;
     } catch (err) {
       if (err.statusCode === 409 || err.code === 'IDEMPOTENCY_CONFLICT') {
         throw new AppError(err.message, 409, ErrorCodes.CONFLICT);
       }
       throw err;
     }
+  }
+
+  /**
+   * Subscribe to real-time SSE stream for a conversation.
+   * Enforces participant authorization and branch isolation before streaming.
+   */
+  async subscribeConversationStream(conversationId, req, res, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to stream conversation', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const conv = await this.messagingRepo.getConversationById(conversationId);
+    if (!conv) {
+      throw new AppError(`Conversation ${conversationId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const isParticipant = await this.messagingRepo.isParticipant(
+      conversationId,
+      userContext.id,
+      userContext.vendorId,
+      userContext
+    );
+    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'CORE_ADMIN'].includes(userContext.role) || Boolean(userContext.isCoreAdmin);
+    if (!isParticipant && !isAdmin) {
+      throw new AppError('Forbidden: Access denied to conversation stream', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    return this.sse.registerConversationClient({
+      conversationId,
+      req,
+      res,
+      userContext,
+      conversationBranchId: conv.branchId,
+    });
+  }
+
+  /**
+   * Subscribe to real-time SSE stream for user notifications / updates.
+   */
+  async subscribeUserStream(req, res, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to stream user events', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    return this.sse.registerUserClient({
+      req,
+      res,
+      userContext,
+    });
   }
 }
 

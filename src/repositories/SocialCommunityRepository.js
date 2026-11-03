@@ -288,6 +288,46 @@ class SocialCommunityRepository {
     actionNotes,
   }) {
     return this.prisma.$transaction(async (tx) => {
+      // 1. Resolve previous state and tenant context
+      let previousState = 'UNKNOWN';
+      let resolvedVendorId = null;
+      let resolvedBranchId = null;
+
+      if (targetType === 'SOCIAL_POST') {
+        const post = typeof tx.socialPost?.findUnique === 'function'
+          ? await tx.socialPost.findUnique({ where: { id: targetId }, select: { moderationStatus: true, authorVendorId: true } })
+          : null;
+        previousState = post?.moderationStatus || 'PENDING';
+        resolvedVendorId = post?.authorVendorId || null;
+      } else if (targetType === 'POST_COMMENT') {
+        const comment = typeof tx.postComment?.findUnique === 'function'
+          ? await tx.postComment.findUnique({ where: { id: targetId }, select: { moderationStatus: true } })
+          : null;
+        previousState = comment?.moderationStatus || 'APPROVED';
+      } else if (targetType === 'PRODUCT_REVIEW') {
+        const review = typeof tx.verifiedReview?.findUnique === 'function'
+          ? await tx.verifiedReview.findUnique({ where: { id: targetId }, select: { status: true, vendorId: true } })
+          : null;
+        previousState = review?.status || 'PUBLISHED';
+        resolvedVendorId = review?.vendorId || null;
+      } else if (targetType === 'CONVERSATION_MESSAGE') {
+        const msg = typeof tx.conversationMessage?.findUnique === 'function'
+          ? await tx.conversationMessage.findUnique({
+              where: { id: targetId },
+              include: { conversation: { select: { vendorId: true, branchId: true } } },
+            })
+          : null;
+        previousState = msg?.deletedAt ? 'DELETED' : 'ACTIVE';
+        resolvedVendorId = msg?.conversation?.vendorId || null;
+        resolvedBranchId = msg?.conversation?.branchId || null;
+      }
+
+      let newState = actionType;
+      if (actionType === 'CONTENT_REMOVED') newState = 'REMOVED';
+      else if (actionType === 'CONTENT_HIDDEN') newState = 'HIDDEN';
+      else if (actionType === 'WARNING_ISSUED') newState = 'FLAGGED';
+      else if (actionType === 'DISMISSED') newState = 'DISMISSED';
+
       const action = await tx.moderationAction.create({
         data: {
           reportId,
@@ -296,6 +336,10 @@ class SocialCommunityRepository {
           targetId,
           actionType,
           actionNotes,
+          previousState,
+          newState,
+          vendorId: resolvedVendorId,
+          branchId: resolvedBranchId,
         },
       });
 

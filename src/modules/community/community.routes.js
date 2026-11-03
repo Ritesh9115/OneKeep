@@ -6,7 +6,13 @@ const express = require('express');
 const CommunityController = require('./community.controller');
 const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
 const { requireActiveUser } = require('../../middleware/auth/authorize');
-const { generalRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
+const {
+  generalRateLimiter,
+  socialPostRateLimiter,
+  socialCommentRateLimiter,
+  socialReactionRateLimiter,
+  sensitiveActionRateLimiter,
+} = require('../../middleware/rate-limit/redisRateLimiter');
 
 const controller = new CommunityController();
 const router = express.Router();
@@ -15,6 +21,14 @@ const router = express.Router();
 // API-SOC-02: Get feed (trending, following, author, hashtag)
 router.get(
   '/posts',
+  optionalAuth,
+  generalRateLimiter,
+  controller.getFeed
+);
+
+// Backward-compatibility alias for API-SOC-02 (/community/feed)
+router.get(
+  '/feed',
   optionalAuth,
   generalRateLimiter,
   controller.getFeed
@@ -42,7 +56,7 @@ router.post(
   '/posts',
   authenticate,
   requireActiveUser,
-  sensitiveActionRateLimiter,
+  socialPostRateLimiter,
   controller.createPost
 );
 
@@ -51,7 +65,7 @@ router.post(
   '/posts/:id/reactions',
   authenticate,
   requireActiveUser,
-  sensitiveActionRateLimiter,
+  socialReactionRateLimiter,
   controller.toggleReaction
 );
 
@@ -60,7 +74,7 @@ router.post(
   '/posts/:id/comments',
   authenticate,
   requireActiveUser,
-  sensitiveActionRateLimiter,
+  socialCommentRateLimiter,
   controller.addComment
 );
 

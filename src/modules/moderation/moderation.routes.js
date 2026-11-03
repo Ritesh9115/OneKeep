@@ -6,7 +6,7 @@ const express = require('express');
 const ModerationController = require('./moderation.controller');
 const { authenticate } = require('../../middleware/auth/authenticate');
 const { requireActiveUser, requireRole } = require('../../middleware/auth/authorize');
-const { generalRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
+const { generalRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/redisRateLimiter');
 
 const controller = new ModerationController();
 const router = express.Router();

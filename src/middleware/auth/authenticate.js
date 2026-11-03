@@ -134,6 +134,17 @@ function createAuthMiddleware(options = { optional: false }) {
         rawTokenPayload: tokenPayload,
       });
 
+      // Attach req.user for Express controllers and services
+      req.user = Object.freeze({
+        ...userContext.user,
+        roles,
+        permissions,
+        vendorScopes: userContext.vendorScopes || [],
+        vendorId: userContext.vendorScopes?.[0]?.vendorId || null,
+        isCoreAdmin,
+        isDistrictAdmin,
+      });
+
       return next();
     } catch (err) {
       return next(err);

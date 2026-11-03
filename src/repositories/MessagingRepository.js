@@ -195,10 +195,12 @@ class MessagingRepository {
 
   /**
    * Retrieve list of conversations for a user or vendor (API-MSG-02).
+   * Enforces strict branch-level scoping: Branch A staff cannot view Branch B conversations.
    */
   async getUserConversations({
     userId,
     vendorId = null,
+    userContext = {},
     cursor = null,
     limit = 20,
   }) {
@@ -213,7 +215,31 @@ class MessagingRepository {
     };
 
     if (vendorId) {
-      where.OR.push({ vendorId });
+      const isCoreAdmin = Boolean(userContext.isCoreAdmin || userContext.roles?.includes('CORE_ADMIN') || userContext.roles?.includes('SUPER_ADMIN'));
+      const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === vendorId);
+      const isOwnerOrGlobal = Boolean(
+        isCoreAdmin ||
+        vendorScope?.isAllBranches ||
+        userContext.roles?.includes('VENDOR_OWNER') ||
+        userContext.role === 'VENDOR_OWNER'
+      );
+
+      if (isOwnerOrGlobal) {
+        // Vendor owner or all-branch manager: query all conversations for this vendor
+        where.OR.push({ vendorId });
+      } else if (vendorScope?.branchIds && vendorScope.branchIds.length > 0) {
+        // Branch-scoped staff: strictly query conversations assigned to their authorized branches
+        where.OR.push({
+          vendorId,
+          branchId: { in: vendorScope.branchIds },
+        });
+      } else {
+        // Staff without branch assignment: only view conversations where explicitly added as participant
+        where.OR.push({
+          vendorId,
+          participants: { some: { userId, isActive: true } },
+        });
+      }
     }
 
     const conversations = await this.prisma.vendorConversation.findMany({
@@ -318,8 +344,9 @@ class MessagingRepository {
 
   /**
    * Verify whether a user is an authorized participant in a conversation.
+   * Enforces branch-level scoping: staff assigned to Branch A cannot access Branch B conversations.
    */
-  async isParticipant(conversationId, userId, vendorId = null) {
+  async isParticipant(conversationId, userId, vendorId = null, userContext = {}) {
     const conv = await this.prisma.vendorConversation.findUnique({
       where: { id: conversationId },
       include: { participants: true },
@@ -327,8 +354,49 @@ class MessagingRepository {
 
     if (!conv) return false;
 
+    // 1. Customer who initiated or participates in the conversation
     if (conv.customerUserId === userId) return true;
-    if (vendorId && conv.vendorId === vendorId) return true;
+
+    // 2. Platform / Core Administrator
+    const isCoreAdmin = Boolean(
+      userContext.isCoreAdmin ||
+      userContext.roles?.includes('CORE_ADMIN') ||
+      userContext.roles?.includes('SUPER_ADMIN')
+    );
+    if (isCoreAdmin) return true;
+
+    // 3. Vendor Staff Member
+    if (vendorId && conv.vendorId === vendorId) {
+      // If conversation is linked to a specific branch:
+      if (conv.branchId) {
+        const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === vendorId);
+        const isOwnerOrGlobal = Boolean(
+          vendorScope?.isAllBranches ||
+          userContext.roles?.includes('VENDOR_OWNER') ||
+          userContext.role === 'VENDOR_OWNER'
+        );
+
+        if (isOwnerOrGlobal) {
+          return true;
+        }
+
+        // Check if user has explicit assignment to this branch
+        if (vendorScope?.branchIds && vendorScope.branchIds.includes(conv.branchId)) {
+          return true;
+        }
+
+        // Branch staff without this branch assignment is strictly DENIED
+        return false;
+      }
+
+      // Conversation has no branchId (unassigned / global vendor inquiry)
+      const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === vendorId);
+      if (vendorScope?.isAllBranches || userContext.roles?.includes('VENDOR_OWNER') || userContext.role === 'VENDOR_OWNER') {
+        return true;
+      }
+
+      return conv.participants.some((p) => p.userId === userId && p.isActive);
+    }
 
     return conv.participants.some((p) => p.userId === userId && p.isActive);
   }

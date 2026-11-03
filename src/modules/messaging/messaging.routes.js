@@ -6,7 +6,7 @@ const express = require('express');
 const MessagingController = require('./messaging.controller');
 const { authenticate } = require('../../middleware/auth/authenticate');
 const { requireActiveUser } = require('../../middleware/auth/authorize');
-const { generalRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
+const { generalRateLimiter, messagingRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/redisRateLimiter');
 
 const controller = new MessagingController();
 const router = express.Router();
@@ -45,8 +45,26 @@ router.post(
   '/conversations/:id/messages',
   authenticate,
   requireActiveUser,
-  sensitiveActionRateLimiter,
+  messagingRateLimiter,
   controller.sendMessage
+);
+
+// API-MSG-05 / SSE: Real-time conversation event stream
+router.get(
+  '/conversations/:id/stream',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.streamConversation
+);
+
+// API-MSG-06 / SSE: Real-time user event stream (inbox updates, new message alerts)
+router.get(
+  '/stream',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.streamUserUpdates
 );
 
 module.exports = router;

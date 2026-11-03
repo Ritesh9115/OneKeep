@@ -5,6 +5,7 @@
 const express = require('express');
 const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
 const { requireActiveUser, requireRole } = require('../../middleware/auth/authorize');
+const { socialMediaUploadRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/redisRateLimiter');
 const { AppError } = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -52,6 +53,7 @@ function createMediaRouter(mediaController) {
   router.get(
     '/:assetId',
     optionalAuth,
+    generalRateLimiter,
     (req, res, next) => mediaController.getAsset(req, res, next)
   );
 
@@ -60,6 +62,7 @@ function createMediaRouter(mediaController) {
     '/upload-intent',
     authenticate,
     requireActiveUser,
+    socialMediaUploadRateLimiter,
     (req, res, next) => mediaController.createUploadIntent(req, res, next)
   );
 
@@ -67,6 +70,7 @@ function createMediaRouter(mediaController) {
     '/:assetId/confirm',
     authenticate,
     requireActiveUser,
+    socialMediaUploadRateLimiter,
     (req, res, next) => mediaController.confirmUpload(req, res, next)
   );
 
@@ -74,6 +78,7 @@ function createMediaRouter(mediaController) {
     '/:assetId',
     authenticate,
     requireActiveUser,
+    socialMediaUploadRateLimiter,
     (req, res, next) => mediaController.deleteAsset(req, res, next)
   );
 
@@ -81,6 +86,7 @@ function createMediaRouter(mediaController) {
     '/link',
     authenticate,
     requireActiveUser,
+    socialMediaUploadRateLimiter,
     (req, res, next) => mediaController.linkMedia(req, res, next)
   );
 

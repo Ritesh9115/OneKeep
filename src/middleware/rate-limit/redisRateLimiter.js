@@ -59,9 +59,10 @@ function createDistributedRateLimiter({
 
   return async function distributedRateLimiter(req, res, next) {
     const now = Date.now();
+    const resolvedUserId = req.user?.id || req.auth?.userId || null;
     const identifier = keyGenerator
       ? keyGenerator(req)
-      : (req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown');
+      : (resolvedUserId ? `user:${resolvedUserId}` : (req.ip || req.socket.remoteAddress || 'unknown'));
 
     const redisKey = `ratelimit:${name}:${identifier}`;
     const shouldFailClosed = failClosed && (process.env.NODE_ENV === 'production' || enforceFailClosedInTest);
@@ -176,5 +177,40 @@ module.exports = {
     maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 300),
     message: 'Too many requests, please try again later',
     failClosed: false,
+  }),
+  socialPostRateLimiter: createDistributedRateLimiter({
+    name: 'social_post',
+    windowMs: 60 * 1000,
+    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : 10,
+    message: 'Too many posts created in a short period. Please wait a minute before publishing again.',
+    failClosed: true,
+  }),
+  socialCommentRateLimiter: createDistributedRateLimiter({
+    name: 'social_comment',
+    windowMs: 60 * 1000,
+    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : 30,
+    message: 'Too many comments submitted. Please slow down.',
+    failClosed: true,
+  }),
+  socialMediaUploadRateLimiter: createDistributedRateLimiter({
+    name: 'media_upload',
+    windowMs: 60 * 1000,
+    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : 15,
+    message: 'Too many media uploads. Please wait before uploading more files.',
+    failClosed: true,
+  }),
+  socialReactionRateLimiter: createDistributedRateLimiter({
+    name: 'social_reaction',
+    windowMs: 60 * 1000,
+    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : 60,
+    message: 'Too many reaction operations. Please slow down.',
+    failClosed: false,
+  }),
+  messagingRateLimiter: createDistributedRateLimiter({
+    name: 'messaging',
+    windowMs: 60 * 1000,
+    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : 60,
+    message: 'Too many messages sent. Please slow down.',
+    failClosed: true,
   }),
 };

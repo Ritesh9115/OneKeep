@@ -1534,8 +1534,8 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **Module** | `MOD-12` |
 | **API Name** | Retrieve Social Feed |
 | **HTTP Method** | `GET` |
-| **Endpoint URL** | `/api/v1/community/posts` |
-| **Purpose** | Retrieves paginated social feed with support for `TRENDING` (engagement score with logarithmic recency decay), `FOLLOWING` (posts from followed entities), `AUTHOR`, or `HASHTAG` modes. Results cached in Redis with a 5-minute TTL. |
+| **Endpoint URL** | `/api/v1/community/posts` *(Alias: `/api/v1/community/feed`)* |
+| **Purpose** | Retrieves paginated social feed with support for `TRENDING` (engagement score with logarithmic recency decay), `FOLLOWING` (posts from followed entities), `AUTHOR`, or `HASHTAG` modes. Both `/community/posts` and `/community/feed` routes are supported for backward compatibility. Results cached in Redis with a 5-minute TTL. |
 | **Authentication**| Optional Bearer JWT |
 | **Query Parameters**| `feedType` (TRENDING, FOLLOWING, AUTHOR, HASHTAG), `authorUserId`, `authorVendorId`, `hashtag`, `cursor`, `limit` |
 | **Success Response**| `200 OK` `{"success": true, "data": {"items": [...], "nextCursor": "uuid?"}}` |
@@ -1595,6 +1595,25 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **Authentication**| Bearer JWT (Authenticated User) |
 | **Request Body** | `{"commentText": "Great recommendation!", "parentCommentId": "uuid?"}` |
 | **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "postId": "uuid", "commentText": "..."}}` |
+| **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-SOC-05-GET: Retrieve Post Comments
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-SOC-05-GET` |
+| **Module** | `MOD-12` |
+| **API Name** | Retrieve Post Comments with Replies |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/community/posts/:id/comments` |
+| **Purpose** | Retrieves paginated top-level comments and nested replies for a specified social post. |
+| **Authentication**| Optional Bearer JWT |
+| **Query Parameters**| `cursor`, `limit` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"comments": [...], "nextCursor": "uuid?"}}` |
 | **Source Files** | `src/modules/community/community.controller.js`, `src/services/SocialService.js`, `src/repositories/SocialCommunityRepository.js` |
 | **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
 | **Status** | `IMPLEMENTED (TESTED)` |
@@ -1697,6 +1716,43 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 
 ---
 
+#### API-REV-05: Mark Review as Helpful
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-REV-05` |
+| **Module** | `MOD-12` |
+| **API Name** | Vote Review as Helpful |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/reviews/:id/helpful` |
+| **Purpose** | Increments the helpful vote counter for a verified review. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Success Response**| `200 OK` `{"success": true, "data": {"helpfulCount": 15}}` |
+| **Source Files** | `src/modules/reviews/reviews.controller.js`, `src/services/ReviewService.js`, `src/repositories/ReviewRepository.js` |
+| **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-REV-06: Administrative Review Removal
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-REV-06` |
+| **Module** | `MOD-12` |
+| **API Name** | Administrative Review Moderation Removal |
+| **HTTP Method** | `POST` |
+| **Endpoint URL** | `/api/v1/moderation/actions` *(targetType: PRODUCT_REVIEW)* |
+| **Purpose** | Moderates, hides, or soft-deletes a reported review with tombstoning (`deleted_at`, status `REMOVED`) while maintaining an immutable audit log entry in `moderation_actions`. |
+| **Authentication**| Bearer JWT (`CORE_ADMIN`, `DISTRICT_ADMIN`, `ADMIN`) |
+| **Request Body** | `{"targetType": "PRODUCT_REVIEW", "targetId": "uuid", "actionType": "CONTENT_REMOVED", "actionNotes": "Violates review guidelines"}` |
+| **Success Response**| `200 OK` `{"success": true, "data": {"action": {"id": "uuid", "actionType": "CONTENT_REMOVED"}}}` |
+| **Source Files** | `src/modules/moderation/moderation.controller.js`, `src/services/ModerationService.js`, `src/repositories/SocialCommunityRepository.js` |
+| **Tests** | `tests/part12-unified-moderation.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
 ### 14.3 Customer-Vendor Messaging APIs (API-MSG-01 to API-MSG-04)
 
 #### API-MSG-01: Initiate Conversation
@@ -1765,12 +1821,48 @@ All error responses return standard HTTP error status codes (`400`, `401`, `403`
 | **API Name** | Send Message with Idempotency |
 | **HTTP Method** | `POST` |
 | **Endpoint URL** | `/api/v1/messaging/conversations/:id/messages` |
-| **Purpose** | Sends a message in a conversation. Enforces participant authorization. Supports client-provided `clientMessageId` for replay deduplication via `uq_cm_conv_client_msg`. Updates conversation `updated_at`. |
+| **Purpose** | Sends a message in a conversation. Enforces participant authorization and branch scoping. Supports client-provided `clientMessageId` for replay deduplication via `uq_cm_conv_client_msg`. Broadcasts real-time `message.created` event via SSE. |
 | **Authentication**| Bearer JWT (Authorized Participant) |
 | **Request Body** | `{"messageText": "When will my order ship?", "clientMessageId": "uuid?", "mediaUrl": "https://..."}` |
 | **Success Response**| `201 Created` `{"success": true, "data": {"id": "uuid", "conversationId": "uuid", "messageText": "..."}}` |
 | **Source Files** | `src/modules/messaging/messaging.controller.js`, `src/services/MessagingService.js`, `src/repositories/MessagingRepository.js` |
 | **Tests** | `tests/part12-social-feed-reviews-messaging.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-MSG-05: Real-Time Conversation Stream (SSE)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MSG-05` |
+| **Module** | `MOD-12` |
+| **API Name** | Conversation Real-Time Event Stream |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/messaging/conversations/:id/stream` |
+| **Purpose** | Establishes a persistent Server-Sent Events (SSE) stream (`text/event-stream`) for real-time delivery of messages (`message.created`), read receipts, and participant updates. Backed by multi-instance Redis Pub/Sub with 20s keep-alive heartbeat and branch authorization checks. |
+| **Authentication**| Bearer JWT (Authorized Participant) |
+| **Success Response**| `200 OK` `Content-Type: text/event-stream` (persistent stream with event frames) |
+| **Source Files** | `src/modules/messaging/messaging.controller.js`, `src/services/MessagingService.js`, `src/infrastructure/realtime/sseManager.js` |
+| **Tests** | `tests/part12-sse-realtime.test.js`, `tests/part12-branch-conversation-auth.test.js` |
+| **Status** | `IMPLEMENTED (TESTED)` |
+
+---
+
+#### API-MSG-06: User Real-Time Inbox Stream (SSE)
+
+| Field | Required Information |
+| :--- | :--- |
+| **API ID** | `API-MSG-06` |
+| **Module** | `MOD-12` |
+| **API Name** | User Real-Time Notification & Inbox Stream |
+| **HTTP Method** | `GET` |
+| **Endpoint URL** | `/api/v1/messaging/stream` |
+| **Purpose** | Establishes a persistent Server-Sent Events (SSE) stream for user-level unread counters, inbox badges, and new conversation alerts. |
+| **Authentication**| Bearer JWT (Authenticated User) |
+| **Success Response**| `200 OK` `Content-Type: text/event-stream` |
+| **Source Files** | `src/modules/messaging/messaging.controller.js`, `src/services/MessagingService.js`, `src/infrastructure/realtime/sseManager.js` |
+| **Tests** | `tests/part12-sse-realtime.test.js` |
 | **Status** | `IMPLEMENTED (TESTED)` |
 
 ---

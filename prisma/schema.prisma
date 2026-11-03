@@ -2982,6 +2982,10 @@ model ModerationAction {
   targetId        String   @map("target_id") @db.Uuid
   actionType      String   @map("action_type") @db.VarChar(30)
   actionNotes     String   @map("action_notes") @db.Text
+  previousState   String?  @map("previous_state") @db.VarChar(50)
+  newState        String?  @map("new_state") @db.VarChar(50)
+  vendorId        String?  @map("vendor_id") @db.Uuid
+  branchId        String?  @map("branch_id") @db.Uuid
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
@@ -2990,6 +2994,7 @@ model ModerationAction {
 
   @@index([targetType, targetId])
   @@index([moderatorUserId])
+  @@index([vendorId])
   @@map("moderation_actions")
 }
 

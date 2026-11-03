@@ -3593,6 +3593,46 @@ paths:
           description: Ad spend event recorded with MRC qualification and budget capping.
 
   # MOD-12: Social Feed, Reviews & Messaging
+  /community/feed:
+    get:
+      tags:
+        - Community & Social Feed
+      summary: Retrieve Social Feed (Alias for API-SOC-02)
+      operationId: getSocialFeedAlias
+      parameters:
+        - in: query
+          name: feedType
+          schema:
+            type: string
+            enum: [TRENDING, FOLLOWING, AUTHOR, HASHTAG]
+            default: TRENDING
+        - in: query
+          name: authorUserId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: authorVendorId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: hashtag
+          schema:
+            type: string
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Paginated social feed items.
+
   /community/posts:
     post:
       tags:
@@ -3754,6 +3794,30 @@ paths:
       responses:
         '201':
           description: Comment created successfully.
+    get:
+      tags:
+        - Community & Social Feed
+      summary: Retrieve Post Comments
+      operationId: getPostComments
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: cursor
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: Paginated comments with nested replies.
 
   /community/follows/{entityId}:
     post:
@@ -3914,6 +3978,25 @@ paths:
         '201':
           description: Official vendor response published.
 
+  /reviews/{id}/helpful:
+    post:
+      tags:
+        - Verified Reviews & Ratings
+      summary: Vote Review as Helpful (API-REV-05)
+      operationId: markReviewHelpful
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Helpful vote recorded.
+
   /messaging/conversations:
     post:
       tags:
@@ -4030,6 +4113,45 @@ paths:
       responses:
         '201':
           description: Message sent successfully.
+
+  /messaging/conversations/{id}/stream:
+    get:
+      tags:
+        - Customer-Vendor Messaging
+      summary: Real-Time Conversation Stream (API-MSG-05 / SSE)
+      operationId: streamConversation
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Persistent Server-Sent Events stream for conversation updates.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /messaging/stream:
+    get:
+      tags:
+        - Customer-Vendor Messaging
+      summary: Real-Time User Inbox Stream (API-MSG-06 / SSE)
+      operationId: streamUserUpdates
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Persistent Server-Sent Events stream for user unread alerts and notifications.
+          content:
+            text/event-stream:
+              schema:
+                type: string
 
   /moderation/reports:
     post:
