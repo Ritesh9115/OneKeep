@@ -1,27 +1,9 @@
 // =========================================================================
 // ONE KEEP — Supabase Configuration & Client Provider
-// Initializes Supabase SDK clients for client-safe and administrative operations
+// Initializes Supabase SDK clients for client-safe and administrative operations.
+// Runtimes: Node.js 24 / Node.js 26 LTS (native global WebSocket supported).
+// Real-time events in ONE KEEP are handled via Server-Sent Events (SSE) (ADR 0028).
 // =========================================================================
-
-// Scoped No-Op WebSocket transport constructor for Supabase SDK initialization.
-// ONE KEEP backend relies exclusively on Server-Sent Events (SSE) via Redis Pub/Sub
-// for real-time messaging and notifications (ADR 0028). Supabase Realtime WebSockets
-// are not used in this architecture. Providing this scoped transport avoids polluting
-// globalThis.WebSocket or requiring experimental runtime flags on Node.js runtimes.
-class NoOpRealtimeTransport {
-  constructor(url) {
-    this.url = url;
-    this.readyState = 3; // CLOSED
-    this.onopen = null;
-    this.onclose = null;
-    this.onerror = null;
-    this.onmessage = null;
-  }
-  send() {}
-  close() {}
-  addEventListener() {}
-  removeEventListener() {}
-}
 
 const { createClient } = require('@supabase/supabase-js');
 const config = require('./env');
@@ -37,9 +19,6 @@ const supabaseAnon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     persistSession: false,
     autoRefreshToken: false,
   },
-  realtime: {
-    transport: NoOpRealtimeTransport,
-  },
 });
 
 // Privileged Service Role client (strictly server-side, never exposed to clients)
@@ -47,9 +26,6 @@ const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: {
     persistSession: false,
     autoRefreshToken: false,
-  },
-  realtime: {
-    transport: NoOpRealtimeTransport,
   },
 });
 

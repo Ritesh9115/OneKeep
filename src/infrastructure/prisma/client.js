@@ -32,7 +32,17 @@ function getPrismaClient() {
 
     const connectionString = process.env.DATABASE_URL || config.databaseUrl;
     if (connectionString) {
-      opts.adapter = new PrismaPg({ connectionString });
+      const isRemoteDb = connectionString.includes('supabase.co') || connectionString.includes('rds.amazonaws.com');
+      const poolConfig = {
+        connectionString,
+        max: parseInt(process.env.DB_POOL_MAX || (isRemoteDb ? '10' : '20'), 10),
+        idleTimeoutMillis: parseInt(process.env.DB_POOL_IDLE_TIMEOUT_MS || '30000', 10),
+        connectionTimeoutMillis: parseInt(process.env.DB_POOL_CONN_TIMEOUT_MS || '10000', 10),
+      };
+      if (isRemoteDb && !connectionString.includes('sslmode=disable')) {
+        poolConfig.ssl = { rejectUnauthorized: false };
+      }
+      opts.adapter = new PrismaPg(poolConfig);
     }
 
     prismaInstance = new PrismaClient(opts);

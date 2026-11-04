@@ -6,15 +6,23 @@ on:
       - main
       - 'fix/**'
       - 'feat/**'
+      - 'chore/**'
   pull_request:
     branches:
       - main
       - 'fix/**'
+      - 'feat/**'
+      - 'chore/**'
 
 jobs:
   verify:
-    name: Platform Regression & Architecture Integrity
+    name: Platform Regression & Architecture Integrity (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [26, 24]
 
     env:
       NODE_ENV: test
@@ -27,10 +35,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure Node.js (Active LTS v22)
+      - name: Configure Node.js (${{ matrix.node-version }})
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
       - name: Install dependencies (npm ci)
