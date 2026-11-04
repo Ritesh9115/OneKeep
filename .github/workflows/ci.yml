@@ -18,6 +18,7 @@ jobs:
 
     env:
       NODE_ENV: test
+      NODE_OPTIONS: "--experimental-websocket"
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       JWT_SECRET: test_jwt_secret_0123456789abcdef0123456789abcdef
       COOKIE_SECRET: test_cookie_secret_0123456789abcdef0123456789abcdef

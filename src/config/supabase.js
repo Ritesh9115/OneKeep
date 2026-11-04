@@ -3,6 +3,13 @@
 // Initializes Supabase SDK clients for client-safe and administrative operations
 // =========================================================================
 
+// Provide fallback WebSocket constructor for Node.js runtimes (< v22)
+// where native WebSocket is not enabled globally by default.
+// ONE KEEP uses Server-Sent Events (SSE) over Redis for real-time transport (ADR 0028).
+if (typeof globalThis.WebSocket === 'undefined') {
+  globalThis.WebSocket = class MockWebSocket {};
+}
+
 const { createClient } = require('@supabase/supabase-js');
 const config = require('./env');
 
