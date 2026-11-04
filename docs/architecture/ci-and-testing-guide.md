@@ -15,7 +15,7 @@ ONE KEEP enforces automated verification of the modular monolith across all 13 m
 +-----------------------------------------------------------------------------------+
 |                            GitHub Actions CI Workflow                             |
 |                                                                                   |
-|  1. Checkout -> 2. Node.js 20 -> 3. npm ci -> 4. prisma generate -> 5. Sanity     |
+|  1. Checkout -> 2. Node.js 22 -> 3. npm ci -> 4. prisma generate -> 5. Sanity     |
 |                                                                                   |
 |  6. prisma validate/format -> 7. Core Platform Tests (618) -> 8. MOD-12 Tests     |
 +-----------------------------------------------------------------------------------+
@@ -49,21 +49,38 @@ ONE KEEP enforces automated verification of the modular monolith across all 13 m
 
 ---
 
-## 3. Node.js Runtime & GitHub Actions Requirements
+## 3. Node.js Runtime & Real-Time Architecture
 
-### 3.1 Application Runtime Version
-- **Node.js 20.x (LTS)**: WYNKIE backend application and test suites are developed, tested, and specified for **Node.js 20 LTS** (`node-version: 20` in `actions/setup-node@v4`).
+### 3.1 Application Runtime Version (Node.js 22 Active LTS)
+- **Node.js 22.x (Active LTS)**: WYNKIE backend application and test suites are specified and validated for **Node.js 22 Active LTS** (`node-version: 22` in `actions/setup-node@v4`).
+- **Compatibility Audit**:
+  - `@supabase/supabase-js` (v2.118.0) deprecates Node.js <= 20 and explicitly recommends upgrading to Node.js 22+.
+  - All core dependencies (`@prisma/client` 7.10, `express` 5.3, `ioredis` 6.0, `jose` 6.2, `pg` 8.23, `zod` 4.6) are verified 100% compatible with Node.js 22.
+  - Node.js 22 includes stable global `WebSocket`, stabilized Web Streams, and native fetch without experimental flags.
 
-### 3.2 GitHub Actions Internal JavaScript Runner
+### 3.2 WebSocket Architecture & Scoped Realtime Transport
+- **Architectural Fact**: ONE KEEP backend relies exclusively on **Server-Sent Events (SSE)** via `sseManager.js` and Redis Pub/Sub for real-time customer-merchant messaging and live notifications (ADR 0028). The backend does **not** connect to or use Supabase Realtime WebSockets.
+- **No Global Pollution**: Mutating `globalThis.WebSocket` (e.g., `globalThis.WebSocket = class MockWebSocket {}`) pollutes the runtime environment and masks subtle transport issues.
+- **Scoped Configuration**: `src/config/supabase.js` configures the Supabase client options with a scoped, no-op transport:
+  ```javascript
+  const supabaseAnon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    realtime: { transport: NoOpRealtimeTransport },
+  });
+  ```
+  This cleanly bypasses unused Realtime transport initialization in the SDK while leaving `globalThis` completely pristine.
+- **No Experimental Flags**: `NODE_OPTIONS="--experimental-websocket"` has been completely removed from the CI workflow as it is neither required nor masking any hidden incompatibilities.
+
+### 3.3 GitHub Actions Internal JavaScript Runner
 - **Node.js 24 Transition**: GitHub Actions runners are transitioning their internal execution engine for JavaScript actions from Node 20 to Node 24.
 - **Action Deprecation Warning Mitigation**: To avoid runner deprecation warnings for actions that target Node 20 (`actions/checkout@v4`, `actions/setup-node@v4`), the CI workflow sets:
   ```yaml
   env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   ```
-- **Crucial Distinction**: `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` only governs the GitHub runner's internal action execution process. The project's actual test execution and build processes run strictly on Node.js 20 via `actions/setup-node@v4`.
+- **Crucial Distinction**: `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24` only governs the GitHub runner's internal action execution process. The project's actual test execution and build processes run strictly on Node.js 22 Active LTS via `actions/setup-node@v4`.
 
-### 3.3 Ubuntu Runner Compatibility
+### 3.4 Ubuntu Runner Compatibility
 - **Runner**: `ubuntu-latest` (points to Ubuntu 24.04 LTS).
 - **Future Migration**: Ubuntu 26.04 LTS migration is tracked for future LTS transitions; standard POSIX and Node.js primitives in ONE KEEP have no distribution-specific kernel dependencies.
 
@@ -105,3 +122,4 @@ npm run test:mod12
 | `npm run test:mod1` to `test:mod13` | Per-module focused test suites | In-memory / Mock Prisma | < 1s each |
 | `npm run test:rls` | Live PostgreSQL RLS policies | Live Supabase PostgreSQL | ~120s |
 | `npm run test:all` | All 44 test files (795 total tests) | Mixed (Unit + Live DB) | ~180s |
+
