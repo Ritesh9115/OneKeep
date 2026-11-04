@@ -18,11 +18,11 @@ This engineering report documents the comprehensive modernization of the WYNKIE 
 
 ### Core Achievements
 1. **Node.js Runtime Strategy**: Selected **Node.js 26 Active LTS** as the primary runtime with **Node.js 24 Maintenance LTS** dual-matrix support in GitHub Actions CI (`matrix: node-version: [26, 24]`).
-2. **Prisma 7.10 Alignment & Explicit Pooling**: Retained production-stable Prisma 7.10.1 (`prisma`, `@prisma/client`, and `@prisma/adapter-pg`). Configured explicit connection pooling (`max: 20`, `idleTimeoutMillis: 30000`, `connectionTimeoutMillis: 10000`, and SSL `rejectUnauthorized: false` for remote DBs).
+2. **Prisma 7.10 Alignment & Hardened TLS Pooling**: Retained production-stable Prisma 7.10.1 (`prisma`, `@prisma/client`, and `@prisma/adapter-pg`). Replaced unverified configurations with strict authenticated TLS certificate verification (`rejectUnauthorized: true`), `verify-full` hostname verification, official Supabase Root 2021 CA bundling, `node-postgres` query parameter overwrite sanitization, explicit role-differentiated connection pooling (API: 10/15, Workers: 3), and multi-process connection budgeting.
 3. **Supabase SDK & Native Transport**: Standardized on native global `WebSocket` in Node.js 24/26 LTS, eliminating previous global monkey-patches and dummy fallback transports.
 4. **Dependency Modernization**: Upgraded `express-rate-limit` (8.7.2 -> 8.7.3), `jose` (6.2.14 -> 6.2.15), and transitive dependencies.
 5. **Zero Vulnerabilities**: Verified clean `npm audit` and `npm audit --omit=dev` with 0 vulnerabilities found.
-6. **Regression & Integration Verification**: All 618 platform unit/domain tests, 102 MOD-12 tests, 30 MOD-12 live DB tests, 11 MOD-13 live DB tests, and 36 Part 7 live DB financial tests passed 100%.
+6. **Regression & Integration Verification**: All 650 platform unit/domain tests, 32 dedicated database TLS hardening tests, 102 MOD-12 tests, 30 MOD-12 live DB tests, 11 MOD-13 live DB tests, and 36 Part 7 live DB financial tests passed 100%.
 
 ---
 
@@ -86,33 +86,34 @@ This engineering report documents the comprehensive modernization of the WYNKIE 
 
 ## 4. Architectural & Source Code Modernizations
 
-### 4.1 Prisma Connection Pooling (`src/infrastructure/prisma/client.js`)
-Configured explicit connection pool bounds for `@prisma/adapter-pg`:
+### 4.1 Prisma Connection Pooling & Database Infrastructure (`src/infrastructure/database/databaseConfig.js`)
+Configured a modular database infrastructure and connection pool manager with strict validation bounds:
 ```javascript
-const connectionString = process.env.DATABASE_URL || config.databaseUrl;
-if (connectionString) {
-  const isRemoteDb = connectionString.includes('supabase.co') || connectionString.includes('rds.amazonaws.com');
-  const poolConfig = {
-    connectionString,
-    max: parseInt(process.env.DB_POOL_MAX || (isRemoteDb ? '10' : '20'), 10),
-    idleTimeoutMillis: parseInt(process.env.DB_POOL_IDLE_TIMEOUT_MS || '30000', 10),
-    connectionTimeoutMillis: parseInt(process.env.DB_POOL_CONN_TIMEOUT_MS || '10000', 10),
-  };
-  if (isRemoteDb && !connectionString.includes('sslmode=disable')) {
-    poolConfig.ssl = { rejectUnauthorized: false };
-  }
-  opts.adapter = new PrismaPg(poolConfig);
-}
+const poolConfig = resolvePoolConfig({
+  connectionString,
+  isWorker: options.isWorker,
+});
+opts.adapter = new PrismaPg(poolConfig);
 ```
+- **Bounds Checking**: Clamps pool max (`1 <= poolMax <= 50`), idle timeout (`1000 <= idleTimeoutMillis <= 300000`), and connection timeout (`1000 <= connectionTimeoutMillis <= 60000`).
+- **Role Differentiation**: Defaults HTTP API instances to `max: 10` (or `max: 15` on Supabase transaction pooler port 6543) and background workers to `max: 3` with tighter timeouts (idle: 10s, conn: 5s).
+- **Multi-Process Budget**: Multi-process budgeting formula `4 API replicas * 10 + 1 outbox * 3 + 1 reaper * 3 = 46 connections` safely operates below the 60-connection database ceiling on Supabase micro and AWS RDS `db.t4g.micro`.
 
-### 4.2 Clean Supabase Client Initialization (`src/config/supabase.js`)
+### 4.2 PostgreSQL TLS Verification & Cryptographic Hardening
+- **Removal of Unverified TLS**: Completely eliminated `rejectUnauthorized: false`. Disabling certificate verification in production throws a fatal configuration exception.
+- **Node-Postgres Parameter Overwrite Mitigation**: Discovered and resolved an insidious `pg` vulnerability where URL query strings (e.g. `?sslmode=require`) cause `pg-connection-string.parse()` to overwrite explicit `ssl` options with `{}`. The resolver sanitizes conflicting SSL parameters from the connection string before passing to `pg.Pool`, guaranteeing that the audited, explicit `ssl` options remain authoritative.
+- **Supabase Root CA Bundling**: Resolved the `self-signed certificate in certificate chain` rejection by bundling the official `Supabase Root 2021 CA` (`src/infrastructure/database/certs/supabase-root-2021-ca.pem`). Supabase managed databases use an internal Root CA hierarchy that is not present in default Mozilla root stores; bundling it allows strict `rejectUnauthorized: true` certificate and hostname validation out of the box.
+- **`verify-full` Equivalence**: Configures `tls.checkServerIdentity` and SNI `servername` matching, strictly preventing Man-In-The-Middle (MITM) attacks and hostname spoofing.
+- **Custom CA Support**: Supports `DATABASE_SSL_CA` (inline PEM) and `DATABASE_SSL_CA_PATH` (file path) for AWS RDS global bundles or enterprise private PKIs.
+
+### 4.3 Clean Supabase Client Initialization (`src/config/supabase.js`)
 With Node.js 24/26 LTS supplying native `globalThis.WebSocket`, previous fake `NoOpRealtimeTransport` classes and global monkey-patches were cleanly removed. The Supabase client initializes using standard runtime transport options while leaving `globalThis` pristine.
 
-### 4.3 Runtime References Synchronized
+### 4.4 Runtime References Synchronized
 - `package.json`: Added `"engines": { "node": "^24.11.0 || ^26.0.0", "npm": ">=10.0.0" }`.
 - `.nvmrc` & `.node-version`: Created with `26`.
 - `.github/workflows/ci.yml`: Added CI matrix testing both `[26, 24]` across pull requests and pushes.
-- `.env.example`: Added database connection pool tuning parameters (`DB_POOL_MAX`, `DB_POOL_IDLE_TIMEOUT_MS`, `DB_POOL_CONN_TIMEOUT_MS`).
+- `.env.example`: Added database connection pool tuning parameters and TLS verification controls (`DATABASE_SSL_MODE`, `DATABASE_SSL_REJECT_UNAUTHORIZED`, `DATABASE_SSL_CA`, `DATABASE_SSL_CA_PATH`, `APP_ROLE`).
 
 ---
 
@@ -130,7 +131,8 @@ With Node.js 24/26 LTS supplying native `globalThis.WebSocket`, previous fake `N
 
 | Test Suite | Target | Executed | Passed | Failed | Duration |
 |---|---|:---:|:---:|:---:|:---:|
-| **Platform Regression (`test:platform`)** | In-Memory / Domain Services | 618 | 618 | 0 | ~1.1s |
+| **Platform Regression (`test:platform`)** | In-Memory / Domain Services | 650 | 650 | 0 | ~1.2s |
+| **Database Hardening (`test:db-hardening`)** | TLS, Pool Bounds & Sanitization | 32 | 32 | 0 | ~0.15s |
 | **MOD-12 Dedicated (`test:mod12`)** | In-Memory / SSE / Messaging | 102 | 102 | 0 | ~0.2s |
 | **Module 1 (`test:mod1`)** | Foundation & Auth Sessions | 19 | 19 | 0 | ~0.3s |
 | **Module 2 (`test:mod2`)** | RBAC, Vendors, Branch Scope | 48 | 48 | 0 | ~0.4s |

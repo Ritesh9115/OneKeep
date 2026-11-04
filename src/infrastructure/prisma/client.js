@@ -1,14 +1,17 @@
 // =========================================================================
 // ONE KEEP — Prisma Client Singleton & Database Adapter
-// Manages single database client lifecycle with graceful teardown and health pings
+// Manages single database client lifecycle with hardened TLS, connection pooling,
+// graceful teardown, and health pings
 // =========================================================================
 
 const { PrismaClient } = require('@prisma/client');
 const { PrismaPg } = require('@prisma/adapter-pg');
 const { logger } = require('../logger/logger');
 const config = require('../../config/env');
+const { resolvePoolConfig } = require('../database/databaseConfig');
 
 let prismaInstance = null;
+let currentPoolConfig = null;
 
 /**
  * Manually set or override the PrismaClient instance (e.g. for testing with mocks)
@@ -22,31 +25,42 @@ function setPrismaClient(client) {
 /**
  * Returns the singleton instance of PrismaClient
  * 
+ * @param {Object} [options]
+ * @param {boolean} [options.isWorker] - Whether this client is used by a background worker
+ * @param {boolean} [options.forceNew] - Force creation of a new instance (useful for tests)
  * @returns {PrismaClient}
  */
-function getPrismaClient() {
-  if (!prismaInstance) {
+function getPrismaClient(options = {}) {
+  if (!prismaInstance || options.forceNew) {
     const opts = {
       log: config.isDevelopment ? ['warn', 'error'] : ['error'],
     };
 
     const connectionString = process.env.DATABASE_URL || config.databaseUrl;
     if (connectionString) {
-      const isRemoteDb = connectionString.includes('supabase.co') || connectionString.includes('rds.amazonaws.com');
-      const poolConfig = {
+      const poolConfig = resolvePoolConfig({
         connectionString,
-        max: parseInt(process.env.DB_POOL_MAX || (isRemoteDb ? '10' : '20'), 10),
-        idleTimeoutMillis: parseInt(process.env.DB_POOL_IDLE_TIMEOUT_MS || '30000', 10),
-        connectionTimeoutMillis: parseInt(process.env.DB_POOL_CONN_TIMEOUT_MS || '10000', 10),
-      };
-      if (isRemoteDb && !connectionString.includes('sslmode=disable')) {
-        poolConfig.ssl = { rejectUnauthorized: false };
-      }
+        isWorker: options.isWorker,
+      });
+
+      currentPoolConfig = poolConfig;
       opts.adapter = new PrismaPg(poolConfig);
+
+      logger.info('Configured PostgreSQL connection pool with hardened TLS', {
+        provider: poolConfig.provider,
+        maxConnections: poolConfig.max,
+        idleTimeoutMs: poolConfig.idleTimeoutMillis,
+        connTimeoutMs: poolConfig.connectionTimeoutMillis,
+        tlsEnabled: Boolean(poolConfig.ssl),
+        rejectUnauthorized: poolConfig.ssl ? poolConfig.ssl.rejectUnauthorized : false,
+        isWorker: poolConfig.isWorker,
+      });
     }
 
-    prismaInstance = new PrismaClient(opts);
+    const client = new PrismaClient(opts);
+    prismaInstance = client;
     logger.info('Initialized Prisma Client singleton');
+    return client;
   }
   return prismaInstance;
 }
@@ -72,19 +86,31 @@ async function pingDatabase(prisma = getPrismaClient()) {
 }
 
 /**
- * Gracefully disconnect Prisma Client
+ * Gracefully disconnect Prisma Client and drain the connection pool
  */
 async function disconnectPrisma() {
   if (prismaInstance) {
     try {
-      await prismaInstance.$disconnect();
+      if (typeof prismaInstance.$disconnect === 'function') {
+        await prismaInstance.$disconnect();
+      }
       logger.info('Disconnected Prisma Client successfully');
     } catch (err) {
       logger.error('Error disconnecting Prisma Client', { error: err.message });
     } finally {
       prismaInstance = null;
+      currentPoolConfig = null;
     }
+  } else {
+    currentPoolConfig = null;
   }
+}
+
+/**
+ * Get current active pool configuration (read-only inspection for metrics and tests)
+ */
+function getCurrentPoolConfig() {
+  return currentPoolConfig ? { ...currentPoolConfig } : null;
 }
 
 const exportsObject = {
@@ -92,6 +118,7 @@ const exportsObject = {
   setPrismaClient,
   pingDatabase,
   disconnectPrisma,
+  getCurrentPoolConfig,
   get prisma() {
     return getPrismaClient();
   },
@@ -112,5 +139,3 @@ module.exports = new Proxy(exportsObject, {
     return val;
   },
 });
-
-

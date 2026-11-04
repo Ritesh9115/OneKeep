@@ -3,7 +3,7 @@
 // Periodically identifies and idempotently releases expired stock reservations
 // =========================================================================
 
-const { PrismaClient } = require('@prisma/client');
+const { getPrismaClient } = require('../infrastructure/prisma/client');
 const InventoryRepository = require('../repositories/InventoryRepository');
 
 /**
@@ -74,7 +74,7 @@ function startReservationReaper(prisma, options = {}) {
 // Standalone execution entrypoint
 if (require.main === module) {
   require('dotenv').config();
-  const prisma = new PrismaClient();
+  const prisma = getPrismaClient({ isWorker: true });
   console.log('[ReservationReaper] Starting standalone reservation expiry worker...');
 
   const reaper = startReservationReaper(prisma, {

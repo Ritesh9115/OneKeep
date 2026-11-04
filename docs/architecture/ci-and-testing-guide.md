@@ -9,7 +9,7 @@
 
 ## 1. Overview & Architecture Invariant
 
-ONE KEEP enforces automated verification of the modular monolith across all 13 modules using GitHub Actions. To ensure rapid feedback and deterministic builds, the core platform test suite (**618 unit and domain tests**) executes cleanly in under **1.5 seconds** without external network dependencies.
+ONE KEEP enforces automated verification of the modular monolith across all 13 modules using GitHub Actions. To ensure rapid feedback and deterministic builds, the core platform test suite (**650 unit and domain tests**) executes cleanly in under **1.5 seconds** without external network dependencies.
 
 ```
 +-----------------------------------------------------------------------------------+
@@ -62,17 +62,18 @@ ONE KEEP enforces automated verification of the modular monolith across all 13 m
   - `@supabase/supabase-js` (v2.118.0) specifies `engines: { node: '>=22.0.0' }` and operates seamlessly with native global WebSocket in Node 24/26.
   - All core dependencies (`express` 5.3, `ioredis` 6.0, `jose` 6.2.15, `pg` 8.23.1, `express-rate-limit` 8.7.3, `zod` 4.6.7) are verified 100% compatible.
 
-### 3.2 Prisma 7 Driver Adapter & Explicit Connection Pooling
-- **Explicit Pool Settings**: In `src/infrastructure/prisma/client.js`, the `@prisma/adapter-pg` driver adapter is configured with explicit pool bounds:
-  ```javascript
-  const poolConfig = {
-    connectionString,
-    max: parseInt(process.env.DB_POOL_MAX || (isRemoteDb ? '10' : '20'), 10),
-    idleTimeoutMillis: parseInt(process.env.DB_POOL_IDLE_TIMEOUT_MS || '30000', 10),
-    connectionTimeoutMillis: parseInt(process.env.DB_POOL_CONN_TIMEOUT_MS || '10000', 10),
-  };
-  ```
-- **SSL Validation**: Explicitly sets `rejectUnauthorized: false` for remote managed PostgreSQL clusters (Supabase / AWS RDS).
+### 3.2 Prisma 7 Driver Adapter, Hardened TLS & Explicit Connection Pooling
+- **Explicit Pool Bounds & Role Allocation**: In `src/infrastructure/database/databaseConfig.js` and `src/infrastructure/prisma/client.js`, `@prisma/adapter-pg` is configured through a strictly validated pool resolver:
+  - **HTTP API Instances**: Defaults to `max: 10` (or `max: 15` on Supabase Shared Pooler port 6543), `idleTimeoutMillis: 30000`, `connectionTimeoutMillis: 10000`.
+  - **Background Workers (`outboxWorker`, `reservationReaper`)**: Differentiated via `APP_ROLE="worker"` or `{ isWorker: true }` with tight bounds: `max: 3`, `idleTimeoutMillis: 10000`, `connectionTimeoutMillis: 5000`.
+  - **Hard Bounds Checking**: Clamps `DB_POOL_MAX` strictly between 1 and 50; validates and clamps idle and connection timeouts within safe thresholds.
+  - **Multi-Process Budget Invariant**: Enforces total allocated connection budget across replicas: `4 API replicas * 10 + 1 outbox * 3 + 1 reaper * 3 = 46 <= 60 connections`, strictly preserving headrooms on Supabase micro and AWS RDS `db.t4g` tiers.
+- **Strict TLS Certificate Verification & `verify-full` Equivalence**:
+  - `rejectUnauthorized: false` is **strictly prohibited** in production.
+  - Defaults to `rejectUnauthorized: true` with SNI `servername` matching and `tls.checkServerIdentity` enforcement.
+  - Bundles the official `Supabase Root 2021 CA` for Supabase direct (`db.*.supabase.co`) and pooler (`*.pooler.supabase.com`) endpoints, resolving `self-signed certificate in certificate chain` while preserving complete cryptographic trust.
+  - Supports user-supplied custom CAs via `DATABASE_SSL_CA` (inline PEM) and `DATABASE_SSL_CA_PATH` (file path).
+  - Sanitizes connection strings to prevent `node-postgres` query parameter overwrites (strips `sslmode`, `sslrootcert`, etc. before passing to `pg.Pool` so explicit SSL configurations remain 100% authoritative).
 
 ### 3.3 WebSocket Architecture & Native Transport
 - **Architectural Fact**: ONE KEEP backend relies exclusively on **Server-Sent Events (SSE)** via `sseManager.js` and Redis Pub/Sub for real-time customer-merchant messaging and live notifications (ADR 0028). The backend does **not** connect to or use Supabase Realtime WebSockets.
@@ -107,10 +108,13 @@ node -e "require('@prisma/client'); require('./src/infrastructure/prisma/client'
 npx prisma validate
 npx prisma format --check
 
-# 5. Execute Platform Regression Suite (618 Unit & Domain Tests)
+# 5. Execute Dedicated Database TLS & Pool Hardening Suite (32 Tests)
+npm run test:db-hardening
+
+# 6. Execute Platform Regression Suite (650 Unit & Domain Tests)
 npm run test:platform
 
-# 6. Execute MOD-12 Dedicated Test Suite (102 Tests)
+# 7. Execute MOD-12 Dedicated Test Suite (102 Tests)
 npm run test:mod12
 ```
 
@@ -120,9 +124,10 @@ npm run test:mod12
 
 | Command | Scope | Target Environment | Duration |
 |---|---|---|---|
-| `npm run test:platform` | 618 Unit & Domain Tests | In-memory / Mock Prisma | ~1.2s |
+| `npm run test:db-hardening` | 32 TLS & Pool Hardening Tests | In-memory / Mock & Real TLS parser | ~0.15s |
+| `npm run test:platform` | 650 Unit & Domain Tests | In-memory / Mock Prisma | ~1.2s |
 | `npm run test:mod12` | 102 MOD-12 Tests | In-memory / Mock Prisma / Mock Redis | ~0.2s |
 | `npm run test:mod1` to `test:mod13` | Per-module focused test suites | In-memory / Mock Prisma | < 1s each |
 | `npm run test:rls` | Live PostgreSQL RLS policies | Live Supabase PostgreSQL | ~120s |
-| `npm run test:all` | All 44 test files (795 total tests) | Mixed (Unit + Live DB) | ~180s |
+| `npm run test:all` | All 45 test files (827 total tests) | Mixed (Unit + Live DB) | ~180s |
 

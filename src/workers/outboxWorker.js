@@ -27,7 +27,7 @@ class OutboxWorker {
     pollIntervalMs = 1000,
     staleCheckIntervalMs = 60000,
   } = {}) {
-    this.prisma = prisma || getPrismaClient();
+    this.prisma = prisma || getPrismaClient({ isWorker: true });
     this.repo = repo || new NotificationOutboxRepository(this.prisma);
     this.emailService = email || emailService;
     this.workerId = workerId || `worker-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;

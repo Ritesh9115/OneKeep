@@ -7,7 +7,7 @@ const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const { Prisma } = require('@prisma/client');
-const { prisma } = require('../src/infrastructure/prisma/client');
+const { prisma, disconnectPrisma } = require('../src/infrastructure/prisma/client');
 
 const {
   encryptFinancialData,
@@ -1176,5 +1176,9 @@ describe('WYNKIE — Part 7: Invoices, Returns, Payouts & Settlements Test Suite
       assert.ok(firstEntry.entryType);
       assert.ok(firstEntry.amount);
     });
+  });
+
+  after(async () => {
+    await disconnectPrisma();
   });
 });
