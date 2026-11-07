@@ -181,6 +181,7 @@ export function App() {
                   )
                 )}
                 selectedTask={selectedTaskForMap}
+                isOnline={isOnline}
               />
             )}
             {activeTab === 'history' && <DeliveryHistory tasks={tasks} rider={rider} />}
@@ -213,6 +214,7 @@ export function App() {
                 )
               )}
               selectedTask={selectedTaskForMap}
+              isOnline={isOnline}
             />
           </div>
         </div>

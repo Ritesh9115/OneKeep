@@ -1,11 +1,12 @@
 import React from 'react';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
 
 describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
   beforeEach(() => {
     localStorage.clear();
+    vi.restoreAllMocks();
   });
 
   it('renders authentic Delivery Partner branding and verified rider identity', () => {
@@ -31,7 +32,7 @@ describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
     // Click Map tab
     const mapTabs = screen.getAllByRole('button', { name: /Map/i });
     fireEvent.click(mapTabs[mapTabs.length - 1]);
-    expect(screen.getAllByText(/GPS LIVE ROUTE/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/(GPS LIVE ROUTE|DISPATCH ROUTE)/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Turn-by-Turn/i).length).toBeGreaterThan(0);
 
     // Click History tab
@@ -99,8 +100,7 @@ describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
   it('opens Cashfree dynamic UPI QR modal and enforces cash prohibition for Digital POD', () => {
     render(<App />);
 
-    // Task dt-002 is already OUT_FOR_DELIVERY, or let's find or inspect Digital POD task
-    // dt-001 has Digital POD (₹1499)
+    // Task dt-001 has Digital POD (₹1499)
     expect(screen.getAllByText(/Digital POD \(₹1499\)/i).length).toBeGreaterThan(0);
   });
 
@@ -113,5 +113,86 @@ describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
     expect(screen.getByText(/Operational Alerts/i)).toBeInTheDocument();
     expect(screen.getByText(/New Task Assigned: TASK-DEL-8921/i)).toBeInTheDocument();
     expect(screen.getByText(/Merchant Packaging Completed/i)).toBeInTheDocument();
+  });
+
+  it('handles verified live device GPS telemetry when browser permission is granted', async () => {
+    const mockGeolocation = {
+      getCurrentPosition: vi.fn((success) => {
+        success({
+          coords: {
+            latitude: 28.5355,
+            longitude: 77.3910,
+            accuracy: 6,
+          },
+          timestamp: 1730000000000,
+        });
+      }),
+    };
+    Object.defineProperty(window.navigator, 'geolocation', {
+      value: mockGeolocation,
+      configurable: true,
+      writable: true,
+    });
+
+    render(<App />);
+
+    const mapTabs = screen.getAllByRole('button', { name: /Map/i });
+    fireEvent.click(mapTabs[mapTabs.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/VERIFIED LIVE SATELLITE GPS/i).length).toBeGreaterThan(0);
+    });
+
+    expect(screen.getAllByText(/28.5355°N, 77.3910°E/i).length).toBeGreaterThan(0);
+    expect(localStorage.getItem('wynkie_rider_last_gps')).toContain('28.5355');
+  });
+
+  it('handles GPS permission denial with explicit fallback banner and manual hub selector', async () => {
+    const mockGeolocation = {
+      getCurrentPosition: vi.fn((_success, error) => {
+        error({
+          code: 1, // PERMISSION_DENIED
+          message: 'User denied geolocation',
+        });
+      }),
+    };
+    Object.defineProperty(window.navigator, 'geolocation', {
+      value: mockGeolocation,
+      configurable: true,
+      writable: true,
+    });
+
+    render(<App />);
+
+    const mapTabs = screen.getAllByRole('button', { name: /Map/i });
+    fireEvent.click(mapTabs[mapTabs.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/GPS Permission Denied/i).length).toBeGreaterThan(0);
+    });
+
+    expect(screen.getAllByRole('button', { name: /Retry/i }).length).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText(/Dispatch Hub Fallback/i).length).toBeGreaterThan(0);
+
+    // Select alternative hub
+    const hubSelects = screen.getAllByLabelText(/Dispatch Hub Fallback/i);
+    fireEvent.change(hubSelects[0], { target: { value: 'cp-delhi' } });
+
+    expect(localStorage.getItem('wynkie_rider_manual_hub')).toBe('cp-delhi');
+  });
+
+  it('displays offline status warning and pauses dispatch tracking when rider goes offline', () => {
+    render(<App />);
+
+    // Toggle offline
+    const availabilityBtn = screen.getByTitle(/Toggle Rider Availability/i);
+    fireEvent.click(availabilityBtn);
+    expect(screen.getByText('OFFLINE')).toBeInTheDocument();
+
+    // Navigate to Map
+    const mapTabs = screen.getAllByRole('button', { name: /Map/i });
+    fireEvent.click(mapTabs[mapTabs.length - 1]);
+
+    expect(screen.getAllByText(/Rider Offline:/i).length).toBeGreaterThan(0);
   });
 });

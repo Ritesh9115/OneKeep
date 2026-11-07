@@ -47,7 +47,7 @@ jobs:
         run: npm ci
 
       - name: Generate Prisma Client
-        run: npx prisma generate --schema=prisma/schema.prisma
+        run: npm run prisma:generate
 
       - name: Verify Generated Prisma Client (Sanity Check)
         run: |
@@ -61,7 +61,7 @@ jobs:
             }
             const resolved = require.resolve('@prisma/client');
             console.log('Resolved @prisma/client:', resolved);
-            const { getPrismaClient } = require('./src/infrastructure/prisma/client');
+            const { getPrismaClient } = require('./backend/src/infrastructure/prisma/client');
             const client = getPrismaClient();
             if (!client) {
               console.error('FATAL: getPrismaClient() returned null');
@@ -71,10 +71,10 @@ jobs:
           "
 
       - name: Validate Prisma Schema
-        run: npx prisma validate
+        run: npm run prisma:validate
 
       - name: Validate Prisma Formatting
-        run: npx prisma format --check
+        run: npm run prisma:format
 
       - name: Run Core Platform Test Suite (Unit & Domain Tests)
         run: npm run test:platform
@@ -83,20 +83,27 @@ jobs:
         run: npm run test:mod12
 
   apps-verify:
-    name: Web Portals Build & Test (Shop, Marketing, Vendor, Admin, Delivery)
+    name: Web Portals Build & Test (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [26, 24]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure Node.js (24)
+      - name: Configure Node.js (${{ matrix.node-version }})
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
 
-      - name: Install shop dependencies
-        run: npm --prefix shop ci
+      - name: Install dependencies (npm ci)
+        run: npm ci
 
       - name: Test Shop Application (shop.wynkie.in)
         run: npm run test:shop

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   MapPin, 
   Navigation, 
@@ -10,13 +10,97 @@ import {
   User, 
   ArrowRight,
   Layers,
-  LocateFixed
+  LocateFixed,
+  AlertTriangle,
+  RefreshCw,
+  Radio,
+  CheckCircle2
 } from 'lucide-react';
 
-export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask }) {
+const FALLBACK_HUBS = [
+  { id: 'noida-62', name: 'Noida Sector 62 Dispatch Hub', lat: 28.6280, lng: 77.3649 },
+  { id: 'indirapuram', name: 'Indirapuram Express Hub', lat: 28.6415, lng: 77.3712 },
+  { id: 'cp-delhi', name: 'Connaught Place Central Hub', lat: 28.6315, lng: 77.2167 },
+  { id: 'cybercity', name: 'Gurugram Cyber Hub Point', lat: 28.4950, lng: 77.0895 },
+];
+
+export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnline = true }) {
   const [selectedTaskId, setSelectedTaskId] = useState(
     initialSelectedTask ? initialSelectedTask.id : (tasks[0]?.id || '')
   );
+
+  // GPS Telemetry State: 'CHECKING' | 'LIVE' | 'DENIED' | 'UNAVAILABLE' | 'SIMULATED'
+  const [gpsStatus, setGpsStatus] = useState('CHECKING');
+  const [gpsCoords, setGpsCoords] = useState(() => {
+    try {
+      const saved = localStorage.getItem('wynkie_rider_last_gps');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [selectedHubId, setSelectedHubId] = useState(() => {
+    try {
+      return localStorage.getItem('wynkie_rider_manual_hub') || 'noida-62';
+    } catch {
+      return 'noida-62';
+    }
+  });
+  const [isRetrying, setIsRetrying] = useState(false);
+
+  // Acquire or refresh device GPS telemetry
+  const requestLocation = useCallback(() => {
+    setIsRetrying(true);
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('UNAVAILABLE');
+      setIsRetrying(false);
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const liveCoords = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy || 10,
+          timestamp: position.timestamp || Date.now(),
+        };
+        setGpsCoords(liveCoords);
+        setGpsStatus('LIVE');
+        setIsRetrying(false);
+        try {
+          localStorage.setItem('wynkie_rider_last_gps', JSON.stringify(liveCoords));
+        } catch {}
+      },
+      (error) => {
+        setIsRetrying(false);
+        if (error.code === 1) {
+          // PERMISSION_DENIED
+          setGpsStatus('DENIED');
+        } else if (error.code === 2) {
+          // POSITION_UNAVAILABLE
+          setGpsStatus('UNAVAILABLE');
+        } else {
+          // TIMEOUT or OTHER
+          setGpsStatus('SIMULATED');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    requestLocation();
+  }, [requestLocation]);
+
+  const activeHub = FALLBACK_HUBS.find((h) => h.id === selectedHubId) || FALLBACK_HUBS[0];
+
+  const handleHubChange = (hubId) => {
+    setSelectedHubId(hubId);
+    try {
+      localStorage.setItem('wynkie_rider_manual_hub', hubId);
+    } catch {}
+  };
 
   const currentTask = tasks.find((t) => t.id === selectedTaskId) || tasks[0];
 
@@ -32,7 +116,12 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask }) {
     );
   }
 
-  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+  // Determine active coordinates to display and link
+  const currentCoords = gpsStatus === 'LIVE' && gpsCoords
+    ? gpsCoords
+    : { lat: activeHub.lat, lng: activeHub.lng, accuracy: 25 };
+
+  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${currentCoords.lat},${currentCoords.lng}&destination=${encodeURIComponent(
     currentTask.customer.address
   )}`;
 
@@ -57,6 +146,117 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask }) {
         </div>
       )}
 
+      {/* GPS Status Telemetry Banner (Transparent Disclosure of Live vs Simulated GPS) */}
+      <div className="rounded-2xl border p-3 text-xs transition-colors duration-200">
+        {gpsStatus === 'LIVE' ? (
+          <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 -m-3 p-3 rounded-2xl border border-emerald-500/20">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+              <LocateFixed className="w-4 h-4 text-emerald-500 shrink-0" />
+              <div>
+                <span className="font-extrabold">VERIFIED LIVE SATELLITE GPS</span>
+                <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 font-mono">
+                  {currentCoords.lat.toFixed(4)}°N, {currentCoords.lng.toFixed(4)}°E (±{Math.round(currentCoords.accuracy)}m)
+                </span>
+              </div>
+            </div>
+            <button
+              onClick={requestLocation}
+              disabled={isRetrying}
+              className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 flex items-center gap-1 transition-colors"
+              title="Refresh GPS Fix"
+            >
+              <RefreshCw className={`w-3 h-3 ${isRetrying ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        ) : gpsStatus === 'DENIED' ? (
+          <div className="space-y-2 bg-amber-500/10 -m-3 p-3 rounded-2xl border border-amber-500/20 text-amber-800 dark:text-amber-200">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-extrabold block">GPS Permission Denied</span>
+                  <span className="text-[11px] opacity-90">
+                    Browser location permission was denied. Live satellite telemetry is unavailable. Showing simulated hub route fallback.
+                  </span>
+                </div>
+              </div>
+              <button
+                onClick={requestLocation}
+                disabled={isRetrying}
+                className="shrink-0 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 flex items-center gap-1"
+              >
+                <RefreshCw className={`w-3 h-3 ${isRetrying ? 'animate-spin' : ''}`} />
+                <span>Retry</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-2 pt-1 border-t border-amber-500/20 text-[11px]">
+              <span className="font-bold opacity-80 shrink-0">Manual Hub:</span>
+              <select
+                aria-label="Dispatch Hub Fallback"
+                value={selectedHubId}
+                onChange={(e) => handleHubChange(e.target.value)}
+                className="bg-white/80 dark:bg-zinc-800/80 border border-amber-500/30 rounded-lg px-2 py-0.5 text-[11px] font-medium outline-none"
+              >
+                {FALLBACK_HUBS.map((hub) => (
+                  <option key={hub.id} value={hub.id}>
+                    {hub.name} ({hub.lat}°N, {hub.lng}°E)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2 bg-blue-500/10 -m-3 p-3 rounded-2xl border border-blue-500/20 text-blue-900 dark:text-blue-200">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Radio className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 animate-pulse" />
+                <div>
+                  <span className="font-extrabold">[DEMO SIMULATED GPS TELEMETRY]</span>
+                  <span className="block text-[11px] opacity-80 font-mono">
+                    Simulated Hub: {activeHub.name} ({activeHub.lat.toFixed(4)}°N, {activeHub.lng.toFixed(4)}°E)
+                  </span>
+                </div>
+              </div>
+              <button
+                onClick={requestLocation}
+                disabled={isRetrying}
+                className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-800 dark:text-blue-200 flex items-center gap-1 transition-colors"
+              >
+                <LocateFixed className="w-3 h-3" />
+                <span>Enable Real GPS</span>
+              </button>
+            </div>
+            <div className="flex items-center gap-2 pt-1 border-t border-blue-500/20 text-[11px]">
+              <span className="font-bold opacity-80 shrink-0">Select Simulation Hub:</span>
+              <select
+                aria-label="Simulation Hub Selector"
+                value={selectedHubId}
+                onChange={(e) => handleHubChange(e.target.value)}
+                className="bg-white/80 dark:bg-zinc-800/80 border border-blue-500/30 rounded-lg px-2 py-0.5 text-[11px] font-medium outline-none"
+              >
+                {FALLBACK_HUBS.map((hub) => (
+                  <option key={hub.id} value={hub.id}>
+                    {hub.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Offline Status Warning */}
+      {!isOnline && (
+        <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            <strong>Rider Offline:</strong> Location telemetry broadcasts and dispatch updates are paused. Switch to <strong>ONLINE</strong> in the header to resume live routing.
+          </span>
+        </div>
+      )}
+
       {/* Primary Map Simulation Card */}
       <div className="relative rounded-3xl overflow-hidden border border-[var(--border-line)] bg-zinc-900 shadow-lg text-white">
         {/* Visual Map Surface */}
@@ -73,8 +273,10 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask }) {
           {/* Top Overlaid Route Metrics Bar */}
           <div className="relative z-10 flex items-center justify-between gap-2 bg-black/60 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-white/10 text-xs">
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
-              <span className="font-extrabold tracking-wide text-white">GPS LIVE ROUTE</span>
+              <span className={`w-2.5 h-2.5 rounded-full ${gpsStatus === 'LIVE' ? 'bg-emerald-400 animate-ping' : 'bg-blue-400'}`} />
+              <span className="font-extrabold tracking-wide text-white">
+                {gpsStatus === 'LIVE' ? 'GPS LIVE ROUTE' : 'DISPATCH ROUTE (SIMULATED)'}
+              </span>
             </div>
             <div className="flex items-center gap-3">
               <span className="font-bold text-[#FF8A65]">{currentTask.distanceKm} KM</span>
@@ -87,11 +289,15 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask }) {
           <div className="relative z-10 my-auto flex items-center justify-around px-2">
             {/* 1. Rider Point */}
             <div className="flex flex-col items-center">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/40 ring-4 ring-emerald-500/20 animate-bounce">
+              <div className={`w-10 h-10 rounded-2xl text-white flex items-center justify-center shadow-lg ring-4 ${
+                gpsStatus === 'LIVE'
+                  ? 'bg-emerald-500 shadow-emerald-500/40 ring-emerald-500/20 animate-bounce'
+                  : 'bg-blue-600 shadow-blue-500/40 ring-blue-500/20'
+              }`}>
                 <Navigation className="w-5 h-5 rotate-45" />
               </div>
-              <span className="mt-1.5 text-[10px] font-extrabold uppercase bg-emerald-950/80 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                You (Rider)
+              <span className="mt-1.5 text-[10px] font-extrabold uppercase bg-zinc-900/90 text-white px-2 py-0.5 rounded-full border border-white/20">
+                You ({gpsStatus === 'LIVE' ? 'Live GPS' : 'Hub Anchor'})
               </span>
             </div>
 
@@ -133,9 +339,13 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask }) {
           </div>
 
           {/* Bottom Floating Control Bar */}
-          <div className="relative z-10 flex items-center justify-between gap-2">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-zinc-300 font-mono">
-              GPS: 28.628°N, 77.3649°E (Accuracy ±4m)
+              {gpsStatus === 'LIVE' ? (
+                `GPS: ${currentCoords.lat.toFixed(4)}°N, ${currentCoords.lng.toFixed(4)}°E (±${Math.round(currentCoords.accuracy)}m)`
+              ) : (
+                `[SIMULATED]: ${currentCoords.lat.toFixed(4)}°N, ${currentCoords.lng.toFixed(4)}°E (${activeHub.name})`
+              )}
             </span>
             <a
               href={googleMapsUrl}
@@ -201,4 +411,3 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask }) {
     </div>
   );
 }
-
