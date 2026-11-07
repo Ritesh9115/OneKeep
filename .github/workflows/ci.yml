@@ -16,8 +16,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  verify:
-    name: Platform Regression & Architecture Integrity (Node ${{ matrix.node-version }})
+  backend-verify:
+    name: Backend Platform Integrity (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
 
     strategy:
@@ -41,6 +41,7 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
 
       - name: Install dependencies (npm ci)
         run: npm ci
@@ -75,8 +76,54 @@ jobs:
       - name: Validate Prisma Formatting
         run: npx prisma format --check
 
-      - name: Run Core Platform Test Suite (618 Unit & Domain Tests)
+      - name: Run Core Platform Test Suite (Unit & Domain Tests)
         run: npm run test:platform
 
       - name: Run MOD-12 Dedicated Test Suite
         run: npm run test:mod12
+
+  apps-verify:
+    name: Web Portals Build & Test (Shop, Marketing, Vendor, Admin, Delivery)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js (24)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install shop dependencies
+        run: npm --prefix shop ci
+
+      - name: Test Shop Application (shop.wynkie.in)
+        run: npm run test:shop
+
+      - name: Build Shop Application
+        run: npm run build:shop
+
+      - name: Test Marketing Website (wynkie.in)
+        run: npm run test:marketing
+
+      - name: Build Marketing Website
+        run: npm run build:marketing
+
+      - name: Test Vendor Portal (vendor.wynkie.in)
+        run: npm run test:vendor
+
+      - name: Build Vendor Portal
+        run: npm run build:vendor
+
+      - name: Test Admin Console (admin.wynkie.in)
+        run: npm run test:admin
+
+      - name: Build Admin Console
+        run: npm run build:admin
+
+      - name: Test Delivery Partner App (delivery.wynkie.in)
+        run: npm run test:delivery
+
+      - name: Build Delivery Partner App
+        run: npm run build:delivery

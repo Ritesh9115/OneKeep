@@ -1,0 +1,180 @@
+import React from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ThemeProvider } from './context/ThemeContext';
+import { LanguageProvider } from './context/LanguageContext';
+import { AuthProvider } from './context/AuthContext';
+import { CartProvider } from './context/CartContext';
+import { Navbar } from './components/navigation/Navbar';
+import { Footer } from './components/navigation/Footer';
+import { MobileBottomNav } from './components/navigation/MobileBottomNav';
+import { CartDrawer } from './components/cart/CartDrawer';
+import { AuthModal } from './features/auth/AuthModal';
+
+// Route-Level Dynamic Code Splitting (React.lazy)
+const HomePage = React.lazy(() => import('./features/home/HomePage').then((m) => ({ default: m.HomePage || m.default })));
+const DiscoveryPage = React.lazy(() => import('./features/discovery/DiscoveryPage').then((m) => ({ default: m.DiscoveryPage || m.default })));
+const SearchPage = React.lazy(() => import('./features/search/SearchPage').then((m) => ({ default: m.SearchPage || m.default })));
+const ReelsPage = React.lazy(() => import('./features/reels/ReelsPage').then((m) => ({ default: m.ReelsPage || m.default })));
+const CartPage = React.lazy(() => import('./features/cart/CartPage').then((m) => ({ default: m.CartPage || m.default })));
+const CheckoutPage = React.lazy(() => import('./features/checkout/CheckoutPage').then((m) => ({ default: m.CheckoutPage || m.default })));
+const OrdersPage = React.lazy(() => import('./features/orders/OrdersPage').then((m) => ({ default: m.OrdersPage || m.default })));
+const MessagesPage = React.lazy(() => import('./features/messaging/MessagesPage').then((m) => ({ default: m.MessagesPage || m.default })));
+const ProfilePage = React.lazy(() => import('./features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage || m.default })));
+const ProductDetailPage = React.lazy(() => import('./features/products/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage || m.default })));
+const ShopDetailPage = React.lazy(() => import('./features/shops/ShopDetailPage').then((m) => ({ default: m.ShopDetailPage || m.default })));
+const SettingsPage = React.lazy(() => import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage || m.default })));
+const SecuritySettingsPage = React.lazy(() => import('./features/settings/SecuritySettingsPage').then((m) => ({ default: m.SecuritySettingsPage || m.default })));
+
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
+
+import { WynkieLoader } from './components/ui';
+import { useLenis } from './hooks/useLenis';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 1000 * 60 * 2, // 2 minutes
+      retry: 1,
+    },
+  },
+});
+
+function AppLayout() {
+  useLenis();
+
+  return (
+    <div className="flex flex-col min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors pb-16 md:pb-0">
+      {/* Sticky Global Navigation */}
+      <Navbar />
+
+      {/* Main Route View */}
+      <main className="flex-1">
+        <React.Suspense
+          fallback={
+            <div className="min-safe-h flex items-center justify-center py-24">
+              <WynkieLoader size="sm" message="Loading experience..." />
+            </div>
+          }
+        >
+          <Routes>
+            {/* Public Routes */}
+            <Route path="/" element={<HomePage />} />
+            <Route path="/home" element={<HomePage />} />
+            <Route path="/discover" element={<DiscoveryPage />} />
+            <Route path="/explore" element={<DiscoveryPage />} />
+            <Route path="/search" element={<SearchPage />} />
+            <Route path="/products/:slug" element={<ProductDetailPage />} />
+            <Route path="/shops/:slug" element={<ShopDetailPage />} />
+            <Route path="/reels" element={<ReelsPage />} />
+            <Route path="/reels/:id" element={<ReelsPage />} />
+            <Route path="/cart" element={<CartPage />} />
+
+            {/* Protected Routes */}
+            <Route
+              path="/checkout"
+              element={
+                <ProtectedRoute>
+                  <CheckoutPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/orders"
+              element={
+                <ProtectedRoute>
+                  <OrdersPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/messages"
+              element={
+                <ProtectedRoute>
+                  <MessagesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/profile"
+              element={
+                <ProtectedRoute>
+                  <ProfilePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/u/:username"
+              element={
+                <ProtectedRoute>
+                  <ProfilePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                <ProtectedRoute>
+                  <SettingsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/settings/security"
+              element={
+                <ProtectedRoute>
+                  <SecuritySettingsPage />
+                </ProtectedRoute>
+              }
+            />
+
+            {/* Dedicated Route for Mascot Loader Inspection & QA */}
+            <Route
+              path="/loader"
+              element={
+                <div className="min-h-[80vh] flex items-center justify-center p-6 bg-gradient-blush-hero">
+                  <WynkieLoader size="lg" message="WYNKIE is locating nearby shops & services..." />
+                </div>
+              }
+            />
+
+            {/* Catch-all */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </React.Suspense>
+      </main>
+
+      {/* Slide-over Cart Drawer */}
+      <CartDrawer />
+
+      {/* Phone OTP & Demo Auth Modal */}
+      <AuthModal />
+
+      {/* Global Footer */}
+      <Footer />
+
+      {/* Mobile Sticky Bottom Navigation */}
+      <MobileBottomNav />
+    </div>
+  );
+}
+
+export const App = () => {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <LanguageProvider>
+          <AuthProvider>
+            <CartProvider>
+              <BrowserRouter>
+                <AppLayout />
+              </BrowserRouter>
+            </CartProvider>
+          </AuthProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+};
+
+export default App;

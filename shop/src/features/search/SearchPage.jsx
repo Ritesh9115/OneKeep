@@ -1,0 +1,435 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Search,
+  Sparkles,
+  SlidersHorizontal,
+  Star,
+  Check,
+  ShoppingBag,
+  Store,
+  AlertCircle,
+  X,
+  Layers,
+  ArrowUpDown,
+} from 'lucide-react';
+import { searchService } from '../../services/api/searchService';
+import { ListingCard } from '../discovery/components/ListingCard';
+import { ProductDetailModal } from '../discovery/components/ProductDetailModal';
+import { VendorDetailModal } from '../discovery/components/VendorDetailModal';
+import { WynkieLoader } from '../../components/ui';
+import { DEMO_SHOPS } from '../../config/demoData';
+
+const SEARCH_CATEGORIES = [
+  { id: 'all', label: 'All Verticals' },
+  { id: 'groceries', label: 'Groceries' },
+  { id: 'electronics', label: 'Electronics' },
+  { id: 'restaurants', label: 'Food & Bakery' },
+  { id: 'services', label: 'Repairs & Services' },
+  { id: 'rentals', label: 'Rentals & Gear' },
+  { id: 'fashion', label: 'Fashion & Shoes' },
+];
+
+const SEARCH_PROMPTS = [
+  'iPhone 15 back cover under ₹500',
+  'Amul Gold full cream milk 1L',
+  'Belgian chocolate truffle cake',
+  'Sony A7 camera rental 2 days',
+  'iPhone screen replacement service',
+];
+
+export const SearchPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const initialQuery = searchParams.get('q') || '';
+  const initialCategory = searchParams.get('category') || 'all';
+
+  const [query, setQuery] = useState(initialQuery);
+  const [useGenerative, setUseGenerative] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
+  const [activeTab, setActiveTab] = useState('ALL'); // ALL, PRODUCTS, SHOPS
+
+  // Filters
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [sortBy, setSortBy] = useState('relevance');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [minRating, setMinRating] = useState(0);
+  const [inStockOnly, setInStockOnly] = useState(false);
+
+  // Results
+  const [results, setResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState(null);
+  const [hasSearched, setHasSearched] = useState(Boolean(initialQuery || initialCategory !== 'all'));
+
+  // Modals
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [selectedVendorId, setSelectedVendorId] = useState(null);
+  const [selectedVendorName, setSelectedVendorName] = useState('Local Merchant');
+
+  const executeSearch = useCallback(
+    async (q, cat, genMode, sort, minP, maxP, inStock) => {
+      const trimmed = (q || '').trim();
+      const hasCat = cat && cat !== 'all';
+
+      if (!trimmed && !hasCat) {
+        setHasSearched(false);
+        setResults([]);
+        setSearchError(null);
+        return;
+      }
+
+      setIsSearching(true);
+      setSearchError(null);
+      setHasSearched(true);
+
+      try {
+        const fullQuery = trimmed || (hasCat ? cat : '');
+        const data = await searchService.search({
+          q: fullQuery,
+          category: hasCat ? cat : undefined,
+          useGenerative: genMode,
+          minPrice: minP ? parseFloat(minP) : undefined,
+          maxPrice: maxP ? parseFloat(maxP) : undefined,
+          sortBy: sort,
+          inStockOnly: inStock,
+          limit: 40,
+        });
+        setResults(data.results || []);
+        setSearchError(null);
+      } catch (err) {
+        setSearchError(err.message || 'Search service temporarily unavailable');
+        setResults([]);
+      } finally {
+        setIsSearching(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+  }, [selectedCategory, sortBy, inStockOnly, executeSearch]);
+
+  const handleSubmit = (e) => {
+    e?.preventDefault();
+    setSearchParams((prev) => {
+      if (query) prev.set('q', query);
+      else prev.delete('q');
+      if (selectedCategory !== 'all') prev.set('category', selectedCategory);
+      else prev.delete('category');
+      return prev;
+    });
+    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+  };
+
+  const handleSelectCategory = (catId) => {
+    setSelectedCategory(catId);
+    setSearchParams((prev) => {
+      if (catId !== 'all') prev.set('category', catId);
+      else prev.delete('category');
+      return prev;
+    });
+  };
+
+  // Filter matched shops
+  const matchedShops = useMemo(() => {
+    const qClean = (query || '').toLowerCase().trim();
+    const catClean = selectedCategory.toLowerCase();
+
+    return DEMO_SHOPS.filter((shop) => {
+      if (catClean !== 'all' && !shop.category.toLowerCase().includes(catClean) && shop.vertical.toLowerCase() !== catClean) {
+        return false;
+      }
+      if (qClean) {
+        return (
+          shop.name.toLowerCase().includes(qClean) ||
+          shop.category.toLowerCase().includes(qClean) ||
+          shop.address.toLowerCase().includes(qClean)
+        );
+      }
+      return true;
+    });
+  }, [query, selectedCategory]);
+
+  const displayedProducts = useMemo(() => {
+    if (activeTab === 'SHOPS') return [];
+    let items = [...results];
+    if (minRating > 0) {
+      items = items.filter(() => true);
+    }
+    return items;
+  }, [results, activeTab, minRating]);
+
+  return (
+    <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] py-6">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+        {/* Search Header Bar */}
+        <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-4 sm:p-6 shadow-sm space-y-4">
+          <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row items-center gap-3">
+            <div className="relative flex-1 w-full">
+              <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                placeholder={useGenerative ? 'Ask AI: "Find dairy products near me under ₹200"' : 'Search products, shops, services...'}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="w-full pl-12 pr-10 py-3.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    executeSearch('', selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+                  }}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              {/* AI Natural Language Toggle */}
+              <button
+                type="button"
+                onClick={() => setUseGenerative((prev) => !prev)}
+                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl text-xs font-semibold border transition-all ${
+                  useGenerative
+                    ? 'bg-gradient-to-r from-[#FF5A1F] to-[#FFC83D] text-white border-transparent shadow-sm'
+                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)] border-[var(--border-line)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>AI Mode</span>
+              </button>
+
+              <button
+                type="submit"
+                className="flex-1 sm:flex-initial px-6 py-3 rounded-2xl bg-[var(--brand-primary)] text-white text-xs font-bold hover:opacity-90 transition-opacity shadow-sm"
+              >
+                Search
+              </button>
+            </div>
+          </form>
+
+          {/* Prompt Chips */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-1">
+            <span className="text-[11px] font-semibold text-[var(--text-muted)] shrink-0">Try:</span>
+            {SEARCH_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                onClick={() => {
+                  setQuery(prompt);
+                  executeSearch(prompt, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+                }}
+                className="text-[11px] px-3 py-1.5 rounded-full bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--brand-primary)] hover:border-[var(--brand-primary)] border border-transparent whitespace-nowrap transition-colors shrink-0"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+
+          {/* Category Pills Bar */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-[var(--border-line)]">
+            {SEARCH_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => handleSelectCategory(cat.id)}
+                className={`text-xs font-semibold px-3.5 py-1.5 rounded-full border transition-all shrink-0 ${
+                  selectedCategory === cat.id
+                    ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)] shadow-sm'
+                    : 'bg-[var(--bg-card)] text-[var(--text-muted)] border-[var(--border-line)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* View Tabs & Advanced Filters Row */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-2 bg-[var(--bg-secondary)] p-1 rounded-2xl border border-[var(--border-line)] text-xs font-semibold">
+            <button
+              onClick={() => setActiveTab('ALL')}
+              className={`px-3.5 py-1.5 rounded-xl transition-all ${
+                activeTab === 'ALL'
+                  ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              All Results ({results.length + matchedShops.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('PRODUCTS')}
+              className={`px-3.5 py-1.5 rounded-xl transition-all ${
+                activeTab === 'PRODUCTS'
+                  ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              Products ({results.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('SHOPS')}
+              className={`px-3.5 py-1.5 rounded-xl transition-all ${
+                activeTab === 'SHOPS'
+                  ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              Shops ({matchedShops.length})
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end text-xs">
+            {/* Sort Dropdown */}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-line)] text-[var(--text-main)] font-medium focus:outline-none focus:border-[var(--brand-primary)]"
+            >
+              <option value="relevance">Sort: Relevance</option>
+              <option value="price_asc">Price: Low to High</option>
+              <option value="price_desc">Price: High to Low</option>
+            </select>
+
+            <button
+              onClick={() => setInStockOnly((prev) => !prev)}
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border font-semibold transition-all ${
+                inStockOnly
+                  ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500'
+                  : 'bg-[var(--bg-card)] text-[var(--text-muted)] border-[var(--border-line)]'
+              }`}
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>In Stock</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Content Region */}
+        {isSearching ? (
+          <div className="py-16 flex justify-center">
+            <WynkieLoader size="sm" message="Searching nearby stores and inventory..." />
+          </div>
+        ) : searchError ? (
+          <div className="p-8 rounded-3xl bg-[var(--bg-card)] border border-red-500/20 text-center space-y-3">
+            <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-500 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <h4 className="font-semibold text-sm text-[var(--text-main)]">Search Error</h4>
+            <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto">{searchError}</p>
+            <button
+              onClick={() => executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly)}
+              className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold hover:opacity-90"
+            >
+              Retry Search
+            </button>
+          </div>
+        ) : displayedProducts.length === 0 && matchedShops.length === 0 ? (
+          <div className="p-12 text-center bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl space-y-3">
+            <ShoppingBag className="w-10 h-10 text-[var(--text-muted)] mx-auto opacity-40" />
+            <h4 className="font-bold text-base text-[var(--text-main)]">No matches found</h4>
+            <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
+              Try searching with broader terms, check the category filter, or switch to AI mode for natural language query interpretation.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-8">
+            {/* Matched Shops Section */}
+            {(activeTab === 'ALL' || activeTab === 'SHOPS') && matchedShops.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="font-display font-bold text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                  <Store className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Nearby Shops ({matchedShops.length})</span>
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {matchedShops.map((shop) => (
+                    <div
+                      key={shop.id}
+                      onClick={() => {
+                        setSelectedVendorId(shop.id);
+                        setSelectedVendorName(shop.name);
+                      }}
+                      className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:border-[var(--brand-primary)] transition-all cursor-pointer flex items-center gap-3.5 group shadow-sm"
+                    >
+                      <img
+                        src={shop.avatar}
+                        alt={shop.name}
+                        className="w-12 h-12 rounded-xl object-cover border border-[var(--border-line)] group-hover:scale-105 transition-transform"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] truncate group-hover:text-[var(--brand-primary)] transition-colors">
+                          {shop.name}
+                        </h4>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">{shop.category}</p>
+                        <div className="flex items-center gap-2 pt-1 text-[10px] text-[var(--text-muted)]">
+                          <span className="flex items-center gap-0.5 text-amber-500 font-bold">
+                            <Star className="w-3 h-3 fill-amber-500" />
+                            {shop.rating}
+                          </span>
+                          <span>•</span>
+                          <span>{shop.distance}</span>
+                          <span>•</span>
+                          <span className="text-emerald-600 font-semibold">{shop.deliveryTime}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Matched Products Section */}
+            {(activeTab === 'ALL' || activeTab === 'PRODUCTS') && displayedProducts.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="font-display font-bold text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                  <ShoppingBag className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Products & Services ({displayedProducts.length})</span>
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                  {displayedProducts.map((item) => (
+                    <ListingCard
+                      key={item.id}
+                      item={item}
+                      onOpenDetail={(product) => setSelectedProduct(product)}
+                      onOpenVendor={(vId) => {
+                        setSelectedVendorId(vId);
+                        setSelectedVendorName(item.vendor?.name || 'Local Merchant');
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modals */}
+      {selectedProduct && (
+        <ProductDetailModal
+          product={selectedProduct}
+          onClose={() => setSelectedProduct(null)}
+        />
+      )}
+
+      {selectedVendorId && (
+        <VendorDetailModal
+          vendorId={selectedVendorId}
+          vendorName={selectedVendorName}
+          onClose={() => setSelectedVendorId(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default SearchPage;
+

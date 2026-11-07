@@ -1,6 +1,31 @@
+# Dependencies
 node_modules/
+*/node_modules/
+**/node_modules/
+
+# Environment files and credentials
 .env
-*.log
+*.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Build and runtime outputs
 dist/
 build/
+*/dist/
+*/build/
+**/dist/
+**/build/
+
+# Logs and databases
+*.log
+npm-debug.log*
+
+# OS and IDE files
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/

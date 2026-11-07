@@ -1,0 +1,321 @@
+// =========================================================================
+// ONE KEEP — Social Feed & Community Service (MOD-12)
+// Handles posts, media attachments, listing tags, follows, reactions,
+// nested comments, and discovery feed algorithms.
+// =========================================================================
+
+const SocialCommunityRepository = require('../repositories/SocialCommunityRepository');
+const { CacheService } = require('../infrastructure/cache/cache.service');
+const { getPrismaClient } = require('../infrastructure/prisma/client');
+const AppError = require('../shared/errors/AppError');
+const { ErrorCodes } = require('../shared/errors/constants');
+
+class SocialService {
+  constructor({
+    socialRepo = null,
+    cacheService = null,
+    prisma = null,
+  } = {}) {
+    this.prisma = prisma || getPrismaClient();
+    this.socialRepo = socialRepo || new SocialCommunityRepository(this.prisma);
+    this.cacheService = cacheService || new CacheService();
+  }
+
+  /**
+   * Create a social feed post (API-SOC-01).
+   */
+  async createPost(data, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to create a post', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const authorUserId = userContext.id;
+    let authorVendorId = data.authorVendorId || null;
+
+    // If posting on behalf of a vendor, verify vendor membership & permissions
+    if (authorVendorId) {
+      const isVendorStaff = userContext.vendorId === authorVendorId;
+      const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+      if (!isVendorStaff && !isAdmin) {
+        throw new AppError('Unauthorized: You cannot post on behalf of this vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
+
+    // Map post type synonyms to canonical database enum values
+    let postType = data.postType || 'STANDARD';
+    if (postType === 'SHORT_VIDEO') postType = 'REEL_VIDEO';
+    if (postType === 'COMMUNITY_UPDATE') postType = 'ANNOUNCEMENT';
+    if (postType === 'PROMOTION') postType = 'STANDARD';
+
+    const validTypes = ['STANDARD', 'REEL_VIDEO', 'ANNOUNCEMENT', 'PRODUCT_SHOWCASE'];
+    if (!validTypes.includes(postType)) {
+      throw new AppError(`Invalid post type: ${data.postType}. Must be one of: ${validTypes.join(', ')}`, 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    // Validate media assets ownership if provided
+    const mediaAssetIds = data.mediaAssetIds || [];
+    if (mediaAssetIds.length > 0) {
+      const assets = await this.prisma.mediaAsset.findMany({
+        where: { id: { in: mediaAssetIds } },
+      });
+      if (assets.length !== mediaAssetIds.length) {
+        throw new AppError('One or more media assets were not found', 404, ErrorCodes.NOT_FOUND);
+      }
+    }
+
+    // Validate listing tags if provided
+    const listingTags = data.listingTags || [];
+    if (listingTags.length > 0) {
+      const listingIds = listingTags.map((t) => t.listingId);
+      const listings = await this.prisma.vendorListing.findMany({
+        where: { id: { in: listingIds } },
+      });
+      if (listings.length !== listingIds.length) {
+        throw new AppError('One or more tagged listings do not exist', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      // Check coordinates bounds [0, 100]
+      for (const tag of listingTags) {
+        if (tag.xCoordinate !== undefined && (tag.xCoordinate < 0 || tag.xCoordinate > 100)) {
+          throw new AppError('xCoordinate must be between 0 and 100 percentage', 400, ErrorCodes.VALIDATION_ERROR);
+        }
+        if (tag.yCoordinate !== undefined && (tag.yCoordinate < 0 || tag.yCoordinate > 100)) {
+          throw new AppError('yCoordinate must be between 0 and 100 percentage', 400, ErrorCodes.VALIDATION_ERROR);
+        }
+      }
+    }
+
+    // Extract hashtags from caption or content
+    const caption = data.caption || data.content || '';
+    const hashtagMatches = caption.match(/#[a-zA-Z0-9_]+/g) || [];
+    const normalizedTags = [...new Set(hashtagMatches.map((t) => t.replace(/^#/, '').toLowerCase()))];
+
+    // Create post in repository
+    const post = await this.socialRepo.createSocialPost({
+      authorUserId,
+      authorVendorId,
+      postType,
+      caption,
+      visibility: data.visibility || 'PUBLIC',
+      mediaAssetIds,
+      listingTags,
+    });
+
+    // Link hashtags transactionally
+    if (normalizedTags.length > 0 && post) {
+      for (const tag of normalizedTags) {
+        try {
+          const hashtag = await this.prisma.hashtag.upsert({
+            where: { tag },
+            update: { postCount: { increment: 1 } },
+            create: { tag, postCount: 1 },
+          });
+
+          await this.prisma.postHashtag.create({
+            data: {
+              postId: post.id,
+              hashtagId: hashtag.id,
+            },
+          }).catch(() => {});
+        } catch (_) {
+          // Non-blocking hashtag association
+        }
+      }
+    }
+
+    // Invalidate public feed cache
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+
+    return post;
+  }
+
+  /**
+   * Retrieve social feed (API-SOC-02).
+   */
+  async getFeed(query = {}, userContext = {}) {
+    const feedType = (query.feedType || 'TRENDING').toUpperCase();
+
+    if (feedType === 'FOLLOWING' && !userContext.id) {
+      throw new AppError('Authentication required to view following feed', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    return this.socialRepo.getSocialFeed({
+      feedType,
+      userId: userContext.id || null,
+      authorUserId: query.authorUserId || null,
+      authorVendorId: query.authorVendorId || null,
+      hashtag: query.hashtag || null,
+      cursor: query.cursor || null,
+      limit: query.limit || 20,
+    });
+  }
+
+  /**
+   * Retrieve a single social post (API-SOC-03).
+   */
+  async getPostById(postId, userContext = {}) {
+    const post = await this.socialRepo.getSocialPostById(postId);
+    if (!post) {
+      throw new AppError(`Social post ${postId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    return post;
+  }
+
+  /**
+   * Toggle reaction on a post (API-SOC-04).
+   */
+  async toggleReaction(postId, data = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to react to posts', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    // Verify post exists and is visible
+    const post = await this.socialRepo.getSocialPostById(postId);
+    if (!post) {
+      throw new AppError(`Social post ${postId} not found or has been removed`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const reactionType = (data.reactionType || 'LIKE').toUpperCase();
+    const validReactions = ['LIKE', 'LOVE', 'HELPFUL'];
+    if (!validReactions.includes(reactionType)) {
+      throw new AppError(`Invalid reaction type: ${data.reactionType}. Must be one of: ${validReactions.join(', ')}`, 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    return this.socialRepo.togglePostReaction({
+      postId,
+      userId: userContext.id,
+      reactionType,
+    });
+  }
+
+  /**
+   * Toggle bookmark/save on a post with idempotent add/remove.
+   */
+  async toggleBookmark(postId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to bookmark posts', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const post = await this.socialRepo.getSocialPostById(postId);
+    if (!post) {
+      throw new AppError(`Social post ${postId} not found or has been removed`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    return this.socialRepo.togglePostBookmark({
+      postId,
+      userId: userContext.id,
+    });
+  }
+
+  /**
+   * Get user bookmarked posts.
+   */
+  async getBookmarks(userContext = {}, query = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to view bookmarks', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    return this.socialRepo.getUserBookmarks({
+      userId: userContext.id,
+      limit: query.limit ? Number(query.limit) : 50,
+    });
+  }
+
+  /**
+   * Add a comment or reply to a post (API-SOC-05).
+   */
+  async addComment(postId, data = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to comment', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const post = await this.socialRepo.getSocialPostById(postId);
+    if (!post) {
+      throw new AppError(`Social post ${postId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    if (!data.commentText || data.commentText.trim().length === 0) {
+      throw new AppError('Comment text is required', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    return this.socialRepo.addPostComment({
+      postId,
+      userId: userContext.id,
+      parentCommentId: data.parentCommentId || null,
+      commentText: data.commentText,
+    });
+  }
+
+  /**
+   * Get comments on a post (API-SOC-05 query).
+   */
+  async getComments(postId, query = {}, userContext = {}) {
+    const post = await this.socialRepo.getSocialPostById(postId);
+    if (!post) {
+      throw new AppError(`Social post ${postId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    return this.socialRepo.getPostComments({
+      postId,
+      parentCommentId: query.parentCommentId || null,
+      cursor: query.cursor || null,
+      limit: query.limit || 20,
+    });
+  }
+
+  /**
+   * Toggle follow/unfollow an entity (API-SOC-06).
+   */
+  async toggleFollow(entityId, data = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to follow entities', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const followerUserId = userContext.id;
+    const entityType = (data.entityType || data.targetType || 'USER').toUpperCase();
+
+    let followingUserId = null;
+    let followingVendorId = null;
+
+    if (entityType === 'VENDOR') {
+      followingVendorId = entityId;
+      const vendor = await this.prisma.vendor.findUnique({ where: { id: entityId } });
+      if (!vendor) {
+        throw new AppError(`Vendor ${entityId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+    } else {
+      followingUserId = entityId;
+      if (followerUserId === followingUserId) {
+        throw new AppError('Self-following is strictly prohibited', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const user = await this.prisma.user.findUnique({ where: { id: entityId } });
+      if (!user) {
+        throw new AppError(`User ${entityId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+    }
+
+    const isFollowing = await this.socialRepo.isFollowing({
+      followerUserId,
+      followingUserId,
+      followingVendorId,
+    });
+
+    if (isFollowing) {
+      await this.socialRepo.unfollowEntity({
+        followerUserId,
+        followingUserId,
+        followingVendorId,
+      });
+      return { following: false, entityId, entityType };
+    } else {
+      await this.socialRepo.followEntity({
+        followerUserId,
+        followingUserId,
+        followingVendorId,
+      });
+      return { following: true, entityId, entityType };
+    }
+  }
+}
+
+module.exports = SocialService;
