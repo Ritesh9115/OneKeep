@@ -36,7 +36,7 @@ function getPrismaClient(options = {}) {
       log: config.isDevelopment ? ['warn', 'error'] : ['error'],
     };
 
-    const connectionString = process.env.DATABASE_URL || config.databaseUrl;
+    const connectionString = process.env.DATABASE_URL || config.databaseUrl || 'postgresql://postgres:postgres@localhost:5432/postgres';
     if (connectionString) {
       const poolConfig = resolvePoolConfig({
         connectionString,

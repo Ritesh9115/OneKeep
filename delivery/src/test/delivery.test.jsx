@@ -144,7 +144,8 @@ describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
     });
 
     expect(screen.getAllByText(/28.5355°N, 77.3910°E/i).length).toBeGreaterThan(0);
-    expect(localStorage.getItem('wynkie_rider_last_gps')).toContain('28.5355');
+    expect(sessionStorage.getItem('wynkie_rider_session_gps')).toContain('28.5355');
+    expect(localStorage.getItem('wynkie_rider_last_gps')).toBeNull();
   });
 
   it('handles GPS permission denial with explicit fallback banner and manual hub selector', async () => {

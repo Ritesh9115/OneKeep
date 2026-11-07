@@ -31,9 +31,10 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
 
   // GPS Telemetry State: 'CHECKING' | 'LIVE' | 'DENIED' | 'UNAVAILABLE' | 'SIMULATED'
   const [gpsStatus, setGpsStatus] = useState('CHECKING');
+  // Transient live coordinates kept in-memory / session-limited storage (never persisted to localStorage)
   const [gpsCoords, setGpsCoords] = useState(() => {
     try {
-      const saved = localStorage.getItem('wynkie_rider_last_gps');
+      const saved = sessionStorage.getItem('wynkie_rider_session_gps');
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
@@ -69,7 +70,8 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
         setGpsStatus('LIVE');
         setIsRetrying(false);
         try {
-          localStorage.setItem('wynkie_rider_last_gps', JSON.stringify(liveCoords));
+          // Store transient coordinates in session-limited storage only
+          sessionStorage.setItem('wynkie_rider_session_gps', JSON.stringify(liveCoords));
         } catch {}
       },
       (error) => {
