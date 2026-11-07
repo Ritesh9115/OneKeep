@@ -120,3 +120,4 @@ export function DigitalPodQrModal({ task, qrData, onClose, onSimulatePaymentSucc
     </div>
   );
 }
+

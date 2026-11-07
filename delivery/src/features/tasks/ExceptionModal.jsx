@@ -116,3 +116,4 @@ export function ExceptionModal({ task, onClose, onConfirmException }) {
     </div>
   );
 }
+

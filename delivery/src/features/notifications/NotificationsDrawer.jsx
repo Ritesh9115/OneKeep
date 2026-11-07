@@ -103,3 +103,4 @@ export function NotificationsDrawer({ isOpen, onClose }) {
     </div>
   );
 }
+

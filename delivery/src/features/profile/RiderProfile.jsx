@@ -141,3 +141,4 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
     </div>
   );
 }
+
