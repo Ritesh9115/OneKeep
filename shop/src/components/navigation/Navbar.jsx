@@ -40,6 +40,10 @@ export const Navbar = () => {
 
   return (
     <header className="sticky top-0 z-40 w-full glass-nav border-b border-surface-line transition-colors duration-200">
+      <div className="bg-[#FF5722]/10 border-b border-[#FF5722]/20 py-1 px-4 text-center text-[10px] font-bold text-[#FF5722] tracking-wider uppercase flex items-center justify-center gap-1.5">
+        <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722] animate-pulse" />
+        <span>WYNKIE Soft-Launch Preview • Restricted Testing Environment</span>
+      </div>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-4">
         {/* Left: Logo */}
         <div className="flex items-center gap-6">

@@ -17,7 +17,19 @@ dotenv.config({ path: envPath });
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const PORT = parseInt(process.env.PORT || '4000', 10);
 const DATABASE_URL = process.env.DATABASE_URL || '';
-const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()) : ['*'];
+const rawOrigins = process.env.ALLOWED_ORIGINS || process.env.CORS_ALLOWED_ORIGINS;
+const ALLOWED_ORIGINS = rawOrigins
+  ? rawOrigins.split(',').map(s => s.trim())
+  : [
+      'https://wynkie.in',
+      'https://www.wynkie.in',
+      'https://shop.wynkie.in',
+      'https://vendor.wynkie.in',
+      'https://admin.wynkie.in',
+      'https://delivery.wynkie.in',
+      'https://api.wynkie.in',
+      '*',
+    ];
 
 /**
  * Validate that mandatory environment variables exist

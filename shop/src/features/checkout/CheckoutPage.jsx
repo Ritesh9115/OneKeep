@@ -186,10 +186,22 @@ export const CheckoutPage = () => {
 
             {/* 2. Payment Method */}
             <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-sm space-y-4">
-              <h3 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-[var(--brand-primary)]" />
-                <span>Payment Method</span>
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Payment Method</span>
+                </h3>
+                <span className="text-[10px] uppercase font-extrabold tracking-wider px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                  Sandbox Test Mode
+                </span>
+              </div>
+
+              <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Soft-Launch Testing:</strong> Real payment settlement is disabled. Transactions execute in Cashfree Sandbox mode. Digital POD and test gateway flow are enabled for authorized testing.
+                </span>
+              </div>
 
               <div className="space-y-3">
                 {/* Dynamic QR */}

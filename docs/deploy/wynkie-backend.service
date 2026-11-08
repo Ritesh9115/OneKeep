@@ -1,0 +1,25 @@
+# =========================================================================
+# WYNKIE — Systemd Backend Service Unit
+# Path: /etc/systemd/system/wynkie-backend.service
+# =========================================================================
+
+[Unit]
+Description=WYNKIE Monolithic Backend API Service
+After=network.target postgresql.service redis.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/var/www/wynkie/backend
+Environment=NODE_ENV=production
+EnvironmentFile=/var/www/wynkie/backend/.env
+ExecStart=/usr/bin/node src/server.js
+Restart=always
+RestartSec=5
+StandardOutput=syslog
+StandardError=syslog
+SyslogIdentifier=wynkie-backend
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
