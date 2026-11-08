@@ -1,0 +1,47 @@
+# =========================================================================
+# WYNKIE Monorepo — Production Docker Ignore
+# Excludes local dependencies, git history, runtime artifacts and secrets
+# =========================================================================
+
+# Dependencies (always install cleanly inside container)
+node_modules
+*/node_modules
+**/node_modules
+
+# Build and compilation outputs
+dist
+*/dist
+**/dist
+build
+*/build
+**/build
+
+# Environment files and secrets
+.env
+.env.*
+!.env.docker.example
+*.pem
+*.key
+*.cert
+
+# Version control and agent metadata
+.git
+.github
+.agents
+.gemini
+
+# Logs and debug files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Documentation, screenshots, and visual assets not needed for runtime
+screenshots
+docs
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea
+.vscode

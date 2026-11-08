@@ -1,0 +1,117 @@
+# =========================================================================
+# WYNKIE Monorepo — Local Six-Container Integration Compose File
+# Usage: docker compose --env-file .env.docker up --build
+# =========================================================================
+
+services:
+  # 1. Monolithic Backend API Service
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: wynkie-api:local
+    container_name: wynkie-api
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - path: .env.docker
+        required: false
+      - path: .env
+        required: false
+    environment:
+      - NODE_ENV=production
+      - PORT=4000
+    networks:
+      - wynkie-net
+
+  # 2. Customer Social-Commerce Portal
+  shop:
+    build:
+      context: .
+      dockerfile: shop/Dockerfile
+      args:
+        - VITE_API_BASE_URL=http://localhost:4000/api/v1
+        - VITE_DEMO_MODE=false
+    image: wynkie-shop:local
+    container_name: wynkie-shop
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - wynkie-net
+
+  # 3. Public Marketing Website
+  marketing:
+    build:
+      context: .
+      dockerfile: marketing/Dockerfile
+      args:
+        - VITE_API_BASE_URL=http://localhost:4000/api/v1
+        - VITE_SHOP_URL=http://localhost:3000
+    image: wynkie-marketing:local
+    container_name: wynkie-marketing
+    restart: unless-stopped
+    ports:
+      - "3001:80"
+    depends_on:
+      - backend
+    networks:
+      - wynkie-net
+
+  # 4. Merchant Vendor Hub
+  vendor:
+    build:
+      context: .
+      dockerfile: vendor/Dockerfile
+      args:
+        - VITE_API_BASE_URL=http://localhost:4000/api/v1
+    image: wynkie-vendor:local
+    container_name: wynkie-vendor
+    restart: unless-stopped
+    ports:
+      - "3002:80"
+    depends_on:
+      - backend
+    networks:
+      - wynkie-net
+
+  # 5. Platform Admin Console
+  admin:
+    build:
+      context: .
+      dockerfile: admin/Dockerfile
+      args:
+        - VITE_API_BASE_URL=http://localhost:4000/api/v1
+    image: wynkie-admin:local
+    container_name: wynkie-admin
+    restart: unless-stopped
+    ports:
+      - "3003:80"
+    depends_on:
+      - backend
+    networks:
+      - wynkie-net
+
+  # 6. Delivery Partner App
+  delivery:
+    build:
+      context: .
+      dockerfile: delivery/Dockerfile
+      args:
+        - VITE_API_BASE_URL=http://localhost:4000/api/v1
+    image: wynkie-delivery:local
+    container_name: wynkie-delivery
+    restart: unless-stopped
+    ports:
+      - "3004:80"
+    depends_on:
+      - backend
+    networks:
+      - wynkie-net
+
+networks:
+  wynkie-net:
+    driver: bridge

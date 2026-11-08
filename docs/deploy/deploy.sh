@@ -60,3 +60,4 @@ echo " Testing API Health Endpoint..."
 curl -sSf http://127.0.0.1:4000/api/v1/health || curl -sSf http://127.0.0.1:4000/health
 echo ""
 echo "=========================================================="
+

@@ -205,3 +205,4 @@ curl -Is https://delivery.wynkie.in | grep -E "HTTP|x-robots-tag"
 curl -s https://api.wynkie.in/api/v1/health | jq .
 # Expected: { "status": "UP", "timestamp": "...", "database": "HEALTHY", "redis": "HEALTHY" }
 ```
+
