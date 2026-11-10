@@ -54,7 +54,7 @@ class StoryRepository {
         authorUser: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
           },
         },
         authorVendor: {
@@ -66,6 +66,13 @@ class StoryRepository {
         },
       },
     });
+
+    return {
+      ...story,
+      authorUser: story.authorUser
+        ? { ...story.authorUser, fullName: story.authorUser.displayName || 'User' }
+        : null,
+    };
   }
 
   /**
@@ -113,7 +120,7 @@ class StoryRepository {
           authorUser: {
             select: {
               id: true,
-              fullName: true,
+              displayName: true,
             },
           },
           authorVendor: {
@@ -131,7 +138,14 @@ class StoryRepository {
       this.prisma.story.count({ where }),
     ]);
 
-    return { stories, total };
+    const formattedStories = stories.map((s) => ({
+      ...s,
+      authorUser: s.authorUser
+        ? { ...s.authorUser, fullName: s.authorUser.displayName || 'User' }
+        : null,
+    }));
+
+    return { stories: formattedStories, total };
   }
 
   /**
@@ -144,7 +158,7 @@ class StoryRepository {
         authorUser: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
           },
         },
         authorVendor: {
@@ -161,6 +175,13 @@ class StoryRepository {
       return null;
     }
 
+    const formattedStory = {
+      ...story,
+      authorUser: story.authorUser
+        ? { ...story.authorUser, fullName: story.authorUser.displayName || 'User' }
+        : null,
+    };
+
     // Expired stories cannot be retrieved
     if (story.expiresAt <= new Date() || !story.isActive) {
       return null;
@@ -171,7 +192,7 @@ class StoryRepository {
       throw AppError.forbidden('Unauthorized access to private story media');
     }
 
-    return story;
+    return formattedStory;
   }
 
   /**

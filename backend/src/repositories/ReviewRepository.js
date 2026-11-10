@@ -12,6 +12,37 @@ class ReviewRepository {
     this.prisma = prisma;
   }
 
+  _formatReview(r) {
+    if (!r) return r;
+    const reviewer = r.reviewer
+      ? {
+          ...r.reviewer,
+          firstName: r.reviewer.firstName || r.reviewer.displayName?.split(' ')[0] || r.reviewer.displayName || 'Customer',
+          displayName: r.reviewer.displayName || 'Customer',
+          avatarUrl: r.reviewer.avatarUrl || null,
+        }
+      : null;
+
+    const response = r.response
+      ? {
+          ...r.response,
+          responder: r.response.responder
+            ? {
+                ...r.response.responder,
+                firstName: r.response.responder.firstName || r.response.responder.displayName?.split(' ')[0] || r.response.responder.displayName || 'Merchant',
+                displayName: r.response.responder.displayName || 'Merchant',
+              }
+            : null,
+        }
+      : null;
+
+    return {
+      ...r,
+      reviewer,
+      response,
+    };
+  }
+
   /**
    * Create a verified review linked to an eligible completed transaction.
    * 
@@ -248,12 +279,12 @@ class ReviewRepository {
       orderBy: { createdAt: 'desc' },
       include: {
         reviewer: {
-          select: { id: true, firstName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         response: {
           include: {
             responder: {
-              select: { id: true, firstName: true },
+              select: { id: true, displayName: true },
             },
           },
         },
@@ -271,7 +302,7 @@ class ReviewRepository {
     }
 
     return {
-      items,
+      items: items.map((r) => this._formatReview(r)),
       nextCursor,
       hasMore: Boolean(nextCursor),
     };
@@ -285,12 +316,12 @@ class ReviewRepository {
       where: { id: reviewId },
       include: {
         reviewer: {
-          select: { id: true, firstName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         response: {
           include: {
             responder: {
-              select: { id: true, firstName: true },
+              select: { id: true, displayName: true },
             },
           },
         },
@@ -303,7 +334,7 @@ class ReviewRepository {
     if (!review || review.deletedAt !== null || review.status === 'REMOVED') {
       return null;
     }
-    return review;
+    return this._formatReview(review);
   }
 
   /**

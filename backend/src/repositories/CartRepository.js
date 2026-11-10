@@ -201,7 +201,7 @@ class CartRepository {
                     vendorId: true,
                     categoryId: true,
                     listingStatus: true,
-                    vendor: { select: { id: true, businessName: true, status: true } },
+                    vendor: { select: { id: true, tradeName: true, legalName: true, status: true } },
                   },
                 },
               },
@@ -288,7 +288,7 @@ class CartRepository {
       if (!vendorBranchGroups.has(groupKey)) {
         vendorBranchGroups.set(groupKey, {
           vendorId,
-          vendorName: listing?.vendor?.businessName || 'Merchant',
+          vendorName: listing?.vendor?.tradeName || listing?.vendor?.legalName || listing?.vendor?.businessName || 'Merchant',
           branchId,
           branchName: item.branch?.branchName || 'Primary Branch',
           items: [],
@@ -307,7 +307,7 @@ class CartRepository {
         variantTitle: variant?.variantTitle,
         vendorSku: variant?.vendorSku,
         vendorId,
-        vendorName: listing?.vendor?.businessName || 'Merchant',
+        vendorName: listing?.vendor?.tradeName || listing?.vendor?.legalName || listing?.vendor?.businessName || 'Merchant',
         branchId,
         branchName: item.branch?.branchName || 'Primary Branch',
         quantity: Number(item.quantity.toString()),
@@ -681,7 +681,7 @@ class CartRepository {
         mergeItems.push({
           listingVariantId: gItem.listingVariantId,
           title: variant?.variantTitle || variant?.listing?.title,
-          vendorName: variant?.listing?.vendor?.businessName,
+          vendorName: variant?.listing?.vendor?.tradeName || variant?.listing?.vendor?.legalName || variant?.listing?.vendor?.businessName,
           branchName: gItem.branch?.branchName,
           status: 'CONFLICT',
           guestQuantity: Number(gItem.quantity.toString()),
@@ -694,7 +694,7 @@ class CartRepository {
         mergeItems.push({
           listingVariantId: gItem.listingVariantId,
           title: variant?.variantTitle || variant?.listing?.title,
-          vendorName: variant?.listing?.vendor?.businessName,
+          vendorName: variant?.listing?.vendor?.tradeName || variant?.listing?.vendor?.legalName || variant?.listing?.vendor?.businessName,
           branchName: gItem.branch?.branchName,
           status: 'NEW_FROM_GUEST',
           guestQuantity: Number(gItem.quantity.toString()),

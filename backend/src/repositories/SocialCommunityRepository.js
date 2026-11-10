@@ -12,6 +12,57 @@ class SocialCommunityRepository {
     this.prisma = prisma;
   }
 
+  _formatPost(post) {
+    if (!post) return post;
+    const authorUser = post.authorUser
+      ? {
+          ...post.authorUser,
+          firstName: post.authorUser.firstName || post.authorUser.displayName?.split(' ')[0] || post.authorUser.displayName || 'User',
+          lastName: post.authorUser.lastName || post.authorUser.displayName?.split(' ').slice(1).join(' ') || '',
+          fullName: post.authorUser.fullName || post.authorUser.displayName || 'User',
+          displayName: post.authorUser.displayName || post.authorUser.fullName || 'User',
+          avatarUrl: post.authorUser.avatarUrl || null,
+        }
+      : null;
+
+    const authorVendor = post.authorVendor
+      ? {
+          ...post.authorVendor,
+          name: post.authorVendor.name || post.authorVendor.tradeName || post.authorVendor.legalName || 'Merchant',
+          tradeName: post.authorVendor.tradeName || post.authorVendor.name || 'Merchant',
+          legalName: post.authorVendor.legalName || post.authorVendor.name || 'Merchant',
+          businessName: post.authorVendor.tradeName || post.authorVendor.legalName || post.authorVendor.name || 'Merchant',
+          logoUrl: post.authorVendor.logoUrl || null,
+        }
+      : null;
+
+    return {
+      ...post,
+      authorUser,
+      authorVendor,
+    };
+  }
+
+  _formatComment(comment) {
+    if (!comment) return comment;
+    const user = comment.user
+      ? {
+          ...comment.user,
+          firstName: comment.user.firstName || comment.user.displayName?.split(' ')[0] || comment.user.displayName || 'User',
+          lastName: comment.user.lastName || comment.user.displayName?.split(' ').slice(1).join(' ') || '',
+          fullName: comment.user.fullName || comment.user.displayName || 'User',
+          displayName: comment.user.displayName || comment.user.fullName || 'User',
+          avatarUrl: comment.user.avatarUrl || null,
+        }
+      : null;
+
+    return {
+      ...comment,
+      user,
+      replies: Array.isArray(comment.replies) ? comment.replies.map((r) => this._formatComment(r)) : [],
+    };
+  }
+
   /**
    * Create a new social post with optional media attachments and product tags.
    */
@@ -222,7 +273,7 @@ class SocialCommunityRepository {
   async getUserBookmarks({ userId, limit = 50 }) {
     if (!userId) throw new Error('userId is required');
 
-    return this.prisma.postBookmark.findMany({
+    const bookmarks = await this.prisma.postBookmark.findMany({
       where: { userId },
       take: limit,
       orderBy: { createdAt: 'desc' },
@@ -234,15 +285,20 @@ class SocialCommunityRepository {
               orderBy: { displayOrder: 'asc' },
             },
             authorUser: {
-              select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+              select: { id: true, displayName: true, avatarMediaId: true },
             },
             authorVendor: {
-              select: { id: true, name: true, logoUrl: true, slug: true },
+              select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true },
             },
           },
         },
       },
     });
+
+    return bookmarks.map((b) => ({
+      ...b,
+      post: this._formatPost(b.post),
+    }));
   }
 
   /**
@@ -558,10 +614,10 @@ class SocialCommunityRepository {
           include: { listing: true },
         },
         authorUser: {
-          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         authorVendor: {
-          select: { id: true, name: true, logoUrl: true, slug: true },
+          select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true },
         },
       },
     });
@@ -575,7 +631,7 @@ class SocialCommunityRepository {
     }
 
     return {
-      items,
+      items: items.map((p) => this._formatPost(p)),
       nextCursor,
       hasMore: Boolean(nextCursor),
     };
@@ -596,10 +652,10 @@ class SocialCommunityRepository {
           include: { listing: true },
         },
         authorUser: {
-          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         authorVendor: {
-          select: { id: true, name: true, logoUrl: true, slug: true },
+          select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true },
         },
       },
     });
@@ -607,7 +663,7 @@ class SocialCommunityRepository {
     if (!post || Boolean(post.deletedAt) || post.moderationStatus === 'REMOVED') {
       return null;
     }
-    return post;
+    return this._formatPost(post);
   }
 
   /**
@@ -629,14 +685,14 @@ class SocialCommunityRepository {
       orderBy: { createdAt: 'asc' },
       include: {
         user: {
-          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         replies: {
           where: { deletedAt: null, moderationStatus: 'APPROVED' },
           orderBy: { createdAt: 'asc' },
           include: {
             user: {
-              select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+              select: { id: true, displayName: true, avatarMediaId: true },
             },
           },
         },
@@ -651,7 +707,7 @@ class SocialCommunityRepository {
     }
 
     return {
-      items,
+      items: items.map((c) => this._formatComment(c)),
       nextCursor,
       hasMore: Boolean(nextCursor),
     };

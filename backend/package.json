@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node src/server.js",
+    "dev": "node --watch src/server.js",
     "test": "node --test tests/backend-foundation.test.js tests/inventory-concurrency.test.js tests/part2-checkout-orders.test.js tests/part2-critical-remediation.test.js tests/part2-fulfilment-returns.test.js tests/part2-ledger-double-entry.test.js tests/part2-payments-webhooks.test.js tests/part3-verticals-monetization.test.js tests/part4-community-social-reviews-ai.test.js tests/reaper-worker.test.js tests/spatial-validation.test.js tests/tenant-branch-scope.test.js",
     "test:unit": "node --test tests/backend-foundation.test.js tests/inventory-concurrency.test.js tests/part2-checkout-orders.test.js tests/part2-critical-remediation.test.js tests/part2-fulfilment-returns.test.js tests/part2-ledger-double-entry.test.js tests/part2-payments-webhooks.test.js tests/part3-verticals-monetization.test.js tests/part4-community-social-reviews-ai.test.js tests/reaper-worker.test.js tests/spatial-validation.test.js tests/tenant-branch-scope.test.js",
     "test:mod1": "node --test tests/backend-foundation.test.js tests/security-middleware.test.js tests/redis-cache.test.js tests/spatial-validation.test.js tests/part2-auth-sessions.test.js",

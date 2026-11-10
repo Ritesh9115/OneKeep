@@ -12,6 +12,55 @@ class MessagingRepository {
     this.prisma = prisma;
   }
 
+  _formatConversation(c) {
+    if (!c) return c;
+    const customer = c.customer
+      ? {
+          ...c.customer,
+          firstName: c.customer.firstName || c.customer.displayName?.split(' ')[0] || c.customer.displayName || 'Customer',
+          lastName: c.customer.lastName || c.customer.displayName?.split(' ').slice(1).join(' ') || '',
+          fullName: c.customer.fullName || c.customer.displayName || 'Customer',
+          displayName: c.customer.displayName || 'Customer',
+          avatarUrl: c.customer.avatarUrl || null,
+        }
+      : null;
+
+    const vendor = c.vendor
+      ? {
+          ...c.vendor,
+          name: c.vendor.name || c.vendor.tradeName || c.vendor.legalName || 'Vendor',
+          tradeName: c.vendor.tradeName || c.vendor.name || 'Vendor',
+          legalName: c.vendor.legalName || c.vendor.name || 'Vendor',
+          logoUrl: c.vendor.logoUrl || null,
+        }
+      : null;
+
+    return {
+      ...c,
+      customer,
+      vendor,
+    };
+  }
+
+  _formatMessage(m) {
+    if (!m) return m;
+    const senderUser = m.senderUser
+      ? {
+          ...m.senderUser,
+          firstName: m.senderUser.firstName || m.senderUser.displayName?.split(' ')[0] || m.senderUser.displayName || 'User',
+          lastName: m.senderUser.lastName || m.senderUser.displayName?.split(' ').slice(1).join(' ') || '',
+          fullName: m.senderUser.fullName || m.senderUser.displayName || 'User',
+          displayName: m.senderUser.displayName || 'User',
+          avatarUrl: m.senderUser.avatarUrl || null,
+        }
+      : null;
+
+    return {
+      ...m,
+      senderUser,
+    };
+  }
+
   /**
    * Get an existing active conversation or create a new one.
    */
@@ -269,10 +318,10 @@ class MessagingRepository {
       orderBy: { lastMessageAt: 'desc' },
       include: {
         customer: {
-          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         vendor: {
-          select: { id: true, name: true, logoUrl: true },
+          select: { id: true, tradeName: true, legalName: true, logoMediaId: true },
         },
         branch: {
           select: { id: true, name: true },
@@ -293,7 +342,7 @@ class MessagingRepository {
     }
 
     return {
-      items,
+      items: items.map((c) => this._formatConversation(c)),
       nextCursor,
       hasMore: Boolean(nextCursor),
     };
@@ -303,14 +352,14 @@ class MessagingRepository {
    * Retrieve a conversation by ID (API-MSG-01 / internal check).
    */
   async getConversationById(conversationId) {
-    return this.prisma.vendorConversation.findUnique({
+    const conversation = await this.prisma.vendorConversation.findUnique({
       where: { id: conversationId },
       include: {
         customer: {
-          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         vendor: {
-          select: { id: true, name: true, logoUrl: true },
+          select: { id: true, tradeName: true, legalName: true, logoMediaId: true },
         },
         branch: {
           select: { id: true, name: true },
@@ -318,6 +367,8 @@ class MessagingRepository {
         participants: true,
       },
     });
+
+    return this._formatConversation(conversation);
   }
 
   /**
@@ -341,7 +392,7 @@ class MessagingRepository {
       orderBy: { createdAt: 'asc' },
       include: {
         senderUser: {
-          select: { id: true, firstName: true, lastName: true, avatarUrl: true },
+          select: { id: true, displayName: true, avatarMediaId: true },
         },
         mediaAsset: true,
       },
@@ -355,7 +406,7 @@ class MessagingRepository {
     }
 
     return {
-      items,
+      items: items.map((m) => this._formatMessage(m)),
       nextCursor,
       hasMore: Boolean(nextCursor),
     };
