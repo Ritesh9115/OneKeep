@@ -255,6 +255,138 @@ class MessagingService {
   }
 
   /**
+   * Mark messages as delivered when recipient receives them (API-MSG-07).
+   */
+  async markDelivered(conversationId, messageIds = [], userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to acknowledge delivery', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const isParticipant = await this.messagingRepo.isParticipant(
+      conversationId,
+      userContext.id,
+      userContext.vendorId,
+      userContext
+    );
+    if (!isParticipant) {
+      throw new AppError('Forbidden: Not an authorized participant', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const result = await this.messagingRepo.markMessagesDelivered({
+      conversationId,
+      messageIds,
+      userId: userContext.id,
+    });
+
+    if (this.sse && result.count > 0) {
+      await this.sse.broadcastToConversation(
+        conversationId,
+        'message.delivered',
+        {
+          conversationId,
+          messageIds,
+          deliveredAt: (result.deliveredAt || new Date()).toISOString(),
+          recipientUserId: userContext.id,
+        }
+      ).catch(() => {});
+    }
+
+    return result;
+  }
+
+  /**
+   * Mark messages as read by recipient (API-MSG-08).
+   */
+  async markRead(conversationId, messageIds = [], userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to mark read', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const conv = await this.messagingRepo.getConversationById(conversationId);
+    if (!conv) {
+      throw new AppError(`Conversation ${conversationId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    const isParticipant = await this.messagingRepo.isParticipant(
+      conversationId,
+      userContext.id,
+      userContext.vendorId,
+      userContext
+    );
+    if (!isParticipant) {
+      throw new AppError('Forbidden: Not an authorized participant', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const isCustomer = userContext.id === conv.customerUserId;
+    const result = await this.messagingRepo.markMessagesRead({
+      conversationId,
+      messageIds,
+      userId: userContext.id,
+      isCustomer,
+    });
+
+    if (this.sse) {
+      await this.sse.broadcastToConversation(
+        conversationId,
+        'message.read',
+        {
+          conversationId,
+          messageIds,
+          readAt: result.readAt.toISOString(),
+          recipientUserId: userContext.id,
+        }
+      ).catch(() => {});
+    }
+
+    return result;
+  }
+
+  /**
+   * Unsend a message for all participants (API-MSG-09).
+   */
+  async unsendMessage(conversationId, messageId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to unsend message', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const isParticipant = await this.messagingRepo.isParticipant(
+      conversationId,
+      userContext.id,
+      userContext.vendorId,
+      userContext
+    );
+    if (!isParticipant) {
+      throw new AppError('Forbidden: Not an authorized participant', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    try {
+      const result = await this.messagingRepo.unsendMessage({
+        conversationId,
+        messageId,
+        userId: userContext.id,
+      });
+
+      if (this.sse) {
+        await this.sse.broadcastToConversation(
+          conversationId,
+          'message.deleted',
+          {
+            conversationId,
+            messageId,
+            message: result,
+          }
+        ).catch(() => {});
+      }
+
+      return result;
+    } catch (err) {
+      if (err.statusCode === 403) {
+        throw new AppError(err.message, 403, ErrorCodes.FORBIDDEN);
+      }
+      if (err.statusCode === 404) {
+        throw new AppError(err.message, 404, ErrorCodes.NOT_FOUND);
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Subscribe to real-time SSE stream for a conversation.
    * Enforces participant authorization and branch isolation before streaming.
    */

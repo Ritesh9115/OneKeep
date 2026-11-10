@@ -43,13 +43,12 @@ const queryClient = new QueryClient({
 });
 
 function AppLayout() {
-  useLenis();
-  const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const location = useLocation();
-
   // Determine if on full-bleed Reels view
   const isReelsView = location.pathname.startsWith('/reels');
+  useLenis(!isReelsView);
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors">
@@ -105,6 +104,14 @@ function AppLayout() {
               />
               <Route
                 path="/messages"
+                element={
+                  <ProtectedRoute>
+                    <MessagesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/messages/:conversationId"
                 element={
                   <ProtectedRoute>
                     <MessagesPage />

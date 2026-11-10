@@ -16,7 +16,7 @@ export const messagingService = {
         method: 'GET',
         signal,
       });
-      return res.data?.conversations || (Array.isArray(res.data) ? res.data : []);
+      return res.data?.items || res.data?.conversations || (Array.isArray(res.data) ? res.data : []);
     } catch {
       return [
         {
@@ -65,7 +65,7 @@ export const messagingService = {
         }
       );
       return {
-        messages: res.data?.messages || (Array.isArray(res.data) ? res.data : []),
+        messages: res.data?.items || res.data?.messages || (Array.isArray(res.data) ? res.data : []),
         nextCursor: res.data?.nextCursor,
       };
     } catch {
@@ -102,7 +102,50 @@ export const messagingService = {
     const cid = clientMessageId || `msg_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const res = await apiRequest(`/messaging/conversations/${conversationId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ content, clientMessageId: cid }),
+      body: JSON.stringify({ messageText: content, clientMessageId: cid }),
+    });
+    return res.data;
+  },
+
+  /**
+   * Mark messages as delivered for a conversation
+   */
+  async markDelivered(conversationId, messageIds) {
+    if (!conversationId || !messageIds || messageIds.length === 0) return null;
+    try {
+      const res = await apiRequest(`/messaging/conversations/${conversationId}/delivered`, {
+        method: 'POST',
+        body: JSON.stringify({ messageIds }),
+      });
+      return res.data;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Mark messages as read for a conversation
+   */
+  async markRead(conversationId, messageIds) {
+    if (!conversationId || !messageIds || messageIds.length === 0) return null;
+    try {
+      const res = await apiRequest(`/messaging/conversations/${conversationId}/read`, {
+        method: 'POST',
+        body: JSON.stringify({ messageIds }),
+      });
+      return res.data;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Unsend a message for everyone (author-only)
+   */
+  async unsendMessage(conversationId, messageId) {
+    if (!conversationId || !messageId) return null;
+    const res = await apiRequest(`/messaging/conversations/${conversationId}/messages/${messageId}`, {
+      method: 'DELETE',
     });
     return res.data;
   },
@@ -123,9 +166,14 @@ export const messagingService = {
    */
   subscribeToStream(
     conversationId,
-    onMessage,
+    onMessageOrHandlers,
     onError
   ) {
+    const handlers =
+      typeof onMessageOrHandlers === 'function'
+        ? { onMessage: onMessageOrHandlers }
+        : onMessageOrHandlers || {};
+
     const url = `/api/v1/messaging/conversations/${conversationId}/stream`;
     let eventSource = null;
     let pollInterval = null;
@@ -137,9 +185,30 @@ export const messagingService = {
       eventSource.addEventListener('message.created', (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data && data.content) {
-            onMessage(data);
+          if (data && (data.content || data.messageText)) {
+            handlers.onMessage?.(data);
           }
+        } catch (_) {}
+      });
+
+      eventSource.addEventListener('message.delivered', (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          handlers.onDelivered?.(data);
+        } catch (_) {}
+      });
+
+      eventSource.addEventListener('message.read', (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          handlers.onRead?.(data);
+        } catch (_) {}
+      });
+
+      eventSource.addEventListener('message.deleted', (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          handlers.onDeleted?.(data);
         } catch (_) {}
       });
 
@@ -150,8 +219,8 @@ export const messagingService = {
           pollInterval = setInterval(async () => {
             try {
               const latest = await messagingService.getMessages(conversationId, undefined, 5);
-              if (latest.messages && latest.messages.length > 0) {
-                latest.messages.forEach(onMessage);
+              if (latest.messages && latest.messages.length > 0 && handlers.onMessage) {
+                latest.messages.forEach(handlers.onMessage);
               }
             } catch (_) {}
           }, 8000);
@@ -163,8 +232,8 @@ export const messagingService = {
       pollInterval = setInterval(async () => {
         try {
           const latest = await messagingService.getMessages(conversationId, undefined, 5);
-          if (latest.messages && latest.messages.length > 0) {
-            latest.messages.forEach(onMessage);
+          if (latest.messages && latest.messages.length > 0 && handlers.onMessage) {
+            latest.messages.forEach(handlers.onMessage);
           }
         } catch (_) {}
       }, 5000);

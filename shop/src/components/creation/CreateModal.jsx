@@ -299,3 +299,4 @@ export const CreateModal = ({ isOpen, onClose, onPostCreated, onStoryCreated }) 
 };
 
 export default CreateModal;
+

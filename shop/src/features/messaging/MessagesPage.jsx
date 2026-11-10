@@ -4,7 +4,7 @@
 // =========================================================================
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   MessageSquare,
   Send,
@@ -12,22 +12,31 @@ import {
   Clock,
   Loader2,
   ChevronLeft,
+  Check,
   CheckCheck,
   Radio,
   Search,
   Image as ImageIcon,
   Compass,
-  ArrowRight,
   X,
+  MoreVertical,
+  Info,
+  Trash2,
+  CornerUpLeft,
+  Copy,
+  Undo2,
+  ShieldCheck,
 } from 'lucide-react';
 import { messagingService } from '../../services/api/messagingService';
 import { useAuth } from '../../context/AuthContext';
 
 export const MessagesPage = () => {
+  const { conversationId } = useParams();
+  const navigate = useNavigate();
   const { isAuthenticated, user, openAuthModal } = useAuth();
+  const userId = user?.id || null;
 
   const [conversations, setConversations] = useState([]);
-  const [activeConversationId, setActiveConversationId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [newMessageText, setNewMessageText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -35,12 +44,39 @@ export const MessagesPage = () => {
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState(null);
+  const [toastMessage, setToastMessage] = useState('');
+
+  // Replying to state
+  const [replyingTo, setReplyingTo] = useState(null);
+
+  // Message Action Menu & Message Info Modal State
+  const [activeMenuMessageId, setActiveMenuMessageId] = useState(null);
+  const [infoModalMessage, setInfoModalMessage] = useState(null);
+
+  // Locally deleted messages (Delete for me)
+  const [deletedMessageIds, setDeletedMessageIds] = useState(() => {
+    try {
+      const key = `wynkie_deleted_msgs_${userId || 'anon'}`;
+      const stored = localStorage.getItem(key);
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Image attachment state
   const [attachedImage, setAttachedImage] = useState(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState(null);
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
+
+  // Auto-clear toast
+  useEffect(() => {
+    if (toastMessage) {
+      const timer = setTimeout(() => setToastMessage(''), 2500);
+      return () => clearTimeout(timer);
+    }
+  }, [toastMessage]);
 
   // Load conversations list
   useEffect(() => {
@@ -56,9 +92,6 @@ export const MessagesPage = () => {
       .listConversations(abortController.signal)
       .then((data) => {
         setConversations(data || []);
-        if (data && data.length > 0 && !activeConversationId) {
-          setActiveConversationId(data[0].id);
-        }
         setIsLoadingConversations(false);
       })
       .catch((err) => {
@@ -71,18 +104,39 @@ export const MessagesPage = () => {
     return () => abortController.abort();
   }, [isAuthenticated]);
 
-  // Load messages & subscribe to real-time SSE when active conversation changes
+  // Load messages & subscribe to real-time SSE when active conversationId changes
   useEffect(() => {
-    if (!activeConversationId) return;
+    if (!conversationId || !isAuthenticated) {
+      setMessages([]);
+      return;
+    }
 
     const abortController = new AbortController();
     setIsLoadingMessages(true);
 
     messagingService
-      .getMessages(activeConversationId, undefined, 40, abortController.signal)
+      .getMessages(conversationId, undefined, 50, abortController.signal)
       .then((res) => {
-        setMessages(res?.messages || []);
+        const loadedMessages = res?.messages || [];
+        setMessages(loadedMessages);
         setIsLoadingMessages(false);
+
+        // Auto acknowledge delivery and read for incoming messages
+        const unreadIncoming = loadedMessages.filter(
+          (m) =>
+            m.senderRole !== 'CUSTOMER' &&
+            m.senderType !== 'CUSTOMER' &&
+            m.senderUserId !== userId &&
+            (!m.isRead || !m.deliveredAt)
+        );
+
+        if (unreadIncoming.length > 0) {
+          const ids = unreadIncoming.map((m) => m.id).filter(Boolean);
+          if (ids.length > 0) {
+            messagingService.markDelivered(conversationId, ids);
+            messagingService.markRead(conversationId, ids);
+          }
+        }
       })
       .catch((err) => {
         if (err.name !== 'AbortError') {
@@ -91,16 +145,95 @@ export const MessagesPage = () => {
         }
       });
 
-    // Real-time SSE / polling fallback subscription
-    const unsubscribe = messagingService.subscribeToConversation(
-      activeConversationId,
-      (incomingMsg) => {
-        setMessages((prev) => {
-          if (prev.some((m) => m.id === incomingMsg.id || m.clientMessageId === incomingMsg.clientMessageId)) {
-            return prev;
+    // Real-time SSE subscription with event dispatching
+    const unsubscribe = messagingService.subscribeToStream(
+      conversationId,
+      {
+        onMessage: (incomingMsg) => {
+          setMessages((prev) => {
+            const exists = prev.some(
+              (m) =>
+                m.id === incomingMsg.id ||
+                (incomingMsg.clientMessageId && m.clientMessageId === incomingMsg.clientMessageId)
+            );
+            if (exists) {
+              return prev.map((m) =>
+                m.id === incomingMsg.id ||
+                (incomingMsg.clientMessageId && m.clientMessageId === incomingMsg.clientMessageId)
+                  ? { ...m, ...incomingMsg }
+                  : m
+              );
+            }
+            return [...prev, incomingMsg];
+          });
+
+          // If incoming from vendor, mark delivered and read
+          const isMe =
+            incomingMsg.senderRole === 'CUSTOMER' ||
+            incomingMsg.senderType === 'CUSTOMER' ||
+            incomingMsg.senderUserId === userId;
+
+          if (!isMe && incomingMsg.id) {
+            messagingService.markDelivered(conversationId, [incomingMsg.id]);
+            messagingService.markRead(conversationId, [incomingMsg.id]);
           }
-          return [...prev, incomingMsg];
-        });
+        },
+        onDelivered: (evt) => {
+          const deliveredIds = Array.isArray(evt?.messageIds)
+            ? evt.messageIds
+            : evt?.messageId
+            ? [evt.messageId]
+            : [];
+          if (deliveredIds.length === 0) return;
+
+          setMessages((prev) =>
+            prev.map((m) =>
+              deliveredIds.includes(m.id)
+                ? { ...m, deliveredAt: evt.deliveredAt || new Date().toISOString() }
+                : m
+            )
+          );
+        },
+        onRead: (evt) => {
+          const readIds = Array.isArray(evt?.messageIds)
+            ? evt.messageIds
+            : evt?.messageId
+            ? [evt.messageId]
+            : [];
+          if (readIds.length === 0) return;
+
+          setMessages((prev) =>
+            prev.map((m) =>
+              readIds.includes(m.id)
+                ? {
+                    ...m,
+                    isRead: true,
+                    readAt: evt.readAt || new Date().toISOString(),
+                    deliveredAt: m.deliveredAt || evt.readAt || new Date().toISOString(),
+                  }
+                : m
+            )
+          );
+        },
+        onDeleted: (evt) => {
+          if (!evt?.messageId) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === evt.messageId
+                ? {
+                    ...m,
+                    content: 'This message was unsent',
+                    messageText: 'This message was unsent',
+                    isUnsent: true,
+                    deletedAt: evt.deletedAt || new Date().toISOString(),
+                  }
+                : m
+            )
+          );
+        },
+      },
+      (streamErr) => {
+        // SSE error handled gracefully
       }
     );
 
@@ -108,12 +241,25 @@ export const MessagesPage = () => {
       abortController.abort();
       unsubscribe();
     };
-  }, [activeConversationId]);
+  }, [conversationId, isAuthenticated, userId]);
 
   // Scroll to bottom on new message
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
+      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [messages]);
+
+  // Close message action menu on click outside
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (!e.target.closest('.message-action-menu-container')) {
+        setActiveMenuMessageId(null);
+      }
+    };
+    window.addEventListener('click', handleOutsideClick);
+    return () => window.removeEventListener('click', handleOutsideClick);
+  }, []);
 
   // Handle Image attachment
   const handleImageChange = (e) => {
@@ -133,10 +279,12 @@ export const MessagesPage = () => {
 
   const handleSendMessage = async (e) => {
     e?.preventDefault();
-    if ((!newMessageText.trim() && !attachedImage) || !activeConversationId || isSending) return;
+    if ((!newMessageText.trim() && !attachedImage) || !conversationId || isSending) return;
 
     const content = newMessageText.trim();
+    const replyMeta = replyingTo ? { replyToMessageId: replyingTo.id } : {};
     setNewMessageText('');
+    setReplyingTo(null);
     handleRemoveAttachedImage();
     setIsSending(true);
 
@@ -144,25 +292,79 @@ export const MessagesPage = () => {
     // Optimistic message
     const optimisticMessage = {
       id: clientMessageId,
-      conversationId: activeConversationId,
-      senderId: user?.id || 'me',
+      conversationId,
+      senderUserId: userId,
       senderRole: 'CUSTOMER',
+      senderType: 'CUSTOMER',
       content: content || '📷 Photo message',
+      messageText: content || '📷 Photo message',
       clientMessageId,
       createdAt: new Date().toISOString(),
+      deliveredAt: null,
+      readAt: null,
+      isRead: false,
+      replyToMessageId: replyMeta.replyToMessageId || null,
     };
     setMessages((prev) => [...prev, optimisticMessage]);
 
     try {
-      const delivered = await messagingService.sendMessage(activeConversationId, content || 'Photo message', clientMessageId);
-      // Replace optimistic
-      setMessages((prev) =>
-        prev.map((m) => (m.clientMessageId === clientMessageId ? delivered : m))
+      const delivered = await messagingService.sendMessage(
+        conversationId,
+        content || 'Photo message',
+        clientMessageId
       );
+      if (delivered) {
+        setMessages((prev) =>
+          prev.map((m) => (m.clientMessageId === clientMessageId ? { ...m, ...delivered } : m))
+        );
+      }
     } catch {
       // Revert or mark error
     } finally {
       setIsSending(false);
+    }
+  };
+
+  // Message Actions
+  const handleCopyText = (text) => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(text);
+      setToastMessage('Copied to clipboard');
+    }
+    setActiveMenuMessageId(null);
+  };
+
+  const handleDeleteForMe = (messageId) => {
+    const updated = [...new Set([...deletedMessageIds, messageId])];
+    setDeletedMessageIds(updated);
+    try {
+      localStorage.setItem(`wynkie_deleted_msgs_${userId || 'anon'}`, JSON.stringify(updated));
+    } catch {}
+    setToastMessage('Deleted for you');
+    setActiveMenuMessageId(null);
+  };
+
+  const handleUnsendForEveryone = async (message) => {
+    setActiveMenuMessageId(null);
+    if (!message.id) return;
+    try {
+      await messagingService.unsendMessage(conversationId, message.id);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === message.id
+            ? {
+                ...m,
+                content: 'This message was unsent',
+                messageText: 'This message was unsent',
+                isUnsent: true,
+                deletedAt: new Date().toISOString(),
+              }
+            : m
+        )
+      );
+      setToastMessage('Message unsent');
+    } catch (err) {
+      setToastMessage(err.message || 'Failed to unsend message');
     }
   };
 
@@ -172,16 +374,151 @@ export const MessagesPage = () => {
     const q = searchQuery.toLowerCase();
     return conversations.filter((c) => {
       const name = c.vendor?.tradeName || c.vendor?.name || '';
-      const last = c.lastMessage?.content || c.subject || '';
+      const last = c.lastMessage?.content || c.lastMessage?.messageText || c.subject || '';
       return name.toLowerCase().includes(q) || last.toLowerCase().includes(q);
     });
   }, [conversations, searchQuery]);
 
-  const activeConversation = conversations.find((c) => c.id === activeConversationId);
+  const activeConversation = conversations.find((c) => c.id === conversationId);
+
+  // Visible messages (excluding those deleted for current user)
+  const visibleMessages = useMemo(() => {
+    return messages.filter((m) => !deletedMessageIds.includes(m.id));
+  }, [messages, deletedMessageIds]);
 
   return (
-    <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] transition-colors py-4 sm:py-6 px-3 sm:px-6 lg:px-8">
-      <div className="max-w-5xl mx-auto h-[calc(100vh-140px)] min-h-[500px] flex flex-col bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-sm">
+    <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] transition-colors py-3 sm:py-6 px-2 sm:px-6 lg:px-8">
+      {/* Toast Notice */}
+      {toastMessage && (
+        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-neutral-900/90 text-white text-xs font-semibold backdrop-blur shadow-2xl animate-in fade-in slide-in-from-top-2 border border-white/10">
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Message Info Modal */}
+      {infoModalMessage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-sm bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-3">
+              <div className="flex items-center gap-2">
+                <Info className="w-4 h-4 text-[var(--brand-primary)]" />
+                <h3 className="font-display font-bold text-sm text-[var(--text-main)]">
+                  Message Details
+                </h3>
+              </div>
+              <button
+                onClick={() => setInfoModalMessage(null)}
+                className="p-1.5 rounded-full hover:bg-[var(--bg-secondary)] text-[var(--text-muted)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Message Bubble Preview */}
+            <div className="p-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs text-[var(--text-main)] italic">
+              "{infoModalMessage.content || infoModalMessage.messageText}"
+            </div>
+
+            {/* Status Timeline */}
+            <div className="space-y-3 pt-1">
+              {/* Read / Seen Status */}
+              <div className="flex items-start gap-3 text-xs">
+                <div
+                  className={`p-1.5 rounded-full shrink-0 ${
+                    infoModalMessage.isRead || infoModalMessage.readAt
+                      ? 'bg-[var(--brand-primary)]/10 text-[var(--brand-primary)]'
+                      : 'bg-neutral-500/10 text-neutral-400'
+                  }`}
+                >
+                  <CheckCheck className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold text-[var(--text-main)]">Read</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {infoModalMessage.readAt
+                      ? new Date(infoModalMessage.readAt).toLocaleString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })
+                      : 'Not read yet'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Delivered Status */}
+              <div className="flex items-start gap-3 text-xs">
+                <div
+                  className={`p-1.5 rounded-full shrink-0 ${
+                    infoModalMessage.deliveredAt || infoModalMessage.readAt
+                      ? 'bg-neutral-500/10 text-[var(--text-main)]'
+                      : 'bg-neutral-500/10 text-neutral-400'
+                  }`}
+                >
+                  <CheckCheck className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold text-[var(--text-main)]">Delivered</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {infoModalMessage.deliveredAt || infoModalMessage.readAt
+                      ? new Date(
+                          infoModalMessage.deliveredAt || infoModalMessage.readAt
+                        ).toLocaleString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })
+                      : 'Waiting for merchant device'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Sent Status */}
+              <div className="flex items-start gap-3 text-xs">
+                <div className="p-1.5 rounded-full shrink-0 bg-neutral-500/10 text-[var(--text-main)]">
+                  <Check className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold text-[var(--text-main)]">Sent</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {infoModalMessage.createdAt
+                      ? new Date(infoModalMessage.createdAt).toLocaleString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })
+                      : 'Just now'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Recipient Details */}
+            {activeConversation && (
+              <div className="pt-2 border-t border-[var(--border-line)] flex items-center gap-2.5 text-xs">
+                <div className="w-7 h-7 rounded-xl bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20 flex items-center justify-center font-bold text-[10px]">
+                  {activeConversation.vendor?.tradeName?.charAt(0) || 'V'}
+                </div>
+                <div className="truncate">
+                  <span className="text-[var(--text-muted)]">Recipient: </span>
+                  <span className="font-semibold text-[var(--text-main)]">
+                    {activeConversation.vendor?.tradeName}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Card Container */}
+      <div className="max-w-5xl mx-auto h-[calc(100vh-100px)] sm:h-[calc(100vh-140px)] min-h-[500px] flex flex-col bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-sm">
         {/* Unauthenticated View */}
         {!isAuthenticated ? (
           <div className="m-auto p-8 text-center space-y-4 max-w-sm">
@@ -203,10 +540,12 @@ export const MessagesPage = () => {
           </div>
         ) : (
           <div className="flex-1 grid grid-cols-1 md:grid-cols-12 h-full overflow-hidden">
-            {/* 1. Conversations List (Left Rail) */}
+            {/* ========================================================================= */}
+            {/* 1. Conversations List (Left Rail / Mobile Inbox)                          */}
+            {/* ========================================================================= */}
             <div
               className={`md:col-span-5 lg:col-span-4 border-r border-[var(--border-line)] flex flex-col h-full bg-[var(--bg-secondary)]/30 ${
-                activeConversationId ? 'hidden md:flex' : 'flex'
+                conversationId ? 'hidden md:flex' : 'flex'
               }`}
             >
               {/* Header */}
@@ -274,13 +613,14 @@ export const MessagesPage = () => {
                   </div>
                 ) : (
                   filteredConversations.map((c) => {
-                    const isSelected = activeConversationId === c.id;
+                    const isSelected = conversationId === c.id;
                     const vendorName = c.vendor?.tradeName || c.vendor?.name || 'Local Store';
+                    const hasUnread = Boolean(c.unreadCount && c.unreadCount > 0);
 
                     return (
                       <button
                         key={c.id}
-                        onClick={() => setActiveConversationId(c.id)}
+                        onClick={() => navigate(`/messages/${c.id}`)}
                         className={`w-full p-3.5 sm:p-4 flex items-start gap-3 text-left transition-colors ${
                           isSelected
                             ? 'bg-[var(--bg-card)] border-l-4 border-l-[var(--brand-primary)]'
@@ -292,15 +632,33 @@ export const MessagesPage = () => {
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between mb-0.5">
-                            <h4 className="font-bold text-xs text-[var(--text-main)] truncate">
+                            <h4
+                              className={`text-xs truncate ${
+                                hasUnread
+                                  ? 'font-extrabold text-[var(--text-main)]'
+                                  : 'font-bold text-[var(--text-main)]'
+                              }`}
+                            >
                               {vendorName}
                             </h4>
                             <span className="text-[10px] text-[var(--text-muted)]">Recent</span>
                           </div>
-                          <p className="text-[11px] text-[var(--text-muted)] truncate">
-                            {c.lastMessage?.content || c.subject || 'Click to view conversation'}
+                          <p
+                            className={`text-[11px] truncate ${
+                              hasUnread
+                                ? 'font-semibold text-[var(--text-main)]'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {c.lastMessage?.content ||
+                              c.lastMessage?.messageText ||
+                              c.subject ||
+                              'Click to view conversation'}
                           </p>
                         </div>
+                        {hasUnread && (
+                          <div className="w-2 h-2 rounded-full bg-[var(--brand-primary)] shrink-0 self-center" />
+                        )}
                       </button>
                     );
                   })
@@ -308,20 +666,22 @@ export const MessagesPage = () => {
               </div>
             </div>
 
-            {/* 2. Conversation Active Thread (Right Rail) */}
+            {/* ========================================================================= */}
+            {/* 2. Conversation Active Thread (Right Rail / Mobile Thread)                */}
+            {/* ========================================================================= */}
             <div
               className={`md:col-span-7 lg:col-span-8 flex flex-col h-full bg-[var(--bg-card)] ${
-                !activeConversationId ? 'hidden md:flex' : 'flex'
+                !conversationId ? 'hidden md:flex' : 'flex'
               }`}
             >
-              {activeConversation ? (
+              {conversationId && activeConversation ? (
                 <>
                   {/* Thread Header */}
                   <div className="p-3.5 sm:p-4 border-b border-[var(--border-line)] flex items-center justify-between bg-[var(--bg-card)]/90 backdrop-blur">
                     <div className="flex items-center gap-3">
-                      {/* Mobile Back to List button */}
+                      {/* Mobile Back to Inbox button */}
                       <button
-                        onClick={() => setActiveConversationId(null)}
+                        onClick={() => navigate('/messages')}
                         className="md:hidden p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
                         aria-label="Back to conversations list"
                       >
@@ -332,58 +692,243 @@ export const MessagesPage = () => {
                         {activeConversation.vendor?.tradeName?.charAt(0) || 'V'}
                       </div>
                       <div>
-                        <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] leading-tight">
-                          {activeConversation.vendor?.tradeName || 'Vendor Merchant'}
+                        <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] leading-tight flex items-center gap-1.5">
+                          <span>{activeConversation.vendor?.tradeName || 'Vendor Merchant'}</span>
+                          <ShieldCheck className="w-3.5 h-3.5 text-[var(--brand-primary)] inline" />
                         </h4>
                         <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
                           Verified Local Store
                         </span>
                       </div>
                     </div>
+
+                    <Link
+                      to="/discover"
+                      className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline hidden sm:block"
+                    >
+                      View Shop
+                    </Link>
                   </div>
 
                   {/* Message Thread Scroll View */}
-                  <div className="flex-1 p-4 overflow-y-auto space-y-3">
+                  <div className="flex-1 p-3 sm:p-4 overflow-y-auto space-y-3">
                     {isLoadingMessages ? (
                       <div className="py-12 text-center space-y-2">
                         <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-primary)] mx-auto" />
                         <p className="text-xs text-[var(--text-muted)]">Loading messages...</p>
                       </div>
-                    ) : messages.length === 0 ? (
+                    ) : visibleMessages.length === 0 ? (
                       <div className="text-center py-12 text-xs text-[var(--text-muted)] space-y-1">
-                        <p className="font-semibold text-[var(--text-main)]">No messages in this chat yet</p>
+                        <p className="font-semibold text-[var(--text-main)]">
+                          No messages in this chat yet
+                        </p>
                         <p>Ask questions about stock, delivery speed, or custom requirements.</p>
                       </div>
                     ) : (
-                      messages.map((m) => {
-                        const isMe = m.senderRole === 'CUSTOMER' || m.senderId === user?.id;
+                      visibleMessages.map((m) => {
+                        const isMe =
+                          m.senderRole === 'CUSTOMER' ||
+                          m.senderType === 'CUSTOMER' ||
+                          m.senderUserId === userId;
+
+                        const isPending = !m.createdAt || m.id?.startsWith?.('msg_');
+                        const isSent = Boolean(m.createdAt) && !m.deliveredAt && !m.isRead;
+                        const isDelivered = Boolean(m.deliveredAt) && !m.isRead;
+                        const isRead = Boolean(m.isRead || m.readAt);
+                        const isUnsent = Boolean(m.isUnsent || m.deletedAt);
+
+                        const isMenuOpen = activeMenuMessageId === m.id;
+
                         return (
                           <div
                             key={m.id || m.clientMessageId}
-                            className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}
+                            className={`group relative flex items-end gap-1.5 ${
+                              isMe ? 'justify-end' : 'justify-start'
+                            }`}
                           >
+                            {/* Action Menu Trigger (Outbound left, Inbound right) */}
+                            {isMe && !isUnsent && (
+                              <div className="relative message-action-menu-container opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveMenuMessageId(isMenuOpen ? null : m.id);
+                                  }}
+                                  className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
+                                  title="Message actions"
+                                >
+                                  <MoreVertical className="w-3.5 h-3.5" />
+                                </button>
+
+                                {isMenuOpen && (
+                                  <div className="absolute right-0 bottom-full mb-1 z-30 w-36 bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl shadow-xl py-1 text-xs">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setReplyingTo(m);
+                                        setActiveMenuMessageId(null);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-secondary)] text-[var(--text-main)] text-left"
+                                    >
+                                      <CornerUpLeft className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                      <span>Reply</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyText(m.content || m.messageText);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-secondary)] text-[var(--text-main)] text-left"
+                                    >
+                                      <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                      <span>Copy</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setInfoModalMessage(m);
+                                        setActiveMenuMessageId(null);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-secondary)] text-[var(--text-main)] text-left"
+                                    >
+                                      <Info className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                                      <span>Message Info</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDeleteForMe(m.id);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-secondary)] text-[var(--text-main)] text-left"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 text-neutral-400" />
+                                      <span>Delete for me</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleUnsendForEveryone(m);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-red-500/10 text-red-500 text-left font-semibold"
+                                    >
+                                      <Undo2 className="w-3.5 h-3.5" />
+                                      <span>Unsend</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Message Bubble */}
                             <div
-                              className={`max-w-[78%] sm:max-w-md p-3 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-2xs ${
-                                isMe
+                              className={`max-w-[80%] sm:max-w-md p-3 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-2xs ${
+                                isUnsent
+                                  ? 'bg-[var(--bg-secondary)]/60 text-[var(--text-muted)] italic border border-[var(--border-line)]'
+                                  : isMe
                                   ? 'bg-[var(--brand-primary)] text-white rounded-br-none'
                                   : 'bg-[var(--bg-secondary)] text-[var(--text-main)] rounded-bl-none border border-[var(--border-line)]'
                               }`}
                             >
-                              <p>{m.content}</p>
+                              <p className={isUnsent ? 'italic' : ''}>
+                                {m.content || m.messageText}
+                              </p>
+
+                              {/* Timestamps & Checkmarks */}
                               <div
-                                className={`flex items-center justify-end gap-1 text-[9px] mt-1 opacity-75 ${
-                                  isMe ? 'text-white/90' : 'text-[var(--text-muted)]'
+                                className={`flex items-center justify-end gap-1 text-[9px] mt-1 ${
+                                  isMe ? 'text-white/85' : 'text-[var(--text-muted)]'
                                 }`}
                               >
                                 <span>
-                                  {new Date(m.createdAt).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}
+                                  {m.createdAt
+                                    ? new Date(m.createdAt).toLocaleTimeString([], {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })
+                                    : 'Sending...'}
                                 </span>
-                                {isMe && <CheckCheck className="w-3 h-3" />}
+
+                                {/* Status indicators for sender */}
+                                {isMe && !isUnsent && (
+                                  <span className="inline-flex items-center ml-0.5">
+                                    {isPending ? (
+                                      <Clock className="w-3 h-3 text-white/70 animate-pulse" />
+                                    ) : isRead ? (
+                                      /* Read / Seen: Double check in WYNKIE Orange */
+                                      <CheckCheck className="w-3.5 h-3.5 text-[#FFC83D] drop-shadow-xs font-bold" />
+                                    ) : isDelivered ? (
+                                      /* Delivered: Double check in light neutral */
+                                      <CheckCheck className="w-3.5 h-3.5 text-white/90" />
+                                    ) : (
+                                      /* Sent: Single check */
+                                      <Check className="w-3 h-3 text-white/80" />
+                                    )}
+                                  </span>
+                                )}
                               </div>
                             </div>
+
+                            {/* Inbound Action Menu Trigger */}
+                            {!isMe && !isUnsent && (
+                              <div className="relative message-action-menu-container opacity-0 group-hover:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveMenuMessageId(isMenuOpen ? null : m.id);
+                                  }}
+                                  className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
+                                  title="Message actions"
+                                >
+                                  <MoreVertical className="w-3.5 h-3.5" />
+                                </button>
+
+                                {isMenuOpen && (
+                                  <div className="absolute left-0 bottom-full mb-1 z-30 w-36 bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl shadow-xl py-1 text-xs">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setReplyingTo(m);
+                                        setActiveMenuMessageId(null);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-secondary)] text-[var(--text-main)] text-left"
+                                    >
+                                      <CornerUpLeft className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                      <span>Reply</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyText(m.content || m.messageText);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-secondary)] text-[var(--text-main)] text-left"
+                                    >
+                                      <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                      <span>Copy</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDeleteForMe(m.id);
+                                      }}
+                                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-secondary)] text-[var(--text-main)] text-left"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 text-neutral-400" />
+                                      <span>Delete for me</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         );
                       })
@@ -391,8 +936,31 @@ export const MessagesPage = () => {
                     <div ref={messagesEndRef} />
                   </div>
 
-                  {/* Message Composer Input */}
+                  {/* Message Composer */}
                   <div className="p-3 border-t border-[var(--border-line)] bg-[var(--bg-card)] space-y-2">
+                    {/* Reply Preview Banner */}
+                    {replyingTo && (
+                      <div className="flex items-center justify-between p-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CornerUpLeft className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" />
+                          <span className="text-[var(--text-muted)] truncate">
+                            Replying to: "
+                            <span className="text-[var(--text-main)] font-medium">
+                              {replyingTo.content || replyingTo.messageText}
+                            </span>
+                            "
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setReplyingTo(null)}
+                          className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
                     {/* Image Attachment Preview */}
                     {imagePreviewUrl && (
                       <div className="relative inline-block">
@@ -448,10 +1016,24 @@ export const MessagesPage = () => {
                   </div>
                 </>
               ) : (
-                <div className="m-auto text-center text-xs text-[var(--text-muted)] p-6 space-y-2">
-                  <MessageSquare className="w-10 h-10 mx-auto text-[var(--text-muted)] opacity-40" />
-                  <p className="font-semibold text-sm text-[var(--text-main)]">Your Messages</p>
-                  <p>Select a merchant from the left to start chatting.</p>
+                /* Intentional Empty State when no conversation is selected (Desktop right panel) */
+                <div className="m-auto text-center max-w-sm p-8 space-y-4">
+                  <div className="w-20 h-20 rounded-full bg-[var(--brand-glow)] text-[var(--brand-primary)] flex items-center justify-center mx-auto border border-[var(--brand-primary)]/20 shadow-inner">
+                    <MessageSquare className="w-9 h-9" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h3 className="font-display font-extrabold text-lg text-[var(--text-main)]">
+                      Your Messages
+                    </h3>
+                    <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                      Send private inquiries, ask about real-time shelf stock, or track delivery details with verified neighborhood stores.
+                    </p>
+                  </div>
+                  <div className="pt-2">
+                    <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs text-[var(--text-muted)] font-medium">
+                      Select a conversation from the left to start chatting
+                    </span>
+                  </div>
                 </div>
               )}
             </div>

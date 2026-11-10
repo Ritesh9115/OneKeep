@@ -49,6 +49,33 @@ router.post(
   controller.sendMessage
 );
 
+// API-MSG-07: Acknowledge message delivery
+router.post(
+  '/conversations/:id/delivered',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.markDelivered
+);
+
+// API-MSG-08: Acknowledge messages read
+router.post(
+  '/conversations/:id/read',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.markRead
+);
+
+// API-MSG-09: Unsend message for everyone
+router.delete(
+  '/conversations/:id/messages/:messageId',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.unsendMessage
+);
+
 // API-MSG-05 / SSE: Real-time conversation event stream
 router.get(
   '/conversations/:id/stream',

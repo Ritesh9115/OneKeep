@@ -22,6 +22,9 @@ class MessagingController {
     this.listConversations = this.listConversations.bind(this);
     this.getMessages = this.getMessages.bind(this);
     this.sendMessage = this.sendMessage.bind(this);
+    this.markDelivered = this.markDelivered.bind(this);
+    this.markRead = this.markRead.bind(this);
+    this.unsendMessage = this.unsendMessage.bind(this);
     this.streamConversation = this.streamConversation.bind(this);
     this.streamUserUpdates = this.streamUserUpdates.bind(this);
   }
@@ -100,6 +103,61 @@ class MessagingController {
 
       const result = await this.messagingService.sendMessage(req.params.id, parsed.data, req.user || {});
       return res.status(201).json(formatSuccessResponse(result, 'Message delivered successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/messaging/conversations/:id/delivered
+   */
+  async markDelivered(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid conversation ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const messageIds = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
+      const result = await this.messagingService.markDelivered(req.params.id, messageIds, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Messages delivery recorded', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/messaging/conversations/:id/read
+   */
+  async markRead(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid conversation ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const messageIds = Array.isArray(req.body?.messageIds) ? req.body.messageIds : [];
+      const result = await this.messagingService.markRead(req.params.id, messageIds, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Messages read recorded', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/messaging/conversations/:id/messages/:messageId
+   */
+  async unsendMessage(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid conversation ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const msgIdParse = uuidSchema.safeParse(req.params.messageId);
+      if (!msgIdParse.success) {
+        throw new AppError('Invalid message ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const result = await this.messagingService.unsendMessage(req.params.id, req.params.messageId, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Message unsent successfully', req.id));
     } catch (err) {
       next(err);
     }

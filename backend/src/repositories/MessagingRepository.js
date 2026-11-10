@@ -55,8 +55,12 @@ class MessagingRepository {
         }
       : null;
 
+    const isUnsent = Boolean(m.deletedAt);
+
     return {
       ...m,
+      isUnsent,
+      content: isUnsent ? 'This message was unsent' : m.messageText,
       senderUser,
     };
   }
@@ -222,6 +226,7 @@ class MessagingRepository {
    * Mark a conversation as read by a participant.
    */
   async markConversationRead({ conversationId, userId, isCustomer = true }) {
+    const now = new Date();
     return this.prisma.$transaction(async (tx) => {
       const updateData = isCustomer
         ? { customerUnreadCount: 0 }
@@ -235,11 +240,126 @@ class MessagingRepository {
       // Update participant read timestamp
       await tx.conversationParticipant.updateMany({
         where: { conversationId, userId },
-        data: { lastReadAt: new Date() },
+        data: { lastReadAt: now },
       });
 
-      return { success: true };
+      // Mark incoming messages as read and delivered
+      await tx.conversationMessage.updateMany({
+        where: {
+          conversationId,
+          senderUserId: { not: userId },
+          isRead: false,
+        },
+        data: {
+          isRead: true,
+          readAt: now,
+          deliveredAt: now,
+        },
+      });
+
+      return { success: true, readAt: now };
     });
+  }
+
+  /**
+   * Mark specific messages as delivered when recipient client acknowledges receipt.
+   */
+  async markMessagesDelivered({ conversationId, messageIds = [], userId }) {
+    const now = new Date();
+    const where = {
+      conversationId,
+      senderUserId: { not: userId },
+      deliveredAt: null,
+    };
+    if (Array.isArray(messageIds) && messageIds.length > 0) {
+      where.id = { in: messageIds };
+    }
+
+    const result = await this.prisma.conversationMessage.updateMany({
+      where,
+      data: { deliveredAt: now },
+    });
+
+    return { count: result.count, deliveredAt: now };
+  }
+
+  /**
+   * Mark specific messages as read by recipient.
+   */
+  async markMessagesRead({ conversationId, messageIds = [], userId, isCustomer = true }) {
+    const now = new Date();
+    const where = {
+      conversationId,
+      senderUserId: { not: userId },
+      isRead: false,
+    };
+    if (Array.isArray(messageIds) && messageIds.length > 0) {
+      where.id = { in: messageIds };
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updateData = isCustomer
+        ? { customerUnreadCount: 0 }
+        : { vendorUnreadCount: 0 };
+
+      await tx.vendorConversation.update({
+        where: { id: conversationId },
+        data: updateData,
+      });
+
+      await tx.conversationParticipant.updateMany({
+        where: { conversationId, userId },
+        data: { lastReadAt: now },
+      });
+
+      const result = await tx.conversationMessage.updateMany({
+        where,
+        data: {
+          isRead: true,
+          readAt: now,
+          deliveredAt: now,
+        },
+      });
+
+      return { count: result.count, readAt: now };
+    });
+  }
+
+  /**
+   * Unsend a message for all participants (sender ownership enforced).
+   */
+  async unsendMessage({ conversationId, messageId, userId }) {
+    const message = await this.prisma.conversationMessage.findUnique({
+      where: { id: messageId },
+    });
+
+    if (!message || message.conversationId !== conversationId) {
+      const err = new Error(`Message ${messageId} not found in conversation ${conversationId}`);
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (message.senderUserId !== userId) {
+      const err = new Error('Unauthorized: You can only unsend your own messages');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const updated = await this.prisma.conversationMessage.update({
+      where: { id: messageId },
+      data: {
+        deletedAt: new Date(),
+        messageText: 'This message was unsent',
+      },
+      include: {
+        senderUser: {
+          select: { id: true, displayName: true, avatarMediaId: true },
+        },
+        mediaAsset: true,
+      },
+    });
+
+    return this._formatMessage(updated);
   }
 
   /**
@@ -384,7 +504,6 @@ class MessagingRepository {
     const messages = await this.prisma.conversationMessage.findMany({
       where: {
         conversationId,
-        deletedAt: null,
       },
       take: take + 1,
       skip: cursor ? 1 : 0,

@@ -3122,6 +3122,7 @@ model ConversationMessage {
   mediaAssetId    String?   @map("media_asset_id") @db.Uuid
   isRead          Boolean   @default(false) @map("is_read")
   readAt          DateTime? @map("read_at") @db.Timestamptz(6)
+  deliveredAt     DateTime? @map("delivered_at") @db.Timestamptz(6)
   isEdited        Boolean   @default(false) @map("is_edited")
   deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
   clientMessageId String?   @map("client_message_id") @db.VarChar(100)

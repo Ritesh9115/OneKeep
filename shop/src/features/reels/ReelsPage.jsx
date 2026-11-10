@@ -138,6 +138,33 @@ export const ReelsPage = () => {
     }
   }, [toastMessage]);
 
+  // Lock body scrolling while Reels page is mounted to prevent outer document scrolling
+  useEffect(() => {
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, []);
+
+  // Isolate wheel and touch events strictly within snap container
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const stopPropagation = (e) => {
+      e.stopPropagation();
+    };
+
+    container.addEventListener('wheel', stopPropagation, { passive: true });
+    container.addEventListener('touchmove', stopPropagation, { passive: true });
+
+    return () => {
+      container.removeEventListener('wheel', stopPropagation);
+      container.removeEventListener('touchmove', stopPropagation);
+    };
+  }, []);
+
   // Handle intersection observer to auto-play active video
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -166,6 +193,25 @@ export const ReelsPage = () => {
 
     return () => observer.disconnect();
   }, [reels]);
+
+  // Independent keyboard navigation (Arrow Up / Down)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const nextIndex = Math.min(activeReelIndex + 1, reels.length - 1);
+        const targetEl = containerRef.current?.querySelector(`[data-reel-index="${nextIndex}"]`);
+        targetEl?.scrollIntoView({ behavior: 'smooth' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const prevIndex = Math.max(activeReelIndex - 1, 0);
+        const targetEl = containerRef.current?.querySelector(`[data-reel-index="${prevIndex}"]`);
+        targetEl?.scrollIntoView({ behavior: 'smooth' });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeReelIndex, reels.length]);
 
   const handleToggleLike = (reelId) => {
     if (!isAuthenticated) {
@@ -287,7 +333,7 @@ export const ReelsPage = () => {
   };
 
   return (
-    <div className="relative w-full h-[calc(100vh-4rem)] md:h-[calc(100vh-5rem)] bg-black flex justify-center overflow-hidden">
+    <div className="relative w-full h-[100dvh] bg-[var(--bg-main)] dark:bg-black flex justify-center items-center overflow-hidden select-none">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="absolute top-4 z-50 px-4 py-2 rounded-full bg-neutral-900/95 text-white border border-white/20 text-xs font-semibold backdrop-blur-md shadow-2xl animate-in fade-in slide-in-from-top-2">
@@ -295,10 +341,20 @@ export const ReelsPage = () => {
         </div>
       )}
 
-      {/* Vertical Snap Scroll Feed */}
+      {/* Ambient Backdrop in Light / Dark mode (Eliminates harsh black bars on wide viewports) */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-20 dark:opacity-25 blur-3xl scale-125 transition-opacity duration-700 hidden sm:block">
+        <img
+          src={reels[activeReelIndex]?.thumbnail}
+          alt="Ambient stage background"
+          className="w-full h-full object-cover"
+        />
+      </div>
+
+      {/* Vertical Snap Scroll Feed: Full 100dvh Container with Native Independent Scrolling */}
       <div
         ref={containerRef}
-        className="w-full max-w-md h-full overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-neutral-950"
+        className="w-full max-w-[430px] h-[100dvh] overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-black relative z-10 overscroll-y-contain shadow-2xl"
+        style={{ scrollSnapType: 'y mandatory', overscrollBehaviorY: 'contain' }}
       >
         {reels.map((reel, index) => {
           const isLiked = Boolean(likedReels[reel.id]);
@@ -315,7 +371,7 @@ export const ReelsPage = () => {
             <div
               key={reel.id}
               data-reel-index={index}
-              className="reel-snap-item relative w-full h-full snap-start snap-always flex flex-col justify-between overflow-hidden bg-black select-none"
+              className="reel-snap-item relative w-full h-[100dvh] snap-start snap-always shrink-0 flex flex-col justify-between overflow-hidden bg-black select-none"
             >
               {/* Playable Video Stream */}
               <video
