@@ -22,7 +22,7 @@ export const socialService = {
       signal,
     });
     return {
-      posts: res.data?.posts || (Array.isArray(res.data) ? res.data : []),
+      posts: res.data?.items || res.data?.posts || (Array.isArray(res.data) ? res.data : []),
       nextCursor: res.data?.nextCursor || res.meta?.cursor,
     };
   },

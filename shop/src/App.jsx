@@ -12,6 +12,7 @@ import { MobileBottomNav } from './components/navigation/MobileBottomNav';
 import { CartDrawer } from './components/cart/CartDrawer';
 import { AuthModal } from './features/auth/AuthModal';
 import { NotificationDrawer } from './features/home/components/NotificationDrawer';
+import { CreateModal } from './components/creation/CreateModal';
 
 // Route-Level Dynamic Code Splitting (React.lazy)
 const HomePage = React.lazy(() => import('./features/home/HomePage').then((m) => ({ default: m.HomePage || m.default })));
@@ -44,6 +45,7 @@ const queryClient = new QueryClient({
 function AppLayout() {
   useLenis();
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const location = useLocation();
 
   // Determine if on full-bleed Reels view
@@ -52,12 +54,15 @@ function AppLayout() {
   return (
     <div className="flex min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors">
       {/* 1. Desktop Persistent Vertical Navigation Sidebar (Left Rail) */}
-      <SidebarNav onOpenNotifications={() => setIsNotificationOpen(true)} />
+      <SidebarNav
+        onOpenNotifications={() => setIsNotificationOpen(true)}
+        onOpenCreate={() => setIsCreateModalOpen(true)}
+      />
 
       {/* 2. Main Content View Area */}
       <div
-        className={`flex-1 flex flex-col min-w-0 md:pl-16 lg:pl-20 ${
-          isReelsView ? 'pb-0' : 'pb-16 md:pb-0'
+        className={`flex-1 flex flex-col min-w-0 md:pl-20 ${
+          isReelsView ? 'pb-0' : 'pb-24 md:pb-0'
         }`}
       >
         <main className="flex-1 w-full">
@@ -168,8 +173,14 @@ function AppLayout() {
       {/* Phone OTP & Demo Auth Modal */}
       <AuthModal />
 
-      {/* Mobile Sticky Bottom Navigation Bar */}
+      {/* Mobile Floating Pill Bottom Navigation Bar */}
       <MobileBottomNav />
+
+      {/* Global Creation Modal */}
+      <CreateModal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+      />
     </div>
   );
 }

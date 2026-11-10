@@ -1,6 +1,7 @@
 // =========================================================================
 // WYNKIE — Social Post Card Component
-// Instagram-inspired feed card with likes, comments, bookmarking, and tagged products
+// Instagram-inspired feed card with creator header, follow action, options menu,
+// clean 4:5/1:1 media, action row, expandable caption, and discrete product pill
 // =========================================================================
 
 import React, { useState } from 'react';
@@ -14,6 +15,11 @@ import {
   Send,
   ShoppingBag,
   Check,
+  MoreHorizontal,
+  Copy,
+  Flag,
+  Info,
+  X,
 } from 'lucide-react';
 import { socialService } from '../../../services/api/socialService';
 import { useAuth } from '../../../context/AuthContext';
@@ -23,6 +29,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
   const { isAuthenticated, openAuthModal, user } = useAuth();
   const { addToCart } = useCart();
 
+  // Like state
   const [likes, setLikes] = useState(post.likeCount || post.likes || 0);
   const [hasLiked, setHasLiked] = useState(post.hasLiked || false);
   const [isLiking, setIsLiking] = useState(false);
@@ -30,6 +37,16 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
   // Bookmark / Save state
   const [isSaved, setIsSaved] = useState(post.isSaved || false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Follow state
+  const [isFollowing, setIsFollowing] = useState(post.isFollowing || false);
+
+  // Options menu modal / sheet state
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [menuToast, setMenuToast] = useState('');
+
+  // Expandable caption state
+  const [isCaptionExpanded, setIsCaptionExpanded] = useState(false);
 
   // Comments state
   const [showComments, setShowComments] = useState(false);
@@ -48,6 +65,11 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     post.authorUser?.displayName ||
     'Local Neighbor';
 
+  const authorHandle =
+    post.author?.handle ||
+    post.authorUser?.username ||
+    (authorName ? `@${authorName.toLowerCase().replace(/\s+/g, '')}` : '@neighbor');
+
   const authorAvatar =
     post.author?.avatar ||
     post.authorUser?.avatarUrl ||
@@ -62,6 +84,10 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     post.mediaItems?.[0]?.mediaAsset?.thumbnailUrl ||
     post.image;
 
+  const captionText = post.caption || post.text || post.content || '';
+  const shouldTruncate = captionText.length > 120 && !isCaptionExpanded;
+  const displayedCaption = shouldTruncate ? `${captionText.slice(0, 120)}...` : captionText;
+
   const handleToggleLike = async () => {
     if (!isAuthenticated) {
       openAuthModal();
@@ -72,7 +98,6 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
 
     const prevLiked = hasLiked;
     const prevCount = likes;
-    // Optimistic update
     setHasLiked(!prevLiked);
     setLikes(prevLiked ? Math.max(0, prevCount - 1) : prevCount + 1);
 
@@ -85,7 +110,6 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
         }
       }
     } catch {
-      // Revert on failure
       setHasLiked(prevLiked);
       setLikes(prevCount);
     } finally {
@@ -118,16 +142,55 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     }
   };
 
-  const handleToggleComments = async () => {
+  const handleToggleFollow = (e) => {
+    e.stopPropagation();
+    setIsFollowing((prev) => !prev);
+    if (!isAuthenticated) {
+      openAuthModal();
+    }
+  };
+
+  const handleCopyLink = () => {
+    const postUrl = `${window.location.origin}/post/${post.id || 'community'}`;
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(postUrl);
+      setMenuToast('Link copied to clipboard');
+      setTimeout(() => {
+        setMenuToast('');
+        setIsMenuOpen(false);
+      }, 1200);
+    }
+  };
+
+  const handleShare = () => {
+    if (navigator.share) {
+      navigator
+        .share({
+          title: `Post by ${authorName} on WYNKIE`,
+          text: captionText || 'Check out this post on WYNKIE',
+          url: window.location.href,
+        })
+        .catch(() => {});
+    } else {
+      handleCopyLink();
+    }
+  };
+
+  const handleReport = () => {
+    setMenuToast('Thank you for reporting. Our moderators will review this.');
+    setTimeout(() => {
+      setMenuToast('');
+      setIsMenuOpen(false);
+    }, 1500);
+  };
+
+  const handleToggleComments = () => {
     const nextState = !showComments;
     setShowComments(nextState);
     if (nextState && comments.length === 0 && post.id && !post.id.startsWith('post-demo')) {
-      try {
-        const list = await socialService.getComments(post.id);
-        setComments(list || []);
-      } catch {
-        // ignore
-      }
+      socialService.getComments(post.id).then((list) => {
+        if (list) setComments(list);
+      }).catch(() => {});
     }
   };
 
@@ -140,19 +203,18 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     if (!newComment.trim() || isSubmittingComment) return;
 
     setIsSubmittingComment(true);
-    const commentText = newComment.trim();
+    const text = newComment.trim();
 
     try {
       if (post.id && !post.id.startsWith('post-demo')) {
-        const added = await socialService.addComment(post.id, commentText);
+        const added = await socialService.addComment(post.id, text);
         setComments((prev) => [...prev, added]);
       } else {
-        // Local state for demo posts
         setComments((prev) => [
           ...prev,
           {
             id: `c_${Date.now()}`,
-            commentText,
+            commentText: text,
             authorUser: { fullName: user?.fullName || 'You' },
           },
         ]);
@@ -173,53 +235,83 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
   };
 
   return (
-    <article className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-xs hover:border-[var(--brand-primary)]/30 transition-all select-none">
-      {/* 1. Header: Author identity and Timestamp */}
-      <div className="p-3.5 sm:p-4 flex items-center justify-between border-b border-[var(--border-line)]/50">
+    <article className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-2xs hover:border-[var(--brand-primary)]/20 transition-all select-none">
+      {/* 1. CREATOR HEADER */}
+      <div className="p-3 sm:p-3.5 flex items-center justify-between">
         <div
-          className="flex items-center gap-2.5 cursor-pointer"
+          className="flex items-center gap-2.5 cursor-pointer min-w-0"
           onClick={() => onSelectVendor?.(post.authorVendorId || post.authorVendor?.id, authorName)}
         >
-          <div className="w-10 h-10 rounded-full overflow-hidden bg-[var(--bg-secondary)] border border-[var(--border-line)] shrink-0">
+          <div className="w-10 h-10 rounded-full overflow-hidden bg-[var(--bg-secondary)] ring-1 ring-[var(--border-line)] shrink-0">
             <img src={authorAvatar} alt={authorName} className="w-full h-full object-cover" />
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h4 className="font-semibold text-xs sm:text-sm text-[var(--text-main)] hover:text-[var(--brand-primary)] transition-colors leading-tight">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <h4 className="font-semibold text-xs sm:text-sm text-[var(--text-main)] hover:text-[var(--brand-primary)] transition-colors truncate leading-tight">
                 {authorName}
               </h4>
               {isMerchant && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20">
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20">
                   <Store className="w-2.5 h-2.5" />
                   SHOP
                 </span>
               )}
             </div>
-            <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
-              <Clock className="w-2.5 h-2.5" />
-              {post.time || post.timeAgo || 'Neighborhood post'}
-            </span>
+            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <span>{authorHandle}</span>
+              <span>•</span>
+              <span className="flex items-center gap-0.5">
+                <Clock className="w-2.5 h-2.5" />
+                {post.time || post.timeAgo || '1h'}
+              </span>
+            </div>
           </div>
+        </div>
+
+        {/* Right Header Actions: Follow Button & Three-Dot Menu */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleFollow}
+            className={`px-3 py-1 rounded-full text-xs font-bold transition-all ${
+              isFollowing
+                ? 'bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-rose-500 border border-[var(--border-line)]'
+                : 'text-[var(--brand-primary)] hover:bg-[var(--brand-glow)] active:scale-95'
+            }`}
+            aria-label={isFollowing ? 'Following creator' : 'Follow creator'}
+          >
+            {isFollowing ? 'Following' : 'Follow'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsMenuOpen(true)}
+            className="p-1.5 rounded-full hover:bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
+            aria-label="Post options"
+          >
+            <MoreHorizontal className="w-5 h-5" />
+          </button>
         </div>
       </div>
 
-      {/* 2. Visual Media (Image or Video Thumbnail) */}
+      {/* 2. MEDIA PRESENTATION */}
       {mediaUrl && (
-        <div className="relative aspect-square sm:aspect-[4/3] bg-[var(--bg-secondary)] overflow-hidden">
+        <div className="relative aspect-square sm:aspect-[4/5] bg-[var(--bg-secondary)] overflow-hidden">
           <img
             src={mediaUrl}
-            alt={post.caption || authorName}
+            alt={captionText || authorName}
             className="w-full h-full object-cover select-none"
             loading="lazy"
           />
         </div>
       )}
 
-      {/* 3. Interaction Bar: Like, Comment, Share, Bookmark */}
-      <div className="p-3.5 sm:p-4 pb-2 flex items-center justify-between text-xs text-[var(--text-muted)]">
+      {/* 3. ACTION ROW */}
+      <div className="p-3 sm:p-3.5 pb-2 flex items-center justify-between text-[var(--text-muted)]">
         <div className="flex items-center gap-4">
           {/* Like */}
           <button
+            type="button"
             onClick={handleToggleLike}
             className={`flex items-center gap-1.5 font-semibold transition-all active:scale-90 ${
               hasLiked ? 'text-rose-500 font-bold' : 'hover:text-[var(--text-main)]'
@@ -227,7 +319,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
             aria-label={hasLiked ? 'Unlike' : 'Like'}
           >
             <Heart
-              className={`w-5 h-5 transition-transform ${
+              className={`w-5 h-5 sm:w-6 sm:h-6 transition-transform ${
                 hasLiked ? 'fill-rose-500 scale-110' : ''
               }`}
             />
@@ -236,58 +328,62 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
 
           {/* Comment */}
           <button
+            type="button"
             onClick={handleToggleComments}
             className="flex items-center gap-1.5 font-semibold hover:text-[var(--text-main)] transition-colors active:scale-95"
             aria-label="Comments"
           >
-            <MessageCircle className="w-5 h-5" />
+            <MessageCircle className="w-5 h-5 sm:w-6 sm:h-6" />
             <span className="text-xs">{post.commentCount || comments.length || 0}</span>
           </button>
 
           {/* Share */}
           <button
-            onClick={() => {
-              if (navigator.share) {
-                navigator.share({
-                  title: `Post by ${authorName} on WYNKIE`,
-                  text: post.caption || post.text || post.content || 'Check out this post on WYNKIE',
-                  url: window.location.href,
-                }).catch(() => {});
-              }
-            }}
+            type="button"
+            onClick={handleShare}
             className="flex items-center gap-1 font-semibold hover:text-[var(--text-main)] transition-colors active:scale-95"
             aria-label="Share post"
           >
-            <Share2 className="w-5 h-5" />
+            <Share2 className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
         </div>
 
         {/* Bookmark / Save */}
         <button
+          type="button"
           onClick={handleToggleBookmark}
           className={`p-1.5 rounded-full transition-colors active:scale-90 ${
-            isSaved
-              ? 'text-[var(--brand-primary)]'
-              : 'hover:text-[var(--text-main)]'
+            isSaved ? 'text-[var(--brand-primary)]' : 'hover:text-[var(--text-main)]'
           }`}
           aria-label={isSaved ? 'Remove Bookmark' : 'Save Bookmark'}
           title={isSaved ? 'Saved' : 'Save Post'}
         >
-          <Bookmark className={`w-5 h-5 ${isSaved ? 'fill-[var(--brand-primary)]' : ''}`} />
+          <Bookmark className={`w-5 h-5 sm:w-6 sm:h-6 ${isSaved ? 'fill-[var(--brand-primary)]' : ''}`} />
         </button>
       </div>
 
-      {/* 4. Text Caption */}
-      <div className="px-3.5 sm:px-4 pb-3 space-y-1">
-        <p className="text-xs sm:text-sm text-[var(--text-main)] leading-relaxed">
-          <span className="font-bold mr-1.5">{authorName}</span>
-          {post.caption || post.text || post.content}
-        </p>
+      {/* 4. CAPTION & EXPANDABLE TEXT */}
+      <div className="px-3 sm:px-3.5 pb-2.5 space-y-1">
+        {captionText && (
+          <p className="text-xs sm:text-sm text-[var(--text-main)] leading-relaxed">
+            <span className="font-bold mr-1.5 text-[var(--text-main)]">{authorName}</span>
+            <span>{displayedCaption}</span>
+            {shouldTruncate && (
+              <button
+                type="button"
+                onClick={() => setIsCaptionExpanded(true)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-main)] font-semibold text-xs ml-1 focus:outline-none"
+              >
+                ... more
+              </button>
+            )}
+          </p>
+        )}
       </div>
 
-      {/* 5. Tagged Product Card (if linked) */}
+      {/* 5. TAGGED PRODUCT DISCRETE PILL */}
       {(post.taggedProduct || post.product) && (
-        <div className="px-3.5 sm:px-4 pb-3">
+        <div className="px-3 sm:px-3.5 pb-2.5">
           {(() => {
             const product = post.taggedProduct || post.product;
             const isAdded = addedProductId === product.id;
@@ -295,10 +391,10 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
             return (
               <div
                 onClick={() => onSelectProduct?.(product)}
-                className="p-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] flex items-center justify-between gap-3 cursor-pointer hover:border-[var(--brand-primary)]/40 transition-all group"
+                className="p-2 sm:p-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] flex items-center justify-between gap-3 cursor-pointer hover:border-[var(--brand-primary)]/40 transition-all group"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-line)] shrink-0">
+                  <div className="w-9 h-9 rounded-xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-line)] shrink-0">
                     <img
                       src={
                         product.thumbnailUrl ||
@@ -323,7 +419,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
                 <button
                   type="button"
                   onClick={(e) => handleQuickAddToCart(e, product)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition-all shrink-0 ${
                     isAdded
                       ? 'bg-emerald-600 text-white'
                       : 'bg-[var(--brand-primary)] text-white hover:opacity-90 shadow-xs'
@@ -348,9 +444,42 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
         </div>
       )}
 
-      {/* 6. Expandable Comments Drawer */}
+      {/* 6. COMMENT PREVIEW & TOGGLE */}
+      <div className="px-3 sm:px-3.5 pb-3">
+        {(post.commentCount > 0 || comments.length > 0) && (
+          <button
+            type="button"
+            onClick={handleToggleComments}
+            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium mb-1.5 block focus:outline-none"
+          >
+            {showComments ? 'Hide comments' : `View all ${post.commentCount || comments.length} comments`}
+          </button>
+        )}
+
+        {/* Inline Comment Input */}
+        <form onSubmit={handleAddComment} className="flex items-center gap-2 pt-1 border-t border-[var(--border-line)]/40">
+          <input
+            type="text"
+            value={newComment}
+            onChange={(e) => setNewComment(e.target.value)}
+            placeholder="Add a comment..."
+            className="flex-1 text-xs bg-transparent text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none py-1"
+          />
+          {newComment.trim() && (
+            <button
+              type="submit"
+              disabled={isSubmittingComment}
+              className="text-xs font-bold text-[var(--brand-primary)] hover:opacity-80 transition-opacity"
+            >
+              Post
+            </button>
+          )}
+        </form>
+      </div>
+
+      {/* 7. EXPANDABLE COMMENTS THREAD */}
       {showComments && (
-        <div className="p-3.5 sm:p-4 bg-[var(--bg-secondary)]/60 border-t border-[var(--border-line)] space-y-3">
+        <div className="p-3 sm:p-3.5 bg-[var(--bg-secondary)]/50 border-t border-[var(--border-line)] space-y-2">
           <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
             {comments.length === 0 ? (
               <p className="text-xs text-[var(--text-muted)] italic text-center py-2">
@@ -360,10 +489,15 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
               comments.map((c, i) => (
                 <div
                   key={c.id || `c-${i}`}
-                  className="text-xs bg-[var(--bg-card)] p-2.5 rounded-2xl border border-[var(--border-line)] space-y-0.5"
+                  className="text-xs bg-[var(--bg-card)] p-2 rounded-xl border border-[var(--border-line)] space-y-0.5"
                 >
                   <div className="flex justify-between items-center text-[10px] font-bold text-[var(--text-muted)]">
-                    <span>{(typeof c.author === 'string' ? c.author : c.author?.name) || c.authorUser?.fullName || c.authorUser?.displayName || 'Neighbor'}</span>
+                    <span>
+                      {(typeof c.author === 'string' ? c.author : c.author?.name) ||
+                        c.authorUser?.fullName ||
+                        c.authorUser?.displayName ||
+                        'Neighbor'}
+                    </span>
                     <span>Just now</span>
                   </div>
                   <p className="text-[var(--text-main)] leading-relaxed">{c.commentText || c.text}</p>
@@ -371,24 +505,73 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
               ))
             )}
           </div>
+        </div>
+      )}
 
-          <form onSubmit={handleAddComment} className="flex items-center gap-2">
-            <input
-              type="text"
-              value={newComment}
-              onChange={(e) => setNewComment(e.target.value)}
-              placeholder="Write a comment..."
-              className="flex-1 text-xs bg-[var(--bg-card)] text-[var(--text-main)] border border-[var(--border-line)] rounded-full px-3.5 py-2 focus:outline-none focus:border-[var(--brand-primary)] font-medium"
-            />
-            <button
-              type="submit"
-              disabled={isSubmittingComment || !newComment.trim()}
-              className="p-2 rounded-full bg-[var(--brand-primary)] text-white hover:opacity-90 disabled:opacity-40 transition-opacity"
-              aria-label="Send comment"
-            >
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          </form>
+      {/* 8. OPTIONS MODAL SHEET */}
+      {isMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4 select-none animate-in fade-in duration-150"
+          onClick={() => setIsMenuOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-xs bg-[var(--bg-card)] border-t sm:border border-[var(--border-line)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden divide-y divide-[var(--border-line)]"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Post options"
+          >
+            {menuToast ? (
+              <div className="p-5 text-center text-xs font-semibold text-[var(--brand-primary)] animate-in zoom-in">
+                {menuToast}
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="w-full p-3.5 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Copy className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Copy Link</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="w-full p-3.5 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Share2 className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Share to...</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    onSelectVendor?.(post.authorVendorId || post.authorVendor?.id, authorName);
+                  }}
+                  className="w-full p-3.5 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Info className="w-4 h-4 text-[var(--text-muted)]" />
+                  <span>About this account</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReport}
+                  className="w-full p-3.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Flag className="w-4 h-4 text-rose-500" />
+                  <span>Report</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMenuOpen(false)}
+                  className="w-full p-3.5 text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)] transition-colors"
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
     </article>

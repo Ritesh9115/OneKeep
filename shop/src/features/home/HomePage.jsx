@@ -25,6 +25,8 @@ import { socialService } from '../../services/api/socialService';
 import { DEMO_POSTS } from '../../config/demoData';
 
 import { HomeStoriesRow } from './components/HomeStoriesRow';
+import { MobileTopBar } from '../../components/navigation/MobileTopBar';
+import { CreateModal } from '../../components/creation/CreateModal';
 import { UnifiedSearchBox } from './components/UnifiedSearchBox';
 import { DiscoveryCardsGrid } from './components/DiscoveryCardsGrid';
 import { SocialPostCard } from '../discovery/components/SocialPostCard';
@@ -46,6 +48,7 @@ export const HomePage = () => {
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedVendorId, setSelectedVendorId] = useState(null);
   const [selectedVendorName, setSelectedVendorName] = useState('Local Store');
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   // Location Selector Modal
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
@@ -112,11 +115,15 @@ export const HomePage = () => {
         ? discoveryRes.posts
         : DEMO_POSTS;
 
-      const uniqueDiscovery = discoveryPosts.filter((p) => {
+      let uniqueDiscovery = discoveryPosts.filter((p) => {
         if (seenPostIdsRef.current.has(p.id)) return false;
         seenPostIdsRef.current.add(p.id);
         return true;
       });
+
+      if (uniqueDiscovery.length === 0) {
+        uniqueDiscovery = DEMO_POSTS;
+      }
 
       setPosts(uniqueDiscovery);
       setFeedPhase('DISCOVERY_FALLBACK');
@@ -249,13 +256,16 @@ export const HomePage = () => {
 
   return (
     <div className="w-full min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] pb-24 md:pb-12">
-      {/* 
-        NO TOP NAVBAR OR CONVENTIONAL HEADER.
-        Experience begins directly with Stories in the natural page flow!
-      */}
-      <div className="max-w-2xl lg:max-w-3xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-5 space-y-4 sm:space-y-5">
+      {/* 1. Mobile Top Branding Bar (Left: +, Center: Wordmark, Right: Bell) */}
+      <MobileTopBar
+        onOpenCreate={() => setIsCreateModalOpen(true)}
+        onOpenNotifications={() => setIsNotificationOpen(true)}
+        unreadNotificationsCount={2}
+      />
+
+      <div className="w-full max-w-[630px] mx-auto px-3 sm:px-4 pt-2 sm:pt-4 space-y-4 sm:space-y-5">
         {/* ========================================================================= */}
-        {/* 1. STORIES SECTION (with Notification Bell on Far Right)                  */}
+        {/* 1. STORIES SECTION                                                        */}
         {/* ========================================================================= */}
         <HomeStoriesRow
           onSelectStory={(index, storiesList) => {
@@ -263,8 +273,7 @@ export const HomePage = () => {
             setActiveStoriesList(storiesList);
             setIsStoryOpen(true);
           }}
-          onOpenNotifications={() => setIsNotificationOpen(true)}
-          unreadNotificationsCount={2}
+          onOpenCreateStory={() => setIsCreateModalOpen(true)}
         />
 
         {/* ========================================================================= */}
@@ -507,6 +516,12 @@ export const HomePage = () => {
           </div>
         </div>
       )}
+      {/* 6. Post / Story Creator Modal */}
+      <CreateModal
+        isOpen={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+        onPostCreated={loadInitialFeed}
+      />
     </div>
   );
 };

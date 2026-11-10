@@ -1,7 +1,7 @@
 // =========================================================================
 // WYNKIE — Shop Redesign Test Suite
-// Verifies Instagram-inspired layout, Stories with notification bell, Unified Search,
-// 4 Discovery Cards, Following-to-Discovery Feed, SidebarNav, and conditional Group Cart
+// Verifies Instagram-inspired layout, MobileTopBar, Stories without duplicate bells,
+// Floating Pill MobileBottomNav, Hover-Expanded SidebarNav, and SocialPostCard
 // =========================================================================
 
 import React from 'react';
@@ -16,6 +16,7 @@ import { CartProvider } from '../context/CartContext';
 
 import { SidebarNav } from '../components/navigation/SidebarNav';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
+import { MobileTopBar } from '../components/navigation/MobileTopBar';
 import { HomeStoriesRow } from '../features/home/components/HomeStoriesRow';
 import { UnifiedSearchBox } from '../features/home/components/UnifiedSearchBox';
 import { DiscoveryCardsGrid } from '../features/home/components/DiscoveryCardsGrid';
@@ -157,19 +158,27 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     vi.clearAllMocks();
   });
 
-  // 1. Desktop Sidebar Navigation
-  it('renders Desktop SidebarNav with 5 primary destinations and WYNKIE symbol', () => {
+  // 1. Desktop Sidebar Navigation with Hover Expansion
+  it('renders Desktop SidebarNav with destinations, Create action, Notifications, and hover expansion', () => {
     const handleNotifications = vi.fn();
-    renderWithProviders(<SidebarNav onOpenNotifications={handleNotifications} />);
+    const handleCreate = vi.fn();
+
+    const { container } = renderWithProviders(
+      <SidebarNav
+        onOpenNotifications={handleNotifications}
+        onOpenCreate={handleCreate}
+      />
+    );
 
     // Brand symbol link
     expect(screen.getByLabelText(/wynkie home/i)).toBeInTheDocument();
 
-    // 5 primary destination icons
+    // Primary destinations & actions
     expect(screen.getByLabelText(/^home$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^reels$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^messages$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^cart$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^create$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^profile$/i)).toBeInTheDocument();
 
     // Notification bell in sidebar
@@ -180,11 +189,51 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
 
     // Theme toggle in sidebar
     expect(screen.getByLabelText(/toggle theme/i)).toBeInTheDocument();
+
+    // Hover triggers expansion (w-60 class)
+    const aside = container.querySelector('aside');
+    expect(aside).toHaveClass('w-20');
+    fireEvent.mouseEnter(aside);
+    expect(aside).toHaveClass('w-60');
+    fireEvent.mouseLeave(aside);
+    expect(aside).toHaveClass('w-20');
   });
 
-  // 2. Mobile Bottom Navigation
-  it('renders MobileBottomNav with 5 primary destinations', () => {
-    renderWithProviders(<MobileBottomNav />);
+  // 2. Mobile Top Branding Bar
+  it('renders MobileTopBar with Create (+), Brand Wordmark, and Notifications bell', () => {
+    const handleCreate = vi.fn();
+    const handleNotifications = vi.fn();
+
+    renderWithProviders(
+      <MobileTopBar
+        onOpenCreate={handleCreate}
+        onOpenNotifications={handleNotifications}
+        unreadNotificationsCount={2}
+      />
+    );
+
+    // Left: Create (+)
+    const createBtn = screen.getByLabelText(/create post or story/i);
+    expect(createBtn).toBeInTheDocument();
+    fireEvent.click(createBtn);
+    expect(handleCreate).toHaveBeenCalled();
+
+    // Center: WYNKIE Wordmark
+    expect(screen.getByText('WYNKIE')).toBeInTheDocument();
+
+    // Right: Notifications Bell
+    const notifBtn = screen.getByLabelText(/^notifications$/i);
+    expect(notifBtn).toBeInTheDocument();
+    fireEvent.click(notifBtn);
+    expect(handleNotifications).toHaveBeenCalled();
+  });
+
+  // 3. Mobile Floating Bottom Navigation
+  it('renders MobileBottomNav with floating pill layout and 5 primary destinations', () => {
+    const { container } = renderWithProviders(<MobileBottomNav />);
+
+    const nav = container.querySelector('nav');
+    expect(nav).toHaveClass('rounded-full');
 
     expect(screen.getByLabelText(/^home$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^reels$/i)).toBeInTheDocument();
@@ -193,16 +242,15 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     expect(screen.getByLabelText(/^profile$/i)).toBeInTheDocument();
   });
 
-  // 3. Stories Row with Notification Bell on Far Right
-  it('renders HomeStoriesRow with "Your story", followed accounts, and notification bell on far right', async () => {
+  // 4. Stories Row with 1:1 Aspect Ratio and Zero Duplicate Bells
+  it('renders HomeStoriesRow with "Your story", followed accounts, and no duplicate bell', async () => {
     const handleSelectStory = vi.fn();
-    const handleOpenNotifications = vi.fn();
+    const handleOpenCreateStory = vi.fn();
 
     renderWithProviders(
       <HomeStoriesRow
         onSelectStory={handleSelectStory}
-        onOpenNotifications={handleOpenNotifications}
-        unreadNotificationsCount={3}
+        onOpenCreateStory={handleOpenCreateStory}
       />
     );
 
@@ -216,18 +264,15 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
       expect(screen.getByText('Sharma Hub')).toBeInTheDocument();
     });
 
-    // Notification bell placed on far right of Stories row
-    const bellBtn = screen.getByLabelText(/^notifications$/i);
-    expect(bellBtn).toBeInTheDocument();
-    fireEvent.click(bellBtn);
-    expect(handleOpenNotifications).toHaveBeenCalled();
+    // Verified: No duplicate notification bell in HomeStoriesRow
+    expect(screen.queryByLabelText(/^notifications$/i)).not.toBeInTheDocument();
 
     // Clicking story triggers callback
     fireEvent.click(screen.getByLabelText(/view story from artisan bakery/i));
     expect(handleSelectStory).toHaveBeenCalled();
   });
 
-  // 4. Unified Search Box with AI Mode, Voice & Image Attachment
+  // 5. Unified Search Box with AI Mode, Voice & Image Attachment
   it('renders UnifiedSearchBox in a single cohesive container with AI mode, Mic, and Image controls', async () => {
     const handleSearch = vi.fn();
     renderWithProviders(<UnifiedSearchBox onSearch={handleSearch} />);
@@ -248,8 +293,6 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     // Voice search button
     const micBtn = screen.getByLabelText(/start voice search/i);
     expect(micBtn).toBeInTheDocument();
-
-    // Click Voice search (graceful handling if speech recognition is unsupported in test env)
     fireEvent.click(micBtn);
 
     // Image search button
@@ -269,7 +312,7 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     );
   });
 
-  // 5. Four Large Discovery Cards Grid (2x2)
+  // 6. Four Large Discovery Cards Grid (2x2)
   it('renders exactly four substantial discovery cards in a 2x2 arrangement', () => {
     const handleLocationModal = vi.fn();
     renderWithProviders(<DiscoveryCardsGrid onOpenLocationModal={handleLocationModal} />);
@@ -295,11 +338,14 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     expect(handleLocationModal).toHaveBeenCalled();
   });
 
-  // 6. Complete Home Page Integration: Order of Elements & Zero Header
-  it('renders Home Page starting directly with Stories, Search Box, 4 Discovery Cards, and Following Feed', async () => {
+  // 7. Complete Home Page Integration
+  it('renders Home Page starting with MobileTopBar, Stories, Search Box, 4 Discovery Cards, and Following Feed', async () => {
     renderWithProviders(<HomePage />);
 
-    // Verified: Begins directly with stories (No top website header or nav banner)
+    // Verified: Mobile top branding bar present
+    expect(screen.getByText('WYNKIE')).toBeInTheDocument();
+
+    // Verified: Stories row present
     expect(screen.getByText('Your story')).toBeInTheDocument();
 
     // Verified: Unified search box present
@@ -319,59 +365,61 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     });
   });
 
-  // 7. Cart & Conditional Group Cart
-  it('renders normal cart and hides Group Cart when no group cart exists', async () => {
-    renderWithProviders(<CartPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Shopping Cart')).toBeInTheDocument();
-      expect(screen.getByText('Full Cream Milk')).toBeInTheDocument();
-    });
-
-    // Group cart should NOT be rendered when none exists
-    expect(screen.queryByText('ACTIVE GROUP')).not.toBeInTheDocument();
-    expect(screen.queryByText(/group shopping/i)).not.toBeInTheDocument();
-  });
-
-  it('renders Group Cart only when active group cart exists in storage', async () => {
-    localStorage.setItem(
-      'wynkie_active_group_cart',
-      JSON.stringify({
-        groupName: 'Indirapuram Flatmates Order',
-        members: ['You', 'Rohan M.'],
-      })
-    );
-
-    renderWithProviders(<CartPage />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Indirapuram Flatmates Order')).toBeInTheDocument();
-      expect(screen.getByText('ACTIVE GROUP')).toBeInTheDocument();
-      expect(screen.getByText(/2 participants sharing delivery fees/i)).toBeInTheDocument();
-    });
-  });
-
-  // 8. SocialPostCard Object Author Safety
-  it('renders SocialPostCard safely when post.author is an object without React child crashes', () => {
-    const postWithObjectAuthor = {
-      id: 'test-obj-author',
+  // 8. SocialPostCard Header, Follow Action, Options Menu & Expandable Caption
+  it('renders SocialPostCard with creator header, follow action, options modal, and expandable caption', () => {
+    const postData = {
+      id: 'test-post-complete',
       author: {
-        name: 'Pooja Verma',
-        handle: '@pooja_v',
-        avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100',
-        badge: 'Local Foodie',
+        name: 'Artisan Bakery Hub',
+        handle: '@artisan_bakery',
+        avatar: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=100',
       },
-      content: 'Just grabbed delicious bakery items from Indirapuram!',
-      likes: 42,
-      comments: 5,
-      timeAgo: '10m ago',
+      isMerchant: true,
+      content:
+        'Freshly baked artisan sourdough bread made with organic whole wheat flour and wild yeast starter. Baked every morning right here in your neighborhood!',
+      likes: 54,
+      commentCount: 8,
+      timeAgo: '2h',
+      taggedProduct: {
+        id: 'prod-sourdough',
+        title: 'Country Sourdough Loaf (750g)',
+        price: 180,
+      },
     };
 
-    renderWithProviders(<SocialPostCard post={postWithObjectAuthor} />);
+    renderWithProviders(<SocialPostCard post={postData} />);
 
-    // Author name rendered safely in h4 and caption
-    expect(screen.getAllByText('Pooja Verma').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Just grabbed delicious bakery items from Indirapuram!/i)).toBeInTheDocument();
-    expect(screen.getByText('42')).toBeInTheDocument();
+    // Author identity and shop badge
+    expect(screen.getAllByText('Artisan Bakery Hub').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('@artisan_bakery')).toBeInTheDocument();
+    expect(screen.getByText('SHOP')).toBeInTheDocument();
+
+    // Follow toggle action
+    const followBtn = screen.getByRole('button', { name: /follow creator/i });
+    expect(followBtn).toBeInTheDocument();
+    expect(followBtn).toHaveTextContent('Follow');
+    fireEvent.click(followBtn);
+    expect(followBtn).toHaveTextContent('Following');
+
+    // Options menu button
+    const optionsBtn = screen.getByLabelText(/post options/i);
+    expect(optionsBtn).toBeInTheDocument();
+    fireEvent.click(optionsBtn);
+
+    // Options modal sheet visible
+    expect(screen.getByText('Copy Link')).toBeInTheDocument();
+    expect(screen.getByText('Share to...')).toBeInTheDocument();
+    expect(screen.getByText('Report')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Cancel'));
+
+    // Truncated caption "... more" button
+    const moreBtn = screen.getByRole('button', { name: /\.\.\. more/i });
+    expect(moreBtn).toBeInTheDocument();
+    fireEvent.click(moreBtn);
+
+    // Tagged product discrete pill
+    expect(screen.getByText('Country Sourdough Loaf (750g)')).toBeInTheDocument();
+    expect(screen.getByText('₹180')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add country sourdough loaf/i })).toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
 // =========================================================================
 // WYNKIE — Mobile Bottom Navigation Bar
-// Fixed Instagram-inspired bottom rail navigation for mobile devices
+// Floating pill capsule navigation for mobile devices
 // =========================================================================
 
 import React from 'react';
@@ -61,11 +61,11 @@ export const MobileBottomNav = () => {
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[var(--bg-card)]/95 backdrop-blur-md border-t border-[var(--border-line)] px-2 pt-1 pb-safe shadow-lg select-none"
+      className="fixed left-1/2 -translate-x-1/2 z-40 md:hidden w-[calc(100%-2rem)] max-w-sm rounded-full bg-[var(--bg-card)]/90 backdrop-blur-xl border border-[var(--border-line)]/90 shadow-2xl px-2 py-1.5 select-none transition-all duration-200"
       aria-label="Mobile Navigation"
-      style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0.5rem)' }}
+      style={{ bottom: 'max(env(safe-area-inset-bottom), 0.75rem)' }}
     >
-      <div className="flex items-center justify-around max-w-md mx-auto h-12">
+      <div className="flex items-center justify-between h-11 w-full px-1">
         {navItems.map((item) => {
           const IconComponent = item.icon;
 
@@ -76,9 +76,9 @@ export const MobileBottomNav = () => {
               end={item.end}
               onClick={item.guardAuth ? handleAuthGuardedClick : undefined}
               className={({ isActive }) =>
-                `relative flex flex-col items-center justify-center min-w-[56px] min-h-[44px] transition-all ${
+                `relative flex items-center justify-center min-w-[48px] min-h-[44px] px-2.5 py-1.5 rounded-full transition-all duration-200 ${
                   isActive
-                    ? 'text-[var(--brand-primary)] scale-110 font-bold'
+                    ? 'bg-[var(--brand-glow)] text-[var(--brand-primary)] shadow-2xs font-bold'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-main)] active:scale-95'
                 }`
               }
@@ -87,20 +87,25 @@ export const MobileBottomNav = () => {
               {({ isActive }) => (
                 <>
                   {item.userAvatar ? (
-                    <div className="relative">
+                    <div className="relative flex items-center justify-center">
                       <img
                         src={item.userAvatar}
                         alt={item.label}
-                        className={`w-6 h-6 rounded-full object-cover ring-1.5 transition-all ${
+                        className={`w-6 h-6 rounded-full object-cover transition-all ${
                           isActive
-                            ? 'ring-[var(--brand-primary)] ring-offset-1 ring-offset-[var(--bg-card)]'
-                            : 'ring-[var(--border-line)]'
+                            ? 'ring-2 ring-[var(--brand-primary)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                            : 'ring-1 ring-[var(--border-line)]'
                         }`}
                       />
                     </div>
                   ) : (
-                    <div className="relative">
-                      <IconComponent className="w-5 h-5" strokeWidth={isActive ? 2.4 : 1.9} />
+                    <div className="relative flex items-center justify-center">
+                      <IconComponent
+                        className={`w-5 h-5 transition-transform ${
+                          isActive ? 'scale-110' : ''
+                        }`}
+                        strokeWidth={isActive ? 2.4 : 1.9}
+                      />
 
                       {/* Count badge for Cart */}
                       {item.badgeCount > 0 && (
@@ -114,11 +119,6 @@ export const MobileBottomNav = () => {
                         <span className="absolute -top-0.5 -right-1 w-2 h-2 bg-[var(--brand-primary)] rounded-full ring-2 ring-[var(--bg-card)]" />
                       )}
                     </div>
-                  )}
-
-                  {/* Active bar indicator */}
-                  {isActive && (
-                    <span className="w-1 h-1 rounded-full bg-[var(--brand-primary)] mt-1 animate-in zoom-in" />
                   )}
                 </>
               )}
