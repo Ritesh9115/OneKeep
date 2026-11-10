@@ -109,13 +109,24 @@ export const HomeStoriesRow = ({
         {/* 2. Followed Creators & Shops Stories */}
         {stories.map((story, index) => {
           const isViewed = viewedStoryIds.includes(story.id) || !story.hasUnseen;
+          const storyName =
+            story.name ||
+            story.authorUser?.fullName ||
+            story.authorUser?.displayName ||
+            story.authorVendor?.tradeName ||
+            'Neighbor';
+          const storyAvatar =
+            story.avatar ||
+            story.authorUser?.avatarUrl ||
+            story.authorVendor?.logoUrl ||
+            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100';
 
           return (
             <button
               key={story.id || `story-${index}`}
               onClick={() => handleStoryClick(story, index)}
               className="flex flex-col items-center gap-1.5 focus:outline-none shrink-0 group"
-              aria-label={`View story from ${story.name}`}
+              aria-label={`View story from ${storyName}`}
             >
               {/* Outer Ring: Brand Gradient if unread; Muted Border if viewed */}
               <div
@@ -127,15 +138,15 @@ export const HomeStoriesRow = ({
               >
                 <div className="w-full h-full rounded-full border-2 border-[var(--bg-main)] overflow-hidden bg-[var(--bg-secondary)]">
                   <img
-                    src={story.avatar}
-                    alt={story.name}
+                    src={storyAvatar}
+                    alt={storyName}
                     className="w-full h-full object-cover"
                     loading="lazy"
                   />
                 </div>
               </div>
               <span className="text-[11px] font-medium text-[var(--text-main)] max-w-[68px] truncate leading-tight">
-                {story.name}
+                {storyName}
               </span>
             </button>
           );

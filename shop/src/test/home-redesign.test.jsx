@@ -21,6 +21,7 @@ import { UnifiedSearchBox } from '../features/home/components/UnifiedSearchBox';
 import { DiscoveryCardsGrid } from '../features/home/components/DiscoveryCardsGrid';
 import { HomePage } from '../features/home/HomePage';
 import { CartPage } from '../features/cart/CartPage';
+import { SocialPostCard } from '../features/discovery/components/SocialPostCard';
 
 vi.mock('../services/api/authService', () => ({
   authService: {
@@ -348,5 +349,29 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
       expect(screen.getByText('ACTIVE GROUP')).toBeInTheDocument();
       expect(screen.getByText(/2 participants sharing delivery fees/i)).toBeInTheDocument();
     });
+  });
+
+  // 8. SocialPostCard Object Author Safety
+  it('renders SocialPostCard safely when post.author is an object without React child crashes', () => {
+    const postWithObjectAuthor = {
+      id: 'test-obj-author',
+      author: {
+        name: 'Pooja Verma',
+        handle: '@pooja_v',
+        avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100',
+        badge: 'Local Foodie',
+      },
+      content: 'Just grabbed delicious bakery items from Indirapuram!',
+      likes: 42,
+      comments: 5,
+      timeAgo: '10m ago',
+    };
+
+    renderWithProviders(<SocialPostCard post={postWithObjectAuthor} />);
+
+    // Author name rendered safely in h4 and caption
+    expect(screen.getAllByText('Pooja Verma').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Just grabbed delicious bakery items from Indirapuram!/i)).toBeInTheDocument();
+    expect(screen.getByText('42')).toBeInTheDocument();
   });
 });

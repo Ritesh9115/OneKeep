@@ -75,26 +75,30 @@ export const HomePage = () => {
     try {
       if (isAuthenticated) {
         // Fetch Following Feed first
-        const followingRes = await socialService.getFeed({
-          feedType: 'FOLLOWING',
-          limit: 10,
-        });
-
-        const followingPosts = followingRes?.posts || [];
-
-        if (followingPosts.length > 0) {
-          const uniqueFollowing = followingPosts.filter((p) => {
-            if (seenPostIdsRef.current.has(p.id)) return false;
-            seenPostIdsRef.current.add(p.id);
-            return true;
+        try {
+          const followingRes = await socialService.getFeed({
+            feedType: 'FOLLOWING',
+            limit: 10,
           });
 
-          setPosts(uniqueFollowing);
-          setFeedPhase('FOLLOWING');
-          setNextCursor(followingRes.nextCursor || null);
-          setHasMore(Boolean(followingRes.nextCursor));
-          setIsLoadingFeed(false);
-          return;
+          const followingPosts = followingRes?.posts || [];
+
+          if (followingPosts.length > 0) {
+            const uniqueFollowing = followingPosts.filter((p) => {
+              if (seenPostIdsRef.current.has(p.id)) return false;
+              seenPostIdsRef.current.add(p.id);
+              return true;
+            });
+
+            setPosts(uniqueFollowing);
+            setFeedPhase('FOLLOWING');
+            setNextCursor(followingRes.nextCursor || null);
+            setHasMore(Boolean(followingRes.nextCursor));
+            setIsLoadingFeed(false);
+            return;
+          }
+        } catch {
+          // Following feed failed or empty; fall through cleanly to trending discovery
         }
       }
 

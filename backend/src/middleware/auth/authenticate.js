@@ -53,13 +53,24 @@ function createAuthMiddleware(options = { optional: false }) {
       if (!token) {
         if (options.optional) {
           req.auth = null;
+          req.user = null;
           return next();
         }
         throw new AppError('Authentication required: Bearer token missing', 401, ErrorCodes.AUTH_REQUIRED);
       }
 
       // 1. Verify token signature, issuer, audience, and expiry
-      const tokenPayload = await verifyToken(token);
+      let tokenPayload;
+      try {
+        tokenPayload = await verifyToken(token);
+      } catch (tokenErr) {
+        if (options.optional) {
+          req.auth = null;
+          req.user = null;
+          return next();
+        }
+        throw tokenErr;
+      }
       const authId = tokenPayload.userId;
 
       // 2. Resolve canonical internal user from database
@@ -147,6 +158,11 @@ function createAuthMiddleware(options = { optional: false }) {
 
       return next();
     } catch (err) {
+      if (options.optional) {
+        req.auth = null;
+        req.user = null;
+        return next();
+      }
       return next(err);
     }
   };

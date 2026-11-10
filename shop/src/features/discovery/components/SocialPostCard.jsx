@@ -41,13 +41,17 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
   const [addedProductId, setAddedProductId] = useState(null);
 
   const authorName =
+    (typeof post.author === 'string' ? post.author : post.author?.name) ||
     post.authorVendor?.tradeName ||
+    post.authorVendor?.name ||
     post.authorUser?.fullName ||
-    post.author ||
+    post.authorUser?.displayName ||
     'Local Neighbor';
 
   const authorAvatar =
+    post.author?.avatar ||
     post.authorUser?.avatarUrl ||
+    post.authorVendor?.logoUrl ||
     post.avatar ||
     'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80';
 
@@ -193,7 +197,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
             </div>
             <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
               <Clock className="w-2.5 h-2.5" />
-              {post.time || 'Neighborhood post'}
+              {post.time || post.timeAgo || 'Neighborhood post'}
             </span>
           </div>
         </div>
@@ -246,7 +250,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
               if (navigator.share) {
                 navigator.share({
                   title: `Post by ${authorName} on WYNKIE`,
-                  text: post.caption || post.text || 'Check out this post on WYNKIE',
+                  text: post.caption || post.text || post.content || 'Check out this post on WYNKIE',
                   url: window.location.href,
                 }).catch(() => {});
               }
@@ -277,7 +281,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
       <div className="px-3.5 sm:px-4 pb-3 space-y-1">
         <p className="text-xs sm:text-sm text-[var(--text-main)] leading-relaxed">
           <span className="font-bold mr-1.5">{authorName}</span>
-          {post.caption || post.text}
+          {post.caption || post.text || post.content}
         </p>
       </div>
 
@@ -359,7 +363,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
                   className="text-xs bg-[var(--bg-card)] p-2.5 rounded-2xl border border-[var(--border-line)] space-y-0.5"
                 >
                   <div className="flex justify-between items-center text-[10px] font-bold text-[var(--text-muted)]">
-                    <span>{c.authorUser?.fullName || 'Neighbor'}</span>
+                    <span>{(typeof c.author === 'string' ? c.author : c.author?.name) || c.authorUser?.fullName || c.authorUser?.displayName || 'Neighbor'}</span>
                     <span>Just now</span>
                   </div>
                   <p className="text-[var(--text-main)] leading-relaxed">{c.commentText || c.text}</p>

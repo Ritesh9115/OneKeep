@@ -14,6 +14,14 @@ export class ApiError extends Error {
   }
 }
 
+export function isValidJwt(token) {
+  if (!token || typeof token !== 'string') return false;
+  const trimmed = token.trim();
+  if (trimmed === '' || trimmed === 'undefined' || trimmed === 'null') return false;
+  const parts = trimmed.split('.');
+  return parts.length === 3;
+}
+
 // In-memory auth token store (prevents token leakage in localStorage)
 let activeAuthToken = null;
 let guestCartToken = null;
@@ -24,18 +32,25 @@ const AUTH_TOKEN_STORAGE_KEY = 'wynkie_auth_token';
 // Initialize tokens from storage if available
 try {
   guestCartToken = localStorage.getItem(GUEST_CART_STORAGE_KEY);
-  activeAuthToken = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  const storedAuth = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  if (isValidJwt(storedAuth)) {
+    activeAuthToken = storedAuth;
+  } else if (storedAuth) {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    activeAuthToken = null;
+  }
 } catch {
   // ignore
 }
 
 export function setAuthToken(token) {
-  activeAuthToken = token;
-  if (token) {
+  if (isValidJwt(token)) {
+    activeAuthToken = token;
     try {
       localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
     } catch {}
   } else {
+    activeAuthToken = null;
     try {
       localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
     } catch {}
@@ -45,7 +60,13 @@ export function setAuthToken(token) {
 export function getAuthToken() {
   if (!activeAuthToken && typeof localStorage !== 'undefined') {
     try {
-      activeAuthToken = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+      const stored = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+      if (isValidJwt(stored)) {
+        activeAuthToken = stored;
+      } else if (stored) {
+        localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        activeAuthToken = null;
+      }
     } catch {}
   }
   return activeAuthToken;
@@ -95,8 +116,8 @@ export async function apiRequest(endpoint, options = {}) {
     headers.set('Content-Type', 'application/json');
   }
 
-  // Attach Authorization header if authenticated
-  if (activeAuthToken && !headers.has('Authorization')) {
+  // Attach Authorization header only if a valid JWT is present
+  if (isValidJwt(activeAuthToken) && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${activeAuthToken}`);
   }
 
@@ -140,6 +161,9 @@ export async function apiRequest(endpoint, options = {}) {
     }
 
     if (!response.ok) {
+      if (response.status === 401 && activeAuthToken) {
+        setAuthToken(null);
+      }
       const errorPayload = responseData?.error || {};
       throw new ApiError(
         errorPayload.message || response.statusText || 'An unexpected server error occurred',
