@@ -1,15 +1,17 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useState } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
-import { Navbar } from './components/navigation/Navbar';
-import { Footer } from './components/navigation/Footer';
+
+// Navigation Components
+import { SidebarNav } from './components/navigation/SidebarNav';
 import { MobileBottomNav } from './components/navigation/MobileBottomNav';
 import { CartDrawer } from './components/cart/CartDrawer';
 import { AuthModal } from './features/auth/AuthModal';
+import { NotificationDrawer } from './features/home/components/NotificationDrawer';
 
 // Route-Level Dynamic Code Splitting (React.lazy)
 const HomePage = React.lazy(() => import('./features/home/HomePage').then((m) => ({ default: m.HomePage || m.default })));
@@ -27,7 +29,6 @@ const SettingsPage = React.lazy(() => import('./features/settings/SettingsPage')
 const SecuritySettingsPage = React.lazy(() => import('./features/settings/SecuritySettingsPage').then((m) => ({ default: m.SecuritySettingsPage || m.default })));
 
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
-
 import { WynkieLoader } from './components/ui';
 import { useLenis } from './hooks/useLenis';
 
@@ -42,107 +43,124 @@ const queryClient = new QueryClient({
 
 function AppLayout() {
   useLenis();
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const location = useLocation();
+
+  // Determine if on full-bleed Reels view
+  const isReelsView = location.pathname.startsWith('/reels');
 
   return (
-    <div className="flex flex-col min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors pb-16 md:pb-0">
-      {/* Sticky Global Navigation */}
-      <Navbar />
+    <div className="flex min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors">
+      {/* 1. Desktop Persistent Vertical Navigation Sidebar (Left Rail) */}
+      <SidebarNav onOpenNotifications={() => setIsNotificationOpen(true)} />
 
-      {/* Main Route View */}
-      <main className="flex-1">
-        <React.Suspense
-          fallback={
-            <div className="min-safe-h flex items-center justify-center py-24">
-              <WynkieLoader size="sm" message="Loading experience..." />
-            </div>
-          }
-        >
-          <Routes>
-            {/* Public Routes */}
-            <Route path="/" element={<HomePage />} />
-            <Route path="/home" element={<HomePage />} />
-            <Route path="/discover" element={<DiscoveryPage />} />
-            <Route path="/explore" element={<DiscoveryPage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/products/:slug" element={<ProductDetailPage />} />
-            <Route path="/shops/:slug" element={<ShopDetailPage />} />
-            <Route path="/reels" element={<ReelsPage />} />
-            <Route path="/reels/:id" element={<ReelsPage />} />
-            <Route path="/cart" element={<CartPage />} />
+      {/* 2. Main Content View Area */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 md:pl-16 lg:pl-20 ${
+          isReelsView ? 'pb-0' : 'pb-16 md:pb-0'
+        }`}
+      >
+        <main className="flex-1 w-full">
+          <React.Suspense
+            fallback={
+              <div className="min-safe-h flex items-center justify-center py-24">
+                <WynkieLoader size="sm" message="Loading experience..." />
+              </div>
+            }
+          >
+            <Routes>
+              {/* Public Routes */}
+              <Route path="/" element={<HomePage />} />
+              <Route path="/home" element={<HomePage />} />
+              <Route path="/discover" element={<DiscoveryPage />} />
+              <Route path="/explore" element={<DiscoveryPage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/products/:slug" element={<ProductDetailPage />} />
+              <Route path="/shops/:slug" element={<ShopDetailPage />} />
+              <Route path="/reels" element={<ReelsPage />} />
+              <Route path="/reels/:id" element={<ReelsPage />} />
+              <Route path="/cart" element={<CartPage />} />
 
-            {/* Protected Routes */}
-            <Route
-              path="/checkout"
-              element={
-                <ProtectedRoute>
-                  <CheckoutPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/orders"
-              element={
-                <ProtectedRoute>
-                  <OrdersPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/messages"
-              element={
-                <ProtectedRoute>
-                  <MessagesPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/profile"
-              element={
-                <ProtectedRoute>
-                  <ProfilePage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/u/:username"
-              element={
-                <ProtectedRoute>
-                  <ProfilePage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/settings"
-              element={
-                <ProtectedRoute>
-                  <SettingsPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/settings/security"
-              element={
-                <ProtectedRoute>
-                  <SecuritySettingsPage />
-                </ProtectedRoute>
-              }
-            />
+              {/* Protected Routes */}
+              <Route
+                path="/checkout"
+                element={
+                  <ProtectedRoute>
+                    <CheckoutPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/orders"
+                element={
+                  <ProtectedRoute>
+                    <OrdersPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/messages"
+                element={
+                  <ProtectedRoute>
+                    <MessagesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <ProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/u/:username"
+                element={
+                  <ProtectedRoute>
+                    <ProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <ProtectedRoute>
+                    <SettingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings/security"
+                element={
+                  <ProtectedRoute>
+                    <SecuritySettingsPage />
+                  </ProtectedRoute>
+                }
+              />
 
-            {/* Dedicated Route for Mascot Loader Inspection & QA */}
-            <Route
-              path="/loader"
-              element={
-                <div className="min-h-[80vh] flex items-center justify-center p-6 bg-gradient-blush-hero">
-                  <WynkieLoader size="lg" message="WYNKIE is locating nearby shops & services..." />
-                </div>
-              }
-            />
+              {/* Dedicated Route for Mascot Loader Inspection & QA */}
+              <Route
+                path="/loader"
+                element={
+                  <div className="min-h-[80vh] flex items-center justify-center p-6 bg-gradient-blush-hero">
+                    <WynkieLoader size="lg" message="WYNKIE is locating nearby shops & services..." />
+                  </div>
+                }
+              />
 
-            {/* Catch-all */}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </React.Suspense>
-      </main>
+              {/* Catch-all */}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </React.Suspense>
+        </main>
+      </div>
+
+      {/* Global Slide-over Notification Drawer */}
+      <NotificationDrawer
+        isOpen={isNotificationOpen}
+        onClose={() => setIsNotificationOpen(false)}
+      />
 
       {/* Slide-over Cart Drawer */}
       <CartDrawer />
@@ -150,10 +168,7 @@ function AppLayout() {
       {/* Phone OTP & Demo Auth Modal */}
       <AuthModal />
 
-      {/* Global Footer */}
-      <Footer />
-
-      {/* Mobile Sticky Bottom Navigation */}
+      {/* Mobile Sticky Bottom Navigation Bar */}
       <MobileBottomNav />
     </div>
   );
