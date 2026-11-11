@@ -20,6 +20,7 @@ import { ProductDetailModal } from '../discovery/components/ProductDetailModal';
 import { VendorDetailModal } from '../discovery/components/VendorDetailModal';
 import { WynkieLoader } from '../../components/ui';
 import { DEMO_SHOPS } from '../../config/demoData';
+import { useProfileModal } from '../../context/ProfileModalContext';
 
 const SEARCH_CATEGORIES = [
   { id: 'all', label: 'All Verticals' },
@@ -42,6 +43,7 @@ const SEARCH_PROMPTS = [
 export const SearchPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const savedContext = useMemo(() => getSavedSearchContext(), []);
+  const { openProfile } = useProfileModal();
 
   const initialQuery = searchParams.get('q') ?? (savedContext?.query || '');
   const initialCategory = searchParams.get('category') ?? (savedContext?.selectedCategory || 'all');
@@ -374,8 +376,7 @@ export const SearchPage = () => {
                     <div
                       key={shop.id}
                       onClick={() => {
-                        setSelectedVendorId(shop.id);
-                        setSelectedVendorName(shop.name);
+                        openProfile(shop.id || shop.slug, 'VENDOR');
                       }}
                       className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:border-[var(--brand-primary)] transition-all cursor-pointer flex items-center gap-3.5 group shadow-sm"
                     >
@@ -420,8 +421,7 @@ export const SearchPage = () => {
                       item={item}
                       onOpenDetail={(product) => setSelectedProduct(product)}
                       onOpenVendor={(vId) => {
-                        setSelectedVendorId(vId);
-                        setSelectedVendorName(item.vendor?.name || 'Local Merchant');
+                        openProfile(vId || item.vendor?.id, 'VENDOR');
                       }}
                     />
                   ))}

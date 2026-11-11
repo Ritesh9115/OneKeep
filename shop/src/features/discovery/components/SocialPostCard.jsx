@@ -24,10 +24,12 @@ import {
 import { socialService } from '../../../services/api/socialService';
 import { useAuth } from '../../../context/AuthContext';
 import { useCart } from '../../../context/CartContext';
+import { useProfileModal } from '../../../context/ProfileModalContext';
 
 export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
   const { isAuthenticated, openAuthModal, user } = useAuth();
   const { addToCart } = useCart();
+  const { openProfile } = useProfileModal();
 
   // Like state
   const [likes, setLikes] = useState(post.likeCount || post.likes || 0);
@@ -258,13 +260,31 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     setTimeout(() => setAddedProductId(null), 1800);
   };
 
+  const handleOpenAuthorProfile = () => {
+    if (isMerchant || post.authorVendorId || post.authorVendor?.id) {
+      const vendorId = post.authorVendorId || post.authorVendor?.id || post.author?.handle || authorName;
+      if (onSelectVendor) {
+        onSelectVendor(vendorId, authorName);
+      } else {
+        openProfile(vendorId, 'VENDOR');
+      }
+    } else {
+      const userIdent =
+        post.authorUserId ||
+        post.authorUser?.id ||
+        post.authorUser?.username ||
+        (authorHandle ? authorHandle.replace('@', '') : authorName);
+      openProfile(userIdent, 'USER');
+    }
+  };
+
   return (
     <article className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-2xs hover:border-[var(--brand-primary)]/20 transition-all select-none">
       {/* 1. CREATOR HEADER */}
       <div className="p-3 sm:p-3.5 flex items-center justify-between">
         <div
           className="flex items-center gap-2.5 cursor-pointer min-w-0"
-          onClick={() => onSelectVendor?.(post.authorVendorId || post.authorVendor?.id, authorName)}
+          onClick={handleOpenAuthorProfile}
         >
           <div className="w-10 h-10 rounded-full overflow-hidden bg-[var(--bg-secondary)] ring-1 ring-[var(--border-line)] shrink-0">
             <img src={authorAvatar} alt={authorName} className="w-full h-full object-cover" />
@@ -516,7 +536,18 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
                   className="text-xs bg-[var(--bg-card)] p-2 rounded-xl border border-[var(--border-line)] space-y-0.5"
                 >
                   <div className="flex justify-between items-center text-[10px] font-bold text-[var(--text-muted)]">
-                    <span>
+                    <span
+                      className="hover:underline cursor-pointer hover:text-[var(--brand-primary)]"
+                      onClick={() => {
+                        const name =
+                          (typeof c.author === 'string' ? c.author : c.author?.name) ||
+                          c.authorUser?.fullName ||
+                          c.authorUser?.displayName ||
+                          'Neighbor';
+                        const id = c.authorUserId || c.authorUser?.id || c.authorUser?.username || name;
+                        openProfile(id, 'USER');
+                      }}
+                    >
                       {(typeof c.author === 'string' ? c.author : c.author?.name) ||
                         c.authorUser?.fullName ||
                         c.authorUser?.displayName ||
@@ -571,7 +602,7 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
                   type="button"
                   onClick={() => {
                     setIsMenuOpen(false);
-                    onSelectVendor?.(post.authorVendorId || post.authorVendor?.id, authorName);
+                    handleOpenAuthorProfile();
                   }}
                   className="w-full p-3.5 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] flex items-center justify-center gap-2 transition-colors"
                 >

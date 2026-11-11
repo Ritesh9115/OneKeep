@@ -84,6 +84,7 @@ export function CartProvider({ children }) {
         closeCart: () => setIsOpen(false),
         toggleCart: () => setIsOpen((prev) => !prev),
         addItem,
+        addToCart: addItem,
         updateQuantity,
         removeItem,
         clearCart,

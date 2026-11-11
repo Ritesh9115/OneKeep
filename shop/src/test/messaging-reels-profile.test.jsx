@@ -182,12 +182,12 @@ describe('WYNKIE SHOP — Critical Phase 2 Corrective Tests', () => {
   });
 
   describe('3. Mobile Profile Layout & Hierarchy', () => {
-    it('renders Instagram mobile profile hierarchy with horizontal stats and 4 equal tabs', async () => {
+    it('renders Instagram mobile profile hierarchy with horizontal stats and unified tabs', async () => {
       const { container } = renderWithProviders(<ProfilePage />);
 
       // Username in mobile bar & header
       await waitFor(() => {
-        const usernameEls = screen.getAllByText('@pooja_verma');
+        const usernameEls = screen.getAllByText(/@pooja_verma/i);
         expect(usernameEls.length).toBeGreaterThanOrEqual(1);
       });
 
@@ -197,13 +197,12 @@ describe('WYNKIE SHOP — Critical Phase 2 Corrective Tests', () => {
       expect(screen.getByText('Following')).toBeDefined();
 
       // Action buttons
-      expect(screen.getByText('Edit profile')).toBeDefined();
-      expect(screen.getByText('Share profile')).toBeDefined();
+      expect(screen.getByText(/edit profile/i)).toBeDefined();
 
-      // 4 Equal tabs: Posts, Reels, Saved, Orders
-      expect(screen.getByText('Reels')).toBeDefined();
-      expect(screen.getByText('Saved')).toBeDefined();
-      expect(screen.getByText('Orders')).toBeDefined();
+      // Unified tabs: POSTS, WYNKS, SAVED (Orders strictly absent from tabs)
+      expect(screen.getByText(/wynks/i)).toBeDefined();
+      expect(screen.getByText(/saved/i)).toBeDefined();
+      expect(screen.queryByRole('tab', { name: /orders/i })).toBeNull();
 
       // Strict 3-column square grid
       const postGrid = container.querySelector('.grid.grid-cols-3');

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { X, Volume2, VolumeX, Store, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { storyService } from '../../services/api/storyService';
 import { DEMO_STORIES } from '../../config/demoData';
+import { useProfileModal } from '../../context/ProfileModalContext';
 
 // Helper to group flat story items by creator
 export function groupStoriesByCreator(storiesList = []) {
@@ -72,6 +73,7 @@ export const StoryViewerModal = ({
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
   const timerRef = useRef(null);
+  const { openProfile } = useProfileModal();
 
   const activeGroup = groups[creatorIndex] || groups[0];
   const activeStories = activeGroup?.stories || [];
@@ -250,15 +252,27 @@ export const StoryViewerModal = ({
 
           {/* Creator Profile & Controls */}
           <div className="flex items-center justify-between text-white">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose?.();
+                const isVendor = Boolean(
+                  currentStory?.authorVendorId ||
+                  currentStory?.vendorId ||
+                  activeGroup?.stories?.some((s) => s.authorVendorId || s.vendorId)
+                );
+                openProfile(activeGroup.creatorId || activeGroup.creatorName, isVendor ? 'VENDOR' : 'USER');
+              }}
+            >
               <img
                 src={activeGroup.creatorAvatar}
                 alt={activeGroup.creatorName}
-                className="w-9 h-9 rounded-full object-cover border-2 border-[var(--brand-primary)] shrink-0"
+                className="w-9 h-9 rounded-full object-cover border-2 border-[var(--brand-primary)] shrink-0 hover:scale-105 transition-transform"
               />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 truncate">
-                  <span className="font-semibold text-sm truncate">{activeGroup.creatorName}</span>
+                  <span className="font-semibold text-sm truncate hover:underline">{activeGroup.creatorName}</span>
                   {activeStories.length > 1 && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/20 font-bold shrink-0">
                       {storyIndexInCreator + 1}/{activeStories.length}

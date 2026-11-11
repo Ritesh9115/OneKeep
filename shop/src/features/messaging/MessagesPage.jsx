@@ -29,11 +29,13 @@ import {
 } from 'lucide-react';
 import { messagingService } from '../../services/api/messagingService';
 import { useAuth } from '../../context/AuthContext';
+import { useProfileModal } from '../../context/ProfileModalContext';
 
 export const MessagesPage = () => {
   const { conversationId } = useParams();
   const navigate = useNavigate();
   const { isAuthenticated, user, openAuthModal } = useAuth();
+  const { openProfile } = useProfileModal();
   const userId = user?.id || null;
 
   const [conversations, setConversations] = useState([]);
@@ -678,36 +680,58 @@ export const MessagesPage = () => {
                 <>
                   {/* Thread Header */}
                   <div className="p-3.5 sm:p-4 border-b border-[var(--border-line)] flex items-center justify-between bg-[var(--bg-card)]/90 backdrop-blur">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       {/* Mobile Back to Inbox button */}
                       <button
                         onClick={() => navigate('/messages')}
-                        className="md:hidden p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
+                        className="md:hidden p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)] shrink-0"
                         aria-label="Back to conversations list"
                       >
                         <ChevronLeft className="w-5 h-5" />
                       </button>
 
-                      <div className="w-9 h-9 rounded-2xl bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20 flex items-center justify-center font-bold text-xs">
-                        {activeConversation.vendor?.tradeName?.charAt(0) || 'V'}
-                      </div>
-                      <div>
-                        <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] leading-tight flex items-center gap-1.5">
-                          <span>{activeConversation.vendor?.tradeName || 'Vendor Merchant'}</span>
-                          <ShieldCheck className="w-3.5 h-3.5 text-[var(--brand-primary)] inline" />
-                        </h4>
-                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                          Verified Local Store
-                        </span>
+                      <div
+                        className="flex items-center gap-3 cursor-pointer min-w-0"
+                        onClick={() =>
+                          openProfile(
+                            activeConversation.vendorId ||
+                              activeConversation.vendor?.id ||
+                              activeConversation.vendor?.tradeName ||
+                              'theobroma',
+                            'VENDOR'
+                          )
+                        }
+                      >
+                        <div className="w-9 h-9 rounded-2xl bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20 flex items-center justify-center font-bold text-xs shrink-0">
+                          {activeConversation.vendor?.tradeName?.charAt(0) || 'V'}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] leading-tight flex items-center gap-1.5 hover:text-[var(--brand-primary)] transition-colors truncate">
+                            <span>{activeConversation.vendor?.tradeName || 'Vendor Merchant'}</span>
+                            <ShieldCheck className="w-3.5 h-3.5 text-[var(--brand-primary)] inline shrink-0" />
+                          </h4>
+                          <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                            Verified Local Store
+                          </span>
+                        </div>
                       </div>
                     </div>
 
-                    <Link
-                      to="/discover"
-                      className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline hidden sm:block"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openProfile(
+                          activeConversation.vendorId ||
+                            activeConversation.vendor?.id ||
+                            activeConversation.vendor?.tradeName ||
+                            'theobroma',
+                          'VENDOR'
+                        )
+                      }
+                      className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline hidden sm:block shrink-0"
                     >
                       View Shop
-                    </Link>
+                    </button>
                   </div>
 
                   {/* Message Thread Scroll View */}

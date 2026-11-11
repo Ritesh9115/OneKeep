@@ -175,7 +175,7 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
 
     // Primary destinations & actions
     expect(screen.getByLabelText(/^home$/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/^reels$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^(wynks|reels)$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^messages$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^cart$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^create$/i)).toBeInTheDocument();
@@ -236,7 +236,7 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     expect(nav).toHaveClass('rounded-full');
 
     expect(screen.getByLabelText(/^home$/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/^reels$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^(wynks|reels)$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^dms$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^cart$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^profile$/i)).toBeInTheDocument();

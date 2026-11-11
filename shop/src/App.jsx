@@ -5,6 +5,8 @@ import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
+import { ProfileModalProvider } from './context/ProfileModalContext';
+import { ProfileModal } from './features/profile/components/ProfileModal';
 
 // Navigation Components
 import { SidebarNav } from './components/navigation/SidebarNav';
@@ -85,6 +87,8 @@ function AppLayout() {
               <Route path="/v/:slug" element={<ShopDetailPage />} />
               <Route path="/reels" element={<ReelsPage />} />
               <Route path="/reels/:id" element={<ReelsPage />} />
+              <Route path="/wynks" element={<ReelsPage />} />
+              <Route path="/wynks/:id" element={<ReelsPage />} />
               <Route path="/cart" element={<CartPage />} />
               {/* Public user profile routes — privacy enforced server-side */}
               <Route path="/profile/:userId" element={<ProfilePage />} />
@@ -192,6 +196,9 @@ function AppLayout() {
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
       />
+
+      {/* Reusable Global Profile Dialog */}
+      <ProfileModal />
     </div>
   );
 }
@@ -204,7 +211,9 @@ export const App = () => {
           <AuthProvider>
             <CartProvider>
               <BrowserRouter>
-                <AppLayout />
+                <ProfileModalProvider>
+                  <AppLayout />
+                </ProfileModalProvider>
               </BrowserRouter>
             </CartProvider>
           </AuthProvider>

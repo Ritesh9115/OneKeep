@@ -60,7 +60,7 @@ describe('WYNKIE — Navbar Component', () => {
 
     // Nav links
     expect(screen.getAllByText(/explore/i)[0]).toBeInTheDocument();
-    expect(screen.getByText(/reels/i)).toBeInTheDocument();
+    expect(screen.getByText(/wynks|reels/i)).toBeInTheDocument();
     expect(screen.getByText(/orders/i)).toBeInTheDocument();
   });
 

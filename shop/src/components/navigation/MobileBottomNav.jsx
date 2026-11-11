@@ -50,7 +50,7 @@ export const MobileBottomNav = () => {
     },
     {
       id: 'reels',
-      label: 'Reels',
+      label: 'Wynks',
       to: '/reels',
       icon: Film,
     },

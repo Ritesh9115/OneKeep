@@ -70,10 +70,10 @@ export const Navbar = () => {
             <Link
               to="/reels"
               className={`transition-colors hover:text-surface-ink ${
-                location.pathname.startsWith('/reels') ? 'text-brand-orange font-semibold' : ''
+                location.pathname.startsWith('/reels') || location.pathname.startsWith('/wynks') ? 'text-brand-orange font-semibold' : ''
               }`}
             >
-              Reels
+              Wynks
             </Link>
             <Link
               to="/messages"

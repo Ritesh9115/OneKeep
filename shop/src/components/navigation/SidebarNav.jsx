@@ -65,7 +65,7 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
     },
     {
       id: 'reels',
-      label: 'Reels',
+      label: 'Wynks',
       to: '/reels',
       icon: Film,
     },

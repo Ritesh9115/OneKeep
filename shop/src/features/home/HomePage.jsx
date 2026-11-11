@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
+import { useProfileModal } from '../../context/ProfileModalContext';
 import { socialService } from '../../services/api/socialService';
 import { DEMO_POSTS } from '../../config/demoData';
 
@@ -39,6 +40,7 @@ export const HomePage = () => {
   const navigate = useNavigate();
   const { isAuthenticated, user, openAuthModal } = useAuth();
   const { openCart } = useCart();
+  const { openProfile } = useProfileModal();
 
   // Modals & Drawers
   const [isStoryOpen, setIsStoryOpen] = useState(false);
@@ -358,8 +360,7 @@ export const HomePage = () => {
                   post={post}
                   onSelectProduct={(product) => setSelectedProduct(product)}
                   onSelectVendor={(vendorId, vendorName) => {
-                    setSelectedVendorId(vendorId);
-                    if (vendorName) setSelectedVendorName(vendorName);
+                    openProfile(vendorId, 'VENDOR');
                   }}
                 />
               ))}

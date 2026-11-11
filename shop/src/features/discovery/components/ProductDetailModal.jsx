@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { useCart } from '../../../context/CartContext';
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
+import { useProfileModal } from '../../../context/ProfileModalContext';
 
 export const ProductDetailModal = ({
   item,
@@ -38,6 +39,7 @@ export const ProductDetailModal = ({
   onOpenVendor,
 }) => {
   const { addItem, isLoading: isCartLoading } = useCart();
+  const { openProfile } = useProfileModal();
   const navigate = useNavigate();
 
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
@@ -163,8 +165,9 @@ export const ProductDetailModal = ({
     onClose();
     if (onOpenVendor && item.vendor) {
       onOpenVendor(item.vendor);
-    } else if (item.vendor?.id || item.vendorId) {
-      navigate(`/shops/${item.vendor?.id || item.vendorId}`);
+    } else {
+      const vendorIdent = item.vendor?.id || item.vendorId || item.merchantId || item.brand?.name || 'theobroma';
+      openProfile(vendorIdent, 'VENDOR');
     }
   };
 
