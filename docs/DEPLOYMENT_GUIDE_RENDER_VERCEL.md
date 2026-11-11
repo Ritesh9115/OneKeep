@@ -263,3 +263,4 @@ Deploy hone ke baad ye 5 checks verify karein:
 | **Vercel: 404 Not Found on route change (e.g. `/reels`)** | SPA Client-Side Routing not rewritten | `shop/vercel.json` me `"source": "/(.*)", "destination": "/index.html"` already present hai. Ensure Root Directory is set to `shop`. |
 | **CORS blocked on API requests** | Origin mismatch in backend env | Render me `CORS_ALLOWED_ORIGINS` variable me `https://shop.wynkie.in` exact match hona chahiye (no trailing slash). |
 | **Database connection pool exhaustion** | Pool size too high for Supabase Nano tier | Keep `DB_POOL_MAX=15` and always connect via port `6543` with `?pgbouncer=true`. |
+
