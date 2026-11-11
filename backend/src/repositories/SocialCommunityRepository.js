@@ -4,6 +4,9 @@
 // nested comments, hashtags, reports, and moderation actions.
 // =========================================================================
 
+const AppError = require('../shared/errors/AppError');
+const { ErrorCodes } = require('../shared/errors/constants');
+
 class SocialCommunityRepository {
   /**
    * @param {import('@prisma/client').PrismaClient} prisma
@@ -167,7 +170,7 @@ class SocialCommunityRepository {
   /**
    * Follow a user or a vendor page, strictly preventing self-follow and duplicate follows.
    */
-  async followEntity({ followerUserId, followingUserId = null, followingVendorId = null }) {
+  async followEntity({ followerUserId, followingUserId = null, followingVendorId = null, status = 'ACCEPTED' }) {
     if (!followingUserId && !followingVendorId) {
       throw new Error('Must specify either followingUserId or followingVendorId');
     }
@@ -189,7 +192,7 @@ class SocialCommunityRepository {
       });
 
       if (existing) {
-        return { isDuplicate: true, follow: existing };
+        return { isDuplicate: true, follow: existing, status: existing.status };
       }
 
       const follow = await tx.userFollow.create({
@@ -197,10 +200,11 @@ class SocialCommunityRepository {
           followerUserId,
           followingUserId,
           followingVendorId,
+          status: status || 'ACCEPTED',
         },
       });
 
-      return { isDuplicate: false, follow };
+      return { isDuplicate: false, follow, status: follow.status };
     });
   }
 
@@ -770,7 +774,444 @@ class SocialCommunityRepository {
         followingVendorId: followingVendorId || undefined,
       },
     });
-    return Boolean(follow);
+    if (!follow) return false;
+    return follow.status ? follow.status === 'ACCEPTED' : true;
+  }
+
+  async getFollowRelationship({ followerUserId, followingUserId = null, followingVendorId = null }) {
+    const follow = await this.prisma.userFollow.findFirst({
+      where: {
+        followerUserId,
+        followingUserId: followingUserId || undefined,
+        followingVendorId: followingVendorId || undefined,
+      },
+    });
+    return {
+      exists: Boolean(follow),
+      isFollowing: follow?.status === 'ACCEPTED',
+      isRequested: follow?.status === 'PENDING',
+      status: follow?.status || null,
+      followId: follow?.id || null,
+    };
+  }
+
+  /**
+   * Get followers list with cursor pagination and search
+   */
+  async getFollowers(targetUserId, { currentUserId = null, limit = 20, cursor = null, search = '' } = {}) {
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      include: { userProfile: true },
+    });
+    if (!target) {
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
+    const isOwner = Boolean(currentUserId && currentUserId === targetUserId);
+
+    if (isPrivate && !isOwner) {
+      const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
+        where: {
+          followerUserId: currentUserId,
+          followingUserId: targetUserId,
+          status: 'ACCEPTED',
+        },
+      }) : null;
+
+      if (!isAcceptedFollower) {
+        throw new AppError('This account is private. Follow this account to see their followers.', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
+
+    const where = {
+      followingUserId: targetUserId,
+      status: 'ACCEPTED',
+    };
+
+    if (search && search.trim()) {
+      where.followerUser = {
+        displayName: { contains: search.trim(), mode: 'insensitive' },
+      };
+    }
+
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const queryOptions = {
+      where,
+      take: take + 1,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        followerUser: {
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            userProfile: { select: { isPrivate: true, metadata: true } },
+          },
+        },
+      },
+    };
+
+    if (cursor) {
+      queryOptions.cursor = { id: cursor };
+      queryOptions.skip = 1;
+    }
+
+    const records = await this.prisma.userFollow.findMany(queryOptions);
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+    const followerUserIds = items.map((r) => r.followerUser?.id).filter(Boolean);
+    const viewerFollowsMap = {};
+    if (currentUserId && followerUserIds.length > 0 && this.prisma.userFollow?.findMany) {
+      try {
+        const viewerFollows = await this.prisma.userFollow.findMany({
+          where: {
+            followerUserId: currentUserId,
+            followingUserId: { in: followerUserIds },
+          },
+        });
+        viewerFollows.forEach((vf) => {
+          viewerFollowsMap[vf.followingUserId] = vf.status;
+        });
+      } catch {
+        // Fallback gracefully
+      }
+    }
+
+    const formatted = items.map((r) => {
+      const u = r.followerUser || {};
+      const status = u.id === currentUserId ? 'SELF' : (viewerFollowsMap[u.id] || 'NOT_FOLLOWING');
+      const meta = u.userProfile?.metadata || {};
+      return {
+        id: r.id,
+        userId: u.id,
+        displayName: u.displayName || 'WYNKIE User',
+        username: meta.username || u.displayName?.toLowerCase().replace(/\s+/g, '_') || 'user',
+        avatarMediaId: u.avatarMediaId,
+        avatarUrl: meta.avatarUrl || null,
+        isPrivate: Boolean(u.userProfile?.isPrivate || meta.isPrivate),
+        followStatus: status,
+        followedAt: r.createdAt,
+      };
+    });
+
+    const total = await this.prisma.userFollow.count({ where }).catch(() => formatted.length);
+
+    return {
+      items: formatted,
+      total,
+      hasMore,
+      nextCursor,
+    };
+  }
+
+  /**
+   * Get following list with cursor pagination and search
+   */
+  async getFollowing(targetUserId, { currentUserId = null, limit = 20, cursor = null, search = '' } = {}) {
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      include: { userProfile: true },
+    });
+    if (!target) {
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
+    const isOwner = Boolean(currentUserId && currentUserId === targetUserId);
+
+    if (isPrivate && !isOwner) {
+      const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
+        where: {
+          followerUserId: currentUserId,
+          followingUserId: targetUserId,
+          status: 'ACCEPTED',
+        },
+      }) : null;
+
+      if (!isAcceptedFollower) {
+        throw new AppError('This account is private. Follow this account to see who they follow.', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
+
+    const where = {
+      followerUserId: targetUserId,
+      status: 'ACCEPTED',
+    };
+
+    if (search && search.trim()) {
+      where.OR = [
+        { followingUser: { displayName: { contains: search.trim(), mode: 'insensitive' } } },
+        { followingVendor: { tradeName: { contains: search.trim(), mode: 'insensitive' } } },
+      ];
+    }
+
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const queryOptions = {
+      where,
+      take: take + 1,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        followingUser: {
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            userProfile: { select: { isPrivate: true, metadata: true } },
+          },
+        },
+        followingVendor: {
+          select: {
+            id: true,
+            tradeName: true,
+            legalBusinessName: true,
+            logoMediaAssetId: true,
+            verificationStatus: true,
+          },
+        },
+      },
+    };
+
+    if (cursor) {
+      queryOptions.cursor = { id: cursor };
+      queryOptions.skip = 1;
+    }
+
+    const records = await this.prisma.userFollow.findMany(queryOptions);
+    const hasMore = records.length > take;
+    const items = hasMore ? records.slice(0, take) : records;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+    const formatted = items.map((r) => {
+      if (r.followingVendor) {
+        const v = r.followingVendor;
+        return {
+          id: r.id,
+          entityId: v.id,
+          entityType: 'VENDOR',
+          displayName: v.tradeName || v.legalBusinessName || 'Store',
+          username: v.tradeName?.toLowerCase().replace(/\s+/g, '_') || 'store',
+          isVerified: v.verificationStatus === 'APPROVED' || v.verificationStatus === 'VERIFIED',
+          avatarMediaId: v.logoMediaAssetId,
+          avatarUrl: null,
+          followStatus: 'FOLLOWING',
+          followedAt: r.createdAt,
+        };
+      }
+
+      const u = r.followingUser || {};
+      const meta = u.userProfile?.metadata || {};
+      return {
+        id: r.id,
+        entityId: u.id,
+        entityType: 'USER',
+        displayName: u.displayName || 'WYNKIE User',
+        username: meta.username || u.displayName?.toLowerCase().replace(/\s+/g, '_') || 'user',
+        avatarMediaId: u.avatarMediaId,
+        avatarUrl: meta.avatarUrl || null,
+        isPrivate: Boolean(u.userProfile?.isPrivate || meta.isPrivate),
+        followStatus: u.id === currentUserId ? 'SELF' : 'FOLLOWING',
+        followedAt: r.createdAt,
+      };
+    });
+
+    const total = await this.prisma.userFollow.count({ where }).catch(() => formatted.length);
+
+    return {
+      items: formatted,
+      total,
+      hasMore,
+      nextCursor,
+    };
+  }
+
+  /**
+   * Get user posts with privacy enforcement
+   */
+  async getUserPosts(targetUserId, { currentUserId = null, limit = 18, cursor = null } = {}) {
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      include: { userProfile: true },
+    });
+    if (!target) {
+      throw new Error('User not found');
+    }
+
+    const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
+    const isOwner = Boolean(currentUserId && currentUserId === targetUserId);
+
+    if (isPrivate && !isOwner) {
+      const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
+        where: {
+          followerUserId: currentUserId,
+          followingUserId: targetUserId,
+          status: 'ACCEPTED',
+        },
+      }) : null;
+
+      if (!isAcceptedFollower) {
+        return {
+          isPrivate: true,
+          isLocked: true,
+          items: [],
+          total: 0,
+          hasMore: false,
+        };
+      }
+    }
+
+    const take = Math.min(Math.max(Number(limit) || 18, 1), 50);
+    const where = {
+      authorUserId: targetUserId,
+      deletedAt: null,
+    };
+
+    const queryOptions = {
+      where,
+      take: take + 1,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        authorUser: {
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+          },
+        },
+        mediaItems: {
+          include: { mediaAsset: true },
+          orderBy: { displayOrder: 'asc' },
+        },
+      },
+    };
+
+    if (cursor) {
+      queryOptions.cursor = { id: cursor };
+      queryOptions.skip = 1;
+    }
+
+    const posts = await this.prisma.socialPost.findMany(queryOptions);
+    const hasMore = posts.length > take;
+    const items = hasMore ? posts.slice(0, take) : posts;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+    const total = await this.prisma.socialPost.count({ where }).catch(() => items.length);
+
+    return {
+      isPrivate,
+      isLocked: false,
+      items: items.map((p) => this._formatPost(p)),
+      total,
+      hasMore,
+      nextCursor,
+    };
+  }
+
+  /**
+   * Get pending follow requests for the authenticated profile owner
+   */
+  async getFollowRequests(userId) {
+    const requests = await this.prisma.userFollow.findMany({
+      where: {
+        followingUserId: userId,
+        status: 'PENDING',
+      },
+      include: {
+        followerUser: {
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            userProfile: { select: { metadata: true } },
+            createdAt: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return requests.map((r) => {
+      const u = r.followerUser || {};
+      const meta = u.userProfile?.metadata || {};
+      return {
+        id: r.id,
+        followerId: r.followerUserId,
+        displayName: u.displayName || 'WYNKIE User',
+        username: meta.username || u.displayName?.toLowerCase().replace(/\s+/g, '_') || 'user',
+        avatarMediaId: u.avatarMediaId,
+        avatarUrl: meta.avatarUrl || null,
+        requestedAt: r.createdAt,
+      };
+    });
+  }
+
+  /**
+   * Accept pending follow request
+   */
+  async acceptFollowRequest(requestId, targetUserId) {
+    const request = await this.prisma.userFollow.findUnique({
+      where: { id: requestId },
+    });
+    if (!request || request.followingUserId !== targetUserId || request.status !== 'PENDING') {
+      throw new Error('Follow request not found or unauthorized');
+    }
+
+    const updated = await this.prisma.userFollow.update({
+      where: { id: requestId },
+      data: { status: 'ACCEPTED' },
+    });
+
+    try {
+      if (this.prisma.userNotification?.create) {
+        await this.prisma.userNotification.create({
+          data: {
+            recipientUserId: request.followerUserId,
+            actorUserId: targetUserId,
+            notificationType: 'FOLLOW_REQUEST_ACCEPTED',
+            title: 'Follow Request Accepted',
+            body: 'Your follow request was accepted.',
+            referenceType: 'USER',
+            referenceId: targetUserId,
+            actionUrl: `/u/${targetUserId}`,
+          },
+        });
+      }
+    } catch {
+      // Non-blocking notification
+    }
+
+    return updated;
+  }
+
+  /**
+   * Reject pending follow request
+   */
+  async rejectFollowRequest(requestId, targetUserId) {
+    const request = await this.prisma.userFollow.findUnique({
+      where: { id: requestId },
+    });
+    if (!request || request.followingUserId !== targetUserId) {
+      throw new Error('Follow request not found or unauthorized');
+    }
+
+    await this.prisma.userFollow.delete({
+      where: { id: requestId },
+    });
+    return { success: true };
+  }
+
+  /**
+   * Remove follower from profile owner's followers
+   */
+  async removeFollower(followerUserId, ownerUserId) {
+    await this.prisma.userFollow.deleteMany({
+      where: {
+        followerUserId,
+        followingUserId: ownerUserId,
+      },
+    });
+    return { success: true };
   }
 
   /**

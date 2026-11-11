@@ -28,6 +28,13 @@ class CommunityController {
     this.addComment = this.addComment.bind(this);
     this.getComments = this.getComments.bind(this);
     this.toggleFollow = this.toggleFollow.bind(this);
+    this.getFollowers = this.getFollowers.bind(this);
+    this.getFollowing = this.getFollowing.bind(this);
+    this.getUserPosts = this.getUserPosts.bind(this);
+    this.getFollowRequests = this.getFollowRequests.bind(this);
+    this.acceptFollowRequest = this.acceptFollowRequest.bind(this);
+    this.rejectFollowRequest = this.rejectFollowRequest.bind(this);
+    this.removeFollower = this.removeFollower.bind(this);
   }
 
   /**
@@ -188,6 +195,103 @@ class CommunityController {
 
       const result = await this.socialService.toggleFollow(req.params.entityId, parsed.data, req.user || {});
       return res.status(200).json(formatSuccessResponse(result, 'Follow state updated successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/users/:userId/followers
+   */
+  async getFollowers(req, res, next) {
+    try {
+      const targetUserId = req.params.userId;
+      const currentUserId = req.user?.id || req.auth?.userId || null;
+      const { limit, cursor, search } = req.query;
+      const result = await this.socialService.getFollowers(targetUserId, { currentUserId, limit, cursor, search });
+      return res.status(200).json(formatSuccessResponse(result, 'Followers retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/users/:userId/following
+   */
+  async getFollowing(req, res, next) {
+    try {
+      const targetUserId = req.params.userId;
+      const currentUserId = req.user?.id || req.auth?.userId || null;
+      const { limit, cursor, search } = req.query;
+      const result = await this.socialService.getFollowing(targetUserId, { currentUserId, limit, cursor, search });
+      return res.status(200).json(formatSuccessResponse(result, 'Following retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/users/:userId/posts
+   */
+  async getUserPosts(req, res, next) {
+    try {
+      const targetUserId = req.params.userId;
+      const currentUserId = req.user?.id || req.auth?.userId || null;
+      const { limit, cursor } = req.query;
+      const result = await this.socialService.getUserPosts(targetUserId, { currentUserId, limit, cursor });
+      return res.status(200).json(formatSuccessResponse(result, 'User posts retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/follow-requests
+   */
+  async getFollowRequests(req, res, next) {
+    try {
+      const userId = req.user?.id || req.auth?.userId;
+      const result = await this.socialService.getFollowRequests(userId);
+      return res.status(200).json(formatSuccessResponse(result, 'Follow requests retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/follow-requests/:id/accept
+   */
+  async acceptFollowRequest(req, res, next) {
+    try {
+      const userId = req.user?.id || req.auth?.userId;
+      const result = await this.socialService.acceptFollowRequest(req.params.id, userId);
+      return res.status(200).json(formatSuccessResponse(result, 'Follow request accepted', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/follow-requests/:id/reject
+   */
+  async rejectFollowRequest(req, res, next) {
+    try {
+      const userId = req.user?.id || req.auth?.userId;
+      const result = await this.socialService.rejectFollowRequest(req.params.id, userId);
+      return res.status(200).json(formatSuccessResponse(result, 'Follow request rejected', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/community/followers/:followerId
+   */
+  async removeFollower(req, res, next) {
+    try {
+      const userId = req.user?.id || req.auth?.userId;
+      const result = await this.socialService.removeFollower(req.params.followerId, userId);
+      return res.status(200).json(formatSuccessResponse(result, 'Follower removed successfully', req.id));
     } catch (err) {
       next(err);
     }

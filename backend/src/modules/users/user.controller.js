@@ -14,6 +14,7 @@ class UserController {
     this.getPublicProfile = this.getPublicProfile.bind(this);
     this.getPrivateProfile = this.getPrivateProfile.bind(this);
     this.updateProfile = this.updateProfile.bind(this);
+    this.updatePrivacy = this.updatePrivacy.bind(this);
     this.requestSensitiveChange = this.requestSensitiveChange.bind(this);
     this.verifySensitiveChange = this.verifySensitiveChange.bind(this);
     this.deactivateAccount = this.deactivateAccount.bind(this);
@@ -23,8 +24,19 @@ class UserController {
 
   async getPublicProfile(req, res, next) {
     try {
-      const profile = await this.service.getPublicProfile(req.params.userId);
+      const currentUserId = req.user?.id || req.auth?.userId || null;
+      const profile = await this.service.getPublicProfile(req.params.userId, currentUserId);
       return res.status(200).json({ status: 'success', data: profile });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updatePrivacy(req, res, next) {
+    try {
+      const isPrivate = Boolean(req.body.isPrivate);
+      const updated = await this.service.updatePrivacy(req.auth.userId, { isPrivate });
+      return res.status(200).json({ status: 'success', data: { isPrivate: updated.isPrivate } });
     } catch (err) {
       return next(err);
     }

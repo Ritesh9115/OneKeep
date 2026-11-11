@@ -333,27 +333,113 @@ class SocialService {
       }
     }
 
-    const isFollowing = await this.socialRepo.isFollowing({
-      followerUserId,
-      followingUserId,
-      followingVendorId,
+    const existingFollow = await this.prisma.userFollow.findFirst({
+      where: {
+        followerUserId,
+        followingUserId: followingUserId || undefined,
+        followingVendorId: followingVendorId || undefined,
+      },
     });
 
-    if (isFollowing) {
+    if (existingFollow) {
       await this.socialRepo.unfollowEntity({
         followerUserId,
         followingUserId,
         followingVendorId,
       });
-      return { following: false, entityId, entityType };
-    } else {
-      await this.socialRepo.followEntity({
-        followerUserId,
-        followingUserId,
-        followingVendorId,
-      });
-      return { following: true, entityId, entityType };
+      return { following: false, requested: false, status: 'NONE', entityId, entityType };
     }
+
+    // Check if target is a private user
+    let desiredStatus = 'ACCEPTED';
+    if (followingUserId) {
+      const targetUser = await this.prisma.user.findUnique({
+        where: { id: followingUserId },
+        include: { userProfile: true },
+      });
+      const isPrivate = Boolean(targetUser?.userProfile?.isPrivate || targetUser?.userProfile?.metadata?.isPrivate);
+      if (isPrivate) {
+        desiredStatus = 'PENDING';
+      }
+    }
+
+    await this.socialRepo.followEntity({
+      followerUserId,
+      followingUserId,
+      followingVendorId,
+      status: desiredStatus,
+    });
+
+    // Send notification
+    try {
+      if (this.prisma.userNotification?.create && followingUserId) {
+        if (desiredStatus === 'PENDING') {
+          await this.prisma.userNotification.create({
+            data: {
+              recipientUserId: followingUserId,
+              actorUserId: followerUserId,
+              notificationType: 'FOLLOW_REQUEST',
+              title: 'New Follow Request',
+              body: `${userContext.displayName || 'Someone'} requested to follow you.`,
+              referenceType: 'USER',
+              referenceId: followerUserId,
+              actionUrl: `/profile`,
+            },
+          });
+        } else {
+          await this.prisma.userNotification.create({
+            data: {
+              recipientUserId: followingUserId,
+              actorUserId: followerUserId,
+              notificationType: 'NEW_FOLLOWER',
+              title: 'New Follower',
+              body: `${userContext.displayName || 'Someone'} started following you.`,
+              referenceType: 'USER',
+              referenceId: followerUserId,
+              actionUrl: `/u/${followerUserId}`,
+            },
+          });
+        }
+      }
+    } catch {
+      // Non-blocking notification
+    }
+
+    return {
+      following: desiredStatus === 'ACCEPTED',
+      requested: desiredStatus === 'PENDING',
+      status: desiredStatus,
+      entityId,
+      entityType,
+    };
+  }
+
+  async getFollowers(targetUserId, options = {}) {
+    return this.socialRepo.getFollowers(targetUserId, options);
+  }
+
+  async getFollowing(targetUserId, options = {}) {
+    return this.socialRepo.getFollowing(targetUserId, options);
+  }
+
+  async getUserPosts(targetUserId, options = {}) {
+    return this.socialRepo.getUserPosts(targetUserId, options);
+  }
+
+  async getFollowRequests(userId) {
+    return this.socialRepo.getFollowRequests(userId);
+  }
+
+  async acceptFollowRequest(requestId, targetUserId) {
+    return this.socialRepo.acceptFollowRequest(requestId, targetUserId);
+  }
+
+  async rejectFollowRequest(requestId, targetUserId) {
+    return this.socialRepo.rejectFollowRequest(requestId, targetUserId);
+  }
+
+  async removeFollower(followerUserId, ownerUserId) {
+    return this.socialRepo.removeFollower(followerUserId, ownerUserId);
   }
 }
 

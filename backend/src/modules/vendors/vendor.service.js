@@ -42,6 +42,17 @@ class VendorService {
   }
 
   /**
+   * Get public customer-facing storefront
+   */
+  async getPublicStorefront(vendorIdOrSlug, currentUserId = null) {
+    const storefront = await this.vendorRepo.getPublicStorefront(vendorIdOrSlug, currentUserId);
+    if (!storefront) {
+      throw new AppError('Vendor storefront not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    return storefront;
+  }
+
+  /**
    * Get vendor profile by ID
    */
   async getVendor(vendorId) {

@@ -13,6 +13,7 @@ class VendorController {
     this.service = vendorService || new VendorService();
     this.onboard = this.onboard.bind(this);
     this.getVendor = this.getVendor.bind(this);
+    this.getPublicStorefront = this.getPublicStorefront.bind(this);
     this.updateProfile = this.updateProfile.bind(this);
     this.updateStatus = this.updateStatus.bind(this);
     this.transferOwnership = this.transferOwnership.bind(this);
@@ -38,6 +39,16 @@ class VendorController {
     try {
       const vendor = await this.service.getVendor(req.params.vendorId);
       return res.status(200).json({ status: 'success', data: vendor });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async getPublicStorefront(req, res, next) {
+    try {
+      const currentUserId = req.user?.id || req.auth?.userId || null;
+      const storefront = await this.service.getPublicStorefront(req.params.vendorId, currentUserId);
+      return res.status(200).json({ status: 'success', data: storefront });
     } catch (err) {
       return next(err);
     }

@@ -35,12 +35,19 @@ class UserService {
   /**
    * Get user public storefront / community profile
    */
-  async getPublicProfile(userId) {
-    const profile = await this.userRepo.getUserPublicProfile(userId);
+  async getPublicProfile(userId, currentUserId = null) {
+    const profile = await this.userRepo.getUserPublicProfile(userId, currentUserId);
     if (!profile) {
       throw new AppError('User not found or account is inactive', 404, ErrorCodes.NOT_FOUND);
     }
     return profile;
+  }
+
+  /**
+   * Update user privacy setting
+   */
+  async updatePrivacy(userId, { isPrivate }) {
+    return this.userRepo.updateUserPrivacy(userId, { isPrivate });
   }
 
   /**

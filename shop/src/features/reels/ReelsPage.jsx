@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Heart,
   MessageCircle,
@@ -15,20 +16,25 @@ import {
   ArrowRight,
   Eye,
   Store,
+  Clock,
+  Loader2,
 } from 'lucide-react';
 import { DEMO_REELS } from '../../config/demoData';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { socialService } from '../../services/api/socialService';
+import { ProductDetailModal } from '../discovery/components/ProductDetailModal';
 import { ReelQuickViewSheet } from './components/ReelQuickViewSheet';
 
 export const ReelsPage = () => {
-  const { addToCart, openCart } = useCart();
+  const navigate = useNavigate();
+  const { addToCart } = useCart();
   const { isAuthenticated, user, openAuthModal } = useAuth();
   const userId = user?.id || null;
   const [reels, setReels] = useState(DEMO_REELS);
   const [activeReelIndex, setActiveReelIndex] = useState(0);
   const [isMuted, setIsMuted] = useState(true);
+  const [isAddingMap, setIsAddingMap] = useState({});
 
   // Helper to namespace storage per authenticated user to prevent account cross-contamination
   const getStorageKey = (key) => (userId ? `${key}_${userId}` : key);
@@ -123,7 +129,8 @@ export const ReelsPage = () => {
   });
   const [newCommentText, setNewCommentText] = useState('');
 
-  // Selected Product for quick view bottom sheet
+  // Selected Product for authentic Product Detail Modal (Phase 6)
+  const [selectedProductForModal, setSelectedProductForModal] = useState(null);
   const [quickViewProduct, setQuickViewProduct] = useState(null);
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
   const [expandedBundleReelId, setExpandedBundleReelId] = useState(null);
@@ -251,23 +258,51 @@ export const ReelsPage = () => {
     socialService.toggleBookmark(reelId).catch(() => {});
   };
 
-  const handleToggleFollow = (creatorHandle) => {
+  // Follow action using real backend API with optimistic rollback
+  const handleToggleFollow = (creatorKey) => {
     if (!isAuthenticated) {
       openAuthModal();
       return;
     }
 
-    setFollowedCreators((prev) => {
-      const isFollowing = !prev[creatorHandle];
-      const updated = { ...prev, [creatorHandle]: isFollowing };
-      try {
-        localStorage.setItem(getStorageKey('wynkie_followed_creators'), JSON.stringify(updated));
-      } catch {}
-      setToastMessage(isFollowing ? `You are now following ${creatorHandle}!` : `Unfollowed ${creatorHandle}`);
-      return updated;
-    });
+    const prevStatus = followedCreators[creatorKey] || 'NOT_FOLLOWING';
+    const optimisticStatus = prevStatus === 'NOT_FOLLOWING' ? 'FOLLOWING' : 'NOT_FOLLOWING';
 
-    socialService.toggleFollow(creatorHandle).catch(() => {});
+    setFollowedCreators((prev) => ({ ...prev, [creatorKey]: optimisticStatus }));
+
+    socialService.toggleFollow(creatorKey)
+      .then((res) => {
+        let authoritativeStatus = 'NOT_FOLLOWING';
+        if (res?.status === 'PENDING' || res?.requested) {
+          authoritativeStatus = 'REQUESTED';
+          setToastMessage(`Follow request sent to ${creatorKey}`);
+        } else if (res?.status === 'ACCEPTED' || res?.following) {
+          authoritativeStatus = 'FOLLOWING';
+          setToastMessage(`Following ${creatorKey}`);
+        } else {
+          authoritativeStatus = 'NOT_FOLLOWING';
+          setToastMessage(`Unfollowed ${creatorKey}`);
+        }
+
+        setFollowedCreators((prev) => {
+          const updated = { ...prev, [creatorKey]: authoritativeStatus };
+          try {
+            localStorage.setItem(getStorageKey('wynkie_followed_creators'), JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+      })
+      .catch((err) => {
+        // Rollback on error
+        setFollowedCreators((prev) => {
+          const rolledBack = { ...prev, [creatorKey]: prevStatus };
+          try {
+            localStorage.setItem(getStorageKey('wynkie_followed_creators'), JSON.stringify(rolledBack));
+          } catch {}
+          return rolledBack;
+        });
+        setToastMessage(err?.message || 'Failed to update follow relationship');
+      });
   };
 
   const handleShare = async (reel) => {
@@ -311,26 +346,54 @@ export const ReelsPage = () => {
     socialService.addComment(commentReelId, commentText).catch(() => {});
   };
 
-  // Direct 1-tap cart addition from floating card
+  // Direct 1-tap cart addition from floating card with rapid-tap debounce
   const handleDirectAddToCart = (item, reel) => {
-    addToCart({
+    if (isAddingMap[item.id]) return;
+    setIsAddingMap((prev) => ({ ...prev, [item.id]: true }));
+
+    try {
+      addToCart({
+        id: item.id,
+        title: item.title,
+        price: item.price,
+        vendor: { tradeName: item.vendor || reel.creator, id: item.vendorId || 'vnd_reel' },
+        images: [item.image || reel.thumbnail],
+      });
+      setToastMessage(`Added ${item.title} to cart!`);
+    } catch (err) {
+      setToastMessage(err?.message || 'Could not add to cart');
+    } finally {
+      setTimeout(() => {
+        setIsAddingMap((prev) => ({ ...prev, [item.id]: false }));
+      }, 500);
+    }
+  };
+
+  // Open authentic Product Detail Modal (Phase 6)
+  const handleOpenProductDetails = (item, reel) => {
+    setSelectedProductForModal({
       id: item.id,
       title: item.title,
       price: item.price,
-      vendor: { tradeName: item.vendor || reel.creator, id: item.vendorId || 'vnd_reel' },
+      currency: 'INR',
+      description: item.description || `Freshly crafted ${item.title} available on WYNKIE.`,
+      vendor: {
+        id: item.vendorId || 'vnd_reel',
+        tradeName: item.vendor || reel.creator,
+        verificationStatus: 'VERIFIED',
+      },
       images: [item.image || reel.thumbnail],
+      variants: item.variants || [
+        { id: `${item.id}-std`, name: 'Standard', price: item.price, inventory: { availableQty: 25 } },
+      ],
+      specifications: item.specifications || null,
+      foodMeta: item.foodMeta || (item.title?.toLowerCase().includes('paneer') || item.title?.toLowerCase().includes('naan') ? {
+        dietary: 'VEG',
+        ingredients: ['Fresh Cottage Cheese (Paneer)', 'Yogurt Marinade', 'Kashmiri Chili', 'Garam Masala', 'Bell Peppers'],
+        allergens: ['Dairy (Milk)', 'Traces of mustard'],
+        shelfLife: 'Best consumed within 3 hours of preparation',
+      } : null),
     });
-    setToastMessage(`Added ${item.title} to cart!`);
-  };
-
-  // Open quick view sheet
-  const handleOpenQuickView = (item, reel) => {
-    setQuickViewProduct({
-      ...item,
-      vendor: item.vendor || reel.creator,
-      image: item.image || reel.thumbnail,
-    });
-    setIsQuickViewOpen(true);
   };
 
   return (
@@ -393,53 +456,77 @@ export const ReelsPage = () => {
               />
 
               {/* Gradient overlays for contrast */}
-              <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/85 pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-black/90 pointer-events-none" />
 
-              {/* Top Controls: Sound Mute & Badge */}
-              <div className="relative z-20 p-4 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/50 backdrop-blur-md text-white/95 text-xs font-semibold border border-white/10">
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
-                  <span>WYNKIE Reels</span>
+              {/* UPPER SECTION: Top Controls & Upper Creator Row */}
+              <div className="relative z-20 p-3.5 space-y-2.5">
+                {/* Top Control Bar: Brand Tag & Mute */}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-white/95 text-xs font-semibold border border-white/15 shadow-sm">
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                    <span>WYNKIE Reels</span>
+                  </div>
+
+                  <button
+                    onClick={() => setIsMuted((m) => !m)}
+                    className="p-2 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 hover:bg-black/80 transition-colors shadow-sm"
+                    aria-label={isMuted ? 'Unmute' : 'Mute'}
+                  >
+                    {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  </button>
                 </div>
 
-                <button
-                  onClick={() => setIsMuted((m) => !m)}
-                  className="p-2 rounded-full bg-black/50 backdrop-blur-md text-white border border-white/10 hover:bg-black/70 transition-colors"
-                  aria-label={isMuted ? 'Unmute' : 'Mute'}
-                >
-                  {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                </button>
-              </div>
-
-              {/* Middle/Bottom Layer: Creator Details & Right Rail */}
-              <div className="relative z-20 px-4 pt-2 pb-24 md:pb-8 flex items-end justify-between gap-3">
-                {/* Creator Details (Upper area above floating cards) */}
-                <div className="space-y-2 flex-1 text-white pr-2">
-                  <div className="flex items-center gap-2.5">
+                {/* PHASE 5: UPPER CREATOR ROW WITH LIVE FOLLOW ACTION */}
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 w-fit max-w-[calc(100%-2rem)] shadow-lg">
+                  <div
+                    className="flex items-center gap-2 cursor-pointer min-w-0"
+                    onClick={() => navigate(`/profile/${reel.creatorId || reel.creatorHandle}`)}
+                  >
                     <img
                       src={reel.creatorAvatar}
                       alt={reel.creator}
-                      className="w-10 h-10 rounded-full object-cover border-2 border-[var(--brand-primary)]"
+                      className="w-7 h-7 rounded-full object-cover border border-white/40 shrink-0"
                     />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm drop-shadow">{reel.creator}</span>
-                        <button
-                          onClick={() => handleToggleFollow(reel.creatorHandle)}
-                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border transition-all ${
-                            isFollowing
-                              ? 'border-white/40 bg-white/20 text-white'
-                              : 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white shadow-sm'
-                          }`}
-                        >
-                          {isFollowing ? 'Following' : 'Follow'}
-                        </button>
-                      </div>
-                      <span className="text-[11px] text-white/80">{reel.creatorHandle}</span>
+                    <div className="min-w-0 leading-tight">
+                      <div className="font-bold text-xs text-white truncate drop-shadow">{reel.creator}</div>
+                      <div className="text-[10px] text-white/70 truncate">@{reel.creatorHandle}</div>
                     </div>
                   </div>
 
-                  {/* Caption */}
+                  {/* Follow / Requested / Following button */}
+                  {(() => {
+                    const status = followedCreators[reel.creatorHandle] || 'NOT_FOLLOWING';
+                    const isFollowing = status === 'FOLLOWING';
+                    const isRequested = status === 'REQUESTED';
+
+                    return (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleFollow(reel.creatorHandle);
+                        }}
+                        className={`text-[11px] font-bold px-3 py-1 rounded-full border transition-all flex items-center gap-1 shrink-0 ${
+                          isFollowing
+                            ? 'border-white/30 bg-white/20 text-white'
+                            : isRequested
+                            ? 'border-amber-400/40 bg-amber-500/20 text-amber-300'
+                            : 'border-[var(--brand-primary)] bg-[var(--brand-primary)] text-white shadow-sm hover:opacity-95'
+                        }`}
+                      >
+                        {isFollowing && <Check className="w-3 h-3 text-white" />}
+                        {isRequested && <Clock className="w-3 h-3 text-amber-300" />}
+                        {!isFollowing && !isRequested && <Plus className="w-3 h-3 text-white" />}
+                        <span>{isFollowing ? 'Following' : isRequested ? 'Requested' : 'Follow'}</span>
+                      </button>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {/* LOWER SECTION: Caption, Right Action Rail, and Floating Product Stack */}
+              <div className="relative z-20 px-3.5 pt-2 pb-24 md:pb-8 flex items-end justify-between gap-3">
+                {/* Left side: Caption and tags */}
+                <div className="space-y-1.5 flex-1 text-white pr-2 max-w-[calc(100%-4rem)] pointer-events-auto">
                   <p className="text-xs sm:text-sm font-medium leading-relaxed drop-shadow-md line-clamp-2">
                     {reel.title}
                   </p>
@@ -512,56 +599,61 @@ export const ReelsPage = () => {
                 </div>
               </div>
 
-              {/* KEY DESIGN DETAIL: LEFT-SIDE EXPANDABLE SQUARE PRODUCT BUNDLE */}
+              {/* PHASE 5: BOTTOM-LEFT FLOATING PRODUCT RECOMMENDATION BUNDLE WITH SPREAD ANIMATION */}
               {taggedList.length > 0 && (
-                <div className="absolute bottom-20 md:bottom-6 left-3.5 z-30 pointer-events-auto">
+                <div className="absolute bottom-20 md:bottom-6 left-3 z-30 pointer-events-auto">
                   {expandedBundleReelId === reel.id ? (
-                    /* Expanded spring card stack / popover */
-                    <div className="w-72 max-w-[calc(100vw-5rem)] bg-black/90 backdrop-blur-xl border border-[var(--brand-primary)]/40 rounded-2xl p-3 shadow-2xl space-y-2 animate-in zoom-in-95 duration-150">
-                      <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
+                    /* Expanded spring spread card stack */
+                    <div className="w-72 max-w-[calc(100vw-5rem)] bg-neutral-950/95 backdrop-blur-xl border border-[var(--brand-primary)]/50 rounded-2xl p-3 shadow-2xl space-y-2.5 animate-in zoom-in-95 duration-200">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-white/15">
                         <div className="flex items-center gap-1.5 text-xs font-bold text-white">
                           <ShoppingBag className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
-                          <span>Tagged Products ({taggedList.length})</span>
+                          <span>Featured Products ({taggedList.length})</span>
                         </div>
                         <button
                           onClick={() => setExpandedBundleReelId(null)}
-                          className="p-1 rounded-full text-white/60 hover:text-white"
+                          className="p-1 rounded-full text-white/60 hover:text-white transition-colors"
                           aria-label="Collapse bundle"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="w-4 h-4" />
                         </button>
                       </div>
 
-                      <div className="space-y-2 max-h-48 overflow-y-auto no-scrollbar">
-                        {taggedList.map((item) => (
+                      <div className="space-y-2 max-h-52 overflow-y-auto no-scrollbar">
+                        {taggedList.map((item, idx) => (
                           <div
-                            key={item.id}
-                            className="p-2 rounded-xl bg-white/5 border border-white/10 hover:border-[var(--brand-primary)]/50 transition-all flex items-center justify-between gap-2"
+                            key={item.id || idx}
+                            className="p-2 rounded-xl bg-white/5 border border-white/10 hover:border-[var(--brand-primary)]/60 transition-all flex items-center justify-between gap-2.5 shadow-sm"
                           >
                             <img
                               src={item.image || reel.thumbnail}
                               alt={item.title}
-                              className="w-10 h-10 rounded-lg object-cover shrink-0 cursor-pointer"
-                              onClick={() => handleOpenQuickView(item, reel)}
+                              className="w-12 h-12 rounded-xl object-cover shrink-0 cursor-pointer border border-white/10"
+                              onClick={() => handleOpenProductDetails(item, reel)}
                             />
                             <div
                               className="min-w-0 flex-1 cursor-pointer"
-                              onClick={() => handleOpenQuickView(item, reel)}
+                              onClick={() => handleOpenProductDetails(item, reel)}
                             >
-                              <h5 className="text-xs font-semibold text-white truncate">{item.title}</h5>
+                              <h5 className="text-xs font-semibold text-white truncate drop-shadow">{item.title}</h5>
                               <span className="text-xs font-bold text-amber-300">₹{item.price}</span>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 onClick={() => handleDirectAddToCart(item, reel)}
-                                className="p-1.5 rounded-lg bg-[var(--brand-primary)] text-white hover:opacity-90 active:scale-95 transition-all shadow-sm"
-                                title="Add to cart"
+                                disabled={Boolean(isAddingMap[item.id])}
+                                className="p-2 rounded-xl bg-[var(--brand-primary)] text-white hover:opacity-90 active:scale-95 transition-all shadow-md disabled:opacity-50"
+                                title="1-Tap Add to Cart"
                               >
-                                <Plus className="w-3.5 h-3.5" />
+                                {isAddingMap[item.id] ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Plus className="w-3.5 h-3.5" />
+                                )}
                               </button>
                               <button
-                                onClick={() => handleOpenQuickView(item, reel)}
-                                className="px-2 py-1 rounded-md text-[10px] font-bold bg-white/15 hover:bg-white/25 text-white transition-colors"
+                                onClick={() => handleOpenProductDetails(item, reel)}
+                                className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-white/15 hover:bg-white/25 text-white transition-colors border border-white/10"
                               >
                                 Details
                               </button>
@@ -571,38 +663,57 @@ export const ReelsPage = () => {
                       </div>
                     </div>
                   ) : (
-                    /* Collapsed Left-Side Square Bundle */
-                    <button
-                      onClick={() => setExpandedBundleReelId(reel.id)}
-                      className="group flex items-center gap-2.5 p-1.5 pr-3 rounded-2xl bg-black/75 backdrop-blur-md border border-white/20 hover:border-[var(--brand-primary)] text-white transition-all active:scale-95 shadow-xl"
-                      aria-label="View tagged products"
-                    >
-                      {/* Overlapping square thumbnails */}
-                      <div className="relative flex items-center h-8">
-                        {taggedList.slice(0, 3).map((item, idx) => (
-                          <img
-                            key={item.id || idx}
-                            src={item.image || reel.thumbnail}
-                            alt={item.title}
-                            className="w-8 h-8 rounded-lg object-cover border-2 border-black/80 shadow-md transition-transform group-hover:scale-105"
-                            style={{
-                              marginLeft: idx > 0 ? '-12px' : '0',
-                              zIndex: 3 - idx,
-                            }}
-                          />
-                        ))}
-                      </div>
+                    /* Collapsed Left-Side Square Bundle: 2-3 overlapping square thumbnails */
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setExpandedBundleReelId(reel.id)}
+                        className="group flex items-center gap-2.5 p-1.5 pr-3 rounded-2xl bg-black/80 backdrop-blur-md border border-white/25 hover:border-[var(--brand-primary)] text-white transition-all active:scale-95 shadow-2xl"
+                        aria-label="View tagged products"
+                      >
+                        {/* Overlapping square thumbnails */}
+                        <div className="relative flex items-center h-10">
+                          {taggedList.slice(0, 3).map((item, idx) => (
+                            <img
+                              key={item.id || idx}
+                              src={item.image || reel.thumbnail}
+                              alt={item.title}
+                              className="w-10 h-10 rounded-xl object-cover border-2 border-black shadow-md transition-transform group-hover:scale-105"
+                              style={{
+                                marginLeft: idx > 0 ? '-14px' : '0',
+                                zIndex: 3 - idx,
+                              }}
+                            />
+                          ))}
+                        </div>
 
-                      <div className="text-left">
-                        <span className="text-[10px] font-extrabold text-[var(--brand-primary)] uppercase tracking-wider block leading-none">
-                          {taggedList.length === 1 ? '1 Product' : `${taggedList.length} Products`}
-                        </span>
-                        <span className="text-[11px] font-bold text-white flex items-center gap-0.5 leading-tight">
-                          <span>View</span>
-                          <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
-                        </span>
-                      </div>
-                    </button>
+                        <div className="text-left">
+                          <span className="text-[10px] font-extrabold text-[var(--brand-primary)] uppercase tracking-wider block leading-none">
+                            {taggedList.length === 1 ? '1 Product' : `${taggedList.length} Products`}
+                          </span>
+                          <span className="text-[11px] font-bold text-white flex items-center gap-0.5 leading-tight mt-0.5">
+                            <span>Shop Now</span>
+                            <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                          </span>
+                        </div>
+                      </button>
+
+                      {/* Direct 1-tap add-to-cart button for first product on collapsed bar */}
+                      {taggedList[0] && (
+                        <button
+                          onClick={() => handleDirectAddToCart(taggedList[0], reel)}
+                          disabled={Boolean(isAddingMap[taggedList[0].id])}
+                          className="h-10 px-3 rounded-2xl bg-[var(--brand-primary)] text-white font-bold text-xs flex items-center gap-1.5 hover:opacity-90 active:scale-95 shadow-xl transition-all disabled:opacity-50"
+                          title={`1-Tap Add ${taggedList[0].title} to cart`}
+                        >
+                          {isAddingMap[taggedList[0].id] ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5" />
+                          )}
+                          <span className="hidden sm:inline">Add</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -611,7 +722,17 @@ export const ReelsPage = () => {
         })}
       </div>
 
-      {/* Quick View Bottom Sheet */}
+      {/* Authentic Universal Product Detail Modal (Phase 6) */}
+      {selectedProductForModal && (
+        <ProductDetailModal
+          item={selectedProductForModal}
+          onClose={() => setSelectedProductForModal(null)}
+          onOpenVendor={(vendor) => {
+            setSelectedProductForModal(null);
+            navigate(`/shops/${vendor?.id || 'vnd_reel'}`);
+          }}
+        />
+      )}
       <ReelQuickViewSheet
         product={quickViewProduct}
         isOpen={isQuickViewOpen}

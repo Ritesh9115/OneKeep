@@ -5,7 +5,7 @@
 
 const express = require('express');
 const UserController = require('./user.controller');
-const { authenticate } = require('../../middleware/auth/authenticate');
+const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
 const { requireActiveUser, requireRole, requireMfa } = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
@@ -18,6 +18,9 @@ router.get('/me', authenticate, requireActiveUser, controller.getPrivateProfile)
 // 2. Update Current User Editable Profile
 router.patch('/me', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.updateProfile);
 
+// 2b. Update User Account Privacy (Public vs Private)
+router.patch('/me/privacy', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.updatePrivacy);
+
 // 3. Request Sensitive Identity Change (Email / Phone) with OTP challenge
 router.post('/me/sensitive-change/request', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.requestSensitiveChange);
 
@@ -27,8 +30,8 @@ router.post('/me/sensitive-change/verify', authenticate, requireActiveUser, sens
 // 5. Self-Initiated Account Deactivation
 router.delete('/me', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.deactivateAccount);
 
-// 6. Public Profile (Publicly accessible, sanitized)
-router.get('/:userId/public', controller.getPublicProfile);
+// 6. Public Profile (Publicly accessible, sanitized, viewer-context aware)
+router.get('/:userId/public', optionalAuth, controller.getPublicProfile);
 
 // 7. Administrative User Suspension (Core Admin + MFA)
 router.post('/:userId/suspend', authenticate, requireRole('CORE_ADMIN'), requireMfa, controller.suspendUser);

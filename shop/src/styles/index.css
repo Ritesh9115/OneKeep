@@ -198,3 +198,21 @@ html.lenis, html.lenis body {
   outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
 }
+
+/* WYNKIE Brand Loader Animations */
+@keyframes wynkie-pulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 4px 14px rgba(255, 106, 40, 0.22));
+  }
+  50% {
+    transform: scale(1.08);
+    filter: drop-shadow(0 8px 24px rgba(255, 106, 40, 0.42));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-\[wynkie-pulse_2s_ease-in-out_infinite\] {
+    animation: none !important;
+  }
+}

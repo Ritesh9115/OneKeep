@@ -113,4 +113,63 @@ router.post(
   controller.toggleFollow
 );
 
+// User Profile Social Graph Endpoints
+// Followers list (privacy-protected)
+router.get(
+  '/users/:userId/followers',
+  optionalAuth,
+  generalRateLimiter,
+  controller.getFollowers
+);
+
+// Following list (privacy-protected)
+router.get(
+  '/users/:userId/following',
+  optionalAuth,
+  generalRateLimiter,
+  controller.getFollowing
+);
+
+// User published posts grid (privacy-protected)
+router.get(
+  '/users/:userId/posts',
+  optionalAuth,
+  generalRateLimiter,
+  controller.getUserPosts
+);
+
+// Follow requests management for private profile owners
+router.get(
+  '/follow-requests',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.getFollowRequests
+);
+
+router.post(
+  '/follow-requests/:id/accept',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.acceptFollowRequest
+);
+
+router.post(
+  '/follow-requests/:id/reject',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.rejectFollowRequest
+);
+
+// Remove follower
+router.delete(
+  '/followers/:followerId',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.removeFollower
+);
+
 module.exports = router;

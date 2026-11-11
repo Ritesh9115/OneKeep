@@ -5,12 +5,15 @@
 
 const express = require('express');
 const VendorController = require('./vendor.controller');
-const { authenticate } = require('../../middleware/auth/authenticate');
+const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
 const { requireActiveUser, requireVendorScope, requireMfa } = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const router = express.Router();
 const controller = new VendorController();
+
+// 0. Public Customer-Facing Storefront (Discoverable by any customer)
+router.get('/:vendorId/public', optionalAuth, controller.getPublicStorefront);
 
 // 1. Progressive Onboarding: Register vendor draft
 router.post('/onboard', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.onboard);

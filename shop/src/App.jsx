@@ -81,9 +81,14 @@ function AppLayout() {
               <Route path="/search" element={<SearchPage />} />
               <Route path="/products/:slug" element={<ProductDetailPage />} />
               <Route path="/shops/:slug" element={<ShopDetailPage />} />
+              {/* Public vendor storefront alias */}
+              <Route path="/v/:slug" element={<ShopDetailPage />} />
               <Route path="/reels" element={<ReelsPage />} />
               <Route path="/reels/:id" element={<ReelsPage />} />
               <Route path="/cart" element={<CartPage />} />
+              {/* Public user profile routes — privacy enforced server-side */}
+              <Route path="/profile/:userId" element={<ProfilePage />} />
+              <Route path="/u/:username" element={<ProfilePage />} />
 
               {/* Protected Routes */}
               <Route
@@ -133,8 +138,7 @@ function AppLayout() {
                     <ProfilePage />
                   </ProtectedRoute>
                 }
-              />
-              <Route
+              />              <Route
                 path="/settings"
                 element={
                   <ProtectedRoute>

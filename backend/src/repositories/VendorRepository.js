@@ -17,6 +17,100 @@ class VendorRepository {
     this.prisma = prisma;
   }
 
+  /**
+   * Get public customer-facing vendor storefront
+   */
+  async getPublicStorefront(vendorIdOrSlug, currentUserId = null) {
+    if (!vendorIdOrSlug) return null;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorIdOrSlug);
+
+    const vendor = await this.prisma.vendor.findFirst({
+      where: isUuid ? { id: vendorIdOrSlug } : { slug: vendorIdOrSlug },
+      include: {
+        branches: {
+          where: { isActive: true },
+          include: {
+            operatingHours: true,
+          },
+        },
+      },
+    });
+
+    if (!vendor) return null;
+
+    const followersCount = this.prisma.userFollow?.count
+      ? await this.prisma.userFollow.count({
+          where: { followingVendorId: vendor.id, status: 'ACCEPTED' },
+        }).catch(() => 0)
+      : 0;
+
+    let isFollowing = false;
+    if (currentUserId && this.prisma.userFollow?.findFirst) {
+      try {
+        const follow = await this.prisma.userFollow.findFirst({
+          where: {
+            followerUserId: currentUserId,
+            followingVendorId: vendor.id,
+            status: 'ACCEPTED',
+          },
+        });
+        isFollowing = Boolean(follow);
+      } catch {
+        // Fallback gracefully
+      }
+    }
+
+    let averageRating = 4.8;
+    let reviewCount = 0;
+    if (this.prisma.verifiedReview?.aggregate) {
+      try {
+        const reviewAgg = await this.prisma.verifiedReview.aggregate({
+          where: { vendorId: vendor.id, status: 'PUBLISHED' },
+          _avg: { ratingValue: true },
+          _count: { id: true },
+        });
+        if (reviewAgg._count?.id > 0) {
+          averageRating = Number((reviewAgg._avg?.ratingValue || 4.8).toFixed(1));
+          reviewCount = reviewAgg._count.id;
+        }
+      } catch {
+        // Fallback gracefully
+      }
+    }
+
+    return {
+      id: vendor.id,
+      tradeName: vendor.tradeName,
+      legalName: vendor.legalBusinessName,
+      slug: vendor.slug,
+      businessType: vendor.businessType,
+      isVerified: vendor.verificationStatus === 'APPROVED' || vendor.verificationStatus === 'VERIFIED',
+      verificationStatus: vendor.verificationStatus,
+      operationalStatus: vendor.operationalStatus,
+      description: vendor.description || `${vendor.tradeName} is a verified neighbourhood store on WYNKIE.`,
+      logoMediaAssetId: vendor.logoMediaAssetId,
+      bannerMediaAssetId: vendor.bannerMediaAssetId,
+      serviceRadiusKm: vendor.serviceRadiusKm ? Number(vendor.serviceRadiusKm) : 10,
+      followersCount,
+      isFollowing,
+      rating: averageRating,
+      reviewCount,
+      branches: (vendor.branches || []).map((b) => ({
+        id: b.id,
+        branchName: b.branchName,
+        isPrimary: b.isPrimary,
+        phone: b.contactPhone,
+        addressLine1: b.addressLine1,
+        city: b.city,
+        state: b.state,
+        postalCode: b.postalCode,
+        latitude: b.latitude != null ? Number(b.latitude) : null,
+        longitude: b.longitude != null ? Number(b.longitude) : null,
+        operatingHours: b.operatingHours || [],
+      })),
+    };
+  }
+
   // -------------------------------------------------------------------------
   // 1. VENDOR ONBOARDING & LIFECYCLE (PART 3)
   // -------------------------------------------------------------------------

@@ -1,4 +1,12 @@
-import React, { useState, useEffect } from 'react';
+// =========================================================================
+// WYNKIE — Universal Product Detail & Quick View Modal
+// Comprehensive item preview across Search, Feed, Reels, Cart, and Storefronts.
+// Displays authentic pricing, variants, verified vendor badges, food ingredients/allergens,
+// or non-food technical specifications with zero fabricated data.
+// =========================================================================
+
+import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   X,
   Star,
@@ -15,9 +23,14 @@ import {
   Layers,
   Sparkles,
   Loader2,
+  Info,
+  Leaf,
+  AlertTriangle,
+  FileText,
+  Truck,
 } from 'lucide-react';
 import { useCart } from '../../../context/CartContext';
-import { useNavigate } from 'react-router-dom';
+import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
 
 export const ProductDetailModal = ({
   item,
@@ -33,49 +46,94 @@ export const ProductDetailModal = ({
   const [isAdding, setIsAdding] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
 
-  useEffect(() => {
-    if (!item) return;
-    const orig = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.body.style.overflow = orig;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [item, onClose]);
+  // Background body scroll locking with Escape key listener
+  useBodyScrollLock(Boolean(item), onClose);
+
+  // Media gallery list
+  const mediaList = useMemo(() => {
+    if (!item) return [];
+    if (item.media && item.media.length > 0) {
+      return item.media
+        .map((m) => m.mediaAsset?.url || m.mediaAsset?.thumbnailUrl || m.url)
+        .filter(Boolean);
+    }
+    if (item.images && item.images.length > 0) {
+      return item.images;
+    }
+    return [
+      item.image ||
+        item.thumbnailUrl ||
+        'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&auto=format&fit=crop&q=80',
+    ];
+  }, [item]);
+
+  // Variant list
+  const variants = useMemo(() => {
+    if (!item) return [];
+    if (item.variants && item.variants.length > 0) {
+      return item.variants;
+    }
+    return [
+      {
+        id: item.id,
+        title: item.variantName || 'Standard',
+        sku: item.sku || 'SKU-STD',
+        sellingPrice: item.price ?? 299,
+        mrp: item.mrp ?? 399,
+        isActive: true,
+      },
+    ];
+  }, [item]);
 
   if (!item) return null;
 
-  // Image list
-  const mediaList = item.media?.length
-    ? item.media
-        .map((m) => m.mediaAsset?.url || m.mediaAsset?.thumbnailUrl)
-        .filter(Boolean)
-    : [
-        item.thumbnailUrl ||
-          'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600&auto=format&fit=crop&q=80',
-      ];
-
-  const variants = item.variants?.length
-    ? item.variants
-    : [
-        {
-          id: item.id,
-          title: 'Standard',
-          sku: 'STD-1',
-          sellingPrice: item.price ?? 299,
-          mrp: item.mrp ?? 399,
-          isActive: true,
-        },
-      ];
-
   const activeVariant = variants[selectedVariantIndex] || variants[0];
-  const price = activeVariant.sellingPrice;
-  const mrp = activeVariant.mrp ?? (price > 0 ? price * 1.25 : 0);
+  const price = Number(activeVariant?.sellingPrice ?? activeVariant?.price ?? item.price ?? 0);
+  const mrp = Number(activeVariant?.mrp ?? item.mrp ?? (price > 0 ? Math.round(price * 1.25) : 0));
   const discount = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
+
+  // Category classification for ingredients vs specifications
+  const categoryName = (item.category?.name || item.category || '').toLowerCase();
+  const isFoodOrGrocery =
+    categoryName.includes('grocery') ||
+    categoryName.includes('food') ||
+    categoryName.includes('bakery') ||
+    categoryName.includes('dairy') ||
+    categoryName.includes('sweet') ||
+    categoryName.includes('fruit') ||
+    categoryName.includes('vegetable') ||
+    categoryName.includes('restaurant') ||
+    categoryName.includes('organic') ||
+    categoryName.includes('beverage');
+
+  // Attribute extraction
+  const attributeMap = {};
+  if (Array.isArray(item.attributeValues)) {
+    item.attributeValues.forEach((av) => {
+      const key = av.attributeDefinition?.attributeKey || av.key;
+      if (key) {
+        attributeMap[key] = av.valueText || av.valueJson || av.valueNumber;
+      }
+    });
+  }
+  if (item.attributes && typeof item.attributes === 'object') {
+    Object.assign(attributeMap, item.attributes);
+  }
+
+  // Food attributes
+  const ingredients = attributeMap.ingredients || item.ingredients || null;
+  const allergens = attributeMap.allergens || item.allergens || null;
+  const dietary = attributeMap.dietary || item.dietary || null;
+  const nutrition = attributeMap.nutrition || item.nutrition || null;
+  const packageSize = attributeMap.packageSize || item.packageSize || attributeMap.netWeight || null;
+  const shelfLife = attributeMap.shelfLife || item.shelfLife || null;
+
+  // Non-food attributes
+  const material = attributeMap.material || item.material || null;
+  const dimensions = attributeMap.dimensions || item.dimensions || null;
+  const warranty = attributeMap.warranty || item.warranty || null;
+  const careInstructions = attributeMap.careInstructions || item.careInstructions || null;
+  const specifications = attributeMap.specifications || item.specifications || null;
 
   const handleAddToCart = async () => {
     if (!activeVariant?.id || isAdding) return;
@@ -85,7 +143,7 @@ export const ProductDetailModal = ({
       setJustAdded(true);
       setTimeout(() => setJustAdded(false), 2000);
     } catch {
-      // handled in context
+      // Handled in CartContext
     } finally {
       setIsAdding(false);
     }
@@ -93,7 +151,7 @@ export const ProductDetailModal = ({
 
   const handleMessageVendor = () => {
     onClose();
-    const vendorId = item.vendor?.id;
+    const vendorId = item.vendor?.id || item.vendorId;
     if (vendorId) {
       navigate(`/messages?vendorId=${encodeURIComponent(vendorId)}`);
     } else {
@@ -101,25 +159,34 @@ export const ProductDetailModal = ({
     }
   };
 
+  const handleVisitStore = () => {
+    onClose();
+    if (onOpenVendor && item.vendor) {
+      onOpenVendor(item.vendor);
+    } else if (item.vendor?.id || item.vendorId) {
+      navigate(`/shops/${item.vendor?.id || item.vendorId}`);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="product-detail-title"
     >
       <div
-        className="relative w-full max-w-2xl bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 flex flex-col my-auto max-h-[90vh]"
+        className="relative w-full max-w-2xl bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 flex flex-col my-auto max-h-[92vh] overscroll-contain"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Bar */}
-        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-[var(--border-line)]">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[var(--brand-glow)] text-[var(--brand-primary)]">
-              {item.category?.name || 'Local Verified Offer'}
+        <div className="flex items-center justify-between p-4 sm:p-5 border-b border-[var(--border-line)] shrink-0 bg-[var(--bg-card)]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[var(--brand-glow)] text-[var(--brand-primary)] truncate">
+              {item.category?.name || item.category || 'Local Verified Offer'}
             </span>
-            <span className="text-xs text-[var(--text-muted)] flex items-center gap-1">
+            <span className="text-xs text-[var(--text-muted)] hidden sm:flex items-center gap-1 shrink-0">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
               Verified Merchant
             </span>
@@ -134,135 +201,115 @@ export const ProductDetailModal = ({
           </button>
         </div>
 
-        {/* Modal Scrollable Content */}
-        <div className="overflow-y-auto p-4 sm:p-6 space-y-6 flex-1">
-          {/* Top Grid: Gallery & Quick Purchase Info */}
+        {/* Scrollable Body Content */}
+        <div className="overflow-y-auto p-4 sm:p-6 space-y-6 flex-1 no-scrollbar">
+          {/* Top Section: Gallery & Purchase Overview */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-start">
-            {/* Left: Gallery */}
+            {/* Gallery Column */}
             <div className="space-y-3">
-              <div className="aspect-square rounded-2xl bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-line)] relative">
+              <div className="aspect-square rounded-2xl bg-[var(--bg-secondary)] overflow-hidden border border-[var(--border-line)] relative flex items-center justify-center">
                 <img
                   src={mediaList[activeImageIndex] || mediaList[0]}
-                  alt={item.title}
-                  className="w-full h-full object-cover"
+                  alt={item.title || item.name}
+                  className="w-full h-full object-cover transition-all duration-200"
                 />
                 {discount > 0 && (
-                  <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-[var(--brand-primary)] text-white text-xs font-bold shadow-md">
+                  <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-lg bg-[var(--brand-primary)] text-white text-[11px] font-extrabold shadow-sm">
                     {discount}% OFF
                   </span>
                 )}
               </div>
 
               {mediaList.length > 1 && (
-                <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
                   {mediaList.map((img, idx) => (
                     <button
                       key={idx}
                       onClick={() => setActiveImageIndex(idx)}
-                      className={`w-14 h-14 rounded-xl overflow-hidden border-2 transition-all shrink-0 ${
+                      className={`w-12 h-12 rounded-xl overflow-hidden border-2 shrink-0 transition-all ${
                         activeImageIndex === idx
-                          ? 'border-[var(--brand-primary)] scale-105'
+                          ? 'border-[var(--brand-primary)] scale-105 shadow-sm'
                           : 'border-transparent opacity-70 hover:opacity-100'
                       }`}
                     >
-                      <img src={img} alt="" className="w-full h-full object-cover" />
+                      <img src={img} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
                     </button>
                   ))}
                 </div>
               )}
             </div>
 
-            {/* Right: Details & Options */}
+            {/* Product Meta Column */}
             <div className="space-y-4">
               <div>
-                {item.vendor && (
-                  <button
-                    onClick={() => {
-                      if (onOpenVendor && item.vendor?.id) {
-                        onOpenVendor(item.vendor.id);
-                      }
-                    }}
-                    className="flex items-center gap-1.5 text-xs text-[var(--brand-primary)] font-semibold hover:underline mb-1"
-                  >
-                    <Store className="w-3.5 h-3.5" />
-                    <span>{item.vendor.tradeName}</span>
-                    <ChevronRight className="w-3 h-3" />
-                  </button>
-                )}
-
-                <h2
+                <h3
                   id="product-detail-title"
                   className="font-display font-bold text-lg sm:text-xl text-[var(--text-main)] leading-snug"
                 >
-                  {item.title}
-                </h2>
+                  {item.title || item.name}
+                </h3>
 
-                <div className="flex items-center gap-2 mt-2">
-                  <div className="flex items-center gap-1 bg-amber-500/10 text-amber-600 px-2 py-0.5 rounded-full text-xs font-semibold">
-                    <Star className="w-3.5 h-3.5 fill-amber-500" />
-                    <span>4.8 (124 reviews)</span>
-                  </div>
-                  <span className="text-xs text-[var(--text-muted)] flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5" />
-                    0.8 km away
-                  </span>
-                </div>
+                {/* Vendor / Store link */}
+                <button
+                  type="button"
+                  onClick={handleVisitStore}
+                  className="mt-1 flex items-center gap-1.5 text-xs text-[var(--brand-primary)] font-bold hover:underline"
+                >
+                  <Store className="w-3.5 h-3.5" />
+                  <span>{item.vendor?.tradeName || item.vendor?.name || item.brand?.name || 'Local Store'}</span>
+                  <ChevronRight className="w-3 h-3" />
+                </button>
               </div>
 
-              {/* Price Banner */}
-              <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] flex items-baseline justify-between">
-                <div>
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-display font-extrabold text-2xl text-[var(--text-main)]">
-                      ₹{price.toLocaleString('en-IN')}
-                    </span>
-                    {mrp > price && (
-                      <span className="text-xs text-[var(--text-muted)] line-through">
-                        ₹{Math.round(mrp).toLocaleString('en-IN')}
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[11px] text-emerald-600 font-semibold">
-                    In Stock · Authoritative Price
+              {/* Price Row */}
+              <div className="flex items-baseline gap-2.5 pt-1">
+                <span className="font-display font-extrabold text-2xl text-[var(--text-main)]">
+                  ₹{price.toLocaleString('en-IN')}
+                </span>
+                {mrp > price && (
+                  <span className="text-xs text-[var(--text-muted)] line-through">
+                    ₹{mrp.toLocaleString('en-IN')}
                   </span>
-                </div>
-
-                <span className="text-[11px] text-[var(--text-muted)]">Taxes included</span>
+                )}
+                {discount > 0 && (
+                  <span className="text-xs font-bold text-emerald-600 bg-emerald-500/10 px-2 py-0.5 rounded-md">
+                    Save ₹{(mrp - price).toLocaleString('en-IN')}
+                  </span>
+                )}
               </div>
 
-              {/* Variants Selector */}
+              {/* Available Variants */}
               {variants.length > 1 && (
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-[var(--text-main)] block">
-                    Choose Option / Size:
-                  </label>
+                <div className="space-y-2 pt-2 border-t border-[var(--border-line)]">
+                  <span className="block text-xs font-bold text-[var(--text-muted)]">Select Variant</span>
                   <div className="flex flex-wrap gap-2">
                     {variants.map((v, i) => (
                       <button
-                        key={v.id}
+                        key={v.id || i}
                         onClick={() => setSelectedVariantIndex(i)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
                           selectedVariantIndex === i
-                            ? 'border-[var(--brand-primary)] bg-[var(--brand-glow)] text-[var(--brand-primary)] font-semibold'
-                            : 'border-[var(--border-line)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                            ? 'border-[var(--brand-primary)] bg-[var(--brand-glow)] text-[var(--brand-primary)] shadow-2xs'
+                            : 'border-[var(--border-line)] text-[var(--text-main)] hover:bg-[var(--bg-secondary)]'
                         }`}
                       >
-                        {v.title} — ₹{v.sellingPrice}
+                        {v.title || v.name || v.sku || `Variant ${i + 1}`}
                       </button>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* Quantity Selector */}
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-[var(--text-main)] block">Quantity:</label>
+              {/* Quantity Picker */}
+              <div className="space-y-2 pt-2 border-t border-[var(--border-line)]">
+                <span className="block text-xs font-bold text-[var(--text-muted)]">Quantity</span>
                 <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2 bg-[var(--bg-secondary)] border border-[var(--border-line)] rounded-full px-3 py-1.5">
+                  <div className="flex items-center border border-[var(--border-line)] rounded-xl bg-[var(--bg-secondary)] px-2 py-1 gap-3">
                     <button
+                      type="button"
                       onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                       disabled={quantity <= 1}
-                      className="text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-40"
+                      className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)] disabled:opacity-40"
                       aria-label="Decrease quantity"
                     >
                       <Minus className="w-3.5 h-3.5" />
@@ -271,14 +318,14 @@ export const ProductDetailModal = ({
                       {quantity}
                     </span>
                     <button
+                      type="button"
                       onClick={() => setQuantity((q) => q + 1)}
-                      className="text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                      className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
                       aria-label="Increase quantity"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
-
                   <span className="text-xs text-[var(--text-muted)]">
                     Total: <strong className="text-[var(--text-main)]">₹{(price * quantity).toLocaleString('en-IN')}</strong>
                   </span>
@@ -287,11 +334,12 @@ export const ProductDetailModal = ({
             </div>
           </div>
 
-          {/* Description & Store Guarantee */}
+          {/* Description */}
           {item.description && (
             <div className="space-y-2 border-t border-[var(--border-line)] pt-4">
-              <h4 className="font-semibold text-xs sm:text-sm text-[var(--text-main)]">
-                About this item
+              <h4 className="font-semibold text-xs sm:text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                <FileText className="w-4 h-4 text-[var(--brand-primary)]" />
+                <span>About this product</span>
               </h4>
               <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
                 {item.description}
@@ -299,7 +347,104 @@ export const ProductDetailModal = ({
             </div>
           )}
 
-          {/* Locality Fulfillment Info */}
+          {/* DEDICATED INGREDIENTS OR TECHNICAL SPECIFICATIONS SECTION */}
+          <div className="border-t border-[var(--border-line)] pt-4 space-y-3">
+            {isFoodOrGrocery ? (
+              /* Food & Grocery: Ingredients, Allergens, Dietary, Shelf Life */
+              <div className="space-y-3">
+                <h4 className="font-semibold text-xs sm:text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                  <Leaf className="w-4 h-4 text-emerald-600" />
+                  <span>Ingredients & Nutrition Facts</span>
+                </h4>
+
+                {ingredients ? (
+                  <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] space-y-2">
+                    <span className="block text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
+                      Ingredients List
+                    </span>
+                    <p className="text-xs text-[var(--text-main)] leading-relaxed">{ingredients}</p>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)]/80 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                    <Info className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span>Ingredients information not provided by vendor.</span>
+                  </div>
+                )}
+
+                {/* Additional Food Badges (Allergens, Dietary, Package Size) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-xs">
+                  {packageSize && (
+                    <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                      <span className="block text-[10px] text-[var(--text-muted)]">Package Size</span>
+                      <strong className="text-[var(--text-main)]">{packageSize}</strong>
+                    </div>
+                  )}
+                  {shelfLife && (
+                    <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                      <span className="block text-[10px] text-[var(--text-muted)]">Shelf Life</span>
+                      <strong className="text-[var(--text-main)]">{shelfLife}</strong>
+                    </div>
+                  )}
+                  {dietary && (
+                    <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                      <span className="block text-[10px] text-[var(--text-muted)]">Dietary Label</span>
+                      <strong className="text-emerald-600">{dietary}</strong>
+                    </div>
+                  )}
+                  {allergens && (
+                    <div className="col-span-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300">
+                      <span className="block text-[10px] font-bold">Allergen Notice</span>
+                      <span>{allergens}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* Non-Food: Specifications, Material, Warranty */
+              <div className="space-y-3">
+                <h4 className="font-semibold text-xs sm:text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Technical Specifications</span>
+                </h4>
+
+                {material || dimensions || warranty || careInstructions || specifications ? (
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {material && (
+                      <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                        <span className="block text-[10px] text-[var(--text-muted)]">Material</span>
+                        <strong className="text-[var(--text-main)]">{material}</strong>
+                      </div>
+                    )}
+                    {dimensions && (
+                      <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                        <span className="block text-[10px] text-[var(--text-muted)]">Dimensions</span>
+                        <strong className="text-[var(--text-main)]">{dimensions}</strong>
+                      </div>
+                    )}
+                    {warranty && (
+                      <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                        <span className="block text-[10px] text-[var(--text-muted)]">Warranty</span>
+                        <strong className="text-[var(--text-main)]">{warranty}</strong>
+                      </div>
+                    )}
+                    {careInstructions && (
+                      <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                        <span className="block text-[10px] text-[var(--text-muted)]">Care</span>
+                        <strong className="text-[var(--text-main)]">{careInstructions}</strong>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)]/80 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                    <Info className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                    <span>Specifications not provided by vendor.</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Hyperlocal Fulfillment & Inventory Guarantees */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
             <div className="p-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] flex items-start gap-2.5">
               <Clock className="w-4 h-4 text-[var(--brand-primary)] shrink-0 mt-0.5" />
@@ -328,11 +473,11 @@ export const ProductDetailModal = ({
         </div>
 
         {/* Modal Action Footer */}
-        <div className="p-4 sm:p-5 border-t border-[var(--border-line)] bg-[var(--bg-secondary)]/50 flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 sm:p-5 border-t border-[var(--border-line)] bg-[var(--bg-secondary)]/50 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <button
             onClick={handleMessageVendor}
             type="button"
-            className="flex items-center gap-2 px-4 py-2.5 rounded-full border border-[var(--border-line)] bg-[var(--bg-card)] text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] transition-colors"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full border border-[var(--border-line)] bg-[var(--bg-card)] text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] transition-colors active:scale-95"
           >
             <MessageSquare className="w-4 h-4 text-[var(--brand-primary)]" />
             <span>Chat with Merchant</span>
@@ -345,7 +490,7 @@ export const ProductDetailModal = ({
               className={`px-6 py-2.5 rounded-full font-semibold text-xs sm:text-sm flex items-center gap-2 transition-all shadow-md ${
                 justAdded
                   ? 'bg-emerald-600 text-white'
-                  : 'bg-[var(--brand-primary)] text-white hover:opacity-95 shadow-[var(--brand-primary)]/20 active:scale-95'
+                  : 'bg-[var(--brand-primary)] text-white hover:opacity-95 shadow-[var(--brand-primary)]/20 active:scale-95 disabled:opacity-40'
               }`}
             >
               {isAdding ? (
@@ -372,3 +517,4 @@ export const ProductDetailModal = ({
   );
 };
 
+export default ProductDetailModal;

@@ -1,13 +1,12 @@
 // =========================================================================
 // WYNKIE — Mobile Top Branding Bar
 // Sticky Instagram-inspired top app bar for mobile devices:
-// Left: Create (+), Center: WYNKIE Logo & Wordmark, Right: Notifications Bell
+// Left: Create (+), Center: WYNKIE Text Wordmark ONLY, Right: Notifications Bell
 // =========================================================================
 
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PlusSquare, Bell } from 'lucide-react';
-import { Logo } from '../common/Logo';
 
 export const MobileTopBar = ({
   onOpenCreate,
@@ -33,18 +32,17 @@ export const MobileTopBar = ({
         <PlusSquare className="w-6 h-6 stroke-[1.9] text-[var(--text-main)] hover:text-[var(--brand-primary)] transition-colors" />
       </button>
 
-      {/* CENTER: WYNKIE Brand Symbol and Wordmark */}
-      <div
+      {/* CENTER: WYNKIE Wordmark ONLY (No symbol/icon) */}
+      <button
+        type="button"
         onClick={() => navigate('/')}
-        className="flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
-        role="button"
+        className="flex items-center justify-center cursor-pointer active:scale-95 transition-transform focus:outline-none"
         aria-label="WYNKIE Home"
       >
-        <Logo size="xs" showText={false} className="shrink-0" />
-        <span className="font-display font-black text-xl tracking-tight bg-gradient-to-r from-[var(--brand-primary)] via-[#FF9A1F] to-[#FFC83D] bg-clip-text text-transparent">
+        <span className="font-display font-black text-2xl tracking-tight bg-gradient-to-r from-[var(--brand-primary)] via-[#FF9A1F] to-[#FFC83D] bg-clip-text text-transparent drop-shadow-2xs select-none">
           WYNKIE
         </span>
-      </div>
+      </button>
 
       {/* RIGHT: Notifications / Activity Icon */}
       <button

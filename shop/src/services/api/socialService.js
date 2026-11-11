@@ -92,6 +92,83 @@ export const socialService = {
   },
 
   /**
+   * Get followers of a user (privacy-protected)
+   */
+  async getFollowers(userId, { limit, cursor, search } = {}, signal) {
+    const res = await apiRequest(`/community/users/${userId}/followers`, {
+      method: 'GET',
+      params: { limit, cursor, search },
+      signal,
+    });
+    return res.data;
+  },
+
+  /**
+   * Get accounts followed by a user (privacy-protected)
+   */
+  async getFollowing(userId, { limit, cursor, search } = {}, signal) {
+    const res = await apiRequest(`/community/users/${userId}/following`, {
+      method: 'GET',
+      params: { limit, cursor, search },
+      signal,
+    });
+    return res.data;
+  },
+
+  /**
+   * Get posts published by a user (privacy-protected)
+   */
+  async getUserPosts(userId, { limit, cursor } = {}, signal) {
+    const res = await apiRequest(`/community/users/${userId}/posts`, {
+      method: 'GET',
+      params: { limit, cursor },
+      signal,
+    });
+    return res.data;
+  },
+
+  /**
+   * Get pending follow requests for the authenticated user
+   */
+  async getFollowRequests(signal) {
+    const res = await apiRequest('/community/follow-requests', {
+      method: 'GET',
+      signal,
+    });
+    return res.data?.requests || res.data || [];
+  },
+
+  /**
+   * Accept a pending follow request
+   */
+  async acceptFollowRequest(requestId) {
+    const res = await apiRequest(`/community/follow-requests/${requestId}/accept`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  /**
+   * Reject a pending follow request
+   */
+  async rejectFollowRequest(requestId) {
+    const res = await apiRequest(`/community/follow-requests/${requestId}/reject`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  /**
+   * Remove an accepted follower from the authenticated user's account
+   */
+  async removeFollower(followerId) {
+    const res = await apiRequest(`/community/followers/${followerId}`, {
+      method: 'DELETE',
+    });
+    return res.data;
+  },
+
+  /**
    * Create a new post or reel
    */
   async createPost(payload) {
