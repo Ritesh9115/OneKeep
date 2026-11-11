@@ -735,68 +735,64 @@ export const ReelsPage = () => {
                         </div>
                       </motion.div>
                     ) : (
-                      /* Collapsed Left-Side Square Bundle: 2-3 overlapping square thumbnails with gentle float animation */
-                      <motion.div
-                        key="collapsed-bundle"
-                        animate={{ y: [0, -3, 0] }}
-                        transition={{ repeat: Infinity, duration: 2.8, ease: 'easeInOut' }}
-                        className="flex items-center gap-2"
-                      >
+                      /* Collapsed Floating Square Product Tiles: matches exact HTML demo design with staggered positions [[8, 88, -5], [52, 60, 3], [90, 8, -2], [34, 10, 4]] */
+                      <div className="relative w-[210px] h-[160px] pointer-events-none select-none">
+                        {taggedList.slice(0, 4).map((item, k) => {
+                          const staggeredOffsets = [
+                            { left: 8, bottom: 68, rotate: -5 },
+                            { left: 44, bottom: 44, rotate: 3 },
+                            { left: 78, bottom: 8, rotate: -2 },
+                            { left: 26, bottom: 10, rotate: 4 },
+                          ];
+                          const offset = staggeredOffsets[k] || staggeredOffsets[0];
+
+                          return (
+                            <button
+                              key={item.id || k}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedBundleReelId(reel.id);
+                              }}
+                              className="wynkie-bob-card absolute w-[74px] h-[74px] rounded-[18px] border-[1.5px] border-white/85 bg-black/60 backdrop-blur-md overflow-hidden pointer-events-auto shadow-2xl transition-transform hover:scale-110 active:scale-95 group focus:outline-none"
+                              style={{
+                                left: `${offset.left}px`,
+                                bottom: `${offset.bottom}px`,
+                                transform: `rotate(${offset.rotate}deg)`,
+                                animationDelay: `${-k * 1.1}s`,
+                                zIndex: k + 1,
+                              }}
+                              aria-label={`Featured product: ${item.title}`}
+                            >
+                              <img
+                                src={item.image || reel.thumbnail}
+                                alt={item.title}
+                                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              />
+                              {/* Shopping bag badge in bottom corner matching HTML demo */}
+                              <div className="absolute right-1.5 bottom-1.5 w-5 h-5 rounded-full bg-black/75 backdrop-blur-sm border border-white/40 flex items-center justify-center text-white shadow-md">
+                                <ShoppingBag className="w-3 h-3 text-[var(--brand-primary)]" />
+                              </div>
+                              {/* Discrete price badge */}
+                              <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded-md bg-black/80 backdrop-blur-xs text-[9px] font-bold text-amber-300 border border-white/20 leading-none">
+                                ₹{item.price}
+                              </div>
+                            </button>
+                          );
+                        })}
+
+                        {/* Discrete bundle count pill & expand trigger */}
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             setExpandedBundleReelId(reel.id);
                           }}
-                          className="group flex items-center gap-2.5 p-1.5 pr-3 rounded-2xl bg-black/80 backdrop-blur-md border border-white/25 hover:border-[var(--brand-primary)] text-white transition-all active:scale-95 shadow-2xl"
-                          aria-label="View tagged products"
+                          className="absolute left-2 -bottom-2 pointer-events-auto px-2.5 py-1 rounded-full bg-black/85 backdrop-blur-md border border-white/25 text-white text-[10px] font-bold flex items-center gap-1 shadow-lg hover:border-[var(--brand-primary)] transition-all"
                         >
-                          {/* Overlapping square thumbnails */}
-                          <div className="relative flex items-center h-10">
-                            {taggedList.slice(0, 3).map((item, idx) => (
-                              <img
-                                key={item.id || idx}
-                                src={item.image || reel.thumbnail}
-                                alt={item.title}
-                                className="w-10 h-10 rounded-xl object-cover border-2 border-black shadow-md transition-transform group-hover:scale-105"
-                                style={{
-                                  marginLeft: idx > 0 ? '-14px' : '0',
-                                  zIndex: 3 - idx,
-                                }}
-                              />
-                            ))}
-                          </div>
-
-                          <div className="text-left">
-                            <span className="text-[10px] font-extrabold text-[var(--brand-primary)] uppercase tracking-wider block leading-none">
-                              {taggedList.length === 1 ? '1 Product' : `${taggedList.length} Products`}
-                            </span>
-                            <span className="text-[11px] font-bold text-white flex items-center gap-0.5 leading-tight mt-0.5">
-                              <span>Shop Now</span>
-                              <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
-                            </span>
-                          </div>
+                          <ShoppingBag className="w-3 h-3 text-[var(--brand-primary)]" />
+                          <span>{taggedList.length} items</span>
+                          <ArrowRight className="w-2.5 h-2.5 text-white/70" />
                         </button>
-
-                        {/* Direct 1-tap add-to-cart button for first product on collapsed bar */}
-                        {taggedList[0] && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDirectAddToCart(taggedList[0], reel);
-                            }}
-                            disabled={Boolean(isAddingMap[taggedList[0].id])}
-                            className="h-10 px-3 rounded-2xl bg-[var(--brand-primary)] text-white font-bold text-xs flex items-center gap-1.5 hover:opacity-90 active:scale-95 shadow-xl transition-all disabled:opacity-50"
-                            title={`1-Tap Add ${taggedList[0].title} to cart`}
-                          >
-                            {isAddingMap[taggedList[0].id] ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Plus className="w-3.5 h-3.5" />
-                            )}
-                            <span className="hidden sm:inline">Add</span>
-                          </button>
-                        )}
-                      </motion.div>
+                      </div>
                     )}
                   </AnimatePresence>
                 </div>

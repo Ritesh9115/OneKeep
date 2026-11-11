@@ -211,8 +211,23 @@ html.lenis, html.lenis body {
   }
 }
 
+/* Reels Floating Square Product Cards (Matches demo .fc / .floats) */
+@keyframes wynkie-bob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+
+.wynkie-bob-card {
+  animation: wynkie-bob 4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-\[wynkie-pulse_2s_ease-in-out_infinite\] {
+  .animate-\[wynkie-pulse_2s_ease-in-out_infinite\],
+  .wynkie-bob-card {
     animation: none !important;
   }
 }

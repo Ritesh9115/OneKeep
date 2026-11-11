@@ -310,19 +310,40 @@ export const SearchPage = () => {
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end text-xs">
+            {/* Filter Toggle Button */}
+            <button
+              onClick={() => setIsFilterOpen((prev) => !prev)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-semibold transition-all ${
+                isFilterOpen || minPrice || maxPrice || minRating > 0
+                  ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)]'
+                  : 'bg-[var(--bg-card)] text-[var(--text-muted)] border-[var(--border-line)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filters {(minPrice || maxPrice || minRating > 0) ? '(Active)' : ''}</span>
+            </button>
+
             {/* Sort Dropdown */}
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                executeSearch(query, selectedCategory, useGenerative, e.target.value, minPrice, maxPrice, inStockOnly);
+              }}
               className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-line)] text-[var(--text-main)] font-medium focus:outline-none focus:border-[var(--brand-primary)]"
             >
               <option value="relevance">Sort: Relevance</option>
               <option value="price_asc">Price: Low to High</option>
               <option value="price_desc">Price: High to Low</option>
+              <option value="rating">Top Rated</option>
             </select>
 
             <button
-              onClick={() => setInStockOnly((prev) => !prev)}
+              onClick={() => {
+                const next = !inStockOnly;
+                setInStockOnly(next);
+                executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, next);
+              }}
               className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border font-semibold transition-all ${
                 inStockOnly
                   ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500'
@@ -334,6 +355,87 @@ export const SearchPage = () => {
             </button>
           </div>
         </div>
+
+        {/* Expandable Filter Tray */}
+        {isFilterOpen && (
+          <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-4 shadow-sm animate-in fade-in duration-150">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[var(--text-main)]">Refine Results</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMinPrice('');
+                  setMaxPrice('');
+                  setMinRating(0);
+                  setInStockOnly(false);
+                  executeSearch(query, selectedCategory, useGenerative, sortBy, '', '', false);
+                }}
+                className="text-[11px] font-bold text-[var(--brand-primary)] hover:underline"
+              >
+                Reset All
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              {/* Price Range */}
+              <div className="space-y-1.5">
+                <label className="font-semibold text-[var(--text-muted)]">Price Range (₹)</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    placeholder="Min"
+                    value={minPrice}
+                    onChange={(e) => setMinPrice(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] focus:outline-none"
+                  />
+                  <span className="text-[var(--text-muted)]">-</span>
+                  <input
+                    type="number"
+                    placeholder="Max"
+                    value={maxPrice}
+                    onChange={(e) => setMaxPrice(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Min Rating */}
+              <div className="space-y-1.5">
+                <label className="font-semibold text-[var(--text-muted)]">Minimum Rating</label>
+                <div className="flex items-center gap-1.5">
+                  {[0, 3, 4, 4.5].map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setMinRating(r)}
+                      className={`px-2.5 py-1.5 rounded-xl border font-bold transition-all ${
+                        minRating === r
+                          ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)]'
+                          : 'bg-[var(--bg-secondary)] border-[var(--border-line)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {r === 0 ? 'All' : `${r}★+`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Apply Action */}
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFilterOpen(false);
+                    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+                  }}
+                  className="w-full py-2 px-4 rounded-xl bg-[var(--brand-primary)] text-white font-bold hover:opacity-90 transition-opacity"
+                >
+                  Apply Filters
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Content Region */}
         {isSearching ? (

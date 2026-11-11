@@ -47,6 +47,34 @@ export const HomeStoriesRow = ({
   // Group individual story records by creator account
   const creatorGroups = useMemo(() => groupStoriesByCreator(stories), [stories]);
 
+  // Phase 5 Requirement: When user is authenticated, only show stories from accounts they follow.
+  // If following nobody or no followed accounts have stories, display empty state prompting discovery.
+  const followedCreatorGroups = useMemo(() => {
+    // If user has local followed creators map or backend followed state
+    let followedMap = {};
+    if (user?.id) {
+      try {
+        followedMap = JSON.parse(localStorage.getItem(`wynkie_followed_creators_${user.id}`) || '{}');
+      } catch {}
+    }
+    const legacyFollowed = JSON.parse(localStorage.getItem('wynkie_followed_creators') || '{}');
+    const combinedFollowed = { ...legacyFollowed, ...followedMap };
+
+    const followedKeys = Object.keys(combinedFollowed).filter((k) => combinedFollowed[k] === 'FOLLOWING' || combinedFollowed[k] === true);
+
+    if (followedKeys.length === 0) {
+      return [];
+    }
+
+    return creatorGroups.filter((g) => {
+      const handle = g.creatorHandle || g.creatorName?.toLowerCase().replace(/\s+/g, '');
+      const id = g.creatorId;
+      return combinedFollowed[handle] === 'FOLLOWING' || combinedFollowed[handle] === true || combinedFollowed[id] === 'FOLLOWING' || combinedFollowed[id] === true;
+    });
+  }, [creatorGroups, user]);
+
+  const activeStories = followedCreatorGroups.length > 0 ? followedCreatorGroups : [];
+
   const handleCreatorClick = (creator, index) => {
     // Record view locally and via API for the active story
     const firstUnviewed = creator.stories.find((s) => !viewedStoryIds.includes(s.id)) || creator.stories[0];
@@ -116,7 +144,7 @@ export const HomeStoriesRow = ({
         </div>
 
         {/* 2. Followed Creators & Shops Stories (Grouped by Account) */}
-        {creatorGroups.map((creator, index) => {
+        {activeStories.map((creator, index) => {
           // A creator is viewed if ALL their stories are viewed
           const isViewed = creator.stories.every(
             (s) => viewedStoryIds.includes(s.id) || !s.hasUnseen
@@ -159,6 +187,13 @@ export const HomeStoriesRow = ({
             </div>
           );
         })}
+
+        {/* Empty state when following nobody or followed accounts have no stories */}
+        {activeStories.length === 0 && (
+          <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--text-muted)] italic">
+            <span>Stories from creators and shops you follow will appear here.</span>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { WynkieLoader } from '../ui';
 
 export const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, isLoading, openAuthModal } = useAuth();
+  const { isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -16,11 +16,8 @@ export const ProtectedRoute = ({ children }) => {
   }
 
   if (!isAuthenticated) {
-    // Open auth modal if available or redirect with return path
-    if (typeof openAuthModal === 'function') {
-      openAuthModal();
-    }
-    return <Navigate to="/discover" state={{ from: location.pathname }} replace />;
+    // Redirect unauthenticated user directly to the full-screen Login page, preserving intended return path
+    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
 
   return children;

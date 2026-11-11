@@ -31,6 +31,13 @@ const ShopDetailPage = React.lazy(() => import('./features/shops/ShopDetailPage'
 const SettingsPage = React.lazy(() => import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage || m.default })));
 const SecuritySettingsPage = React.lazy(() => import('./features/settings/SecuritySettingsPage').then((m) => ({ default: m.SecuritySettingsPage || m.default })));
 
+// Full-screen Auth Pages
+const LoginPage = React.lazy(() => import('./features/auth/LoginPage'));
+const SignupPage = React.lazy(() => import('./features/auth/SignupPage'));
+const ForgotPasswordPage = React.lazy(() => import('./features/auth/ForgotPasswordPage'));
+const ResetPasswordPage = React.lazy(() => import('./features/auth/ResetPasswordPage'));
+const AuthCallbackPage = React.lazy(() => import('./features/auth/AuthCallbackPage'));
+
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { WynkieLoader } from './components/ui';
 import { useLenis } from './hooks/useLenis';
@@ -46,24 +53,30 @@ const queryClient = new QueryClient({
 
 function AppLayout() {
   const location = useLocation();
-  // Determine if on full-bleed Reels view
-  const isReelsView = location.pathname.startsWith('/reels');
-  useLenis(!isReelsView);
+  // Determine if on full-bleed Reels view or standalone Auth view
+  const isReelsView = location.pathname.startsWith('/reels') || location.pathname.startsWith('/wynks');
+  const isAuthView = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/callback'].some((p) =>
+    location.pathname.startsWith(p)
+  );
+
+  useLenis(!isReelsView && !isAuthView);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors">
-      {/* 1. Desktop Persistent Vertical Navigation Sidebar (Left Rail) */}
-      <SidebarNav
-        onOpenNotifications={() => setIsNotificationOpen(true)}
-        onOpenCreate={() => setIsCreateModalOpen(true)}
-      />
+      {/* 1. Desktop Persistent Vertical Navigation Sidebar (Hidden on standalone Auth pages) */}
+      {!isAuthView && (
+        <SidebarNav
+          onOpenNotifications={() => setIsNotificationOpen(true)}
+          onOpenCreate={() => setIsCreateModalOpen(true)}
+        />
+      )}
 
       {/* 2. Main Content View Area */}
       <div
-        className={`flex-1 flex flex-col min-w-0 md:pl-20 ${
-          isReelsView ? 'pb-0' : 'pb-24 md:pb-0'
+        className={`flex-1 flex flex-col min-w-0 ${
+          isAuthView ? 'md:pl-0 pb-0' : isReelsView ? 'md:pl-20 pb-0' : 'md:pl-20 pb-24 md:pb-0'
         }`}
       >
         <main className="flex-1 w-full">
@@ -75,26 +88,136 @@ function AppLayout() {
             }
           >
             <Routes>
-              {/* Public Routes */}
-              <Route path="/" element={<HomePage />} />
-              <Route path="/home" element={<HomePage />} />
-              <Route path="/discover" element={<DiscoveryPage />} />
-              <Route path="/explore" element={<DiscoveryPage />} />
-              <Route path="/search" element={<SearchPage />} />
-              <Route path="/products/:slug" element={<ProductDetailPage />} />
-              <Route path="/shops/:slug" element={<ShopDetailPage />} />
-              {/* Public vendor storefront alias */}
-              <Route path="/v/:slug" element={<ShopDetailPage />} />
-              <Route path="/reels" element={<ReelsPage />} />
-              <Route path="/reels/:id" element={<ReelsPage />} />
-              <Route path="/wynks" element={<ReelsPage />} />
-              <Route path="/wynks/:id" element={<ReelsPage />} />
-              <Route path="/cart" element={<CartPage />} />
-              {/* Public user profile routes — privacy enforced server-side */}
-              <Route path="/profile/:userId" element={<ProfilePage />} />
-              <Route path="/u/:username" element={<ProfilePage />} />
+              {/* Standalone Authentication Routes (Unprotected) */}
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
-              {/* Protected Routes */}
+              {/* Protected Routes (Authentication Mandatory on shop.wynkie.in) */}
+              <Route
+                path="/"
+                element={
+                  <ProtectedRoute>
+                    <HomePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/home"
+                element={
+                  <ProtectedRoute>
+                    <HomePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/discover"
+                element={
+                  <ProtectedRoute>
+                    <DiscoveryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/explore"
+                element={
+                  <ProtectedRoute>
+                    <DiscoveryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/search"
+                element={
+                  <ProtectedRoute>
+                    <SearchPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/products/:slug"
+                element={
+                  <ProtectedRoute>
+                    <ProductDetailPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/shops/:slug"
+                element={
+                  <ProtectedRoute>
+                    <ShopDetailPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/v/:slug"
+                element={
+                  <ProtectedRoute>
+                    <ShopDetailPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/reels"
+                element={
+                  <ProtectedRoute>
+                    <ReelsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/reels/:id"
+                element={
+                  <ProtectedRoute>
+                    <ReelsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/wynks"
+                element={
+                  <ProtectedRoute>
+                    <ReelsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/wynks/:id"
+                element={
+                  <ProtectedRoute>
+                    <ReelsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/cart"
+                element={
+                  <ProtectedRoute>
+                    <CartPage />
+                  </ProtectedRoute>
+                }
+              />
+              {/* User profile routes */}
+              <Route
+                path="/profile/:userId"
+                element={
+                  <ProtectedRoute>
+                    <ProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/u/:username"
+                element={
+                  <ProtectedRoute>
+                    <ProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+
               <Route
                 path="/checkout"
                 element={
@@ -136,13 +259,6 @@ function AppLayout() {
                 }
               />
               <Route
-                path="/u/:username"
-                element={
-                  <ProtectedRoute>
-                    <ProfilePage />
-                  </ProtectedRoute>
-                }
-              />              <Route
                 path="/settings"
                 element={
                   <ProtectedRoute>
@@ -177,28 +293,32 @@ function AppLayout() {
       </div>
 
       {/* Global Slide-over Notification Drawer */}
-      <NotificationDrawer
-        isOpen={isNotificationOpen}
-        onClose={() => setIsNotificationOpen(false)}
-      />
+      {!isAuthView && (
+        <NotificationDrawer
+          isOpen={isNotificationOpen}
+          onClose={() => setIsNotificationOpen(false)}
+        />
+      )}
 
       {/* Slide-over Cart Drawer */}
-      <CartDrawer />
+      {!isAuthView && <CartDrawer />}
 
-      {/* Phone OTP & Demo Auth Modal */}
+      {/* Phone OTP & Demo Auth Modal (For in-place popups when needed) */}
       <AuthModal />
 
       {/* Mobile Floating Pill Bottom Navigation Bar */}
-      <MobileBottomNav />
+      {!isAuthView && <MobileBottomNav />}
 
       {/* Global Creation Modal */}
-      <CreateModal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-      />
+      {!isAuthView && (
+        <CreateModal
+          isOpen={isCreateModalOpen}
+          onClose={() => setIsCreateModalOpen(false)}
+        />
+      )}
 
       {/* Reusable Global Profile Dialog */}
-      <ProfileModal />
+      {!isAuthView && <ProfileModal />}
     </div>
   );
 }

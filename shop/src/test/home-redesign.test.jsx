@@ -244,6 +244,12 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
 
   // 4. Stories Row with 1:1 Aspect Ratio and Zero Duplicate Bells
   it('renders HomeStoriesRow with "Your story", followed accounts, and no duplicate bell', async () => {
+    // Seed followed creators so stories row presents them
+    localStorage.setItem(
+      'wynkie_followed_creators',
+      JSON.stringify({ artisanbakery: 'FOLLOWING', sharmahub: 'FOLLOWING' })
+    );
+
     const handleSelectStory = vi.fn();
     const handleOpenCreateStory = vi.fn();
 
