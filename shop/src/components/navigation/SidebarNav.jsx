@@ -3,7 +3,7 @@
 // Instagram-inspired collapsible left rail navigation with hover expansion
 // =========================================================================
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Home,
@@ -20,6 +20,7 @@ import { getLogoAsset } from '../../config/branding';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
+import { messagingService } from '../../services/api/messagingService';
 
 export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
   const navigate = useNavigate();
@@ -27,6 +28,25 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
   const { isAuthenticated, user, openAuthModal } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [isHovered, setIsHovered] = useState(false);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setUnreadMessagesCount(0);
+      return;
+    }
+    let mounted = true;
+    messagingService
+      .getUnreadCount()
+      .then((count) => {
+        if (mounted) setUnreadMessagesCount(count);
+      })
+      .catch(() => {});
+
+    return () => {
+      mounted = false;
+    };
+  }, [isAuthenticated]);
 
   const handleAuthGuardedClick = (e) => {
     if (!isAuthenticated) {
@@ -55,7 +75,7 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
       to: '/messages',
       icon: MessageCircle,
       guardAuth: true,
-      hasBadge: isAuthenticated,
+      badgeCount: unreadMessagesCount,
     },
     {
       id: 'cart',
@@ -202,16 +222,11 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
                           }`}
                         />
 
-                        {/* Count badge for Cart */}
+                        {/* Numeric count badge for Cart or Messages */}
                         {item.badgeCount > 0 && (
-                          <span className="absolute -top-1.5 -right-2 bg-[var(--brand-primary)] text-white text-[9px] font-extrabold w-4 h-4 rounded-full flex items-center justify-center shadow-xs">
-                            {item.badgeCount}
+                          <span className="absolute -top-1.5 -right-2 bg-[var(--brand-primary)] text-white text-[9px] font-extrabold px-1 min-w-[16px] h-4 rounded-full flex items-center justify-center shadow-xs">
+                            {item.badgeCount > 99 ? '99+' : item.badgeCount}
                           </span>
-                        )}
-
-                        {/* Dot badge for Messages */}
-                        {item.hasBadge && item.badgeCount === undefined && (
-                          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-[var(--brand-primary)] rounded-full ring-2 ring-[var(--bg-card)]" />
                         )}
                       </>
                     )}

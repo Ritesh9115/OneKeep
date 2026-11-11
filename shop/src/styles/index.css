@@ -4,25 +4,25 @@
 
 :root {
   /* =========================================================================
-     WYNKIE DESIGN SYSTEM TOKENS (LIGHT THEME)
+     WYNKIE DESIGN SYSTEM TOKENS (LIGHT THEME - REFINED WARM NEUTRAL)
      ========================================================================= */
-  --brand-primary: #FF5A1F;
-  --brand-primary-hover: #E84D14;
-  --brand-secondary: #FF9A1F;
+  --brand-primary: #FF6A28;
+  --brand-primary-hover: #E55615;
+  --brand-secondary: #FFA338;
   --brand-yellow: #FFC83D;
-  --brand-gradient: linear-gradient(135deg, #FF5A1F 0%, #FF9A1F 50%, #FFC83D 100%);
-  --brand-glow: rgba(255, 90, 31, 0.12);
-  --brand-glow-subtle: rgba(255, 90, 31, 0.05);
+  --brand-gradient: linear-gradient(135deg, #FF6A28 0%, #FFA338 50%, #FFC83D 100%);
+  --brand-glow: rgba(255, 106, 40, 0.12);
+  --brand-glow-subtle: rgba(255, 106, 40, 0.05);
 
   /* Light Theme Surfaces & Typography */
-  --bg-main: #FCF6F0;
-  --bg-secondary: #F5ECE3;
+  --bg-main: #FCF8F3;
+  --bg-secondary: #F0E9E1;
   --bg-card: #FFFDFA;
   --bg-card-hover: #FFFFFF;
-  --text-main: #1C1612;
+  --text-main: #28231F;
   --text-muted: #7A6D63;
-  --border-line: #EADFD4;
-  --border-subtle: rgba(234, 223, 212, 0.7);
+  --border-line: #E6DDD3;
+  --border-subtle: rgba(230, 221, 211, 0.7);
 
   /* Status Colors */
   --success: #1E7E34;
@@ -136,6 +136,17 @@ html.lenis, html.lenis body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
+}
+
+/* Strict no-scrollbar utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.no-scrollbar {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
 }
 
 /* Typography utilities */

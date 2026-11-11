@@ -3,15 +3,35 @@
 // Floating pill capsule navigation for mobile devices
 // =========================================================================
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import { Home, Film, MessageCircle, ShoppingBag, User } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
+import { messagingService } from '../../services/api/messagingService';
 
 export const MobileBottomNav = () => {
   const { cart } = useCart();
   const { isAuthenticated, user, openAuthModal } = useAuth();
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setUnreadMessagesCount(0);
+      return;
+    }
+    let mounted = true;
+    messagingService
+      .getUnreadCount()
+      .then((count) => {
+        if (mounted) setUnreadMessagesCount(count);
+      })
+      .catch(() => {});
+
+    return () => {
+      mounted = false;
+    };
+  }, [isAuthenticated]);
 
   const handleAuthGuardedClick = (e) => {
     if (!isAuthenticated) {
@@ -40,7 +60,7 @@ export const MobileBottomNav = () => {
       to: '/messages',
       icon: MessageCircle,
       guardAuth: true,
-      hasBadge: isAuthenticated,
+      badgeCount: unreadMessagesCount,
     },
     {
       id: 'cart',
@@ -107,16 +127,11 @@ export const MobileBottomNav = () => {
                         strokeWidth={isActive ? 2.4 : 1.9}
                       />
 
-                      {/* Count badge for Cart */}
+                      {/* Count badge for Cart or DMs */}
                       {item.badgeCount > 0 && (
-                        <span className="absolute -top-1.5 -right-2.5 bg-[var(--brand-primary)] text-white text-[9px] font-extrabold w-4 h-4 rounded-full flex items-center justify-center shadow-xs">
-                          {item.badgeCount}
+                        <span className="absolute -top-1.5 -right-2.5 bg-[var(--brand-primary)] text-white text-[9px] font-extrabold px-1 min-w-[16px] h-4 rounded-full flex items-center justify-center shadow-xs">
+                          {item.badgeCount > 99 ? '99+' : item.badgeCount}
                         </span>
-                      )}
-
-                      {/* Dot badge for DMs */}
-                      {item.hasBadge && item.badgeCount === undefined && (
-                        <span className="absolute -top-0.5 -right-1 w-2 h-2 bg-[var(--brand-primary)] rounded-full ring-2 ring-[var(--bg-card)]" />
                       )}
                     </div>
                   )}

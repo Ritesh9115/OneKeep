@@ -53,7 +53,46 @@ class SocialService {
     }
 
     // Validate media assets ownership if provided
-    const mediaAssetIds = data.mediaAssetIds || [];
+    const mediaAssetIds = [...(data.mediaAssetIds || [])];
+
+    // If media URLs/data provided without existing mediaAsset IDs, create MediaAsset records
+    const rawMediaInputs = [
+      ...(Array.isArray(data.mediaUrls) ? data.mediaUrls : []),
+      data.mediaUrl,
+      data.imageUrl,
+      data.image,
+    ].filter(Boolean);
+
+    if (rawMediaInputs.length > 0 && mediaAssetIds.length === 0) {
+      const crypto = require('crypto');
+      for (let i = 0; i < Math.min(rawMediaInputs.length, 5); i++) {
+        const raw = String(rawMediaInputs[i]);
+        try {
+          const isVideo = postType === 'REEL_VIDEO' || raw.includes('.mp4') || raw.startsWith('data:video');
+          const sha256 = crypto.createHash('sha256').update(raw).digest('hex');
+          const uniqueKey = raw.startsWith('http://') || raw.startsWith('https://')
+            ? raw
+            : `post-assets/${authorUserId}/${sha256.slice(0, 16)}_${Date.now()}`;
+
+          const asset = await this.prisma.mediaAsset.create({
+            data: {
+              uploadedByUserId: authorUserId,
+              vendorId: authorVendorId || null,
+              s3Bucket: 'wynkie-public-media',
+              s3Key: uniqueKey,
+              originalFileName: isVideo ? `video_${i + 1}.mp4` : `image_${i + 1}.jpg`,
+              mimeType: isVideo ? 'video/mp4' : 'image/jpeg',
+              fileSizeBytes: BigInt(raw.length > 100 ? raw.length : 1024),
+              contentSha256: sha256,
+            },
+          });
+          mediaAssetIds.push(asset.id);
+        } catch (_) {
+          // If creation fails (e.g. duplicate key or constraint), continue gracefully
+        }
+      }
+    }
+
     if (mediaAssetIds.length > 0) {
       const assets = await this.prisma.mediaAsset.findMany({
         where: { id: { in: mediaAssetIds } },

@@ -3,7 +3,7 @@
 // Allows users to create social posts and add 24h stories
 // =========================================================================
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   X,
   Image,
@@ -32,6 +32,20 @@ export const CreateModal = ({ isOpen, onClose, onPostCreated, onStoryCreated }) 
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const origOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = origOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -82,9 +96,10 @@ export const CreateModal = ({ isOpen, onClose, onPostCreated, onStoryCreated }) 
     try {
       if (createType === 'POST') {
         const payload = {
-          caption: caption.trim(),
+          caption: caption.trim() || null,
           postType: mediaFile?.type?.startsWith('video/') ? 'REEL_VIDEO' : 'STANDARD',
-          image: mediaPreview || 'https://images.unsplash.com/photo-1549931319-a545dcf3bc73?w=600',
+          mediaUrl: mediaPreview || null,
+          mediaUrls: mediaPreview ? [mediaPreview] : [],
         };
 
         const res = await socialService.createPost(payload);
@@ -92,7 +107,7 @@ export const CreateModal = ({ isOpen, onClose, onPostCreated, onStoryCreated }) 
         onPostCreated?.(res);
       } else {
         const payload = {
-          caption: caption.trim(),
+          caption: caption.trim() || null,
           mediaUrl: mediaPreview || 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=600',
           mediaType: mediaFile?.type?.startsWith('video/') ? 'VIDEO' : 'IMAGE',
           durationSeconds: 15,

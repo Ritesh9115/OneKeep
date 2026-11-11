@@ -14,6 +14,7 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { searchService } from '../../services/api/searchService';
+import { saveSearchContext, getSavedSearchContext } from '../../services/searchContext';
 import { ListingCard } from '../discovery/components/ListingCard';
 import { ProductDetailModal } from '../discovery/components/ProductDetailModal';
 import { VendorDetailModal } from '../discovery/components/VendorDetailModal';
@@ -40,28 +41,31 @@ const SEARCH_PROMPTS = [
 
 export const SearchPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const savedContext = useMemo(() => getSavedSearchContext(), []);
 
-  const initialQuery = searchParams.get('q') || '';
-  const initialCategory = searchParams.get('category') || 'all';
+  const initialQuery = searchParams.get('q') ?? (savedContext?.query || '');
+  const initialCategory = searchParams.get('category') ?? (savedContext?.selectedCategory || 'all');
 
   const [query, setQuery] = useState(initialQuery);
-  const [useGenerative, setUseGenerative] = useState(false);
+  const [useGenerative, setUseGenerative] = useState(savedContext?.useGenerative ?? false);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
-  const [activeTab, setActiveTab] = useState('ALL'); // ALL, PRODUCTS, SHOPS
+  const [activeTab, setActiveTab] = useState(savedContext?.activeTab || 'ALL'); // ALL, PRODUCTS, SHOPS
 
   // Filters
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [sortBy, setSortBy] = useState('relevance');
-  const [minPrice, setMinPrice] = useState('');
-  const [maxPrice, setMaxPrice] = useState('');
-  const [minRating, setMinRating] = useState(0);
-  const [inStockOnly, setInStockOnly] = useState(false);
+  const [sortBy, setSortBy] = useState(savedContext?.sortBy || 'relevance');
+  const [minPrice, setMinPrice] = useState(savedContext?.minPrice || '');
+  const [maxPrice, setMaxPrice] = useState(savedContext?.maxPrice || '');
+  const [minRating, setMinRating] = useState(savedContext?.minRating || 0);
+  const [inStockOnly, setInStockOnly] = useState(savedContext?.inStockOnly || false);
 
   // Results
-  const [results, setResults] = useState([]);
+  const [results, setResults] = useState(savedContext?.results || []);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
-  const [hasSearched, setHasSearched] = useState(Boolean(initialQuery || initialCategory !== 'all'));
+  const [hasSearched, setHasSearched] = useState(
+    Boolean(initialQuery || initialCategory !== 'all' || savedContext?.results?.length)
+  );
 
   // Modals
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -107,6 +111,22 @@ export const SearchPage = () => {
     },
     []
   );
+
+  // Sync state to 10-minute discovery cache on update
+  useEffect(() => {
+    saveSearchContext({
+      query,
+      selectedCategory,
+      activeTab,
+      useGenerative,
+      sortBy,
+      minPrice,
+      maxPrice,
+      minRating,
+      inStockOnly,
+      results,
+    });
+  }, [query, selectedCategory, activeTab, useGenerative, sortBy, minPrice, maxPrice, minRating, inStockOnly, results]);
 
   useEffect(() => {
     executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);

@@ -52,6 +52,18 @@ export const messagingService = {
   },
 
   /**
+   * Calculate total unread conversations count
+   */
+  async getUnreadCount(signal) {
+    try {
+      const list = await this.listConversations(signal);
+      return (list || []).filter((c) => (c.unreadCount || 0) > 0).length;
+    } catch {
+      return 0;
+    }
+  },
+
+  /**
    * Retrieve conversation messages with cursor pagination
    */
   async getMessages(conversationId, cursor, limit = 30, signal) {

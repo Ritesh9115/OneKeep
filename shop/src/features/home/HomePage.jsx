@@ -60,6 +60,7 @@ export const HomePage = () => {
     }
   });
   const [isLocating, setIsLocating] = useState(false);
+  const [locationError, setLocationError] = useState('');
 
   // Feed State: Priority 1 (Following) -> Priority 2 (Discovery Fallback)
   const [posts, setPosts] = useState([]);
@@ -235,8 +236,9 @@ export const HomePage = () => {
   };
 
   const handleUseCurrentGps = () => {
+    setLocationError('');
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser');
+      setLocationError('Geolocation is not supported by your browser.');
       return;
     }
     setIsLocating(true);
@@ -248,7 +250,7 @@ export const HomePage = () => {
       },
       (err) => {
         setIsLocating(false);
-        alert('Unable to retrieve GPS location: ' + err.message);
+        setLocationError('Unable to retrieve GPS location: ' + err.message);
       },
       { timeout: 8000, enableHighAccuracy: true }
     );
@@ -405,7 +407,8 @@ export const HomePage = () => {
       {/* 1. Full-Screen Story Viewer */}
       <StoryViewerModal
         isOpen={isStoryOpen}
-        initialStoryIndex={selectedStoryIndex}
+        initialCreatorIndex={selectedStoryIndex}
+        creatorGroups={activeStoriesList}
         stories={activeStoriesList}
         onClose={() => setIsStoryOpen(false)}
         onSelectVendor={(vendorId, vendorName) => {
@@ -470,6 +473,13 @@ export const HomePage = () => {
             <p className="text-xs text-[var(--text-muted)] leading-relaxed">
               WYNKIE delivers fresh groceries, electronics, and local products in 15–20 minutes from nearby neighborhood stores.
             </p>
+
+            {locationError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-600 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{locationError}</span>
+              </div>
+            )}
 
             {/* GPS Detection Button */}
             <button

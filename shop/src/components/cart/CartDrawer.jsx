@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, Sparkles, Users } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -6,6 +7,7 @@ import { checkoutService } from '../../services/api/checkoutService';
 import { useAuth } from '../../context/AuthContext';
 
 export const CartDrawer = () => {
+  const navigate = useNavigate();
   const { cart, isOpen, closeCart, updateQuantity, removeItem, clearCart, isLoading } = useCart();
   const { t } = useLanguage();
   const { isAuthenticated, openAuthModal } = useAuth();
@@ -14,26 +16,29 @@ export const CartDrawer = () => {
   const [quote, setQuote] = useState(null);
   const [checkoutStep, setCheckoutStep] = useState('cart');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const orig = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') closeCart();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = orig;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, closeCart]);
+
   if (!isOpen) return null;
 
-  const handleProceedToCheckout = async () => {
+  const handleProceedToCheckout = () => {
     if (!isAuthenticated) {
       openAuthModal();
       return;
     }
-
-    setIsQuoting(true);
-    try {
-      const serverQuote = await checkoutService.getQuote({
-        items: cart.items.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
-      });
-      setQuote(serverQuote);
-      setCheckoutStep('quote');
-    } catch {
-      // Fallback: stay on cart and alert
-    } finally {
-      setIsQuoting(false);
-    }
+    closeCart();
+    navigate('/checkout');
   };
 
   return (
@@ -224,33 +229,14 @@ export const CartDrawer = () => {
                 <span className="font-display font-bold text-xl text-surface-ink">₹{cart.subtotal}</span>
               </div>
 
-              {checkoutStep === 'cart' ? (
-                <button
-                  onClick={handleProceedToCheckout}
-                  disabled={isLoading || isQuoting}
-                  className="w-full h-12 rounded-full bg-brand-gradient text-white font-semibold text-sm shadow-md hover:opacity-95 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
-                >
-                  {isQuoting ? (
-                    <span>Verifying prices & stock...</span>
-                  ) : (
-                    <>
-                      <span>{t.cart.checkout}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </>
-                  )}
-                </button>
-              ) : (
-                <button
-                  onClick={() => {
-                    alert('Order placement demo: Payment integration connects to Cashfree gateway.');
-                    closeCart();
-                  }}
-                  className="w-full h-12 rounded-full bg-brand-gradient text-white font-semibold text-sm shadow-md hover:opacity-95 transition-all flex items-center justify-center gap-2 active:scale-95"
-                >
-                  <span>Pay with Cashfree / POD Dynamic QR</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              )}
+              <button
+                onClick={handleProceedToCheckout}
+                disabled={isLoading}
+                className="w-full h-12 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white font-semibold text-sm shadow-md transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+              >
+                <span>{t.cart.checkout}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
             </div>
           )}
         </div>

@@ -36,10 +36,39 @@ class SocialCommunityRepository {
         }
       : null;
 
+    const mediaItems = Array.isArray(post.mediaItems)
+      ? post.mediaItems.map((item) => {
+          const asset = item.mediaAsset;
+          let url = null;
+          if (asset) {
+            if (asset.s3Key?.startsWith('http://') || asset.s3Key?.startsWith('https://') || asset.s3Key?.startsWith('data:')) {
+              url = asset.s3Key;
+            } else if (asset.s3Key) {
+              url = `https://res.cloudinary.com/wynkie/image/upload/${asset.s3Key}`;
+            }
+          }
+          return {
+            ...item,
+            mediaAsset: asset
+              ? {
+                  ...asset,
+                  fileSizeBytes: asset.fileSizeBytes != null ? Number(asset.fileSizeBytes) : 0,
+                  url: asset.url || url,
+                  thumbnailUrl: asset.thumbnailUrl || url,
+                }
+              : null,
+          };
+        })
+      : [];
+
+    const firstMediaUrl = mediaItems[0]?.mediaAsset?.url || null;
+
     return {
       ...post,
       authorUser,
       authorVendor,
+      mediaItems,
+      image: post.image || firstMediaUrl,
     };
   }
 
@@ -207,11 +236,17 @@ class SocialCommunityRepository {
         await tx.postReaction.delete({
           where: { id: existing.id },
         });
-        await tx.socialPost.update({
+        const updated = await tx.socialPost.update({
           where: { id: postId },
           data: { likeCount: { decrement: 1 } },
+          select: { likeCount: true },
         });
-        return { action: 'REMOVED', reactionType };
+        return {
+          action: 'REMOVED',
+          reactionType,
+          isReacted: false,
+          likeCount: updated?.likeCount != null ? Math.max(0, updated.likeCount) : 0,
+        };
       }
 
       await tx.postReaction.create({
@@ -222,12 +257,18 @@ class SocialCommunityRepository {
         },
       });
 
-      await tx.socialPost.update({
+      const updated = await tx.socialPost.update({
         where: { id: postId },
         data: { likeCount: { increment: 1 } },
+        select: { likeCount: true },
       });
 
-      return { action: 'ADDED', reactionType };
+      return {
+        action: 'ADDED',
+        reactionType,
+        isReacted: true,
+        likeCount: updated?.likeCount != null ? updated.likeCount : 1,
+      };
     });
   }
 
@@ -327,6 +368,11 @@ class SocialCommunityRepository {
           commentText: commentText.trim(),
           moderationStatus: 'APPROVED',
         },
+        include: {
+          user: {
+            select: { id: true, displayName: true, avatarMediaId: true },
+          },
+        },
       });
 
       await tx.socialPost.update({
@@ -334,7 +380,7 @@ class SocialCommunityRepository {
         data: { commentCount: { increment: 1 } },
       });
 
-      return comment;
+      return this._formatComment(comment);
     });
   }
 

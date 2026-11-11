@@ -1,33 +1,106 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { X, Volume2, VolumeX, Store, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { storyService } from '../../services/api/storyService';
 import { DEMO_STORIES } from '../../config/demoData';
 
+// Helper to group flat story items by creator
+export function groupStoriesByCreator(storiesList = []) {
+  const groups = new Map();
+
+  for (const story of storiesList) {
+    const creatorId =
+      story.authorVendorId ||
+      story.authorVendor?.id ||
+      story.authorUserId ||
+      story.authorUser?.id ||
+      story.vendorId ||
+      story.handle ||
+      story.name ||
+      `creator_${story.id}`;
+
+    const creatorName =
+      story.authorVendor?.tradeName ||
+      story.authorVendor?.name ||
+      story.authorUser?.fullName ||
+      story.authorUser?.displayName ||
+      story.name ||
+      story.handle ||
+      'Neighbor';
+
+    const creatorAvatar =
+      story.authorVendor?.logoUrl ||
+      story.authorUser?.avatarUrl ||
+      story.avatar ||
+      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120';
+
+    if (!groups.has(creatorId)) {
+      groups.set(creatorId, {
+        creatorId,
+        creatorName,
+        creatorAvatar,
+        stories: [],
+      });
+    }
+
+    groups.get(creatorId).stories.push(story);
+  }
+
+  return Array.from(groups.values());
+}
+
 export const StoryViewerModal = ({
   isOpen,
+  initialCreatorIndex = 0,
   initialStoryIndex = 0,
+  creatorGroups: incomingGroups = null,
   stories: incomingStories = null,
   onClose,
   onSelectVendor,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(initialStoryIndex);
+  // Normalize into creator groups so stories are grouped by account
+  const groups = useMemo(() => {
+    if (incomingGroups && incomingGroups.length > 0) {
+      return incomingGroups;
+    }
+    const raw = (incomingStories && incomingStories.length > 0) ? incomingStories : DEMO_STORIES;
+    return groupStoriesByCreator(raw);
+  }, [incomingGroups, incomingStories]);
+
+  const [creatorIndex, setCreatorIndex] = useState(initialCreatorIndex);
+  const [storyIndexInCreator, setStoryIndexInCreator] = useState(initialStoryIndex);
   const [progress, setProgress] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
-
-  const stories = (incomingStories && incomingStories.length > 0) ? incomingStories : DEMO_STORIES;
-  const currentStory = stories[currentIndex] || stories[0];
   const timerRef = useRef(null);
 
-  // Synchronize initial index when modal opens and record view
+  const activeGroup = groups[creatorIndex] || groups[0];
+  const activeStories = activeGroup?.stories || [];
+  const currentStory = activeStories[storyIndexInCreator] || activeStories[0];
+
+  // Prevent background scroll
+  useEffect(() => {
+    if (!isOpen) return;
+    const orig = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = orig;
+    };
+  }, [isOpen]);
+
+  // Synchronize initial indices when modal opens
   useEffect(() => {
     if (isOpen) {
-      setCurrentIndex(initialStoryIndex >= 0 && initialStoryIndex < stories.length ? initialStoryIndex : 0);
+      const validCIndex = initialCreatorIndex >= 0 && initialCreatorIndex < groups.length ? initialCreatorIndex : 0;
+      setCreatorIndex(validCIndex);
+      const groupStories = groups[validCIndex]?.stories || [];
+      const validSIndex = initialStoryIndex >= 0 && initialStoryIndex < groupStories.length ? initialStoryIndex : 0;
+      setStoryIndexInCreator(validSIndex);
       setProgress(0);
       setIsPaused(false);
     }
-  }, [isOpen, initialStoryIndex, stories.length]);
+  }, [isOpen, initialCreatorIndex, initialStoryIndex, groups]);
 
+  // Record view on current active story
   useEffect(() => {
     if (isOpen && currentStory?.id) {
       storyService.recordView(currentStory.id).catch(() => {});
@@ -35,26 +108,41 @@ export const StoryViewerModal = ({
   }, [isOpen, currentStory?.id]);
 
   const handleNext = useCallback(() => {
-    if (currentIndex < stories.length - 1) {
-      setCurrentIndex((prev) => prev + 1);
+    if (storyIndexInCreator < activeStories.length - 1) {
+      // Advance to next story within this creator
+      setStoryIndexInCreator((prev) => prev + 1);
+      setProgress(0);
+    } else if (creatorIndex < groups.length - 1) {
+      // Advance to next creator's first story
+      setCreatorIndex((prev) => prev + 1);
+      setStoryIndexInCreator(0);
       setProgress(0);
     } else {
+      // All creators completed
       onClose();
     }
-  }, [currentIndex, stories.length, onClose]);
+  }, [storyIndexInCreator, activeStories.length, creatorIndex, groups.length, onClose]);
 
   const handlePrev = useCallback(() => {
-    if (currentIndex > 0) {
-      setCurrentIndex((prev) => prev - 1);
+    if (storyIndexInCreator > 0) {
+      // Previous story within this creator
+      setStoryIndexInCreator((prev) => prev - 1);
+      setProgress(0);
+    } else if (creatorIndex > 0) {
+      // Previous creator's last story
+      const prevC = creatorIndex - 1;
+      setCreatorIndex(prevC);
+      const prevStories = groups[prevC]?.stories || [];
+      setStoryIndexInCreator(Math.max(0, prevStories.length - 1));
       setProgress(0);
     } else {
       setProgress(0);
     }
-  }, [currentIndex]);
+  }, [storyIndexInCreator, creatorIndex, groups]);
 
   // Story progression timer (5 seconds)
   useEffect(() => {
-    if (!isOpen || isPaused) return;
+    if (!isOpen || isPaused || !currentStory) return;
 
     const interval = 50; // update every 50ms
     const step = (100 / (5000 / interval)); // total 5000ms
@@ -72,7 +160,7 @@ export const StoryViewerModal = ({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [isOpen, isPaused, handleNext]);
+  }, [isOpen, isPaused, currentStory, handleNext]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -92,14 +180,16 @@ export const StoryViewerModal = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, handleNext, handlePrev]);
 
-  if (!isOpen || !currentStory) return null;
+  if (!isOpen || !currentStory || !activeGroup) return null;
+
+  const isVideo = currentStory.mediaType === 'VIDEO' || currentStory.mediaUrl?.includes('.mp4');
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md animate-in fade-in duration-200 select-none"
       role="dialog"
       aria-modal="true"
-      aria-label={`Story by ${currentStory.name}`}
+      aria-label={`Story by ${activeGroup.creatorName}`}
     >
       {/* Click outside to close on desktop */}
       <div className="absolute inset-0" onClick={onClose} />
@@ -111,33 +201,45 @@ export const StoryViewerModal = ({
         onMouseUp={() => setIsPaused(false)}
         onTouchStart={() => setIsPaused(true)}
         onTouchEnd={() => setIsPaused(false)}
+        onClick={(e) => e.stopPropagation()}
       >
-        {/* Story Background Image */}
-        <img
-          src={currentStory.mediaUrl || currentStory.avatar}
-          alt={currentStory.name}
-          className="absolute inset-0 w-full h-full object-cover select-none"
-        />
+        {/* Story Background (Image or Video) */}
+        {isVideo ? (
+          <video
+            src={currentStory.mediaUrl}
+            autoPlay
+            loop
+            muted={isMuted}
+            playsInline
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : (
+          <img
+            src={currentStory.mediaUrl || currentStory.avatar}
+            alt={activeGroup.creatorName}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        )}
 
-        {/* Dark Vignette Gradients */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-black/80 pointer-events-none" />
+        {/* Dark Vignette Gradients for Text Contrast */}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-transparent to-black/85 pointer-events-none" />
 
-        {/* Top Header: Progress Bars & Info */}
+        {/* Top Header: Segments Progress Bar (ONLY for THIS creator) & Profile */}
         <div className="relative z-20 p-4 space-y-3">
-          {/* Segment Progress Bars */}
+          {/* Segment Progress Bars: One per story of THIS creator */}
           <div className="flex gap-1.5 items-center">
-            {stories.map((s, idx) => (
+            {activeStories.map((s, idx) => (
               <div
-                key={s.id}
+                key={s.id || `seg-${idx}`}
                 className="h-1 flex-1 bg-white/30 rounded-full overflow-hidden"
               >
                 <div
                   className="h-full bg-white transition-all duration-75"
                   style={{
                     width:
-                      idx < currentIndex
+                      idx < storyIndexInCreator
                         ? '100%'
-                        : idx === currentIndex
+                        : idx === storyIndexInCreator
                         ? `${progress}%`
                         : '0%',
                   }}
@@ -148,24 +250,28 @@ export const StoryViewerModal = ({
 
           {/* Creator Profile & Controls */}
           <div className="flex items-center justify-between text-white">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src={currentStory.avatar}
-                alt={currentStory.name}
-                className="w-9 h-9 rounded-full object-cover border-2 border-[var(--brand-primary)]"
+                src={activeGroup.creatorAvatar}
+                alt={activeGroup.creatorName}
+                className="w-9 h-9 rounded-full object-cover border-2 border-[var(--brand-primary)] shrink-0"
               />
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-semibold text-sm">{currentStory.name}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/20 font-medium">
-                    {currentStory.category}
-                  </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 truncate">
+                  <span className="font-semibold text-sm truncate">{activeGroup.creatorName}</span>
+                  {activeStories.length > 1 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/20 font-bold shrink-0">
+                      {storyIndexInCreator + 1}/{activeStories.length}
+                    </span>
+                  )}
                 </div>
-                <span className="text-[11px] text-white/70">{currentStory.timeAgo}</span>
+                <span className="text-[11px] text-white/70 block">
+                  {currentStory.timeAgo || 'Active story'}
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -176,16 +282,18 @@ export const StoryViewerModal = ({
               >
                 {isPaused ? <Play className="w-4 h-4 fill-white" /> : <Pause className="w-4 h-4" />}
               </button>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsMuted((m) => !m);
-                }}
-                className="p-2 text-white/80 hover:text-white rounded-full hover:bg-white/10 transition-colors"
-                aria-label={isMuted ? 'Unmute' : 'Mute'}
-              >
-                {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
+              {isVideo && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsMuted((m) => !m);
+                  }}
+                  className="p-2 text-white/80 hover:text-white rounded-full hover:bg-white/10 transition-colors"
+                  aria-label={isMuted ? 'Unmute' : 'Mute'}
+                >
+                  {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -222,21 +330,23 @@ export const StoryViewerModal = ({
 
         {/* Bottom Caption & Tagged Shop CTA */}
         <div className="relative z-20 p-5 space-y-3 text-white">
-          <p className="text-sm font-medium leading-relaxed drop-shadow-md">
-            {currentStory.caption}
-          </p>
+          {currentStory.caption && (
+            <p className="text-sm font-medium leading-relaxed drop-shadow-md">
+              {currentStory.caption}
+            </p>
+          )}
 
           {currentStory.shopId && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onClose();
-                onSelectVendor?.(currentStory.shopId, currentStory.shopName);
+                onSelectVendor?.(currentStory.shopId, currentStory.shopName || activeGroup.creatorName);
               }}
               className="w-full py-2.5 px-4 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/30 flex items-center justify-center gap-2 text-xs font-semibold transition-all active:scale-98"
             >
               <Store className="w-4 h-4 text-[var(--brand-primary)]" />
-              <span>Visit {currentStory.shopName || 'Shop Storefront'}</span>
+              <span>Visit Storefront</span>
             </button>
           )}
         </div>
@@ -248,9 +358,9 @@ export const StoryViewerModal = ({
           e.stopPropagation();
           handlePrev();
         }}
-        disabled={currentIndex === 0}
-        className="hidden md:flex absolute left-8 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center backdrop-blur-md disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-        aria-label="Previous"
+        disabled={creatorIndex === 0 && storyIndexInCreator === 0}
+        className="hidden md:flex absolute left-8 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center backdrop-blur-md disabled:opacity-20 disabled:cursor-not-allowed transition-all"
+        aria-label="Previous Story"
       >
         <ChevronLeft className="w-6 h-6" />
       </button>
@@ -260,9 +370,9 @@ export const StoryViewerModal = ({
           e.stopPropagation();
           handleNext();
         }}
-        disabled={currentIndex === stories.length - 1}
-        className="hidden md:flex absolute right-8 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center backdrop-blur-md disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-        aria-label="Next"
+        disabled={creatorIndex === groups.length - 1 && storyIndexInCreator === activeStories.length - 1}
+        className="hidden md:flex absolute right-8 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center backdrop-blur-md disabled:opacity-20 disabled:cursor-not-allowed transition-all"
+        aria-label="Next Story"
       >
         <ChevronRight className="w-6 h-6" />
       </button>
@@ -271,4 +381,3 @@ export const StoryViewerModal = ({
 };
 
 export default StoryViewerModal;
-

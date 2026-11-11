@@ -1,14 +1,15 @@
 // =========================================================================
 // WYNKIE — Home Stories Row
 // Horizontal circular story strip matching Instagram-inspired interaction
-// Natural page flow, no oval avatars, clean centered labels, no duplicate bells
+// Natural page flow, circular avatars, stories grouped by creator account
 // =========================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { storyService } from '../../../services/api/storyService';
 import { DEMO_STORIES } from '../../../config/demoData';
 import { useAuth } from '../../../context/AuthContext';
+import { groupStoriesByCreator } from '../../stories/StoryViewerModal';
 
 export const HomeStoriesRow = ({
   onSelectStory,
@@ -43,17 +44,22 @@ export const HomeStoriesRow = ({
     };
   }, []);
 
-  const handleStoryClick = (story, index) => {
-    // Record view locally and via API
-    if (story.id && !viewedStoryIds.includes(story.id)) {
-      const updated = [...viewedStoryIds, story.id];
+  // Group individual story records by creator account
+  const creatorGroups = useMemo(() => groupStoriesByCreator(stories), [stories]);
+
+  const handleCreatorClick = (creator, index) => {
+    // Record view locally and via API for the active story
+    const firstUnviewed = creator.stories.find((s) => !viewedStoryIds.includes(s.id)) || creator.stories[0];
+    if (firstUnviewed?.id && !viewedStoryIds.includes(firstUnviewed.id)) {
+      const updated = [...viewedStoryIds, firstUnviewed.id];
       setViewedStoryIds(updated);
       try {
         localStorage.setItem('wynkie_viewed_stories', JSON.stringify(updated));
       } catch {}
-      storyService.recordView(story.id).catch(() => {});
+      storyService.recordView(firstUnviewed.id).catch(() => {});
     }
-    onSelectStory(index, stories);
+
+    onSelectStory(index, creatorGroups);
   };
 
   const handleYourStoryClick = () => {
@@ -64,7 +70,7 @@ export const HomeStoriesRow = ({
     if (onOpenCreateStory) {
       onOpenCreateStory();
     } else {
-      onSelectStory(0, stories);
+      onSelectStory(0, creatorGroups);
     }
   };
 
@@ -109,44 +115,35 @@ export const HomeStoriesRow = ({
           </span>
         </div>
 
-        {/* 2. Followed Creators & Shops Stories */}
-        {stories.map((story, index) => {
-          const isViewed = viewedStoryIds.includes(story.id) || !story.hasUnseen;
-          const storyName =
-            story.name ||
-            story.handle ||
-            story.authorUser?.fullName ||
-            story.authorUser?.displayName ||
-            story.authorVendor?.tradeName ||
-            'Neighbor';
-          const storyAvatar =
-            story.avatar ||
-            story.authorUser?.avatarUrl ||
-            story.authorVendor?.logoUrl ||
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100';
+        {/* 2. Followed Creators & Shops Stories (Grouped by Account) */}
+        {creatorGroups.map((creator, index) => {
+          // A creator is viewed if ALL their stories are viewed
+          const isViewed = creator.stories.every(
+            (s) => viewedStoryIds.includes(s.id) || !s.hasUnseen
+          );
 
           return (
             <div
-              key={story.id || `story-${index}`}
+              key={creator.creatorId || `creator-${index}`}
               className="flex flex-col items-center gap-1.5 shrink-0 snap-start"
             >
               <button
-                onClick={() => handleStoryClick(story, index)}
+                onClick={() => handleCreatorClick(creator, index)}
                 className="group focus:outline-none"
-                aria-label={`View story from ${storyName}`}
+                aria-label={`View story from ${creator.creatorName}`}
               >
-                {/* Outer Ring: Brand Gradient if unread; Muted Border if viewed */}
+                {/* Outer Ring: Brand Gradient if unread; Muted Border if all viewed */}
                 <div
                   className={`w-16 h-16 sm:w-17 sm:h-17 rounded-full p-[2.5px] transition-transform group-hover:scale-105 active:scale-95 ${
                     !isViewed
-                      ? 'bg-gradient-to-tr from-[#FF5A1F] via-[#FF9A1F] to-[#FFC83D]'
+                      ? 'bg-gradient-to-tr from-[#FF6A28] via-[#FFA338] to-[#FFC83D]'
                       : 'bg-[var(--border-line)]'
                   }`}
                 >
                   <div className="w-full h-full rounded-full border-2 border-[var(--bg-main)] overflow-hidden bg-[var(--bg-secondary)]">
                     <img
-                      src={storyAvatar}
-                      alt={storyName}
+                      src={creator.creatorAvatar}
+                      alt={creator.creatorName}
                       className="w-full h-full object-cover aspect-square"
                       loading="lazy"
                     />
@@ -155,9 +152,9 @@ export const HomeStoriesRow = ({
               </button>
               <span
                 className="text-[11px] font-medium text-[var(--text-main)] max-w-[68px] truncate text-center leading-tight"
-                title={storyName}
+                title={creator.creatorName}
               >
-                {storyName}
+                {creator.creatorName}
               </span>
             </div>
           );

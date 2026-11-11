@@ -78,7 +78,7 @@ export const socialService = {
       method: 'GET',
       signal,
     });
-    return res.data || [];
+    return res.data?.items || res.data?.comments || (Array.isArray(res.data) ? res.data : []);
   },
 
   /**
@@ -115,8 +115,9 @@ export const socialService = {
         },
         signal,
       });
-      if (res && res.data && res.data.posts && res.data.posts.length > 0) {
-        return res.data.posts;
+      const list = res?.data?.items || res?.data?.posts || (Array.isArray(res?.data) ? res.data : []);
+      if (list && list.length > 0) {
+        return list;
       }
     } catch {
       // fallback

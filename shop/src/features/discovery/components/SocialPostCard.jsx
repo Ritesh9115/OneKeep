@@ -105,8 +105,11 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
       if (post.id && !post.id.startsWith('post-demo')) {
         const res = await socialService.toggleReaction(post.id, 'LIKE');
         if (res) {
-          setHasLiked(Boolean(res.isReacted));
-          setLikes(res.likeCount ?? (prevLiked ? prevCount - 1 : prevCount + 1));
+          const isActed = res.isReacted !== undefined ? Boolean(res.isReacted) : res.action === 'ADDED';
+          setHasLiked(isActed);
+          if (typeof res.likeCount === 'number') {
+            setLikes(res.likeCount);
+          }
         }
       }
     } catch {
@@ -131,8 +134,12 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     try {
       if (post.id && !post.id.startsWith('post-demo')) {
         const res = await socialService.toggleBookmark(post.id);
-        if (res && typeof res.isBookmarked === 'boolean') {
-          setIsSaved(res.isBookmarked);
+        if (res) {
+          const bookmarked =
+            res.isBookmarked !== undefined
+              ? Boolean(res.isBookmarked)
+              : res.action !== 'REMOVED';
+          setIsSaved(bookmarked);
         }
       }
     } catch {
@@ -142,11 +149,25 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     }
   };
 
-  const handleToggleFollow = (e) => {
+  const handleToggleFollow = async (e) => {
     e.stopPropagation();
     setIsFollowing((prev) => !prev);
     if (!isAuthenticated) {
       openAuthModal();
+      return;
+    }
+    const targetEntityId =
+      post.authorVendorId ||
+      post.authorVendor?.id ||
+      post.authorUserId ||
+      post.authorUser?.id;
+
+    try {
+      if (targetEntityId) {
+        await socialService.toggleFollow(targetEntityId);
+      }
+    } catch {
+      // Non-blocking
     }
   };
 
@@ -208,18 +229,21 @@ export const SocialPostCard = ({ post, onSelectProduct, onSelectVendor }) => {
     try {
       if (post.id && !post.id.startsWith('post-demo')) {
         const added = await socialService.addComment(post.id, text);
-        setComments((prev) => [...prev, added]);
+        if (added) {
+          setComments((prev) => [...prev, added]);
+        }
       } else {
         setComments((prev) => [
           ...prev,
           {
             id: `c_${Date.now()}`,
             commentText: text,
-            authorUser: { fullName: user?.fullName || 'You' },
+            authorUser: { fullName: user?.fullName || user?.displayName || 'You' },
           },
         ]);
       }
       setNewComment('');
+      setShowComments(true);
     } catch {
       // ignore
     } finally {

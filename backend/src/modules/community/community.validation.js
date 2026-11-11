@@ -20,6 +20,10 @@ const createPostSchema = z.object({
   caption: z.string().max(2200, { message: 'Caption cannot exceed 2200 characters' }).optional().nullable(),
   visibility: z.enum(['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED', 'ARCHIVED']).default('PUBLIC'),
   mediaAssetIds: z.array(uuidSchema).max(10, { message: 'Maximum 10 media assets allowed per post' }).default([]),
+  mediaUrl: z.string().max(2000).optional().nullable(),
+  imageUrl: z.string().max(2000).optional().nullable(),
+  image: z.string().optional().nullable(),
+  mediaUrls: z.array(z.string().max(2000)).max(10).optional().default([]),
   listingTags: z.array(
     z.object({
       listingId: uuidSchema,
