@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Loader2,
   Users,
+  Smartphone,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -20,7 +21,7 @@ import { useAuth } from '../../context/AuthContext';
 import { userService } from '../../services/api/userService';
 
 export const SettingsPage = () => {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, shakeToSwitchTheme, setShakeToSwitchTheme } = useTheme();
   const { language, setLanguage } = useLanguage();
   const { user, setUser } = useAuth();
 
@@ -96,6 +97,54 @@ export const SettingsPage = () => {
               >
                 {theme === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5 text-amber-500" />}
                 <span>{theme === 'dark' ? 'Dark' : 'Light'}</span>
+              </button>
+            </div>
+
+            {/* Shake to Switch Theme (Opt-in) */}
+            <div className="py-3 flex items-center justify-between">
+              <div className="pr-4">
+                <span className="font-semibold block text-[var(--text-main)] flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                  <span>Shake to Switch Theme</span>
+                </span>
+                <span className="text-[var(--text-muted)] leading-tight block pt-0.5">
+                  Shake your device briskly to toggle light and dark mode
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextVal = !shakeToSwitchTheme;
+                  if (nextVal && typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+                    DeviceMotionEvent.requestPermission()
+                      .then((response) => {
+                        if (response === 'granted') {
+                          setShakeToSwitchTheme(true);
+                          setSavedMsg('Shake gesture enabled');
+                        } else {
+                          setSavedMsg('Motion permission denied');
+                        }
+                      })
+                      .catch(() => {
+                        setShakeToSwitchTheme(true);
+                        setSavedMsg('Shake gesture enabled');
+                      });
+                  } else {
+                    setShakeToSwitchTheme(nextVal);
+                    setSavedMsg(nextVal ? 'Shake gesture enabled' : 'Shake gesture disabled');
+                  }
+                  setTimeout(() => setSavedMsg(''), 2500);
+                }}
+                className={`w-11 h-6 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                  shakeToSwitchTheme ? 'bg-[var(--brand-primary)]' : 'bg-[var(--bg-secondary)] border border-[var(--border-line)]'
+                }`}
+                aria-label="Toggle shake to switch theme"
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                    shakeToSwitchTheme ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
               </button>
             </div>
 

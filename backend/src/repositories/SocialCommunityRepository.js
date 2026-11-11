@@ -718,8 +718,9 @@ class SocialCommunityRepository {
 
   /**
    * Get comments on a post (API-SOC-05 query).
+   * Pinned comments appear at the top, followed by chronological comments.
    */
-  async getPostComments({ postId, parentCommentId = null, cursor = null, limit = 20 }) {
+  async getPostComments({ postId, parentCommentId = null, cursor = null, limit = 20, currentUserId = null }) {
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
 
     const comments = await this.prisma.postComment.findMany({
@@ -732,11 +733,20 @@ class SocialCommunityRepository {
       take: take + 1,
       skip: cursor ? 1 : 0,
       cursor: cursor ? { id: cursor } : undefined,
-      orderBy: { createdAt: 'asc' },
+      orderBy: [
+        { isPinned: 'desc' },
+        { createdAt: 'asc' },
+      ],
       include: {
         user: {
           select: { id: true, displayName: true, avatarMediaId: true },
         },
+        likes: currentUserId
+          ? {
+              where: { userId: currentUserId },
+              select: { id: true },
+            }
+          : false,
         replies: {
           where: { deletedAt: null, moderationStatus: 'APPROVED' },
           orderBy: { createdAt: 'asc' },
@@ -757,9 +767,132 @@ class SocialCommunityRepository {
     }
 
     return {
-      items: items.map((c) => this._formatComment(c)),
+      items: items.map((c) => ({
+        ...this._formatComment(c),
+        isLiked: Boolean(c.likes && c.likes.length > 0),
+        likeCount: c.likeCount || 0,
+        isPinned: Boolean(c.isPinned),
+      })),
       nextCursor,
       hasMore: Boolean(nextCursor),
+    };
+  }
+
+  /**
+   * Toggle like on a comment
+   */
+  async toggleCommentLike({ commentId, userId }) {
+    const comment = await this.prisma.postComment.findUnique({
+      where: { id: commentId },
+    });
+    if (!comment || comment.deletedAt) {
+      throw new Error(`Comment ${commentId} not found`);
+    }
+
+    const existing = await this.prisma.commentLike.findUnique({
+      where: {
+        commentId_userId: {
+          commentId,
+          userId,
+        },
+      },
+    });
+
+    if (existing) {
+      // Unlike
+      await this.prisma.$transaction([
+        this.prisma.commentLike.delete({
+          where: { id: existing.id },
+        }),
+        this.prisma.postComment.update({
+          where: { id: commentId },
+          data: { likeCount: { decrement: 1 } },
+        }),
+      ]);
+
+      const updated = await this.prisma.postComment.findUnique({
+        where: { id: commentId },
+        select: { likeCount: true },
+      });
+
+      return {
+        isLiked: false,
+        likeCount: Math.max(0, updated?.likeCount || 0),
+      };
+    } else {
+      // Like
+      await this.prisma.$transaction([
+        this.prisma.commentLike.create({
+          data: {
+            commentId,
+            userId,
+          },
+        }),
+        this.prisma.postComment.update({
+          where: { id: commentId },
+          data: { likeCount: { increment: 1 } },
+        }),
+      ]);
+
+      const updated = await this.prisma.postComment.findUnique({
+        where: { id: commentId },
+        select: { likeCount: true },
+      });
+
+      return {
+        isLiked: true,
+        likeCount: updated?.likeCount || 1,
+      };
+    }
+  }
+
+  /**
+   * Pin or unpin a comment on a social post.
+   * Only the author of the post is authorized.
+   * Maximum 3 pinned comments allowed.
+   */
+  async setCommentPinned({ commentId, postId, authorUserId, isPinned }) {
+    const post = await this.prisma.socialPost.findUnique({
+      where: { id: postId },
+      select: { authorUserId: true },
+    });
+    if (!post) {
+      throw new Error(`Social post ${postId} not found`);
+    }
+    if (post.authorUserId !== authorUserId) {
+      throw new Error('Only the author of the post may pin or unpin comments');
+    }
+
+    const comment = await this.prisma.postComment.findUnique({
+      where: { id: commentId },
+    });
+    if (!comment || comment.postId !== postId) {
+      throw new Error(`Comment ${commentId} not found on post ${postId}`);
+    }
+
+    if (isPinned) {
+      // Check maximum 3 pinned comments
+      const pinnedCount = await this.prisma.postComment.count({
+        where: {
+          postId,
+          isPinned: true,
+          deletedAt: null,
+        },
+      });
+
+      if (pinnedCount >= 3 && !comment.isPinned) {
+        throw new Error('Maximum of 3 pinned comments reached for this post');
+      }
+    }
+
+    const updated = await this.prisma.postComment.update({
+      where: { id: commentId },
+      data: { isPinned: Boolean(isPinned) },
+    });
+
+    return {
+      commentId: updated.id,
+      isPinned: updated.isPinned,
     };
   }
 

@@ -227,7 +227,54 @@ html.lenis, html.lenis body {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-\[wynkie-pulse_2s_ease-in-out_infinite\],
-  .wynkie-bob-card {
+  .wynkie-bob-card,
+  .ai-active-ring::before {
     animation: none !important;
   }
+}
+
+/* AI Mode Rotating Active Border Ring (Phase 5.1) */
+@keyframes ai-spin-ring {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.ai-active-ring {
+  position: relative;
+  border-color: transparent !important;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.ai-active-ring::before {
+  content: '';
+  position: absolute;
+  inset: -150%;
+  background: conic-gradient(from 0deg, #FF5A1F, #FFC83D, #FF5A1F);
+  animation: ai-spin-ring 3.5s linear infinite;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.ai-active-ring::after {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  background: var(--bg-card);
+  border-radius: inherit;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.dark .ai-active-ring::after {
+  background: #141414;
+}
+
+.ai-active-ring > * {
+  position: relative;
+  z-index: 2;
 }

@@ -73,6 +73,7 @@ model User {
   followingUserRelations   UserFollow[]              @relation("FollowingUsers")
   postReactions            PostReaction[]
   postComments             PostComment[]
+  commentLikes             CommentLike[]
   postBookmarks            PostBookmark[]
   contentReports           ContentReport[]           @relation("ReporterContentReports")
   moderationActions        ModerationAction[]        @relation("ModeratorActions")
@@ -2938,19 +2939,39 @@ model PostComment {
   parentCommentId  String?   @map("parent_comment_id") @db.Uuid
   commentText      String    @map("comment_text") @db.Text
   moderationStatus String    @default("APPROVED") @map("moderation_status") @db.VarChar(20)
+  isPinned         Boolean   @default(false) @map("is_pinned")
+  likeCount        Int       @default(0) @map("like_count")
   deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  post          SocialPost    @relation(fields: [postId], references: [id], onDelete: Cascade)
-  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  parentComment PostComment?  @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
-  replies       PostComment[] @relation("CommentReplies")
+  post          SocialPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentComment PostComment?   @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies       PostComment[]  @relation("CommentReplies")
+  likes         CommentLike[]
 
   @@index([postId, parentCommentId, createdAt])
+  @@index([postId, isPinned])
   @@index([userId])
   @@map("post_comments")
+}
+
+model CommentLike {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  commentId String   @map("comment_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  comment PostComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@index([commentId])
+  @@index([userId])
+  @@map("comment_likes")
 }
 
 model Hashtag {

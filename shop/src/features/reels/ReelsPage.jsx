@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -19,6 +19,12 @@ import {
   Store,
   Clock,
   Loader2,
+  Play,
+  Pause,
+  Pin,
+  PinOff,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { DEMO_REELS } from '../../config/demoData';
 import { useCart } from '../../context/CartContext';
@@ -120,19 +126,60 @@ export const ReelsPage = () => {
 
   const [toastMessage, setToastMessage] = useState('');
 
-  // Comment Drawer State
+  // Wynk Playback & Pause Interaction Refinements (Phase 5.1)
+  const [isPausedMap, setIsPausedMap] = useState({});
+  const [isHoldingToPause, setIsHoldingToPause] = useState(false);
+  const [showPauseIndicator, setShowPauseIndicator] = useState(false);
+  const holdTimeoutRef = useRef(null);
+
+  // Description expansion state per reel
+  const [expandedDescReelId, setExpandedDescReelId] = useState(null);
+
+  // Comment Drawer State with real like and pin persistence
   const [isCommentOpen, setIsCommentOpen] = useState(false);
   const [commentReelId, setCommentReelId] = useState(null);
   const [commentsMap, setCommentsMap] = useState({
     'reel-1': [
-      { id: 'c-1', user: 'Pooja V.', text: 'The paneer tikka looks so juicy! Ordering for dinner right now! 🤤', time: '10m ago' },
-      { id: 'c-2', user: 'Chef Amit', text: 'Crisp naan perfection right there! 🔥', time: '25m ago' },
+      { id: 'c-1', userId: 'usr-amit', user: 'Chef Amit', text: 'Crisp naan perfection right there! 🔥', time: '25m ago', likeCount: 14, isLiked: false, isPinned: true },
+      { id: 'c-2', userId: 'usr-pooja', user: 'Pooja V.', text: 'The paneer tikka looks so juicy! Ordering for dinner right now! 🤤', time: '10m ago', likeCount: 5, isLiked: false, isPinned: false },
     ],
     'reel-2': [
-      { id: 'c-3', user: 'Rahul S.', text: 'Can confirm! Got my screen fixed yesterday in 20 mins!', time: '1h ago' },
+      { id: 'c-3', userId: 'usr-rahul', user: 'Rahul S.', text: 'Can confirm! Got my screen fixed yesterday in 20 mins!', time: '1h ago', likeCount: 8, isLiked: false, isPinned: false },
     ],
   });
   const [newCommentText, setNewCommentText] = useState('');
+  const [isLoadingComments, setIsLoadingComments] = useState(false);
+
+  // Fetch comments from backend when drawer opens
+  useEffect(() => {
+    if (isCommentOpen && commentReelId) {
+      setIsLoadingComments(true);
+      socialService
+        .getComments(commentReelId)
+        .then((items) => {
+          if (Array.isArray(items) && items.length > 0) {
+            setCommentsMap((prev) => ({
+              ...prev,
+              [commentReelId]: items.map((it) => ({
+                id: it.id,
+                userId: it.userId || it.authorUserId,
+                user: it.user?.displayName || it.user?.fullName || 'User',
+                avatar: it.user?.avatarUrl,
+                text: it.commentText || it.text,
+                time: 'Recently',
+                likeCount: it.likeCount || 0,
+                isLiked: Boolean(it.isLiked),
+                isPinned: Boolean(it.isPinned),
+              })),
+            }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          setIsLoadingComments(false);
+        });
+    }
+  }, [isCommentOpen, commentReelId]);
 
   // Selected Product for authentic Product Detail Modal (Phase 6)
   const [selectedProductForModal, setSelectedProductForModal] = useState(null);
@@ -178,7 +225,7 @@ export const ReelsPage = () => {
     };
   }, []);
 
-  // Handle intersection observer to auto-play active video
+  // Handle intersection observer to auto-play active video and reset transient states per reel
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -186,8 +233,15 @@ export const ReelsPage = () => {
           const index = Number(entry.target.getAttribute('data-reel-index'));
           if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
             setActiveReelIndex(index);
+            // Reset transient states on scroll to new reel
+            setExpandedDescReelId(null);
+            setExpandedBundleReelId(null);
+            setIsHoldingToPause(false);
+
             const video = videoRefs.current[index];
-            if (video) {
+            const currentReel = reels[index];
+            const isManuallyPaused = Boolean(isPausedMap[currentReel?.id]);
+            if (video && !isManuallyPaused) {
               video.play().catch(() => {});
             }
           } else {
@@ -340,17 +394,128 @@ export const ReelsPage = () => {
 
     const commentText = newCommentText.trim();
     const authorName = user?.fullName || 'You';
+    const tempId = `c-${Date.now()}`;
 
     setCommentsMap((prev) => ({
       ...prev,
       [commentReelId]: [
         ...(prev[commentReelId] || []),
-        { id: `c-${Date.now()}`, user: authorName, text: commentText, time: 'Just now' },
+        {
+          id: tempId,
+          userId: userId,
+          user: authorName,
+          text: commentText,
+          time: 'Just now',
+          likeCount: 0,
+          isLiked: false,
+          isPinned: false,
+        },
       ],
     }));
     setNewCommentText('');
 
-    socialService.addComment(commentReelId, commentText).catch(() => {});
+    socialService
+      .addComment(commentReelId, commentText)
+      .then((created) => {
+        if (created?.id) {
+          setCommentsMap((prev) => ({
+            ...prev,
+            [commentReelId]: (prev[commentReelId] || []).map((c) =>
+              c.id === tempId ? { ...c, id: created.id } : c
+            ),
+          }));
+        }
+      })
+      .catch(() => {});
+  };
+
+  // Toggle Comment Like with optimistic update & rollback
+  const handleToggleCommentLike = (commentId) => {
+    if (!isAuthenticated) {
+      openAuthModal();
+      return;
+    }
+    if (!commentReelId) return;
+
+    const currentComments = commentsMap[commentReelId] || [];
+    const target = currentComments.find((c) => c.id === commentId);
+    if (!target) return;
+
+    const prevLiked = Boolean(target.isLiked);
+    const prevCount = target.likeCount || 0;
+    const nextLiked = !prevLiked;
+    const nextCount = Math.max(0, prevCount + (nextLiked ? 1 : -1));
+
+    // Optimistic update
+    setCommentsMap((prev) => ({
+      ...prev,
+      [commentReelId]: (prev[commentReelId] || []).map((c) =>
+        c.id === commentId ? { ...c, isLiked: nextLiked, likeCount: nextCount } : c
+      ),
+    }));
+
+    socialService
+      .toggleCommentLike(commentId)
+      .then((res) => {
+        if (typeof res?.likeCount === 'number') {
+          setCommentsMap((prev) => ({
+            ...prev,
+            [commentReelId]: (prev[commentReelId] || []).map((c) =>
+              c.id === commentId
+                ? { ...c, isLiked: res.liked, likeCount: res.likeCount }
+                : c
+            ),
+          }));
+        }
+      })
+      .catch(() => {
+        // Rollback
+        setCommentsMap((prev) => ({
+          ...prev,
+          [commentReelId]: (prev[commentReelId] || []).map((c) =>
+            c.id === commentId ? { ...c, isLiked: prevLiked, likeCount: prevCount } : c
+          ),
+        }));
+      });
+  };
+
+  // Pin / Unpin Comment (Creator Action)
+  const handleTogglePinComment = (commentId) => {
+    if (!isAuthenticated || !commentReelId) return;
+    const currentComments = commentsMap[commentReelId] || [];
+    const target = currentComments.find((c) => c.id === commentId);
+    if (!target) return;
+
+    const nextPinned = !target.isPinned;
+    const pinnedCount = currentComments.filter((c) => c.isPinned).length;
+    if (nextPinned && pinnedCount >= 3) {
+      setToastMessage('You can pin up to 3 comments only');
+      return;
+    }
+
+    // Optimistic update
+    setCommentsMap((prev) => ({
+      ...prev,
+      [commentReelId]: (prev[commentReelId] || []).map((c) =>
+        c.id === commentId ? { ...c, isPinned: nextPinned } : c
+      ),
+    }));
+
+    socialService
+      .setCommentPinned(commentReelId, commentId, nextPinned)
+      .then((res) => {
+        setToastMessage(res?.isPinned ? 'Comment pinned!' : 'Comment unpinned');
+      })
+      .catch((err) => {
+        // Rollback
+        setCommentsMap((prev) => ({
+          ...prev,
+          [commentReelId]: (prev[commentReelId] || []).map((c) =>
+            c.id === commentId ? { ...c, isPinned: !nextPinned } : c
+          ),
+        }));
+        setToastMessage(err?.message || 'Failed to pin comment');
+      });
   };
 
   // Direct 1-tap cart addition from floating card with rapid-tap debounce
@@ -444,7 +609,7 @@ export const ReelsPage = () => {
               data-reel-index={index}
               className="reel-snap-item relative w-full h-[100dvh] snap-start snap-always shrink-0 flex flex-col justify-between overflow-hidden bg-black select-none"
             >
-              {/* Playable Video Stream with Tap-to-Toggle Sound */}
+              {/* Playable Video Stream with Hold-to-Pause (Mobile) & Click Toggle (Desktop) */}
               <video
                 ref={(el) => (videoRefs.current[index] = el)}
                 src={reel.videoUrl}
@@ -452,17 +617,69 @@ export const ReelsPage = () => {
                 loop
                 playsInline
                 muted={isMuted}
-                className="absolute inset-0 w-full h-full object-cover cursor-pointer"
-                onClick={() => {
-                  setIsMuted((prev) => {
-                    const next = !prev;
-                    setShowSoundIndicator(true);
-                    if (soundTimerRef.current) clearTimeout(soundTimerRef.current);
-                    soundTimerRef.current = setTimeout(() => setShowSoundIndicator(false), 850);
-                    return next;
-                  });
+                className="absolute inset-0 w-full h-full object-cover cursor-pointer select-none"
+                onContextMenu={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  // Desktop click toggle play/pause
+                  const video = videoRefs.current[index];
+                  if (!video) return;
+                  const currentlyPaused = Boolean(isPausedMap[reel.id]);
+                  if (currentlyPaused) {
+                    video.play().catch(() => {});
+                    setIsPausedMap((prev) => ({ ...prev, [reel.id]: false }));
+                    setShowPauseIndicator(false);
+                  } else {
+                    video.pause();
+                    setIsPausedMap((prev) => ({ ...prev, [reel.id]: true }));
+                    setShowPauseIndicator(true);
+                  }
+                }}
+                onTouchStart={(e) => {
+                  // Mobile press & hold to pause
+                  if (holdTimeoutRef.current) clearTimeout(holdTimeoutRef.current);
+                  holdTimeoutRef.current = setTimeout(() => {
+                    const video = videoRefs.current[index];
+                    if (video && !video.paused) {
+                      video.pause();
+                      setIsHoldingToPause(true);
+                      setShowPauseIndicator(true);
+                    }
+                  }, 200);
+                }}
+                onTouchEnd={(e) => {
+                  if (holdTimeoutRef.current) clearTimeout(holdTimeoutRef.current);
+                  if (isHoldingToPause) {
+                    setIsHoldingToPause(false);
+                    setShowPauseIndicator(false);
+                    const video = videoRefs.current[index];
+                    const isExplicitlyPaused = Boolean(isPausedMap[reel.id]);
+                    if (video && !isExplicitlyPaused) {
+                      video.play().catch(() => {});
+                    }
+                  }
+                }}
+                onTouchCancel={() => {
+                  if (holdTimeoutRef.current) clearTimeout(holdTimeoutRef.current);
+                  if (isHoldingToPause) {
+                    setIsHoldingToPause(false);
+                    setShowPauseIndicator(false);
+                    const video = videoRefs.current[index];
+                    const isExplicitlyPaused = Boolean(isPausedMap[reel.id]);
+                    if (video && !isExplicitlyPaused) {
+                      video.play().catch(() => {});
+                    }
+                  }
                 }}
               />
+
+              {/* Centered Subtle Pause Indicator */}
+              {(showPauseIndicator || Boolean(isPausedMap[reel.id]) || isHoldingToPause) && (
+                <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none animate-in zoom-in-75 fade-in duration-150">
+                  <div className="w-16 h-16 rounded-full bg-black/60 backdrop-blur-md flex items-center justify-center text-white border border-white/20 shadow-2xl">
+                    <Pause className="w-7 h-7 fill-white text-white" />
+                  </div>
+                </div>
+              )}
 
               {/* Temporary Sound State Indicator Overlay */}
               {showSoundIndicator && (
@@ -478,42 +695,40 @@ export const ReelsPage = () => {
 
               {/* UPPER SECTION: Top Controls & Upper Creator Row */}
               <div className="relative z-20 p-3.5 space-y-2.5">
-                {/* Top Control Bar: Brand Tag, Mute & Top-Right Cart Action */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-white/95 text-xs font-semibold border border-white/15 shadow-sm">
-                    <Sparkles className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
-                    <span>WYNKIE Wynks</span>
-                  </div>
+                {/* Top Control Bar: Brand Badge REMOVED per section 4, Mute & Top-Right Cart Action */}
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsMuted((m) => {
+                        const next = !m;
+                        setShowSoundIndicator(true);
+                        if (soundTimerRef.current) clearTimeout(soundTimerRef.current);
+                        soundTimerRef.current = setTimeout(() => setShowSoundIndicator(false), 850);
+                        return next;
+                      });
+                    }}
+                    className="p-2 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 hover:bg-black/80 transition-colors shadow-sm"
+                    aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
+                  >
+                    {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  </button>
 
-                  {/* Top-Right: Accessible Mute & Global Cart Action */}
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsMuted((m) => !m);
-                      }}
-                      className="p-2 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 hover:bg-black/80 transition-colors shadow-sm"
-                      aria-label={isMuted ? 'Unmute sound' : 'Mute sound'}
-                    >
-                      {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                    </button>
-
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openCart();
-                      }}
-                      className="relative p-2 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 hover:bg-black/80 transition-colors shadow-sm"
-                      aria-label="Open Shopping Cart"
-                    >
-                      <ShoppingBag className="w-4 h-4 text-white" />
-                      {cart?.itemCount > 0 && (
-                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-[var(--brand-primary)] text-white text-[10px] font-extrabold flex items-center justify-center px-1 shadow-md">
-                          {cart.itemCount}
-                        </span>
-                      )}
-                    </button>
-                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openCart();
+                    }}
+                    className="relative p-2 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 hover:bg-black/80 transition-colors shadow-sm"
+                    aria-label="Open Shopping Cart"
+                  >
+                    <ShoppingBag className="w-4 h-4 text-white" />
+                    {cart?.itemCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-[var(--brand-primary)] text-white text-[10px] font-extrabold flex items-center justify-center px-1 shadow-md">
+                        {cart.itemCount}
+                      </span>
+                    )}
+                  </button>
                 </div>
 
                 {/* PHASE 5: UPPER CREATOR ROW WITH LIVE FOLLOW ACTION */}
@@ -568,18 +783,49 @@ export const ReelsPage = () => {
 
               {/* LOWER SECTION: Caption, Right Action Rail, and Floating Product Stack */}
               <div className="relative z-20 px-3.5 pt-2 pb-24 md:pb-8 flex items-end justify-between gap-3">
-                {/* Left side: Caption and tags */}
-                <div className="space-y-1.5 flex-1 text-white pr-2 max-w-[calc(100%-4rem)] pointer-events-auto">
-                  <p className="text-xs sm:text-sm font-medium leading-relaxed drop-shadow-md line-clamp-2">
-                    {reel.title}
-                  </p>
+                {/* Left side: Caption and tags with expandable text */}
+                <div className="space-y-1.5 flex-1 text-white pr-2 max-w-[calc(100%-4.25rem)] pointer-events-auto">
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedDescReelId((curr) => (curr === reel.id ? null : reel.id));
+                    }}
+                    className="cursor-pointer group"
+                  >
+                    <p
+                      className={`text-xs sm:text-sm font-medium leading-relaxed drop-shadow-md transition-all ${
+                        expandedDescReelId === reel.id ? 'line-clamp-none bg-black/40 p-2 rounded-xl backdrop-blur-sm' : 'line-clamp-2'
+                      }`}
+                    >
+                      {reel.title}
+                      {reel.caption && expandedDescReelId === reel.id && (
+                        <span className="block mt-1 text-white/80 font-normal">{reel.caption}</span>
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      className="text-[11px] font-bold text-amber-300 hover:text-amber-200 mt-0.5 inline-flex items-center gap-0.5"
+                    >
+                      {expandedDescReelId === reel.id ? (
+                        <>less <ChevronUp className="w-3 h-3 inline" /></>
+                      ) : (
+                        <>more <ChevronDown className="w-3 h-3 inline" /></>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Right Side Social Action Rail */}
-                <div className="flex flex-col items-center gap-3.5 text-white shrink-0">
+                <div
+                  className="flex flex-col items-center gap-3.5 text-white shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   {/* Like Button */}
                   <button
-                    onClick={() => handleToggleLike(reel.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleLike(reel.id);
+                    }}
                     className="flex flex-col items-center gap-1 group focus:outline-none"
                     aria-label="Like"
                   >
@@ -597,7 +843,8 @@ export const ReelsPage = () => {
 
                   {/* Comment Button */}
                   <button
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setCommentReelId(reel.id);
                       setIsCommentOpen(true);
                     }}
@@ -612,7 +859,10 @@ export const ReelsPage = () => {
 
                   {/* Share Button */}
                   <button
-                    onClick={() => handleShare(reel)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleShare(reel);
+                    }}
                     className="flex flex-col items-center gap-1 group focus:outline-none"
                     aria-label="Share"
                   >
@@ -624,7 +874,10 @@ export const ReelsPage = () => {
 
                   {/* Save Bookmark Button */}
                   <button
-                    onClick={() => handleToggleSave(reel.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleSave(reel.id);
+                    }}
                     className="flex flex-col items-center gap-1 group focus:outline-none"
                     aria-label="Bookmark"
                   >
@@ -643,9 +896,10 @@ export const ReelsPage = () => {
               </div>
 
               {/* PHASE 5: BOTTOM-LEFT FLOATING PRODUCT RECOMMENDATION BUNDLE WITH SPREAD ANIMATION */}
-              {taggedList.length > 0 && (
+              {/* Automatically hidden when paused or when description is expanded */}
+              {taggedList.length > 0 && !Boolean(isPausedMap[reel.id]) && !isHoldingToPause && expandedDescReelId !== reel.id && (
                 <div
-                  className="absolute bottom-20 md:bottom-6 left-3 z-30 pointer-events-auto"
+                  className="absolute bottom-36 sm:bottom-32 left-3 z-30 pointer-events-auto transition-opacity duration-300"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <AnimatePresence mode="wait">
@@ -845,17 +1099,102 @@ export const ReelsPage = () => {
               </button>
             </div>
 
-            {/* List */}
+            {/* List of comments with Pin, Like, and Creator badge */}
             <div className="flex-1 overflow-y-auto py-3 space-y-3 min-h-[160px]">
-              {commentsMap[commentReelId]?.map((c) => (
-                <div key={c.id} className="text-xs space-y-0.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[var(--text-main)]">{c.user}</span>
-                    <span className="text-[10px] text-[var(--text-muted)]">{c.time}</span>
-                  </div>
-                  <p className="text-[var(--text-muted)] leading-relaxed">{c.text}</p>
-                </div>
-              ))}
+              {(() => {
+                const rawComments = commentsMap[commentReelId] || [];
+                // Sort pinned comments to the top
+                const sortedComments = [...rawComments].sort((a, b) => {
+                  if (a.isPinned && !b.isPinned) return -1;
+                  if (!a.isPinned && b.isPinned) return 1;
+                  return 0;
+                });
+
+                const activeReel = reels.find((r) => r.id === commentReelId);
+                const isReelCreator = Boolean(
+                  user && (user.id === activeReel?.creatorId || user.handle === activeReel?.creatorHandle)
+                );
+
+                if (sortedComments.length === 0) {
+                  return (
+                    <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                      No comments yet. Start the conversation!
+                    </div>
+                  );
+                }
+
+                return sortedComments.map((c) => {
+                  const isCommentAuthor = c.userId === user?.id;
+                  const isCreatorOfReel =
+                    c.userId === activeReel?.creatorId ||
+                    c.user === activeReel?.creator ||
+                    c.user === activeReel?.creatorHandle;
+
+                  return (
+                    <div
+                      key={c.id}
+                      className={`text-xs space-y-1 p-2 rounded-xl transition-colors ${
+                        c.isPinned ? 'bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/25' : ''
+                      }`}
+                    >
+                      {/* Pinned badge */}
+                      {c.isPinned && (
+                        <div className="flex items-center gap-1 text-[10px] font-bold text-[var(--brand-primary)]">
+                          <Pin className="w-3 h-3 fill-current rotate-45" />
+                          <span>Pinned by creator</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-bold text-[var(--text-main)] truncate">{c.user}</span>
+                          {/* Creator Badge */}
+                          {isCreatorOfReel && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-[var(--brand-primary)] text-white text-[9px] font-extrabold uppercase tracking-wider">
+                              Creator
+                            </span>
+                          )}
+                          <span className="text-[10px] text-[var(--text-muted)] shrink-0">{c.time}</span>
+                        </div>
+
+                        {/* Action buttons: Like and Pin (if creator) */}
+                        <div className="flex items-center gap-2 shrink-0">
+                          {/* Pin Toggle for Creator */}
+                          {isReelCreator && (
+                            <button
+                              onClick={() => handleTogglePinComment(c.id)}
+                              className={`p-1 rounded-full transition-colors ${
+                                c.isPinned
+                                  ? 'text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/20'
+                                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-white/10'
+                              }`}
+                              title={c.isPinned ? 'Unpin comment' : 'Pin comment (max 3)'}
+                            >
+                              {c.isPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                            </button>
+                          )}
+
+                          {/* Like Button */}
+                          <button
+                            onClick={() => handleToggleCommentLike(c.id)}
+                            className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-rose-500 transition-colors"
+                            aria-label="Like comment"
+                          >
+                            <Heart
+                              className={`w-3.5 h-3.5 ${
+                                c.isLiked ? 'fill-rose-500 text-rose-500' : 'text-current'
+                              }`}
+                            />
+                            {c.likeCount > 0 && <span className="font-semibold text-[10px]">{c.likeCount}</span>}
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="text-[var(--text-main)]/90 leading-relaxed break-words">{c.text}</p>
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             {/* Input */}

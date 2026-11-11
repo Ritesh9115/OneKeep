@@ -1,10 +1,12 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { BRAND_CONFIG, getLogoAsset } from '../../config/branding';
+import { useTheme } from '../../context/ThemeContext';
 
 /**
  * Official WYNKIE Brand Logo Symbol Component
  * Strictly displays ONLY the official bubbly W logo symbol in the navbar without text.
+ * Dynamically switches between light and dark theme assets.
  */
 export const Logo = ({
   className = '',
@@ -12,7 +14,8 @@ export const Logo = ({
   showText = false, // Default to FALSE to ensure symbol-only branding in navbar
   to = '/',
 }) => {
-  const logoSrc = getLogoAsset();
+  const { theme } = useTheme();
+  const logoSrc = getLogoAsset(theme);
 
   const sizeClasses = {
     sm: 'h-8 w-auto max-w-[36px]',

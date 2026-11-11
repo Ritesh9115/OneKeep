@@ -104,8 +104,28 @@ dist/assets/index-Bx5Ovzc8.js                 426.25 kB │ gzip: 119.00 kB
 
 ---
 
-## 4. Architectural Rules Compliance
+## 5. Phase 5.1 Refinement Acceptance Matrix
+
+| # | Item Description | Status | Verification & Evidence |
+|---|------------------|:------:|-------------------------|
+| 25 | **Wynks Touch Hold-to-Pause (Mobile)** | **PASS** | Press-and-hold video area pauses playback with subtle centered pause icon; releasing resumes playback seamlessly (`ReelsPage.jsx`). |
+| 26 | **Wynks Click Play/Pause (Desktop)** | **PASS** | Clicking video area toggles pause/play state with centered pause icon indicator. |
+| 27 | **Dedicated Sound & Interaction Isolation** | **PASS** | Sound toggle and interactive controls (Like, Comment, Share, Save, Follow, Cart, Details) use `e.stopPropagation()` and do not accidentally trigger video pause/resume. |
+| 28 | **Floating Product Tiles Dynamic Visibility** | **PASS** | Floating tiles automatically hide when video is paused or when description is expanded, preventing overlap. |
+| 29 | **Expandable Caption** | **PASS** | 1-2 line caption with "more" / "less" toggle and smooth expansion. |
+| 30 | **Remove WYNKIE Wynks Top Badge** | **PASS** | Top-left badge removed from video stage; top bar now cleanly presents right-aligned audio and cart controls. |
+| 31 | **Comment Likes with Optimistic Rollback** | **PASS** | Heart toggle with like counts, optimistic update and error rollback backed by `POST /api/v1/community/comments/:id/like`. |
+| 32 | **Creator Comment Pinning & Badge** | **PASS** | Creators can pin up to 3 comments to the top; author comments display distinctive `Creator` pill badge. |
+| 33 | **AI Mode Rotating Active Border** | **PASS** | Spin-ring conic-gradient border around AI Mode button when active without rotating interior text or icon (`SearchPage.jsx`, `index.css`). |
+| 34 | **Theme-Specific Transparent Logo Assets** | **PASS** | `wynkie-logo-dark.png` (white bursts) and `wynkie-logo-light.png` (dark warm-ink bursts) cleanly generated without black bounding boxes and served dynamically via `Logo.jsx`. |
+| 35 | **Running Mascot Loader with Speed Trail** | **PASS** | `WynkieLoader.jsx` integrates transparent cropped mascot asset with natural bobbing motion, speed trail effect, and reduced-motion fallback. |
+| 36 | **Opt-in Shake-to-Switch Theme** | **PASS** | Configurable under Settings → Display & Region; utilizes `devicemotion` listener with acceleration threshold and 1.5s cooldown debounce (`ThemeContext.jsx`, `SettingsPage.jsx`). |
+
+---
+
+## 6. Architectural Rules Compliance
 - **No TypeScript**: All modifications written in modern, standard JavaScript/JSX.
 - **Scope Isolation**: No modifications to `marketing/`, `vendor/`, `admin/`, or `delivery/` directories.
 - **Production Safety**: No direct production migrations executed, no live payment keys altered, and no secrets exposed.
 - **Clean Git Workflow**: Changes committed cleanly to `chore/backend-runtime-dependency-modernization`.
+

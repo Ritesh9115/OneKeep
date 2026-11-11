@@ -104,6 +104,24 @@ router.post(
   controller.addComment
 );
 
+// Toggle comment like
+router.post(
+  '/comments/:id/like',
+  authenticate,
+  requireActiveUser,
+  socialReactionRateLimiter,
+  controller.toggleCommentLike
+);
+
+// Pin/unpin comment on post (Author only)
+router.post(
+  '/posts/:postId/comments/:commentId/pin',
+  authenticate,
+  requireActiveUser,
+  socialReactionRateLimiter,
+  controller.setCommentPinned
+);
+
 // API-SOC-06: Toggle follow user or vendor
 router.post(
   '/follows/:entityId',

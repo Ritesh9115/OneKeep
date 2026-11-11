@@ -29,7 +29,9 @@ export const BRAND_CONFIG = {
     },
   },
   logo: {
-    symbolSrc: '/assets/Bubbly Orange-Yellow W Logo.png',
+    symbolSrc: '/assets/wynkie-logo-light.png',
+    symbolDarkSrc: '/assets/wynkie-logo-dark.png',
+    symbolLightSrc: '/assets/wynkie-logo-light.png',
     mascotVideo: '/assets/wynkie-mascot-loader-540p.mp4',
     mascotVideoFull: '/assets/wynkie-mascot-loader.mp4',
     mascotPoster: '/assets/wynkie-mascot-poster-720p.png',
@@ -40,8 +42,9 @@ export const BRAND_CONFIG = {
 };
 
 /**
- * Returns the appropriate logo symbol URL
+ * Returns the appropriate logo symbol URL based on active theme
+ * @param {string} [theme='light']
  */
-export function getLogoAsset() {
-  return BRAND_CONFIG.logo.symbolSrc;
+export function getLogoAsset(theme = 'light') {
+  return theme === 'dark' ? BRAND_CONFIG.logo.symbolDarkSrc : BRAND_CONFIG.logo.symbolLightSrc;
 }

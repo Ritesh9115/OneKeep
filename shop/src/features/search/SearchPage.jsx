@@ -214,17 +214,17 @@ export const SearchPage = () => {
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto">
-              {/* AI Natural Language Toggle */}
+              {/* AI Natural Language Toggle with Rotating Active Border Ring (Phase 5.1) */}
               <button
                 type="button"
                 onClick={() => setUseGenerative((prev) => !prev)}
-                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl text-xs font-semibold border transition-all ${
+                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl text-xs font-bold transition-all relative ${
                   useGenerative
-                    ? 'bg-gradient-to-r from-[#FF5A1F] to-[#FFC83D] text-white border-transparent shadow-sm'
-                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)] border-[var(--border-line)] hover:text-[var(--text-main)]'
+                    ? 'ai-active-ring text-[var(--brand-primary)] shadow-md'
+                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)] border border-[var(--border-line)] hover:text-[var(--text-main)]'
                 }`}
               >
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className={`w-4 h-4 ${useGenerative ? 'text-[var(--brand-primary)]' : ''}`} />
                 <span>AI Mode</span>
               </button>
 

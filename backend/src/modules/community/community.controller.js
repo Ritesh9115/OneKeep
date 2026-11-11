@@ -179,6 +179,47 @@ class CommunityController {
   }
 
   /**
+   * POST /api/v1/community/comments/:id/like
+   */
+  async toggleCommentLike(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid comment ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const result = await this.socialService.toggleCommentLike(req.params.id, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Comment like state updated', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/posts/:postId/comments/:commentId/pin
+   */
+  async setCommentPinned(req, res, next) {
+    try {
+      const postParse = uuidSchema.safeParse(req.params.postId);
+      const commentParse = uuidSchema.safeParse(req.params.commentId);
+      if (!postParse.success || !commentParse.success) {
+        throw new AppError('Invalid ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const isPinned = req.body?.isPinned !== undefined ? Boolean(req.body.isPinned) : true;
+      const result = await this.socialService.setCommentPinned(
+        req.params.postId,
+        req.params.commentId,
+        isPinned,
+        req.user || {}
+      );
+      return res.status(200).json(formatSuccessResponse(result, 'Comment pin status updated', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
    * POST /api/v1/community/follows/:entityId (API-SOC-06)
    */
   async toggleFollow(req, res, next) {

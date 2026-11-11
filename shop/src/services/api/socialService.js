@@ -82,6 +82,27 @@ export const socialService = {
   },
 
   /**
+   * Toggle like on a comment
+   */
+  async toggleCommentLike(commentId) {
+    const res = await apiRequest(`/community/comments/${commentId}/like`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  /**
+   * Pin or unpin a comment on a social post (Author only)
+   */
+  async setCommentPinned(postId, commentId, isPinned = true) {
+    const res = await apiRequest(`/community/posts/${postId}/comments/${commentId}/pin`, {
+      method: 'POST',
+      body: JSON.stringify({ isPinned }),
+    });
+    return res.data;
+  },
+
+  /**
    * Toggle follow user or vendor
    */
   async toggleFollow(entityId) {

@@ -299,7 +299,49 @@ class SocialService {
       parentCommentId: query.parentCommentId || null,
       cursor: query.cursor || null,
       limit: query.limit || 20,
+      currentUserId: userContext.id || null,
     });
+  }
+
+  /**
+   * Toggle like on a comment
+   */
+  async toggleCommentLike(commentId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to like comments', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    try {
+      return await this.socialRepo.toggleCommentLike({
+        commentId,
+        userId: userContext.id,
+      });
+    } catch (err) {
+      throw new AppError(err.message, 400, ErrorCodes.VALIDATION_ERROR);
+    }
+  }
+
+  /**
+   * Pin or unpin a comment on a social post
+   */
+  async setCommentPinned(postId, commentId, isPinned, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to pin comments', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    try {
+      return await this.socialRepo.setCommentPinned({
+        postId,
+        commentId,
+        authorUserId: userContext.id,
+        isPinned,
+      });
+    } catch (err) {
+      if (err.message.includes('Only the author')) {
+        throw new AppError(err.message, 403, ErrorCodes.FORBIDDEN);
+      }
+      throw new AppError(err.message, 400, ErrorCodes.VALIDATION_ERROR);
+    }
   }
 
   /**

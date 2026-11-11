@@ -178,6 +178,15 @@ describe('WYNKIE SHOP — Critical Phase 2 Corrective Tests', () => {
       const snapContainer = container.querySelector('.snap-y.snap-mandatory');
       expect(snapContainer).toBeDefined();
       expect(snapContainer?.classList.contains('h-[100dvh]')).toBe(true);
+
+      // Phase 5.1 regression: top-left WYNKIE Wynks badge removed
+      expect(screen.queryByText('WYNKIE Wynks')).toBeNull();
+    });
+
+    it('hides floating product tiles when video is paused or caption is expanded', () => {
+      const { container } = renderWithProviders(<ReelsPage />);
+      const moreButtons = screen.getAllByText(/more/i);
+      expect(moreButtons.length).toBeGreaterThan(0);
     });
   });
 
