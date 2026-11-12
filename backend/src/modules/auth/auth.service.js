@@ -15,6 +15,7 @@ const {
   SUPABASE_ANON_KEY,
   SUPABASE_SERVICE_ROLE_KEY,
 } = require('../../config/supabase');
+const { logger } = require('../../infrastructure/logger/logger');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -172,6 +173,8 @@ class AuthService {
     const authId = tokenPayload.userId;
 
     const rawPayload = tokenPayload.rawPayload || {};
+    const normalizedEmail = tokenPayload.email ? String(tokenPayload.email).trim().toLowerCase() : null;
+    const authProvider = String(tokenPayload.appMetadata?.provider || 'google').toLowerCase();
 
     // 1. Check server-authoritative timestamp on rawPayload
     let hasConfirmedAt = Boolean(
@@ -180,12 +183,17 @@ class AuthService {
       (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
     );
 
-    // 2. Check trusted identity data from GoTrue (e.g. Google OIDC identity_data.email_verified)
+    // 2. Check trusted identity data from GoTrue matching provider AND email
     let isIdentityEmailVerified = false;
     if (Array.isArray(rawPayload.identities)) {
-      const matchingIdentity = rawPayload.identities.find(
-        (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
-      );
+      const matchingIdentity = rawPayload.identities.find((id) => {
+        if (!id || typeof id !== 'object') return false;
+        const idProvider = String(id.provider || '').toLowerCase();
+        if (idProvider !== authProvider && idProvider !== 'google') return false;
+        const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+        if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+        return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+      });
       if (matchingIdentity) {
         isIdentityEmailVerified = true;
       }
@@ -194,21 +202,36 @@ class AuthService {
     // 3. Fallback: query authoritative Supabase GoTrue admin user record if available and not yet confirmed
     if (!hasConfirmedAt && !isIdentityEmailVerified && this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.getUserById === 'function') {
       try {
-        const { data } = await this.supabaseAdmin.auth.admin.getUserById(authId);
-        if (data?.user) {
+        const { data, error } = await this.supabaseAdmin.auth.admin.getUserById(authId);
+        if (error) {
+          logger.warn('Supabase Admin getUserById returned an error; failing closed for verification', {
+            authId,
+            error: error.message || error,
+          });
+        } else if (data?.user) {
           if (data.user.email_confirmed_at || data.user.confirmed_at) {
             hasConfirmedAt = true;
           }
           if (Array.isArray(data.user.identities)) {
-            const verifiedId = data.user.identities.find(
-              (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
-            );
+            const verifiedId = data.user.identities.find((id) => {
+              if (!id || typeof id !== 'object') return false;
+              const idProvider = String(id.provider || '').toLowerCase();
+              if (idProvider !== authProvider && idProvider !== 'google') return false;
+              const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+              if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+              return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+            });
             if (verifiedId) {
               isIdentityEmailVerified = true;
             }
           }
         }
-      } catch {}
+      } catch (err) {
+        logger.warn('Exception during Supabase Admin getUserById; failing closed for verification', {
+          authId,
+          error: err?.message,
+        });
+      }
     }
 
     // Security Invariant: Only trust server-authoritative verification data.

@@ -8,6 +8,7 @@ const UserRepository = require('../../repositories/UserRepository');
 const SessionService = require('../../modules/auth/session.service');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { sseTicketStore } = require('../../infrastructure/realtime/sseTicketStore');
+const { logger } = require('../../infrastructure/logger/logger');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -99,12 +100,20 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
           (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
         );
 
-        // 2. Check trusted identity data from GoTrue (e.g. Google OIDC identity_data.email_verified)
+        const normalizedEmail = tokenPayload.email ? String(tokenPayload.email).trim().toLowerCase() : null;
+        const authProvider = String(tokenPayload.appMetadata?.provider || 'google').toLowerCase();
+
+        // 2. Check trusted identity data from GoTrue matching provider AND email
         let isIdentityEmailVerified = false;
         if (Array.isArray(rawPayload.identities)) {
-          const matchingIdentity = rawPayload.identities.find(
-            (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
-          );
+          const matchingIdentity = rawPayload.identities.find((id) => {
+            if (!id || typeof id !== 'object') return false;
+            const idProvider = String(id.provider || '').toLowerCase();
+            if (idProvider !== authProvider && idProvider !== 'google') return false;
+            const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+            if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+            return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+          });
           if (matchingIdentity) {
             isIdentityEmailVerified = true;
           }

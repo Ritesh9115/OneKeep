@@ -954,4 +954,104 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
     assert.equal(result.user.id, existingUserId, 'Must link to canonical existing user');
     assert.equal(users.size, 1, 'Must not duplicate rows');
   });
+
+  it('rejects Google identity if identity_data email does not match token email being linked', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const victimEmail = 'victim.mismatch@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: victimEmail,
+      displayName: 'Victim User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Identity data has email_verified: true, but for a DIFFERENT email address!
+    const mismatchedPayload = {
+      userId: googleAuthId,
+      email: victimEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Mismatched User' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: null,
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: 'different.email@attacker.com', email_verified: true, sub: 'attacker-sub' },
+          },
+        ],
+      },
+    };
+
+    // Must fail closed because identity email does not match victimEmail
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload: mismatchedPayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    const victim = users.get(existingUserId);
+    assert.equal(victim.displayName, 'Victim User');
+    assert.equal(users.size, 1);
+  });
+
+  it('safely handles getUserById() failure and fails closed without treating error as verification success', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const targetEmail = 'target.apifailure@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: targetEmail,
+      displayName: 'API Failure Target',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Mock admin client whose getUserById throws network / 500 error
+    authService.supabaseAdmin = {
+      auth: {
+        admin: {
+          getUserById: async () => {
+            throw new Error('Supabase GoTrue network connection timeout');
+          },
+        },
+      },
+    };
+
+    const tokenPayload = {
+      userId: googleAuthId,
+      email: targetEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Unconfirmed User' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        // No local confirmed timestamps
+      },
+    };
+
+    // Must fail closed when getUserById fails, rejecting account linking
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    const target = users.get(existingUserId);
+    assert.equal(target.displayName, 'API Failure Target');
+    assert.equal(users.size, 1);
+  });
 });
