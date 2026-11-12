@@ -29,12 +29,22 @@ export const ResetPasswordPage = () => {
     if (!supabase) return () => {};
 
     const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+    const recoveryCode = searchParams.get('code');
     const hasRecoveryType =
       initialMode ||
       searchParams.get('type') === 'recovery' ||
       hashParams.get('type') === 'recovery';
 
-    if (hasRecoveryType) {
+    if (recoveryCode && hasRecoveryType) {
+      supabase.auth
+        .exchangeCodeForSession(recoveryCode)
+        .then(({ data }) => {
+          if (active && data?.session) {
+            setIsLinkRecoveryMode(true);
+          }
+        })
+        .catch(() => {});
+    } else if (hasRecoveryType) {
       supabase.auth.getSession().then(({ data }) => {
         if (active && data?.session) {
           setIsLinkRecoveryMode(true);

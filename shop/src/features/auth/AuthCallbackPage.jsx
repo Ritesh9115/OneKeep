@@ -3,27 +3,84 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { consumeOAuthReturnTo } from '../../services/api/authService';
-import { getSupabaseClient } from '../../lib/supabaseClient';
+import { setAuthToken } from '../../services/api/apiClient';
+import { getSupabaseClient, clearSupabaseEphemeralStorage } from '../../lib/supabaseClient';
 import { Logo } from '../../components/common/Logo';
+
+// Deduplicates concurrent callback/StrictMode executions for the same authorization code
+const inFlightCallbacks = new Map();
+
+function formatCallbackErrorMessage(err) {
+  const raw = String(err?.message || '').trim();
+  if (!raw) {
+    return 'Failed to finalize authentication. Please sign in again.';
+  }
+  if (/access_denied|user denied|cancelled/i.test(raw)) {
+    return 'Google sign-in was cancelled. Please try again whenever you are ready.';
+  }
+  if (/pkce code verifier not found|code verifier/i.test(raw)) {
+    return 'Your sign-in verification state could not be found in this browser tab. Please return to Sign In and try Google login again in the same tab.';
+  }
+  if (/expired|invalid grant|already been used|flow state|bad_oauth_callback/i.test(raw)) {
+    return 'Your Google sign-in session expired or was already used. Please return to Sign In and try again.';
+  }
+  if (/failed to fetch|networkerror|network request failed|timed out|econn/i.test(raw)) {
+    return 'Unable to reach authentication servers right now. Please check your connection and try again.';
+  }
+  return raw;
+}
+
+async function cleanupFailedOAuthState(supabase) {
+  setAuthToken(null);
+  if (supabase) {
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch {
+      // ignore local signout errors
+    }
+  }
+  clearSupabaseEphemeralStorage();
+}
+
+function runCallbackSingleFlight(flightKey, taskFn) {
+  if (inFlightCallbacks.has(flightKey)) {
+    return inFlightCallbacks.get(flightKey);
+  }
+  const promise = Promise.resolve()
+    .then(taskFn)
+    .finally(() => {
+      inFlightCallbacks.delete(flightKey);
+    });
+  inFlightCallbacks.set(flightKey, promise);
+  return promise;
+}
 
 export const AuthCallbackPage = () => {
   const { login } = useAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [error, setError] = useState(null);
-  const processedRef = useRef(false);
+  const loginRef = useRef(login);
+  const navigateRef = useRef(navigate);
+  loginRef.current = login;
+  navigateRef.current = navigate;
+
+  const queryString = searchParams.toString();
 
   useEffect(() => {
-    if (processedRef.current) return;
-    processedRef.current = true;
+    let active = true;
+    const params = new URLSearchParams(queryString);
+    const hash = window.location.hash || '';
+    const code = params.get('code');
+    const flightKey = code ? `pkce:${code}` : `callback:${queryString}#${hash}`;
 
-    const handleAuthCallback = async () => {
+    const executeCallback = async () => {
+      const supabase = getSupabaseClient();
       try {
-        const hash = window.location.hash || '';
         const hashParams = hash ? new URLSearchParams(hash.replace(/^#/, '')) : null;
         const oauthError =
-          searchParams.get('error_description') ||
-          searchParams.get('error') ||
+          params.get('error_description') ||
+          params.get('error') ||
           hashParams?.get('error_description') ||
           hashParams?.get('error');
 
@@ -31,30 +88,31 @@ export const AuthCallbackPage = () => {
           throw new Error(decodeURIComponent(oauthError.replace(/\+/g, ' ')));
         }
 
-        const authType = searchParams.get('type') || hashParams?.get('type');
-        const code = searchParams.get('code');
-        const supabase = getSupabaseClient();
+        const authType = params.get('type') || hashParams?.get('type');
 
-        // 1. Handle PKCE authorization code exchange via official Supabase browser client
+        // 1. Single-flight PKCE authorization code exchange + backend session bootstrap
         if (code) {
           if (!supabase) {
             throw new Error(
               'Unable to complete sign-in callback because Supabase client configuration is missing.'
             );
           }
+
           const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
           if (exchangeError) {
-            throw new Error(exchangeError.message || 'Authentication code exchange failed or expired.');
+            throw exchangeError;
           }
+
           if (authType === 'recovery') {
-            navigate('/reset-password?mode=recovery', { replace: true });
-            return;
+            return { destination: '/reset-password?mode=recovery' };
           }
-          if (data?.session?.access_token) {
-            await login(data.session.access_token, data.session.refresh_token || null);
-            navigate(consumeOAuthReturnTo(searchParams.get('returnTo')), { replace: true });
-            return;
+
+          if (!data?.session?.access_token) {
+            throw new Error('Authentication code exchange did not return a valid session token.');
           }
+
+          await loginRef.current(data.session.access_token, data.session.refresh_token || null);
+          return { destination: consumeOAuthReturnTo(params.get('returnTo')) };
         }
 
         // 2. Handle implicit hash or query tokens (#access_token=...&refresh_token=...)
@@ -62,7 +120,7 @@ export const AuthCallbackPage = () => {
         let refreshToken = hashParams ? hashParams.get('refresh_token') : null;
 
         if (!accessToken) {
-          accessToken = searchParams.get('token') || searchParams.get('access_token');
+          accessToken = params.get('token') || params.get('access_token');
         }
 
         if (accessToken && supabase && refreshToken && authType === 'recovery') {
@@ -73,15 +131,14 @@ export const AuthCallbackPage = () => {
         }
 
         if (authType === 'recovery' && accessToken) {
-          navigate('/reset-password?mode=recovery', { replace: true });
-          return;
+          return { destination: '/reset-password?mode=recovery' };
         }
 
-        // 3. Fallback: inspect session automatically detected by Supabase browser client
+        // 3. Fallback: inspect session stored in ephemeral memory by Supabase client
         if (!accessToken && supabase) {
           const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
           if (sessionErr) {
-            throw new Error(sessionErr.message || 'Failed to restore authentication session.');
+            throw sessionErr;
           }
           if (sessionData?.session?.access_token) {
             accessToken = sessionData.session.access_token;
@@ -90,19 +147,33 @@ export const AuthCallbackPage = () => {
         }
 
         if (accessToken) {
-          await login(accessToken, refreshToken || null);
-          navigate(consumeOAuthReturnTo(searchParams.get('returnTo')), { replace: true });
-          return;
+          await loginRef.current(accessToken, refreshToken || null);
+          return { destination: consumeOAuthReturnTo(params.get('returnTo')) };
         }
 
         throw new Error('Authentication callback did not contain a valid session or authorization code.');
       } catch (err) {
-        setError(err.message || 'Failed to finalize authentication. Please sign in again.');
+        await cleanupFailedOAuthState(supabase);
+        throw err;
       }
     };
 
-    handleAuthCallback();
-  }, [login, navigate, searchParams]);
+    runCallbackSingleFlight(flightKey, executeCallback)
+      .then((outcome) => {
+        if (active && outcome?.destination) {
+          navigateRef.current(outcome.destination, { replace: true });
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(formatCallbackErrorMessage(err));
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [queryString]);
 
   return (
     <div className="min-h-screen w-full bg-[var(--bg-main)] dark:bg-black text-[var(--text-main)] dark:text-white flex flex-col justify-center items-center p-4">

@@ -74,12 +74,12 @@ export function AuthProvider({ children }) {
           }
         }
 
-        if (isMounted) {
+        if (isMounted && !getAuthToken()) {
           setUser(null);
           setIsLoading(false);
         }
       } catch {
-        if (isMounted) {
+        if (isMounted && !getAuthToken()) {
           setUser(null);
           setIsLoading(false);
         }

@@ -44,7 +44,7 @@ function scrubLegacyAuthStorage() {
     localStorage.removeItem(LEGACY_AUTH_TOKEN_STORAGE_KEY);
     for (let i = localStorage.length - 1; i >= 0; i -= 1) {
       const key = localStorage.key(i);
-      if (key && /^sb-.*-auth-token/.test(key)) {
+      if (key && /^sb-.*-auth-token(-user)?$/.test(key)) {
         localStorage.removeItem(key);
       }
     }

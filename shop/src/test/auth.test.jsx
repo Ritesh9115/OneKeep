@@ -1,12 +1,12 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { AuthModal } from '../features/auth/AuthModal';
 import { LoginPage } from '../features/auth/LoginPage';
 import { SignupPage } from '../features/auth/SignupPage';
 import { AuthCallbackPage } from '../features/auth/AuthCallbackPage';
-import { AuthContext } from '../context/AuthContext';
+import { AuthContext, AuthProvider } from '../context/AuthContext';
 import { ThemeProvider } from '../context/ThemeContext';
 import { authService, sanitizeReturnTo } from '../services/api/authService';
 import {
@@ -18,6 +18,8 @@ import {
 import {
   createPkceEphemeralStorage,
   clearSupabaseEphemeralStorage,
+  getSupabaseClient,
+  _resetSupabaseClientForTests,
 } from '../lib/supabaseClient';
 
 describe('WYNKIE — Authentication UI, Security & 7-Day Persistence', () => {
@@ -244,5 +246,423 @@ describe('WYNKIE — Authentication UI, Security & 7-Day Persistence', () => {
     expect(getAuthToken()).toBe('head.rotated.sig');
     expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(String(mockFetch.mock.calls[0][0])).toContain('/auth/refresh');
+  });
+});
+
+describe('WYNKIE — Google OAuth PKCE Storage & Callback Exchange', () => {
+  const TEST_SUPABASE_URL = 'https://urzdpqitwtliccgjrufh.supabase.co';
+  const TEST_VERIFIER_KEY = 'sb-urzdpqitwtliccgjrufh-auth-token-code-verifier';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    _resetSupabaseClientForTests();
+    clearSupabaseEphemeralStorage();
+    setAuthToken(null);
+    setSessionRefreshHandler(null);
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.stubEnv('VITE_SUPABASE_URL', TEST_SUPABASE_URL);
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.anon.sig');
+  });
+
+  afterEach(() => {
+    _resetSupabaseClientForTests();
+    clearSupabaseEphemeralStorage();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('persists real Supabase PKCE code verifier across simulated full-page redirect, AuthContext init, single-flight callback exchange, and backend bootstrap cleanup', async () => {
+    const supabaseBefore = getSupabaseClient();
+    expect(supabaseBefore).not.toBeNull();
+
+    // 1 & 2. Initiate OAuth (generates real @supabase/supabase-js PKCE verifier & code challenge)
+    const { data: oauthData, error: oauthErr } = await supabaseBefore.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback?returnTo=%2Forders`,
+        skipBrowserRedirect: true,
+      },
+    });
+    expect(oauthErr).toBeNull();
+    expect(oauthData?.url).toContain('code_challenge=');
+    expect(oauthData?.url).toContain('code_challenge_method=s256');
+
+    const persistedVerifier = sessionStorage.getItem(TEST_VERIFIER_KEY);
+    expect(persistedVerifier).toBeTruthy();
+
+    // 3 & 4. Simulate full-page browser redirect returning from Google + module reload
+    _resetSupabaseClientForTests();
+    expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBe(persistedVerifier);
+
+    // 5. Application startup / AuthContext initialization runs unauthenticated /auth/me + /auth/refresh (401)
+    let tokenExchangeCount = 0;
+    let bootstrapCount = 0;
+    let seenCodeVerifier = null;
+    let verifierClearedBeforeBootstrap = null;
+
+    globalThis.fetch = vi.fn(async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/auth/v1/token?grant_type=pkce')) {
+        tokenExchangeCount += 1;
+        const body = JSON.parse(init.body || '{}');
+        seenCodeVerifier = body.code_verifier;
+        expect(body.auth_code).toBe('google-pkce-code-123');
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            access_token: 'sb.access.jwt',
+            refresh_token: 'sb.refresh.tok',
+            token_type: 'bearer',
+            expires_in: 3600,
+            user: {
+              id: 'supa-user-1',
+              email: 'buyer@wynkie.in',
+              app_metadata: { provider: 'google' },
+            },
+          }),
+        };
+      }
+
+      if (target.includes('/api/v1/auth/session/bootstrap') || target.endsWith('/auth/session/bootstrap')) {
+        bootstrapCount += 1;
+        // Supabase removes its verifier during exchange, while ephemeral session remains until bootstrap clears all state
+        verifierClearedBeforeBootstrap = sessionStorage.getItem(TEST_VERIFIER_KEY);
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            success: true,
+            data: {
+              user: { id: 'usr-1', email: 'buyer@wynkie.in', displayName: 'Buyer One' },
+            },
+          }),
+        };
+      }
+
+      if (target.includes('/auth/me')) {
+        const authHeader = new Headers(init.headers || {}).get('authorization');
+        if (authHeader === 'Bearer sb.access.jwt') {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              success: true,
+              data: { id: 'usr-1', email: 'buyer@wynkie.in', displayName: 'Buyer One' },
+            }),
+          };
+        }
+        return {
+          ok: false,
+          status: 401,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ success: false, error: { code: 'AUTH_REQUIRED' } }),
+        };
+      }
+
+      if (target.includes('/auth/refresh')) {
+        return {
+          ok: false,
+          status: 401,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ success: false, error: { code: 'AUTH_REQUIRED' } }),
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ success: true, data: {} }),
+      };
+    });
+
+    // 6, 7 & 9. Render inside React.StrictMode + AuthProvider to verify no double exchange and clean bootstrap
+    render(
+      <React.StrictMode>
+        <ThemeProvider>
+          <AuthProvider>
+            <MemoryRouter initialEntries={['/auth/callback?code=google-pkce-code-123&returnTo=%2Forders']}>
+              <Routes>
+                <Route path="/auth/callback" element={<AuthCallbackPage />} />
+                <Route path="/orders" element={<div>Authenticated Orders View</div>} />
+              </Routes>
+            </MemoryRouter>
+          </AuthProvider>
+        </ThemeProvider>
+      </React.StrictMode>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Authenticated Orders View')).toBeInTheDocument();
+    });
+
+    expect(tokenExchangeCount).toBe(1);
+    expect(bootstrapCount).toBe(1);
+    expect(seenCodeVerifier).toBe(JSON.parse(persistedVerifier));
+    expect(verifierClearedBeforeBootstrap).toBeNull();
+    expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBeNull();
+    expect(getAuthToken()).toBe('sb.access.jwt');
+  });
+
+  it('deduplicates concurrent callback mounts with the same authorization code into one exchange request', async () => {
+    const supabase = getSupabaseClient();
+    await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback?returnTo=%2F`,
+        skipBrowserRedirect: true,
+      },
+    });
+    _resetSupabaseClientForTests();
+
+    let exchangeCalls = 0;
+    let resolveExchange;
+    const deferredExchange = new Promise((resolve) => {
+      resolveExchange = resolve;
+    });
+
+    globalThis.fetch = vi.fn(async (url) => {
+      const target = String(url);
+      if (target.includes('/auth/v1/token?grant_type=pkce')) {
+        exchangeCalls += 1;
+        return deferredExchange;
+      }
+      if (target.includes('/auth/session/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ success: true, data: { user: { id: 'usr-2' } } }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ success: true, data: {} }),
+      };
+    });
+
+    const mockLogin = vi.fn().mockResolvedValue({ id: 'usr-2' });
+    const testAuthValue = {
+      user: null,
+      isAuthenticated: false,
+      isLoading: false,
+      isAuthModalOpen: false,
+      login: mockLogin,
+      loginWithPassword: vi.fn(),
+      signupWithPassword: vi.fn(),
+      signInWithGoogle: vi.fn(),
+      refreshSession: vi.fn(),
+      refreshUser: vi.fn(),
+      logout: vi.fn(),
+      openAuthModal: vi.fn(),
+      closeAuthModal: vi.fn(),
+    };
+    const renderCallback = () =>
+      render(
+        <ThemeProvider>
+          <AuthContext.Provider value={testAuthValue}>
+            <MemoryRouter initialEntries={['/auth/callback?code=shared-concurrent-code']}>
+              <Routes>
+                <Route path="/auth/callback" element={<AuthCallbackPage />} />
+                <Route path="/" element={<div>Shop Home</div>} />
+              </Routes>
+            </MemoryRouter>
+          </AuthContext.Provider>
+        </ThemeProvider>
+      );
+
+    renderCallback();
+    renderCallback();
+
+    await waitFor(() => {
+      expect(exchangeCalls).toBe(1);
+    });
+
+    resolveExchange({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        access_token: 'sb.shared.jwt',
+        refresh_token: 'sb.shared.rt',
+        token_type: 'bearer',
+        expires_in: 3600,
+        user: { id: 'supa-user-2', email: 'concurrent@wynkie.in' },
+      }),
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Shop Home').length).toBeGreaterThanOrEqual(1);
+    });
+    expect(exchangeCalls).toBe(1);
+  });
+
+  it('renders an actionable error and never creates a guest session when PKCE verifier is missing or exchange fails', async () => {
+    setAuthToken(null);
+    sessionStorage.clear();
+    _resetSupabaseClientForTests();
+    const mockLogin = vi.fn();
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ error: 'invalid_grant', error_description: 'Code expired' }),
+    });
+
+    render(
+      <ThemeProvider>
+        <AuthContext.Provider
+          value={{
+            user: null,
+            isAuthenticated: false,
+            isLoading: false,
+            isAuthModalOpen: false,
+            login: mockLogin,
+            refreshSession: vi.fn(),
+            refreshUser: vi.fn(),
+            logout: vi.fn(),
+            openAuthModal: vi.fn(),
+            closeAuthModal: vi.fn(),
+          }}
+        >
+          <MemoryRouter initialEntries={['/auth/callback?code=missing-verifier-code']}>
+            <Routes>
+              <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ThemeProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/sign-in verification state could not be found/i)).toBeInTheDocument();
+    });
+    expect(mockLogin).not.toHaveBeenCalled();
+    expect(getAuthToken()).toBeNull();
+    expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBeNull();
+  });
+
+  it('clears temporary PKCE/session state and avoids guest fallback on consent denial', async () => {
+    const supabase = getSupabaseClient();
+    await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+        skipBrowserRedirect: true,
+      },
+    });
+    expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBeTruthy();
+
+    render(
+      <ThemeProvider>
+        <AuthContext.Provider
+          value={{
+            user: null,
+            isAuthenticated: false,
+            isLoading: false,
+            isAuthModalOpen: false,
+            login: vi.fn(),
+            refreshSession: vi.fn(),
+            refreshUser: vi.fn(),
+            logout: vi.fn(),
+            openAuthModal: vi.fn(),
+            closeAuthModal: vi.fn(),
+          }}
+        >
+          <MemoryRouter initialEntries={['/auth/callback?error=access_denied&error_description=User+denied']}>
+            <Routes>
+              <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ThemeProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Please return to Sign In|Please try again|denied/i)).toBeInTheDocument();
+    });
+    expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBeNull();
+    expect(getAuthToken()).toBeNull();
+  });
+
+  it('clears in-memory tokens and temporary Supabase session if backend bootstrap fails after PKCE exchange', async () => {
+    const supabase = getSupabaseClient();
+    await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+        skipBrowserRedirect: true,
+      },
+    });
+    _resetSupabaseClientForTests();
+
+    globalThis.fetch = vi.fn(async (url) => {
+      const target = String(url);
+      if (target.includes('/auth/v1/token?grant_type=pkce')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            access_token: 'sb.temp.jwt',
+            refresh_token: 'sb.temp.rt',
+            token_type: 'bearer',
+            expires_in: 3600,
+            user: { id: 'supa-user-3', email: 'failboot@wynkie.in' },
+          }),
+        };
+      }
+      if (target.includes('/auth/session/bootstrap')) {
+        return {
+          ok: false,
+          status: 500,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ success: false, error: { code: 'BOOTSTRAP_FAILED', message: 'Backend session creation failed.' } }),
+        };
+      }
+      return {
+        ok: false,
+        status: 401,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ success: false, error: { code: 'AUTH_REQUIRED' } }),
+      };
+    });
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/auth/callback?code=boot-fail-code']}>
+            <Routes>
+              <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Backend session creation failed\./i)).toBeInTheDocument();
+    });
+    expect(getAuthToken()).toBeNull();
+    expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBeNull();
+  });
+
+  it('keeps PKCE verifier intact in sessionStorage during startup legacy-token scrubbing', async () => {
+    sessionStorage.setItem(TEST_VERIFIER_KEY, 'active-pkce-verifier-value');
+    localStorage.setItem('sb-urzdpqitwtliccgjrufh-auth-token', '{"access_token":"legacy"}');
+    localStorage.setItem('wynkie_auth_token', 'legacy.token.val');
+
+    setAuthToken(null);
+    expect(localStorage.getItem('wynkie_auth_token')).toBeNull();
+    expect(localStorage.getItem('sb-urzdpqitwtliccgjrufh-auth-token')).toBeNull();
+    expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBe('active-pkce-verifier-value');
   });
 });
