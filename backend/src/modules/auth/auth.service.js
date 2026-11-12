@@ -50,6 +50,20 @@ class AuthService {
     this._hasCustomAnonClient = Boolean(anonClient);
     this._hasCustomAdminClient = Boolean(adminClient);
     this.prisma = prisma || userRepository?.prisma || sessionService?.prisma || dynamicPrisma;
+    this._pendingRefreshByKey = new Map();
+    this._recentRotationCache = new Map();
+  }
+
+  _hashRefreshToken(refreshToken) {
+    return crypto.createHash('sha256').update(String(refreshToken || '')).digest('hex');
+  }
+
+  _clearRefreshCacheForSession(sessionId = null, userId = null) {
+    for (const [key, entry] of this._recentRotationCache.entries()) {
+      if ((sessionId && entry?.session?.id === sessionId) || (userId && entry?.user?.id === userId)) {
+        this._recentRotationCache.delete(key);
+      }
+    }
   }
 
   _isLiveRuntime() {
@@ -188,16 +202,14 @@ class AuthService {
       await this._ensureWelcomeEmailSent(user, rawPayload.email_confirmed_at);
     }
 
-    // 4. Resolve permissions & scopes
-    const userContext = await this.userRepo.findUserWithRolesAndPermissions(user.id);
+    // 4. Resolve permissions, scopes & full canonical user profile
+    const [userContext, userProfile] = await Promise.all([
+      this.userRepo.findUserWithRolesAndPermissions(user.id),
+      this.getCurrentUserProfile(user.id, sessionData.sessionId),
+    ]);
 
     return {
-      user: {
-        id: user.id,
-        email: user.email,
-        phoneNumber: user.phoneNumber,
-        displayName: user.displayName,
-      },
+      user: userProfile,
       session: sessionData,
       roles: userContext ? userContext.platformRoles : [],
       permissions: userContext ? userContext.permissions : [],
@@ -272,6 +284,7 @@ class AuthService {
    * @param {string} sessionId
    */
   async revokeSession(userId, sessionId) {
+    this._clearRefreshCacheForSession(sessionId, userId);
     return this.sessionService.revokeSession(userId, sessionId, 'USER_REVOCATION');
   }
 
@@ -280,17 +293,28 @@ class AuthService {
    * 
    * @param {string} userId
    * @param {string} sessionId
+   * @param {string|null} [accessToken]
    */
-  async logout(userId, sessionId) {
+  async logout(userId, sessionId, accessToken = null) {
+    this._clearRefreshCacheForSession(sessionId, userId);
+    let result = { success: true, message: 'Logged out' };
     if (sessionId) {
-      return this.sessionService.revokeSession(userId, sessionId, 'USER_LOGOUT');
+      result = await this.sessionService.revokeSession(userId, sessionId, 'USER_LOGOUT');
     }
-    return { success: true, message: 'Logged out' };
+    if (accessToken && this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.signOut === 'function') {
+      await this.supabaseAdmin.auth.admin.signOut(accessToken, 'local').catch(() => {});
+    }
+    return result;
   }
 
   async revokeOtherSessions(userId, currentSessionId) {
     if (!userId) {
       throw new AppError('userId required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    for (const [key, entry] of this._recentRotationCache.entries()) {
+      if (entry?.user?.id === userId && entry?.session?.id !== currentSessionId) {
+        this._recentRotationCache.delete(key);
+      }
     }
     if (typeof this.sessionService.revokeAllOtherSessions === 'function') {
       const res = await this.sessionService.revokeAllOtherSessions(userId, currentSessionId, 'USER_LOGOUT_OTHERS');
@@ -313,7 +337,7 @@ class AuthService {
 
     if (!this._isSupabaseAnonConfigured()) {
       throw new AppError(
-        'Email/password authentication requires active Supabase Auth configuration. Please sign in with Phone OTP or Email OTP.',
+        'Email/password authentication is currently unavailable because identity configuration is incomplete.',
         503,
         ErrorCodes.SERVICE_UNAVAILABLE
       );
@@ -325,20 +349,41 @@ class AuthService {
         email: normalized,
         password,
       });
-    } catch (err) {
+    } catch {
       throw new AppError(
-        'Identity provider is currently unreachable. Please try again or use Phone OTP.',
+        'Authentication service is currently unreachable. Please check your connection and try again.',
         503,
         ErrorCodes.SERVICE_UNAVAILABLE
       );
     }
 
-    if (authResult?.error || !authResult?.data?.session?.access_token || !authResult?.data?.user) {
+    if (authResult?.error) {
+      const errCode = String(authResult.error.code || '').toLowerCase();
+      const errMsg = String(authResult.error.message || '').toLowerCase();
+      if (errCode === 'email_not_confirmed' || errMsg.includes('email not confirmed')) {
+        throw new AppError(
+          'Please verify your email address before signing in. Check your inbox or request a new verification email.',
+          403,
+          'EMAIL_NOT_VERIFIED'
+        );
+      }
+      if (authResult.error.status === 429 || errMsg.includes('rate limit') || errMsg.includes('too many requests')) {
+        throw new AppError(
+          'Too many sign-in attempts. Please wait a moment and try again.',
+          429,
+          ErrorCodes.RATE_LIMIT_EXCEEDED
+        );
+      }
+      throw new AppError('Invalid email or password', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    if (!authResult?.data?.session?.access_token || !authResult?.data?.user) {
       throw new AppError('Invalid email or password', 401, ErrorCodes.UNAUTHORIZED);
     }
 
     const supaUser = authResult.data.user;
     const accessToken = authResult.data.session.access_token;
+    const refreshToken = authResult.data.session.refresh_token || null;
     const sessionId = this._decodeJwtSessionId(accessToken) || crypto.randomUUID();
 
     const bootstrapped = await this.bootstrapSession({
@@ -362,6 +407,7 @@ class AuthService {
     return {
       success: true,
       token: accessToken,
+      _refreshToken: refreshToken,
       user: userProfile,
       session: {
         id: bootstrapped.session.sessionId,
@@ -378,6 +424,7 @@ class AuthService {
     password,
     displayName = null,
     phoneNumber = null,
+    redirectTo = null,
     deviceType = 'WEB',
     deviceLabel = null,
     userAgent = null,
@@ -396,7 +443,7 @@ class AuthService {
 
     if (!this._isSupabaseAnonConfigured()) {
       throw new AppError(
-        'Email/password signup requires active Supabase Auth configuration. Please create your account with Mobile OTP.',
+        'Email/password signup is currently unavailable because identity configuration is incomplete.',
         503,
         ErrorCodes.SERVICE_UNAVAILABLE
       );
@@ -408,6 +455,7 @@ class AuthService {
         email: normalized,
         password,
         options: {
+          ...(redirectTo ? { emailRedirectTo: redirectTo } : {}),
           data: {
             display_name: displayName ? String(displayName).trim() : normalized.split('@')[0],
             ...(phoneNumber ? { phone_number: String(phoneNumber).trim() } : {}),
@@ -415,11 +463,37 @@ class AuthService {
         },
       });
     } catch {
-      throw new AppError('Identity provider is currently unreachable. Please use Mobile OTP.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+      throw new AppError('Authentication service is currently unreachable. Please try again.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
     }
 
     if (authResult?.error) {
-      throw new AppError(authResult.error.message || 'Unable to register account', 400, ErrorCodes.VALIDATION_ERROR);
+      const errCode = String(authResult.error.code || '').toLowerCase();
+      const errMsg = String(authResult.error.message || '');
+      const errLower = errMsg.toLowerCase();
+      if (errCode === 'user_already_exists' || errLower.includes('already registered') || errLower.includes('already exists')) {
+        throw new AppError(
+          'An account with this email already exists. Please sign in or reset your password.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+      if (authResult.error.status === 429 || errLower.includes('rate limit') || errLower.includes('too many requests') || errLower.includes('security purposes')) {
+        throw new AppError(
+          'Too many signup attempts. Please wait a moment and try again.',
+          429,
+          ErrorCodes.RATE_LIMIT_EXCEEDED
+        );
+      }
+      throw new AppError(errMsg || 'Unable to register account', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    // Supabase returns empty identities array when an unconfirmed/existing email signs up again without raising error
+    if (authResult?.data?.user && Array.isArray(authResult.data.user.identities) && authResult.data.user.identities.length === 0) {
+      throw new AppError(
+        'An account with this email already exists. Please sign in or reset your password.',
+        409,
+        ErrorCodes.CONFLICT
+      );
     }
 
     if (!authResult?.data?.session?.access_token || !authResult?.data?.user) {
@@ -433,6 +507,7 @@ class AuthService {
 
     const supaUser = authResult.data.user;
     const accessToken = authResult.data.session.access_token;
+    const refreshToken = authResult.data.session.refresh_token || null;
     const sessionId = this._decodeJwtSessionId(accessToken) || crypto.randomUUID();
 
     const bootstrapped = await this.bootstrapSession({
@@ -457,12 +532,138 @@ class AuthService {
       success: true,
       requiresEmailVerification: false,
       token: accessToken,
+      _refreshToken: refreshToken,
       user: userProfile,
       session: {
         id: bootstrapped.session.sessionId,
         expiresAt: bootstrapped.session.expiresAt,
       },
     };
+  }
+
+  /**
+   * Resend Supabase email confirmation link safely
+   */
+  async resendVerificationEmail({ email, redirectTo = null }) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
+      throw new AppError('Please enter a valid email address', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    const normalized = String(email).trim().toLowerCase();
+
+    if (!this._isSupabaseAnonConfigured()) {
+      throw new AppError('Email verification service is unavailable right now.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+    }
+
+    try {
+      const { error } = await this.supabaseAnon.auth.resend({
+        type: 'signup',
+        email: normalized,
+        options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+      });
+      if (error) {
+        if (error.status === 429 || String(error.message || '').toLowerCase().includes('rate')) {
+          throw new AppError('Please wait a moment before requesting another verification email.', 429, ErrorCodes.RATE_LIMIT_EXCEEDED);
+        }
+        throw new AppError(error.message || 'Unable to resend verification email', 400, ErrorCodes.BAD_REQUEST);
+      }
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError('Unable to reach identity provider to resend verification email.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+    }
+
+    return {
+      success: true,
+      message: 'If this email is awaiting confirmation, a verification link has been sent.',
+    };
+  }
+
+  /**
+   * Rotate Supabase refresh token and validate backing 30-day PostgreSQL AuthSession.
+   * Coalesces simultaneous requests with the same (sessionId, refreshToken) to avoid
+   * multi-tab Supabase refresh-token rotation races.
+   */
+  async refreshSession({ sessionId, userId, refreshToken }) {
+    if (!sessionId || !userId || !refreshToken) {
+      throw new AppError('Refresh session is missing or invalid', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+
+    const session = await this.sessionService.validateSession(sessionId);
+    if (session.userId !== userId) {
+      throw new AppError('Session does not belong to this user', 401, ErrorCodes.TOKEN_INVALID);
+    }
+
+    if (!this._isSupabaseAnonConfigured()) {
+      throw new AppError('Identity provider configuration incomplete', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+    }
+
+    const cacheKey = `${sessionId}:${this._hashRefreshToken(refreshToken)}`;
+    const now = Date.now();
+    const recentEntry = this._recentRotationCache.get(cacheKey);
+    if (recentEntry && recentEntry.expiresAtMs > now) {
+      return recentEntry.payload;
+    }
+
+    if (this._pendingRefreshByKey.has(cacheKey)) {
+      return this._pendingRefreshByKey.get(cacheKey);
+    }
+
+    const refreshPromise = (async () => {
+      let refreshResult;
+      try {
+        refreshResult = await this.supabaseAnon.auth.refreshSession({ refresh_token: refreshToken });
+      } catch {
+        throw new AppError('Identity provider unreachable during session refresh', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+      }
+
+      if (refreshResult?.error || !refreshResult?.data?.session?.access_token) {
+        throw new AppError('Your session has expired. Please sign in again.', 401, ErrorCodes.SESSION_EXPIRED);
+      }
+
+      const newAccessToken = refreshResult.data.session.access_token;
+      const newRefreshToken = refreshResult.data.session.refresh_token || refreshToken;
+      const userContext = await this.userRepo.findUserWithRolesAndPermissions(userId);
+      if (!userContext || !userContext.user) {
+        throw new AppError('User account not found', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+      if (userContext.isActive === false) {
+        throw new AppError('Account is inactive', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (userContext.isSuspended === true) {
+        throw new AppError('Account is suspended', 403, ErrorCodes.FORBIDDEN);
+      }
+
+      const userProfile = await this.getCurrentUserProfile(userId, session.id);
+
+      const payload = {
+        success: true,
+        token: newAccessToken,
+        _refreshToken: newRefreshToken,
+        user: userProfile,
+        session: {
+          id: session.id,
+          expiresAt: session.expiresAt,
+        },
+      };
+
+      if (this._recentRotationCache.size > 500) {
+        this._recentRotationCache.clear();
+      }
+      this._recentRotationCache.set(cacheKey, {
+        payload,
+        user: userProfile,
+        session: payload.session,
+        expiresAtMs: Date.now() + 5000,
+      });
+
+      return payload;
+    })();
+
+    this._pendingRefreshByKey.set(cacheKey, refreshPromise);
+    try {
+      return await refreshPromise;
+    } finally {
+      this._pendingRefreshByKey.delete(cacheKey);
+    }
   }
 
   /**
@@ -499,7 +700,7 @@ class AuthService {
 
     if (!this._isSupabaseAdminConfigured() || !this._isSupabaseAnonConfigured()) {
       throw new AppError(
-        'Password updates require an active Supabase Auth connection. Use Forgot Password via Email OTP or sign in with Google/OTP.',
+        'Password updates require an active Supabase Auth connection. Use Forgot Password on the sign-in screen to reset your password.',
         503,
         ErrorCodes.SERVICE_UNAVAILABLE
       );
@@ -530,6 +731,11 @@ class AuthService {
     if (revokeOtherSessions && typeof this.sessionService.revokeAllOtherSessions === 'function') {
       const revoked = await this.sessionService.revokeAllOtherSessions(userId, currentSessionId, 'PASSWORD_CHANGED');
       revokedCount = revoked?.count || 0;
+      for (const [key, entry] of this._recentRotationCache.entries()) {
+        if (entry?.user?.id === userId && entry?.session?.id !== currentSessionId) {
+          this._recentRotationCache.delete(key);
+        }
+      }
     }
 
     if (this.prisma?.securityAuditLog?.create) {
@@ -670,6 +876,7 @@ class AuthService {
    * @param {string} userId
    */
   async logoutAll(userId) {
+    this._clearRefreshCacheForSession(null, userId);
     return this.sessionService.revokeAllUserSessions(userId, 'USER_LOGOUT_ALL');
   }
 
@@ -717,6 +924,14 @@ class AuthService {
   async sendOtp({ identifier, type = null, purpose = 'LOGIN', ipAddress = null, userAgent = null }) {
     const { type: resolvedType, normalized, lookupKey, masked } = this._resolveIdentifierKey(identifier, type);
 
+    if (resolvedType === 'PHONE') {
+      throw new AppError(
+        'Phone OTP login is disabled because no SMS provider is configured. Please sign in with Google or Email and password.',
+        410,
+        ErrorCodes.BAD_REQUEST
+      );
+    }
+
     const numericCode = crypto.randomInt(100000, 999999).toString();
     const ttlMinutes = 5;
 
@@ -761,6 +976,14 @@ class AuthService {
     }
 
     const { type: resolvedType, normalized, lookupKey } = this._resolveIdentifierKey(identifier, type);
+
+    if (resolvedType === 'PHONE') {
+      throw new AppError(
+        'Phone OTP login is disabled because no SMS provider is configured. Please sign in with Google or Email and password.',
+        410,
+        ErrorCodes.BAD_REQUEST
+      );
+    }
 
     const verifyResult = await this.userRepo.verifyOtp({
       phoneNumber: lookupKey,
@@ -927,6 +1150,12 @@ class AuthService {
       }
     }
 
+    // Revoke all active application sessions on password reset so stale cookies/tokens fail immediately
+    this._clearRefreshCacheForSession(null, user.id);
+    if (typeof this.sessionService.revokeAllUserSessions === 'function') {
+      await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET').catch(() => {});
+    }
+
     // Send security notification email
     try {
       await this.emailService.sendAccountSecurityNotification({
@@ -988,7 +1217,11 @@ class AuthService {
         reason: googleReason,
       },
       emailPassword: { enabled: true },
-      otp: { enabled: true },
+      phoneOtp: { enabled: false, reason: 'SMS_PROVIDER_NOT_CONFIGURED' },
+      sessionPolicy: {
+        minPersistentDays: 7,
+        maxSessionHours: 720,
+      },
     };
 
     this._providerCache = {

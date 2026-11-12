@@ -321,7 +321,7 @@ function AppLayout() {
       {/* Slide-over Cart Drawer */}
       {!isAuthView && <CartDrawer />}
 
-      {/* Phone OTP & Demo Auth Modal (For in-place popups when needed) */}
+      {/* Authentication Modal (Google OAuth & Email/Password) */}
       <AuthModal />
 
       {/* Mobile Floating Pill Bottom Navigation Bar */}

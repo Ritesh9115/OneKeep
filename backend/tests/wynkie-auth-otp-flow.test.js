@@ -1,12 +1,24 @@
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
+const http = require('http');
+const { PassThrough } = require('stream');
 const AuthService = require('../src/modules/auth/auth.service');
+const AuthController = require('../src/modules/auth/auth.controller');
 const UserRepository = require('../src/repositories/UserRepository');
 const SessionService = require('../src/modules/auth/session.service');
-const { verifyToken } = require('../src/infrastructure/auth/supabaseAuth');
+const { createTestToken } = require('../src/infrastructure/auth/supabaseAuth');
+const {
+  encryptRefreshPayload,
+  decryptRefreshPayload,
+  REFRESH_COOKIE_NAME,
+} = require('../src/modules/auth/sessionCookie');
+const {
+  verifyStandardWebhookSignature,
+  generateTestWebhookSignature,
+} = require('../src/modules/webhooks/webhook-verifier');
 
-describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
+describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh & Recovery)', () => {
   let authService;
   let challenges;
   let users;
@@ -47,7 +59,7 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
         },
       },
       user: {
-        findUnique: async ({ where, include }) => {
+        findUnique: async ({ where }) => {
           let u = null;
           if (where.id) u = users.get(where.id) || null;
           else if (where.email) {
@@ -65,6 +77,7 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
         },
       },
       authSession: {
+        findUnique: async ({ where }) => sessions.get(where.id) || null,
         findFirst: async ({ where }) => {
           for (const s of sessions.values()) {
             if (where.supabaseSessionId && s.supabaseSessionId === where.supabaseSessionId) {
@@ -74,10 +87,18 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
           return null;
         },
         create: async ({ data }) => {
-          const id = `sess_${Date.now()}`;
-          const record = { id, ...data };
+          const id = crypto.randomUUID();
+          const record = { id, createdAt: new Date(), ...data };
           sessions.set(id, record);
           return record;
+        },
+        update: async ({ where, data }) => {
+          const s = sessions.get(where.id);
+          if (s) {
+            Object.assign(s, data);
+            return s;
+          }
+          return null;
         },
       },
       $transaction: async (fn) => {
@@ -150,95 +171,202 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
     });
   });
 
-  it('rejects OTP dispatch when identifier is missing', async () => {
+  it('disables Phone OTP login completely when no SMS provider is configured', async () => {
     await assert.rejects(
-      () => authService.sendOtp({ identifier: '' }),
-      /Phone number or email address is required/
+      () => authService.sendOtp({ identifier: '9876543210', purpose: 'LOGIN' }),
+      /Phone OTP login is disabled/
+    );
+
+    await assert.rejects(
+      () => authService.verifyOtp({ identifier: '+919876543210', otp: '123456' }),
+      /Phone OTP login is disabled/
     );
   });
 
-  it('dispatches Phone OTP and returns challengeId with testOtpCode in dev', async () => {
-    const result = await authService.sendOtp({
-      identifier: '9876543210',
-      purpose: 'LOGIN',
+  it('seals and unseals HttpOnly refresh session cookies cleanly', () => {
+    const sealed = encryptRefreshPayload({
+      sessionId: 'sess-123',
+      refreshToken: 'rt_supabase_secret',
+      userId: 'user-123',
+    });
+    assert.ok(sealed.startsWith('v1.'));
+    assert.ok(!sealed.includes('rt_supabase_secret'));
+
+    const unsealed = decryptRefreshPayload(sealed);
+    assert.deepEqual(unsealed, {
+      sessionId: 'sess-123',
+      refreshToken: 'rt_supabase_secret',
+      userId: 'user-123',
     });
 
-    assert.equal(result.success, true);
-    assert.equal(result.type, 'PHONE');
-    assert.ok(result.challengeId);
-    assert.ok(result.targetMasked.includes('*'));
-    assert.ok(result.testOtpCode, 'testOtpCode must be returned in non-prod');
-    assert.equal(result.expiresInSeconds, 300);
+    assert.equal(decryptRefreshPayload(`${sealed}tamper`), null);
   });
 
-  it('verifies Phone OTP, registers new user, and generates valid JWT session', async () => {
-    const phone = '+919876543210';
-    const sendRes = await authService.sendOtp({ identifier: phone });
-    const otp = sendRes.testOtpCode;
+  it('persists >= 7-day sessions (30 days), rotates Supabase tokens on refresh, and blocks revoked sessions', async () => {
+    const userId = crypto.randomUUID();
+    const initialAccessToken = createTestToken({ sub: userId, email: 'persist@example.com' });
+    const rotatedAccessToken = createTestToken({ sub: userId, email: 'persist@example.com' });
 
-    // Reject wrong OTP
-    await assert.rejects(
-      () => authService.verifyOtp({ identifier: phone, otp: '111111' }),
-      /Invalid or expired verification code/
+    const mockAnon = {
+      auth: {
+        signInWithPassword: async () => ({
+          data: {
+            user: {
+              id: userId,
+              email: 'persist@example.com',
+              user_metadata: { display_name: 'Persistent Buyer' },
+              app_metadata: { provider: 'email' },
+            },
+            session: {
+              access_token: initialAccessToken,
+              refresh_token: 'rt_initial_1',
+            },
+          },
+          error: null,
+        }),
+        refreshSession: async ({ refresh_token }) => {
+          assert.equal(refresh_token, 'rt_initial_1');
+          return {
+            data: {
+              session: {
+                access_token: rotatedAccessToken,
+                refresh_token: 'rt_rotated_2',
+              },
+            },
+            error: null,
+          };
+        },
+      },
+    };
+
+    const userRepo = new UserRepository(authService.userRepo.prisma);
+    const svc = new AuthService({
+      userRepository: userRepo,
+      sessionService: authService.sessionService,
+      emailService: authService.emailService,
+      supabaseAnon: mockAnon,
+    });
+    const controller = new AuthController(svc);
+
+    // Capture cookies set by controller without leaking refresh token into JSON
+    const cookiesSet = [];
+    const req = {
+      body: { email: 'persist@example.com', password: 'StrongPassword@2026' },
+      headers: { host: 'shop.wynkie.in', 'x-forwarded-proto': 'https', 'user-agent': 'Vitest/1.0' },
+      ip: '127.0.0.1',
+    };
+    let jsonPayload = null;
+    const res = {
+      cookie: (name, val, opts) => cookiesSet.push({ name, val, opts }),
+      clearCookie: () => {},
+      status: () => res,
+      json: (body) => {
+        jsonPayload = body;
+        return body;
+      },
+    };
+
+    await controller.loginWithPassword(req, res, (err) => {
+      throw err;
+    });
+
+    assert.equal(jsonPayload.success, true);
+    assert.equal(jsonPayload.data.token, initialAccessToken);
+    assert.equal(jsonPayload.data._refreshToken, undefined);
+
+    const rtCookie = cookiesSet.find((c) => c.name === REFRESH_COOKIE_NAME);
+    assert.ok(rtCookie, 'Expected HttpOnly refresh cookie to be set');
+    assert.equal(rtCookie.opts.httpOnly, true);
+    assert.equal(rtCookie.opts.secure, true);
+    assert.ok(rtCookie.opts.maxAge >= 7 * 24 * 60 * 60 * 1000, 'Session cookie maxAge must be >= 7 days');
+
+    // Verify PostgreSQL AuthSession ceiling is >= 7 days (30 days)
+    const sessionExpiryMs = new Date(jsonPayload.data.session.expiresAt).getTime() - Date.now();
+    assert.ok(sessionExpiryMs >= 7 * 24 * 60 * 60 * 1000);
+
+    // Refresh using HttpOnly cookie
+    const refreshedCookies = [];
+    let refreshResponse = null;
+    await controller.refreshSession(
+      {
+        headers: {
+          cookie: `${REFRESH_COOKIE_NAME}=${encodeURIComponent(rtCookie.val)}`,
+          host: 'shop.wynkie.in',
+          'x-forwarded-proto': 'https',
+        },
+      },
+      {
+        cookie: (name, val, opts) => refreshedCookies.push({ name, val, opts }),
+        clearCookie: () => {},
+        status: () => ({ json: (b) => { refreshResponse = b; } }),
+      },
+      (err) => {
+        throw err;
+      }
     );
 
-    // Accept valid OTP
-    const verifyRes = await authService.verifyOtp({
-      identifier: phone,
-      otp,
-      displayName: 'Aarav Tester',
-    });
+    assert.equal(refreshResponse.success, true);
+    assert.equal(refreshResponse.data.token, rotatedAccessToken);
+    assert.equal(refreshResponse.data.user.displayName, 'Persistent Buyer');
+    assert.equal(refreshedCookies[0].name, REFRESH_COOKIE_NAME);
 
-    assert.equal(verifyRes.success, true);
-    assert.ok(verifyRes.token, 'Must return signed JWT token');
-    assert.ok(verifyRes.user, 'Must return user profile');
-    assert.equal(verifyRes.user.phoneNumber, phone);
-    assert.equal(verifyRes.user.displayName, 'Aarav Tester');
-    assert.ok(verifyRes.session.id, 'Must return application session ID');
-
-    // Cryptographically verify the issued JWT token
-    const tokenClaims = await verifyToken(verifyRes.token);
-    assert.equal(tokenClaims.phoneNumber, phone);
-    assert.equal(tokenClaims.userId, verifyRes.user.id);
+    // Revoking session immediately blocks refresh
+    await svc.revokeSession(userId, jsonPayload.data.session.id);
+    await assert.rejects(
+      () => svc.refreshSession(decryptRefreshPayload(refreshedCookies[0].val)),
+      /Session has been revoked/
+    );
   });
 
-  it('dispatches Email OTP and triggers branded transactional email', async () => {
-    const email = 'priya.sharma@example.com';
-    const sendRes = await authService.sendOtp({ identifier: email, purpose: 'LOGIN' });
+  it('handles unverified email sign-in errors and duplicate email signup cleanly', async () => {
+    const mockAnon = {
+      auth: {
+        signInWithPassword: async () => ({
+          data: { user: null, session: null },
+          error: { code: 'email_not_confirmed', message: 'Email not confirmed' },
+        }),
+        signUp: async () => ({
+          data: { user: { id: crypto.randomUUID(), identities: [] }, session: null },
+          error: null,
+        }),
+      },
+    };
 
-    assert.equal(sendRes.success, true);
-    assert.equal(sendRes.type, 'EMAIL');
-    assert.ok(sendRes.testOtpCode);
-    assert.equal(sentEmails.length, 1);
-    assert.equal(sentEmails[0].to, email);
-    assert.equal(sentEmails[0].actionType, 'signup');
-    assert.equal(sentEmails[0].token, sendRes.testOtpCode);
-
-    // Verify email OTP
-    const verifyRes = await authService.verifyOtp({
-      identifier: email,
-      otp: sendRes.testOtpCode,
+    const svc = new AuthService({
+      userRepository: authService.userRepo,
+      sessionService: authService.sessionService,
+      emailService: authService.emailService,
+      supabaseAnon: mockAnon,
     });
 
-    assert.equal(verifyRes.success, true);
-    assert.equal(verifyRes.user.email, email);
+    await assert.rejects(
+      () => svc.loginWithPassword({ email: 'unverified@example.com', password: 'Password123!' }),
+      /verify your email address/
+    );
+
+    await assert.rejects(
+      () => svc.signupWithPassword({ email: 'existing@example.com', password: 'Password123!' }),
+      /account with this email already exists/
+    );
   });
 
   it('handles Password Reset request and confirmation with security notification', async () => {
-    // 1. First register a user
     const email = 'user.reset@example.com';
-    const regRes = await authService.sendOtp({ identifier: email });
-    await authService.verifyOtp({ identifier: email, otp: regRes.testOtpCode });
-    sentEmails.length = 0; // Clear email log
+    const user = await authService.userRepo.bootstrapUserFromAuth({
+      authId: crypto.randomUUID(),
+      email,
+      displayName: 'Reset User',
+      provider: 'email',
+    });
+    assert.ok(user.id);
+    sentEmails.length = 0;
 
-    // 2. Request password reset
     const resetReq = await authService.requestPasswordReset({ email });
     assert.equal(resetReq.success, true);
     assert.equal(sentEmails.length, 1);
     assert.equal(sentEmails[0].actionType, 'recovery');
     const resetOtp = sentEmails[0].token;
 
-    // 3. Confirm password reset
     const confirmRes = await authService.confirmPasswordReset({
       email,
       otp: resetOtp,
@@ -246,12 +374,11 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
     });
 
     assert.equal(confirmRes.success, true);
-    // Security notification dispatched
     assert.equal(sentEmails.length, 2);
     assert.equal(sentEmails[1].actionType, 'password_changed_notification');
   });
 
-  it('discovers public auth provider readiness without exposing secrets and reflects Google toggle', async () => {
+  it('discovers public auth provider readiness without exposing secrets and disables phoneOtp', async () => {
     const prevUrl = process.env.SUPABASE_URL;
     const prevKey = process.env.SUPABASE_ANON_KEY;
     try {
@@ -268,6 +395,8 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
       assert.equal(disabledRes.google.enabled, false);
       assert.equal(disabledRes.google.authorizeUrlBase, null);
       assert.equal(disabledRes.google.reason, 'GOOGLE_PROVIDER_DISABLED_IN_SUPABASE');
+      assert.equal(disabledRes.phoneOtp.enabled, false);
+      assert.equal(disabledRes.sessionPolicy.minPersistentDays, 7);
 
       authService._providerCache = null;
       const enabledRes = await authService.getAuthProviders({
@@ -284,5 +413,120 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
       process.env.SUPABASE_ANON_KEY = prevKey;
       authService._providerCache = null;
     }
+  });
+
+  it('coalesces simultaneous /auth/refresh calls to prevent multi-tab rotation races and allows cookie-backed logout', async () => {
+    const userId = crypto.randomUUID();
+    const initialAccessToken = createTestToken({ sub: userId, email: 'multitab@example.com' });
+    const rotatedAccessToken = createTestToken({ sub: userId, email: 'multitab@example.com' });
+    let upstreamRefreshCount = 0;
+
+    const mockAnon = {
+      auth: {
+        signInWithPassword: async () => ({
+          data: {
+            user: {
+              id: userId,
+              email: 'multitab@example.com',
+              user_metadata: { display_name: 'Multi Tab Buyer' },
+              app_metadata: { provider: 'email' },
+            },
+            session: {
+              access_token: initialAccessToken,
+              refresh_token: 'rt_single_1',
+            },
+          },
+          error: null,
+        }),
+        refreshSession: async ({ refresh_token }) => {
+          upstreamRefreshCount += 1;
+          await new Promise((r) => setTimeout(r, 15));
+          assert.equal(refresh_token, 'rt_single_1');
+          return {
+            data: {
+              session: {
+                access_token: rotatedAccessToken,
+                refresh_token: 'rt_single_2',
+              },
+            },
+            error: null,
+          };
+        },
+      },
+    };
+
+    const svc = new AuthService({
+      userRepository: authService.userRepo,
+      sessionService: authService.sessionService,
+      emailService: authService.emailService,
+      supabaseAnon: mockAnon,
+    });
+    const controller = new AuthController(svc);
+
+    const cookiesSet = [];
+    let loginBody = null;
+    await controller.loginWithPassword(
+      {
+        body: { email: 'multitab@example.com', password: 'StrongPassword@2026' },
+        headers: { host: 'localhost:4000' },
+        ip: '127.0.0.1',
+      },
+      {
+        cookie: (name, val, opts) => cookiesSet.push({ name, val, opts }),
+        clearCookie: () => {},
+        status: () => ({ json: (b) => { loginBody = b; } }),
+      },
+      (err) => { throw err; }
+    );
+
+    const unsealed = decryptRefreshPayload(cookiesSet[0].val);
+    const [r1, r2] = await Promise.all([svc.refreshSession(unsealed), svc.refreshSession(unsealed)]);
+    assert.equal(upstreamRefreshCount, 1, 'Expected simultaneous refresh requests to hit upstream Supabase only once');
+    assert.equal(r1.token, rotatedAccessToken);
+    assert.equal(r2.token, rotatedAccessToken);
+
+    // Cookie-only logout succeeds cleanly even without an active Bearer JWT and revokes session
+    const clearedCookies = [];
+    let logoutBody = null;
+    await controller.logout(
+      {
+        auth: null,
+        headers: {
+          cookie: `${REFRESH_COOKIE_NAME}=${encodeURIComponent(cookiesSet[0].val)}`,
+          host: 'localhost:4000',
+        },
+      },
+      {
+        clearCookie: (name) => clearedCookies.push(name),
+        status: () => ({ json: (b) => { logoutBody = b; } }),
+      },
+      (err) => { throw err; }
+    );
+
+    assert.equal(logoutBody.success, true);
+    assert.ok(clearedCookies.includes(REFRESH_COOKIE_NAME));
+    await assert.rejects(() => svc.refreshSession(unsealed), /Session has been revoked/);
+    assert.equal(loginBody.success, true);
+  });
+
+  it('verifies Standard Webhooks signatures for both v1,whsec_ and whsec_ secret formats', () => {
+    const rawKey = crypto.randomBytes(32).toString('base64');
+    const whsecSecret = `whsec_${rawKey}`;
+    const v1Secret = `v1,whsec_${rawKey}`;
+    const body = JSON.stringify({ user: { email: 'buyer@wynkie.in' }, email_data: { email_action_type: 'signup' } });
+    const msgId = 'msg_123456';
+    const ts = Math.floor(Date.now() / 1000);
+
+    const sig = generateTestWebhookSignature(msgId, ts, body, whsecSecret);
+    const headers = {
+      'webhook-id': msgId,
+      'webhook-timestamp': String(ts),
+      'webhook-signature': sig,
+    };
+
+    const wrongSecret = `v1,whsec_${crypto.randomBytes(32).toString('base64')}`;
+    assert.equal(verifyStandardWebhookSignature(body, headers, whsecSecret), true);
+    assert.equal(verifyStandardWebhookSignature(body, headers, v1Secret), true);
+    assert.equal(verifyStandardWebhookSignature(body, headers, wrongSecret), false);
   });
 });

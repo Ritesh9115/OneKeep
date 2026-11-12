@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { authService } from '../services/api/authService';
+import {
+  setAuthToken,
+  getAuthToken,
+  setSessionRefreshHandler,
+  subscribeAuthSync,
+} from '../services/api/apiClient';
 import { clearViewerQueryCache } from '../lib/queryClient';
 
 export const AuthContext = createContext(undefined);
@@ -8,6 +14,14 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
+  const refreshSessionToken = useCallback(async () => {
+    const refreshed = await authService.refreshSession();
+    if (refreshed?.user) {
+      setUser(refreshed.user);
+    }
+    return refreshed?.token || null;
+  }, []);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -23,24 +37,74 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    setSessionRefreshHandler(refreshSessionToken);
+    return () => setSessionRefreshHandler(null);
+  }, [refreshSessionToken]);
+
+  useEffect(() => {
     let isMounted = true;
-    authService
-      .getMe()
-      .then((profile) => {
-        if (isMounted) {
-          setUser(profile);
-          setIsLoading(false);
+
+    const restoreSession = async () => {
+      try {
+        // 1. Check /auth/me when an in-memory access JWT is already active (or mocked in tests)
+        const hasInitialToken = Boolean(getAuthToken());
+        const profile = await authService.getMe(
+          undefined,
+          hasInitialToken ? undefined : { skipAuthRefresh: true }
+        );
+        if (profile) {
+          if (isMounted) {
+            setUser(profile);
+            setIsLoading(false);
+          }
+          return;
         }
-      })
-      .catch(() => {
+
+        // 2. Restore via single authoritative rotating backend HttpOnly cookie (`wynkie_rt`)
+        if (!hasInitialToken) {
+          try {
+            const refreshed = await authService.refreshSession();
+            if (isMounted && refreshed?.user) {
+              setUser(refreshed.user);
+              setIsLoading(false);
+              return;
+            }
+          } catch {
+            // No valid persistent session exists; proceed logged out
+          }
+        }
+
         if (isMounted) {
           setUser(null);
           setIsLoading(false);
         }
-      });
+      } catch {
+        if (isMounted) {
+          setUser(null);
+          setIsLoading(false);
+        }
+      }
+    };
+
+    restoreSession();
+
+    // Synchronize auth state cleanly across open tabs without persisting tokens in localStorage
+    const unsubscribeSync = subscribeAuthSync((msg) => {
+      if (!isMounted || !msg) return;
+      if (msg.type === 'LOGOUT') {
+        setAuthToken(null);
+        clearViewerQueryCache();
+        setUser(null);
+        setIsLoading(false);
+      } else if (msg.type === 'TOKEN_REFRESHED' && msg.user) {
+        setUser(msg.user);
+        setIsLoading(false);
+      }
+    });
 
     return () => {
       isMounted = false;
+      unsubscribeSync();
     };
   }, []);
 
@@ -53,11 +117,11 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('wynkie:profile-updated', handleProfileUpdated);
   }, [refreshUser]);
 
-  const loginWithToken = async (token) => {
+  const loginWithToken = async (token, refreshToken = null) => {
     setIsLoading(true);
     try {
       clearViewerQueryCache();
-      const bootstrapped = await authService.bootstrapSession(token);
+      const bootstrapped = await authService.bootstrapSession(token, refreshToken);
       let fullProfile = bootstrapped?.user || bootstrapped;
       try {
         const me = await authService.getMe();
@@ -68,19 +132,6 @@ export function AuthProvider({ children }) {
       setUser(fullProfile);
       setIsAuthModalOpen(false);
       return fullProfile;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const loginWithOtp = async (params) => {
-    setIsLoading(true);
-    try {
-      clearViewerQueryCache();
-      const result = await authService.verifyOtp(params);
-      setUser(result.user);
-      setIsAuthModalOpen(false);
-      return result;
     } finally {
       setIsLoading(false);
     }
@@ -112,6 +163,10 @@ export function AuthProvider({ children }) {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const signInWithGoogle = async (options) => {
+    return authService.signInWithGoogle(options);
   };
 
   const logout = async () => {
@@ -154,9 +209,10 @@ export function AuthProvider({ children }) {
         isLoading,
         isAuthModalOpen,
         login: loginWithToken,
-        loginWithOtp,
         loginWithPassword,
         signupWithPassword,
+        signInWithGoogle,
+        refreshSession: refreshSessionToken,
         refreshUser,
         setUser,
         logout,

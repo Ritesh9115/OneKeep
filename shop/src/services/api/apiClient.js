@@ -1,7 +1,7 @@
 // =========================================================================
 // WYNKIE — Core HTTP & API Client
-// Handles standard envelopes, guest cart tokens, session tokens,
-// request cancellation, timeout, and normalized error responses.
+// Handles standard envelopes, guest cart tokens, in-memory short-lived JWTs,
+// single-flight refresh on 401 expiry, request cancellation, and errors.
 // =========================================================================
 
 export class ApiError extends Error {
@@ -24,54 +24,162 @@ export function isValidJwt(token) {
   return parts.length === 3 && parts.every((part) => part.length > 0);
 }
 
-// In-memory auth token store (prevents token leakage in localStorage)
+// In-memory short-lived access JWT store (never persisted as custom long-lived credential)
 let activeAuthToken = null;
 let guestCartToken = null;
+let sessionRefreshHandler = null;
+let activeRefreshPromise = null;
+let lastTokenUpdateAt = 0;
 
 const GUEST_CART_STORAGE_KEY = 'wynkie_guest_cart_token';
-const AUTH_TOKEN_STORAGE_KEY = 'wynkie_auth_token';
+const LEGACY_AUTH_TOKEN_STORAGE_KEY = 'wynkie_auth_token';
+const AUTH_SYNC_CHANNEL_NAME = 'wynkie_auth_sync';
+const AUTH_REFRESH_LOCK_NAME = 'wynkie_auth_refresh';
 
-// Initialize tokens from storage if available
+const authSyncListeners = new Set();
+let authBroadcastChannel = null;
+
+function scrubLegacyAuthStorage() {
+  try {
+    localStorage.removeItem(LEGACY_AUTH_TOKEN_STORAGE_KEY);
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const key = localStorage.key(i);
+      if (key && /^sb-.*-auth-token/.test(key)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // ignore storage unavailability
+  }
+}
+
+function getAuthSyncChannel() {
+  if (authBroadcastChannel) return authBroadcastChannel;
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      authBroadcastChannel = new BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+      authBroadcastChannel.onmessage = (event) => {
+        const msg = event?.data;
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'TOKEN_REFRESHED' && isValidJwt(msg.token)) {
+          activeAuthToken = msg.token;
+          lastTokenUpdateAt = Date.now();
+        } else if (msg.type === 'LOGOUT') {
+          activeAuthToken = null;
+          lastTokenUpdateAt = Date.now();
+        }
+        for (const listener of authSyncListeners) {
+          try {
+            listener(msg);
+          } catch {
+            // ignore listener error
+          }
+        }
+      };
+    } catch {
+      authBroadcastChannel = null;
+    }
+  }
+  return authBroadcastChannel;
+}
+
+export function broadcastAuthSync(message) {
+  const channel = getAuthSyncChannel();
+  if (!channel) return;
+  try {
+    channel.postMessage(message);
+  } catch {
+    // ignore broadcast errors
+  }
+}
+
+export function subscribeAuthSync(listener) {
+  if (typeof listener !== 'function') return () => {};
+  getAuthSyncChannel();
+  authSyncListeners.add(listener);
+  return () => {
+    authSyncListeners.delete(listener);
+  };
+}
+
+// Remove any legacy bearer token left over from earlier versions & hydrate guest token
 try {
   guestCartToken = localStorage.getItem(GUEST_CART_STORAGE_KEY);
-  const storedAuth = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
-  if (isValidJwt(storedAuth)) {
-    activeAuthToken = storedAuth;
-  } else if (storedAuth) {
-    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    activeAuthToken = null;
-  }
+  scrubLegacyAuthStorage();
 } catch {
-  // ignore
+  // ignore storage unavailability
 }
 
 export function setAuthToken(token) {
   if (isValidJwt(token)) {
     activeAuthToken = token;
-    try {
-      localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
-    } catch {}
+    lastTokenUpdateAt = Date.now();
   } else {
     activeAuthToken = null;
-    try {
-      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    } catch {}
+    lastTokenUpdateAt = Date.now();
   }
+  scrubLegacyAuthStorage();
 }
 
 export function getAuthToken() {
-  if (!activeAuthToken && typeof localStorage !== 'undefined') {
-    try {
-      const stored = localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
-      if (isValidJwt(stored)) {
-        activeAuthToken = stored;
-      } else if (stored) {
-        localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-        activeAuthToken = null;
-      }
-    } catch {}
-  }
   return activeAuthToken;
+}
+
+/**
+ * Registers the single-flight session refresh handler used when an access JWT expires.
+ * Expected to return a fresh valid access JWT string or null.
+ */
+export function setSessionRefreshHandler(handler) {
+  sessionRefreshHandler = typeof handler === 'function' ? handler : null;
+}
+
+async function runWithCrossTabRefreshLock(taskFn) {
+  const locksApi = typeof navigator !== 'undefined' ? navigator?.locks : null;
+  if (locksApi && typeof locksApi.request === 'function') {
+    return locksApi.request(AUTH_REFRESH_LOCK_NAME, () => taskFn());
+  }
+  return taskFn();
+}
+
+export async function runSerializedSessionRefresh(taskFn) {
+  if (activeRefreshPromise) return activeRefreshPromise;
+
+  const invokedAt = Date.now();
+  const staleTokenAtStart = activeAuthToken;
+
+  activeRefreshPromise = runWithCrossTabRefreshLock(async () => {
+    // If another tab refreshed while we waited for the lock and pushed a newer token via BroadcastChannel,
+    // adopt it immediately without firing a competing /auth/refresh rotation request.
+    if (
+      lastTokenUpdateAt > invokedAt &&
+      isValidJwt(activeAuthToken) &&
+      activeAuthToken !== staleTokenAtStart
+    ) {
+      return { token: activeAuthToken, adoptedFromPeerTab: true };
+    }
+
+    const result = await taskFn();
+    return result;
+  }).finally(() => {
+    activeRefreshPromise = null;
+  });
+
+  return activeRefreshPromise;
+}
+
+async function attemptSingleFlightRefresh() {
+  if (!sessionRefreshHandler) return null;
+  try {
+    const result = await sessionRefreshHandler();
+    const newToken = typeof result === 'string' ? result : result?.token;
+    if (isValidJwt(newToken)) {
+      setAuthToken(newToken);
+      return newToken;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function setGuestToken(token) {
@@ -96,7 +204,14 @@ export function getGuestToken() {
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
 
 export async function apiRequest(endpoint, options = {}) {
-  const { timeoutMs = 15000, params, headers: customHeaders, ...fetchOptions } = options;
+  const {
+    timeoutMs = 15000,
+    params,
+    headers: customHeaders,
+    skipAuthRefresh = false,
+    _isRetry = false,
+    ...fetchOptions
+  } = options;
 
   let url = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
@@ -118,7 +233,7 @@ export async function apiRequest(endpoint, options = {}) {
     headers.set('Content-Type', 'application/json');
   }
 
-  // Attach Authorization header only if a valid JWT is present
+  // Attach Authorization header only if a valid short-lived JWT is in memory
   if (isValidJwt(activeAuthToken) && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${activeAuthToken}`);
   }
@@ -144,7 +259,7 @@ export async function apiRequest(endpoint, options = {}) {
     const response = await fetch(url, {
       ...fetchOptions,
       headers,
-      credentials: 'include', // Support HttpOnly auth and guest cookies
+      credentials: 'include', // Support HttpOnly rotating refresh & guest cookies
       signal: controller.signal,
     });
 
@@ -167,6 +282,28 @@ export async function apiRequest(endpoint, options = {}) {
     }
 
     if (!response.ok) {
+      // Single-flight transparent refresh on 401 when session cookie or Supabase refresh token exists
+      if (
+        response.status === 401 &&
+        !skipAuthRefresh &&
+        !_isRetry &&
+        sessionRefreshHandler &&
+        !String(endpoint).includes('/auth/refresh') &&
+        !String(endpoint).includes('/auth/login')
+      ) {
+        const refreshedToken = await attemptSingleFlightRefresh();
+        if (refreshedToken) {
+          return apiRequest(endpoint, {
+            ...options,
+            headers: {
+              ...(customHeaders || {}),
+              Authorization: `Bearer ${refreshedToken}`,
+            },
+            _isRetry: true,
+          });
+        }
+      }
+
       if (response.status === 401 && activeAuthToken) {
         setAuthToken(null);
       }
@@ -197,4 +334,3 @@ export async function apiRequest(endpoint, options = {}) {
     throw new ApiError(err.message || 'Network request failed', 'NETWORK_ERROR', 0);
   }
 }
-

@@ -16,9 +16,11 @@ const controller = new AuthController();
 router.get('/providers', controller.getProviders);
 router.post('/session/bootstrap', authRateLimiter, optionalAuth, controller.bootstrapSession);
 
-// 1b. Direct Authentication via Password / OTP (Phone / Email)
+// 1b. Direct Authentication via Password / Refresh / Verification
 router.post('/login', authRateLimiter, controller.loginWithPassword);
 router.post('/signup', authRateLimiter, controller.signupWithPassword);
+router.post('/refresh', authRateLimiter, controller.refreshSession);
+router.post('/resend-verification', authRateLimiter, controller.resendVerification);
 router.post('/otp/send', authRateLimiter, controller.sendOtp);
 router.post('/otp/verify', authRateLimiter, controller.verifyOtp);
 
@@ -40,8 +42,8 @@ router.post('/sessions/revoke-others', authenticate, requireActiveUser, sensitiv
 // 4. Revoke Individual Device Session
 router.delete('/sessions/:sessionId', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.revokeSession);
 
-// 5. Logout Current Application Session
-router.post('/logout', authenticate, controller.logout);
+// 5. Logout Current Application Session (supports Bearer JWT or active wynkie_rt cookie)
+router.post('/logout', optionalAuth, controller.logout);
 
 // 6. Logout All Devices / Sessions
 router.post('/logout-all', authenticate, sensitiveActionRateLimiter, controller.logoutAll);

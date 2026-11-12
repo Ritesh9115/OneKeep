@@ -7,7 +7,8 @@ const crypto = require('crypto');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
-// Strict 30-day absolute application session lifetime (720 hours)
+// Strict 30-day absolute application session lifetime (720 hours >= 7-day minimum requirement)
+const MIN_PERSISTENT_SESSION_DAYS = 7;
 const ABSOLUTE_SESSION_LIFETIME_HOURS = 720;
 const ABSOLUTE_SESSION_LIFETIME_MS = ABSOLUTE_SESSION_LIFETIME_HOURS * 60 * 60 * 1000;
 
@@ -415,3 +416,6 @@ class SessionService {
 }
 
 module.exports = SessionService;
+module.exports.MIN_PERSISTENT_SESSION_DAYS = MIN_PERSISTENT_SESSION_DAYS;
+module.exports.ABSOLUTE_SESSION_LIFETIME_HOURS = ABSOLUTE_SESSION_LIFETIME_HOURS;
+module.exports.ABSOLUTE_SESSION_LIFETIME_MS = ABSOLUTE_SESSION_LIFETIME_MS;
