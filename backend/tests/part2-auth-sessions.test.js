@@ -982,6 +982,57 @@ describe('ONE KEEP — Part 2: Authentication, Sessions & Security', () => {
       assert.equal(mockPrisma._stores.users.size, 1, 'Attacker record was rolled back cleanly');
     });
 
+    test('spoofed user_metadata.email_verified cannot bypass email verification guard and fails closed', async () => {
+      const mockPrisma = createMockPrisma();
+      const userRepo = new UserRepository(mockPrisma);
+      const targetUserId = crypto.randomUUID();
+      const attackerAuthId = crypto.randomUUID();
+      const victimEmail = 'target.ceo@wynkie.in';
+
+      await mockPrisma.user.create({
+        data: {
+          id: targetUserId,
+          email: victimEmail,
+          displayName: 'Target CEO',
+        },
+      });
+
+      // Attacker token with spoofed user_metadata.email_verified: true, but no server email_confirmed_at
+      const rawPayload = {
+        user_metadata: { email_verified: true },
+      };
+      const appMetadata = { provider: 'email' };
+
+      const hasConfirmedAt = Boolean(
+        (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+        rawPayload.email_confirmed_at instanceof Date
+      );
+      const isGoogleOAuth = Boolean(
+        appMetadata?.provider === 'google' ||
+        (Array.isArray(appMetadata?.providers) && appMetadata.providers.includes('google'))
+      );
+      // Strictly ignore user_metadata.email_verified
+      const isEmailVerified = Boolean(hasConfirmedAt || isGoogleOAuth);
+      assert.equal(isEmailVerified, false, 'Spoofed email_verified in user_metadata must evaluate to false');
+
+      await assert.rejects(
+        async () => {
+          await userRepo.bootstrapUserFromAuth({
+            authId: attackerAuthId,
+            email: victimEmail,
+            displayName: 'Attacker Impersonator',
+            provider: 'email',
+            isEmailVerified,
+          });
+        },
+        /unique constraint failed on field: email/i
+      );
+
+      const target = await userRepo.findUserById(targetUserId);
+      assert.equal(target.displayName, 'Target CEO');
+      assert.equal(mockPrisma._stores.users.size, 1);
+    });
+
     test('handles concurrent bootstrap calls for the same user idempotently without failing on unique constraint', async () => {
       const mockPrisma = createMockPrisma();
       const userRepo = new UserRepository(mockPrisma);

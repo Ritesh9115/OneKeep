@@ -91,12 +91,21 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
       // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
       if (!userContext && tokenPayload) {
         const rawPayload = tokenPayload.rawPayload || {};
-        const isEmailVerified = Boolean(
-          rawPayload.email_confirmed_at ||
-          tokenPayload.appMetadata?.provider === 'google' ||
-          rawPayload.user_metadata?.email_verified === true
+        const hasConfirmedAt = Boolean(
+          (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+          rawPayload.email_confirmed_at instanceof Date ||
+          (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
         );
-        const isPhoneVerified = Boolean(rawPayload.phone_confirmed_at);
+        const isGoogleOAuth = Boolean(
+          tokenPayload.appMetadata?.provider === 'google' ||
+          (Array.isArray(tokenPayload.appMetadata?.providers) && tokenPayload.appMetadata.providers.includes('google'))
+        );
+        // Security Invariant: Only trust server-authoritative verification data; client-supplied user_metadata is strictly ignored
+        const isEmailVerified = Boolean(hasConfirmedAt || isGoogleOAuth);
+        const isPhoneVerified = Boolean(
+          (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
+          rawPayload.phone_confirmed_at instanceof Date
+        );
 
         const bootstrappedUser = await userRepo.bootstrapUserFromAuth({
           authId,

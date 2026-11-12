@@ -172,12 +172,21 @@ class AuthService {
     const authId = tokenPayload.userId;
 
     const rawPayload = tokenPayload.rawPayload || {};
-    const isEmailVerified = Boolean(
-      rawPayload.email_confirmed_at ||
-      tokenPayload.appMetadata?.provider === 'google' ||
-      rawPayload.user_metadata?.email_verified === true
+    const hasConfirmedAt = Boolean(
+      (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+      rawPayload.email_confirmed_at instanceof Date ||
+      (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
     );
-    const isPhoneVerified = Boolean(rawPayload.phone_confirmed_at);
+    const isGoogleOAuth = Boolean(
+      tokenPayload.appMetadata?.provider === 'google' ||
+      (Array.isArray(tokenPayload.appMetadata?.providers) && tokenPayload.appMetadata.providers.includes('google'))
+    );
+    // Security Invariant: Only trust server-authoritative verification data; client-supplied user_metadata is strictly ignored
+    const isEmailVerified = Boolean(hasConfirmedAt || isGoogleOAuth);
+    const isPhoneVerified = Boolean(
+      (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
+      rawPayload.phone_confirmed_at instanceof Date
+    );
 
     // 1. Ensure canonical user exists in public.users
     const user = await this.userRepo.bootstrapUserFromAuth({

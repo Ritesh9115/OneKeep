@@ -760,4 +760,88 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
     assert.equal(sessions.get(bNew.session.sessionId).isRevoked, false, 'New session must be active');
     assert.equal(sessions.get(bOld.session.sessionId).isRevoked, true, 'Old session must remain revoked');
   });
+
+  it('strictly prevents spoofed user_metadata.email_verified from linking unverified email to existing account', async () => {
+    const victimUserId = crypto.randomUUID();
+    const attackerAuthId = crypto.randomUUID();
+    const victimEmail = 'victim.security@wynkie.in';
+
+    users.set(victimUserId, {
+      id: victimUserId,
+      email: victimEmail,
+      displayName: 'Legitimate Account Owner',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Attacker crafts an unconfirmed email signup token with spoofed user_metadata.email_verified = true
+    const spoofedTokenPayload = {
+      userId: attackerAuthId,
+      email: victimEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: {
+        email_verified: true, // Spoofed client-supplied metadata
+        full_name: 'Malicious Impersonator',
+      },
+      appMetadata: {
+        provider: 'email', // Email/password provider (not Google OAuth)
+      },
+      rawPayload: {
+        // Missing email_confirmed_at because email has NOT been confirmed with GoTrue
+        user_metadata: { email_verified: true },
+      },
+    };
+
+    // Bootstrap must reject the attempt due to unverified email collision and fail closed
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload: spoofedTokenPayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    // Ensure victim account was untouched
+    const victim = users.get(victimUserId);
+    assert.equal(victim.displayName, 'Legitimate Account Owner', 'Victim account profile must not be overwritten');
+    assert.equal(users.size, 1, 'Attacker record must not be created');
+  });
+
+  it('allows legitimate server-verified email login to link to existing account when email_confirmed_at is present', async () => {
+    const existingUserId = crypto.randomUUID();
+    const newAuthId = crypto.randomUUID();
+    const verifiedEmail = 'verified.owner@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: verifiedEmail,
+      displayName: 'Verified Member',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    const verifiedTokenPayload = {
+      userId: newAuthId,
+      email: verifiedEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Verified Member Updated' },
+      appMetadata: { provider: 'email' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T18:00:00.000Z', // Cryptographically server-authoritative timestamp
+      },
+    };
+
+    const result = await authService.bootstrapSession({
+      tokenPayload: verifiedTokenPayload,
+      deviceType: 'WEB',
+    });
+
+    assert.ok(result);
+    assert.equal(result.user.id, existingUserId, 'Must link to canonical existing user ID');
+    assert.equal(users.size, 1, 'Must not duplicate user rows');
+  });
 });
