@@ -7,6 +7,7 @@ const { verifyToken } = require('../../infrastructure/auth/supabaseAuth');
 const UserRepository = require('../../repositories/UserRepository');
 const SessionService = require('../../modules/auth/session.service');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
+const { sseTicketStore } = require('../../infrastructure/realtime/sseTicketStore');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -45,39 +46,50 @@ function extractBearerToken(req) {
  * @param {Object} [options]
  * @param {boolean} [options.optional=false] - If true, does not fail if token is missing
  */
-function createAuthMiddleware(options = { optional: false }) {
+function createAuthMiddleware(options = { optional: false, allowSseTicket: false }) {
   return async function authenticate(req, res, next) {
     try {
       const token = extractBearerToken(req);
+      let authId = null;
+      let tokenPayload = null;
+      let sessionIdFromTicket = null;
+      let aalFromTicket = null;
 
-      if (!token) {
+      if (!token && options.allowSseTicket && req.query?.ticket) {
+        const ticketData = await sseTicketStore.verifyTicket(req.query.ticket);
+        if (!ticketData || !ticketData.userId) {
+          throw new AppError('Authentication required: Invalid or expired SSE ticket', 401, ErrorCodes.AUTH_REQUIRED);
+        }
+        authId = ticketData.userId;
+        sessionIdFromTicket = ticketData.sessionId || null;
+        aalFromTicket = ticketData.aal || 'aal1';
+      } else if (!token) {
         if (options.optional) {
           req.auth = null;
           req.user = null;
           return next();
         }
         throw new AppError('Authentication required: Bearer token missing', 401, ErrorCodes.AUTH_REQUIRED);
-      }
-
-      // 1. Verify token signature, issuer, audience, and expiry
-      let tokenPayload;
-      try {
-        tokenPayload = await verifyToken(token);
-      } catch (tokenErr) {
-        if (options.optional) {
-          req.auth = null;
-          req.user = null;
-          return next();
+      } else {
+        // 1. Verify token signature, issuer, audience, and expiry
+        try {
+          tokenPayload = await verifyToken(token);
+        } catch (tokenErr) {
+          if (options.optional) {
+            req.auth = null;
+            req.user = null;
+            return next();
+          }
+          throw tokenErr;
         }
-        throw tokenErr;
+        authId = tokenPayload.userId;
       }
-      const authId = tokenPayload.userId;
 
       // 2. Resolve canonical internal user from database
       let userContext = await userRepo.findUserWithRolesAndPermissions(authId);
 
-      // If user does not exist in ONE KEEP database yet, bootstrap idempotently
-      if (!userContext) {
+      // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
+      if (!userContext && tokenPayload) {
         await userRepo.bootstrapUserFromAuth({
           authId,
           email: tokenPayload.email,
@@ -103,7 +115,7 @@ function createAuthMiddleware(options = { optional: false }) {
       }
 
       // 4. Resolve and validate ONE KEEP application session
-      const providerSessionId = tokenPayload.sessionId || null;
+      const providerSessionId = tokenPayload?.sessionId || null;
       const clientSessionId = req.headers['x-session-id'] || req.headers['x-onekeep-session'] || null;
       let session = null;
 
@@ -137,9 +149,9 @@ function createAuthMiddleware(options = { optional: false }) {
         permissions,
         districtCode: userContext.districtJurisdictionCode || null,
         vendorScopes: userContext.vendorScopes || [],
-        sessionId: session ? session.id : null,
+        sessionId: session ? session.id : sessionIdFromTicket,
         session,
-        aal: tokenPayload.aal || 'aal1',
+        aal: tokenPayload?.aal || aalFromTicket || 'aal1',
         isCoreAdmin,
         isDistrictAdmin,
         rawTokenPayload: tokenPayload,
@@ -169,8 +181,9 @@ function createAuthMiddleware(options = { optional: false }) {
 }
 
 module.exports = {
-  authenticate: createAuthMiddleware({ optional: false }),
-  optionalAuth: createAuthMiddleware({ optional: true }),
+  authenticate: createAuthMiddleware({ optional: false, allowSseTicket: false }),
+  authenticateSse: createAuthMiddleware({ optional: false, allowSseTicket: true }),
+  optionalAuth: createAuthMiddleware({ optional: true, allowSseTicket: false }),
   createAuthMiddleware,
   extractBearerToken,
 };

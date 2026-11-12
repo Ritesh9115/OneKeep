@@ -6,6 +6,8 @@
 
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { CartRepository } = require('../../repositories');
+const { CouponService } = require('../coupons/coupon.service');
+const { toPaise } = require('../../shared/utils/money');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -13,12 +15,115 @@ class CartService {
   /**
    * @param {Object} [deps]
    * @param {CartRepository} [deps.cartRepo]
+   * @param {CouponService} [deps.couponService]
    * @param {import('@prisma/client').PrismaClient} [deps.prisma]
    */
   constructor(deps = {}) {
     const prisma = deps.prisma || getPrismaClient();
     this.prisma = prisma;
     this.cartRepo = deps.cartRepo || new CartRepository(prisma);
+    this.couponService = deps.couponService || new CouponService({ prisma });
+  }
+
+  /**
+   * Re-evaluate any applied promo code on cart details, clearing stale/ineligible codes cleanly.
+   *
+   * @private
+   */
+  async _attachCouponEvaluation(detailedCart, userId = null) {
+    if (!detailedCart) return detailedCart;
+
+    if (!detailedCart.appliedCouponCode) {
+      return {
+        ...detailedCart,
+        vendorDiscountAmount: 0,
+        platformCouponDiscount: 0,
+        discountAmount: 0,
+        couponEvaluation: null,
+        couponNotice: null,
+      };
+    }
+
+    if (!Array.isArray(detailedCart.items) || detailedCart.items.length === 0) {
+      try {
+        await this.cartRepo.clearCoupon(detailedCart.id);
+      } catch (_) {}
+      return {
+        ...detailedCart,
+        appliedCouponCode: null,
+        appliedCouponCampaignId: null,
+        vendorDiscountAmount: 0,
+        platformCouponDiscount: 0,
+        discountAmount: 0,
+        couponEvaluation: null,
+        couponNotice: null,
+      };
+    }
+
+    const lineDetails = detailedCart.items.map((it) => ({
+      listingId: it.listingId,
+      listingVariantId: it.listingVariantId,
+      vendorId: it.vendorId,
+      categoryId: it.categoryId || null,
+      branchId: it.branchId || null,
+      subtotalPaise: toPaise(it.totalPrice ?? 0),
+    }));
+
+    try {
+      const evaluation = await this.couponService.evaluateCouponForLines({
+        userId,
+        couponCode: detailedCart.appliedCouponCode,
+        lineDetails,
+        throwOnInvalid: false,
+      });
+
+      if (evaluation.eligible) {
+        return {
+          ...detailedCart,
+          appliedCouponCampaignId: evaluation.campaignId || detailedCart.appliedCouponCampaignId,
+          vendorDiscountAmount: Number(evaluation.vendorDiscountAmount || 0),
+          platformCouponDiscount: Number(evaluation.platformCouponDiscount || 0),
+          discountAmount: Number(evaluation.discountAmount || 0),
+          couponEvaluation: {
+            eligible: true,
+            code: evaluation.code,
+            campaignId: evaluation.campaignId,
+            campaignName: evaluation.campaignName,
+            fundingSource: evaluation.fundingSource,
+            message: evaluation.message,
+            discountAmount: Number(evaluation.discountAmount || 0),
+            vendorDiscountAmount: Number(evaluation.vendorDiscountAmount || 0),
+            platformCouponDiscount: Number(evaluation.platformCouponDiscount || 0),
+          },
+          couponNotice: null,
+        };
+      }
+
+      // Coupon no longer meets eligibility/minimum after cart changes (Appendix D §4.4)
+      try {
+        await this.cartRepo.clearCoupon(detailedCart.id);
+      } catch (_) {}
+
+      return {
+        ...detailedCart,
+        appliedCouponCode: null,
+        appliedCouponCampaignId: null,
+        vendorDiscountAmount: 0,
+        platformCouponDiscount: 0,
+        discountAmount: 0,
+        couponEvaluation: null,
+        couponNotice: `Coupon ${detailedCart.appliedCouponCode} was removed: ${evaluation.message}`,
+      };
+    } catch (_) {
+      return {
+        ...detailedCart,
+        vendorDiscountAmount: 0,
+        platformCouponDiscount: 0,
+        discountAmount: 0,
+        couponEvaluation: null,
+        couponNotice: null,
+      };
+    }
   }
 
   /**
@@ -46,7 +151,10 @@ class CartService {
       guestToken,
     });
 
-    const detailedCart = await this.cartRepo.getCartWithDetails(cart.id);
+    const detailedCart = await this._attachCouponEvaluation(
+      await this.cartRepo.getCartWithDetails(cart.id),
+      userId
+    );
 
     return {
       cart: detailedCart,
@@ -90,7 +198,10 @@ class CartService {
       notes,
     });
 
-    const updatedCart = await this.cartRepo.getCartWithDetails(cart.id);
+    const updatedCart = await this._attachCouponEvaluation(
+      await this.cartRepo.getCartWithDetails(cart.id),
+      userId
+    );
 
     return {
       item,
@@ -143,7 +254,10 @@ class CartService {
       });
     }
 
-    const updatedCart = await this.cartRepo.getCartWithDetails(cart.id);
+    const updatedCart = await this._attachCouponEvaluation(
+      await this.cartRepo.getCartWithDetails(cart.id),
+      userId
+    );
 
     return {
       cart: updatedCart,
@@ -175,7 +289,10 @@ class CartService {
     }
 
     await this.cartRepo.removeItem({ cartId: cart.id, itemId });
-    const updatedCart = await this.cartRepo.getCartWithDetails(cart.id);
+    const updatedCart = await this._attachCouponEvaluation(
+      await this.cartRepo.getCartWithDetails(cart.id),
+      userId
+    );
 
     return {
       cart: updatedCart,
@@ -198,10 +315,84 @@ class CartService {
     });
 
     await this.cartRepo.clearCart(cart.id);
-    const updatedCart = await this.cartRepo.getCartWithDetails(cart.id);
+    const updatedCart = await this._attachCouponEvaluation(
+      await this.cartRepo.getCartWithDetails(cart.id),
+      userId
+    );
 
     return {
       cart: updatedCart,
+      isNewGuestToken,
+      rawGuestToken,
+    };
+  }
+
+  /**
+   * Validate and persist a promo coupon onto the active cart.
+   */
+  async applyCoupon({ userId = null, guestToken = null, couponCode }) {
+    const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
+      userId,
+      guestToken,
+    });
+
+    const detailedCart = await this.cartRepo.getCartWithDetails(cart.id);
+    if (!detailedCart.items || detailedCart.items.length === 0) {
+      throw new AppError('Add items to your cart before applying a coupon', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const lineDetails = detailedCart.items.map((it) => ({
+      listingId: it.listingId,
+      listingVariantId: it.listingVariantId,
+      vendorId: it.vendorId,
+      categoryId: it.categoryId || null,
+      branchId: it.branchId || null,
+      subtotalPaise: toPaise(it.totalPrice ?? 0),
+    }));
+
+    const evaluation = await this.couponService.evaluateCouponForLines({
+      userId,
+      couponCode,
+      lineDetails,
+      throwOnInvalid: true,
+    });
+
+    await this.cartRepo.applyCoupon({
+      cartId: cart.id,
+      couponCode: evaluation.code,
+      campaignId: evaluation.campaignId,
+    });
+
+    const refreshed = await this._attachCouponEvaluation(
+      await this.cartRepo.getCartWithDetails(cart.id),
+      userId
+    );
+
+    return {
+      cart: refreshed,
+      couponEvaluation: refreshed.couponEvaluation,
+      isNewGuestToken,
+      rawGuestToken,
+    };
+  }
+
+  /**
+   * Remove applied promo coupon from active cart.
+   */
+  async removeCoupon({ userId = null, guestToken = null }) {
+    const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
+      userId,
+      guestToken,
+    });
+
+    await this.cartRepo.clearCoupon(cart.id);
+    const refreshed = await this._attachCouponEvaluation(
+      await this.cartRepo.getCartWithDetails(cart.id),
+      userId
+    );
+
+    return {
+      cart: refreshed,
       isNewGuestToken,
       rawGuestToken,
     };

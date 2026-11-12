@@ -50,22 +50,27 @@ async function main() {
     // -----------------------------------------------------------------------
     console.log('2. Updating user_addresses RLS policy for purpose-bound Core Admin...');
     await client.query(`DROP POLICY IF EXISTS user_addresses_isolation ON user_addresses;`);
+    await client.query(`DROP POLICY IF EXISTS user_addresses_customer_crud ON user_addresses;`);
+    await client.query(`DROP POLICY IF EXISTS user_addresses_admin_select ON user_addresses;`);
     await client.query(`
-      CREATE POLICY user_addresses_isolation ON user_addresses
+      CREATE POLICY user_addresses_customer_crud ON user_addresses
         FOR ALL TO onekeep_app
+        USING (user_id = current_app_user_id())
+        WITH CHECK (user_id = current_app_user_id());
+
+      CREATE POLICY user_addresses_admin_select ON user_addresses
+        FOR SELECT TO onekeep_app
         USING (
-          user_id = current_app_user_id()
-          OR (
-            current_app_user_role() = 'CORE_ADMIN' 
-            AND NULLIF(current_setting('app.address_access_purpose', true), '') IS NOT NULL
-          )
-        )
-        WITH CHECK (
-          user_id = current_app_user_id()
-          OR (
-            current_app_user_role() = 'CORE_ADMIN' 
-            AND NULLIF(current_setting('app.address_access_purpose', true), '') IS NOT NULL
-          )
+          (current_app_user_role() = 'CORE_ADMIN')
+          AND (NULLIF(current_setting('app.is_core_admin', true), '') = 'true')
+          AND (NULLIF(current_setting('app.address_access_purpose', true), '') IN (
+            'FRAUD_INVESTIGATION',
+            'DISPUTE_RESOLUTION',
+            'STATUTORY_COMPLIANCE',
+            'SUPPORT_ESCALATION'
+          ))
+          AND (NULLIF(current_setting('app.address_target_user_id', true), '') IS NOT NULL)
+          AND (user_id = (NULLIF(current_setting('app.address_target_user_id', true), ''))::uuid)
         );
     `);
 
@@ -1161,7 +1166,7 @@ async function main() {
     await client.query(`
       CREATE POLICY social_posts_select ON social_posts FOR SELECT TO onekeep_app
         USING (
-          (visibility = 'PUBLIC' AND moderation_status = 'APPROVED' AND deleted_at IS NULL)
+          (visibility = 'PUBLIC' AND archived_at IS NULL AND moderation_status = 'APPROVED' AND deleted_at IS NULL)
           OR author_user_id = current_app_user_id()
           OR (author_vendor_id IS NOT NULL AND author_vendor_id = current_app_vendor_id())
           OR current_app_user_role() = 'CORE_ADMIN'
@@ -1185,7 +1190,7 @@ async function main() {
     await client.query(`
       CREATE POLICY post_media_select ON post_media FOR SELECT TO onekeep_app
         USING (
-          post_id IN (SELECT id FROM social_posts WHERE visibility = 'PUBLIC' AND moderation_status = 'APPROVED' AND deleted_at IS NULL)
+          post_id IN (SELECT id FROM social_posts WHERE visibility = 'PUBLIC' AND archived_at IS NULL AND moderation_status = 'APPROVED' AND deleted_at IS NULL)
           OR post_id IN (SELECT id FROM social_posts WHERE author_user_id = current_app_user_id())
           OR current_app_user_role() = 'CORE_ADMIN'
         );
@@ -1206,7 +1211,7 @@ async function main() {
     await client.query(`
       CREATE POLICY post_listing_tags_select ON post_listing_tags FOR SELECT TO onekeep_app
         USING (
-          post_id IN (SELECT id FROM social_posts WHERE visibility = 'PUBLIC' AND moderation_status = 'APPROVED' AND deleted_at IS NULL)
+          post_id IN (SELECT id FROM social_posts WHERE visibility = 'PUBLIC' AND archived_at IS NULL AND moderation_status = 'APPROVED' AND deleted_at IS NULL)
           OR post_id IN (SELECT id FROM social_posts WHERE author_user_id = current_app_user_id())
           OR current_app_user_role() = 'CORE_ADMIN'
         );
@@ -1520,6 +1525,172 @@ async function main() {
           user_id = current_app_user_id()
           OR (user_id IS NULL AND current_app_user_id() IS NULL)
           OR current_app_user_role() = 'CORE_ADMIN'
+        );
+    `);
+
+    // -----------------------------------------------------------------------
+    // 14. PHASE 6: COMMENT LIKES, USER BLOCKS, COUPONS, PARTNER APPLICATIONS
+    // -----------------------------------------------------------------------
+    console.log('14. Applying Phase 6 RLS policies (comment_likes, user_blocks, coupons, applications)...');
+
+    await client.query(`
+      ALTER TABLE IF EXISTS comment_likes ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE IF EXISTS user_blocks ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE IF EXISTS coupon_campaigns ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE IF EXISTS coupon_grants ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE IF EXISTS coupon_redemptions ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE IF EXISTS campaign_budget_ledger ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE IF EXISTS delivery_partner_applications ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE IF EXISTS advertising_inquiries ENABLE ROW LEVEL SECURITY;
+
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE comment_likes TO onekeep_app;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE user_blocks TO onekeep_app;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE coupon_campaigns TO onekeep_app;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE coupon_grants TO onekeep_app;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE coupon_redemptions TO onekeep_app;
+      GRANT SELECT, INSERT ON TABLE campaign_budget_ledger TO onekeep_app;
+      REVOKE UPDATE, DELETE ON TABLE campaign_budget_ledger FROM onekeep_app;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE delivery_partner_applications TO onekeep_app;
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE advertising_inquiries TO onekeep_app;
+    `);
+
+    // comment_likes
+    await client.query(`DROP POLICY IF EXISTS comment_likes_select ON comment_likes;`);
+    await client.query(`DROP POLICY IF EXISTS comment_likes_modify ON comment_likes;`);
+    await client.query(`
+      CREATE POLICY comment_likes_select ON comment_likes FOR SELECT TO onekeep_app USING (true);
+      CREATE POLICY comment_likes_modify ON comment_likes FOR ALL TO onekeep_app
+        USING (user_id = current_app_user_id() OR current_app_user_role() = 'CORE_ADMIN')
+        WITH CHECK (user_id = current_app_user_id() OR current_app_user_role() = 'CORE_ADMIN');
+    `);
+
+    // user_blocks
+    await client.query(`DROP POLICY IF EXISTS user_blocks_select ON user_blocks;`);
+    await client.query(`DROP POLICY IF EXISTS user_blocks_modify ON user_blocks;`);
+    await client.query(`
+      CREATE POLICY user_blocks_select ON user_blocks FOR SELECT TO onekeep_app
+        USING (
+          blocker_user_id = current_app_user_id()
+          OR blocked_user_id = current_app_user_id()
+          OR blocked_vendor_id = current_app_vendor_id()
+          OR current_app_user_role() = 'CORE_ADMIN'
+        );
+      CREATE POLICY user_blocks_modify ON user_blocks FOR ALL TO onekeep_app
+        USING (blocker_user_id = current_app_user_id() OR current_app_user_role() = 'CORE_ADMIN')
+        WITH CHECK (blocker_user_id = current_app_user_id() OR current_app_user_role() = 'CORE_ADMIN');
+    `);
+
+    // coupon_campaigns
+    await client.query(`DROP POLICY IF EXISTS coupon_campaigns_select ON coupon_campaigns;`);
+    await client.query(`DROP POLICY IF EXISTS coupon_campaigns_modify ON coupon_campaigns;`);
+    await client.query(`DROP POLICY IF EXISTS coupon_campaigns_insert ON coupon_campaigns;`);
+    await client.query(`DROP POLICY IF EXISTS coupon_campaigns_update ON coupon_campaigns;`);
+    await client.query(`DROP POLICY IF EXISTS coupon_campaigns_delete ON coupon_campaigns;`);
+    await client.query(`
+      CREATE POLICY coupon_campaigns_select ON coupon_campaigns FOR SELECT TO onekeep_app
+        USING (
+          status = 'ACTIVE'
+          OR vendor_id = current_app_vendor_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER')
+        );
+      CREATE POLICY coupon_campaigns_insert ON coupon_campaigns FOR INSERT TO onekeep_app
+        WITH CHECK (
+          vendor_id = current_app_vendor_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER')
+        );
+      CREATE POLICY coupon_campaigns_update ON coupon_campaigns FOR UPDATE TO onekeep_app
+        USING (
+          vendor_id = current_app_vendor_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER')
+        )
+        WITH CHECK (
+          vendor_id = current_app_vendor_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER')
+        );
+      CREATE POLICY coupon_campaigns_delete ON coupon_campaigns FOR DELETE TO onekeep_app
+        USING (
+          vendor_id = current_app_vendor_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER')
+        );
+    `);
+
+    // coupon_grants
+    await client.query(`DROP POLICY IF EXISTS coupon_grants_select ON coupon_grants;`);
+    await client.query(`DROP POLICY IF EXISTS coupon_grants_modify ON coupon_grants;`);
+    await client.query(`
+      CREATE POLICY coupon_grants_select ON coupon_grants FOR SELECT TO onekeep_app
+        USING (user_id = current_app_user_id() OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER'));
+      CREATE POLICY coupon_grants_modify ON coupon_grants FOR ALL TO onekeep_app
+        USING (user_id = current_app_user_id() OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER'))
+        WITH CHECK (user_id = current_app_user_id() OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER'));
+    `);
+
+    // coupon_redemptions
+    await client.query(`DROP POLICY IF EXISTS coupon_redemptions_select ON coupon_redemptions;`);
+    await client.query(`DROP POLICY IF EXISTS coupon_redemptions_modify ON coupon_redemptions;`);
+    await client.query(`
+      CREATE POLICY coupon_redemptions_select ON coupon_redemptions FOR SELECT TO onekeep_app
+        USING (
+          user_id = current_app_user_id()
+          OR campaign_id IN (SELECT id FROM coupon_campaigns WHERE vendor_id = current_app_vendor_id())
+          OR current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER')
+        );
+      CREATE POLICY coupon_redemptions_modify ON coupon_redemptions FOR ALL TO onekeep_app
+        USING (current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER'))
+        WITH CHECK (current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER'));
+    `);
+
+    // campaign_budget_ledger (append-only)
+    await client.query(`DROP POLICY IF EXISTS campaign_budget_ledger_select ON campaign_budget_ledger;`);
+    await client.query(`DROP POLICY IF EXISTS campaign_budget_ledger_insert ON campaign_budget_ledger;`);
+    await client.query(`
+      CREATE POLICY campaign_budget_ledger_select ON campaign_budget_ledger FOR SELECT TO onekeep_app
+        USING (
+          current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER')
+          OR campaign_id IN (SELECT id FROM coupon_campaigns WHERE vendor_id = current_app_vendor_id())
+        );
+      CREATE POLICY campaign_budget_ledger_insert ON campaign_budget_ledger FOR INSERT TO onekeep_app
+        WITH CHECK (current_app_user_role() IN ('CORE_ADMIN', 'SYSTEM_WORKER'));
+    `);
+
+    // delivery_partner_applications
+    await client.query(`DROP POLICY IF EXISTS delivery_partner_applications_select ON delivery_partner_applications;`);
+    await client.query(`DROP POLICY IF EXISTS delivery_partner_applications_modify ON delivery_partner_applications;`);
+    await client.query(`
+      CREATE POLICY delivery_partner_applications_select ON delivery_partner_applications FOR SELECT TO onekeep_app
+        USING (
+          user_id = current_app_user_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'DISTRICT_ADMIN')
+        );
+      CREATE POLICY delivery_partner_applications_modify ON delivery_partner_applications FOR ALL TO onekeep_app
+        USING (
+          user_id = current_app_user_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'DISTRICT_ADMIN')
+        )
+        WITH CHECK (
+          user_id = current_app_user_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'DISTRICT_ADMIN')
+        );
+    `);
+
+    // advertising_inquiries
+    await client.query(`DROP POLICY IF EXISTS advertising_inquiries_select ON advertising_inquiries;`);
+    await client.query(`DROP POLICY IF EXISTS advertising_inquiries_modify ON advertising_inquiries;`);
+    await client.query(`
+      CREATE POLICY advertising_inquiries_select ON advertising_inquiries FOR SELECT TO onekeep_app
+        USING (
+          user_id = current_app_user_id()
+          OR (vendor_id IS NOT NULL AND vendor_id = current_app_vendor_id())
+          OR current_app_user_role() IN ('CORE_ADMIN', 'DISTRICT_ADMIN')
+        );
+      CREATE POLICY advertising_inquiries_modify ON advertising_inquiries FOR ALL TO onekeep_app
+        USING (
+          user_id = current_app_user_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'DISTRICT_ADMIN')
+        )
+        WITH CHECK (
+          user_id = current_app_user_id()
+          OR current_app_user_role() IN ('CORE_ADMIN', 'DISTRICT_ADMIN')
         );
     `);
 

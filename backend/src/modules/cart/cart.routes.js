@@ -19,6 +19,8 @@ router.post('/items', optionalAuth, controller.addItem);
 router.patch('/items/:itemId', optionalAuth, controller.updateQuantity);
 router.delete('/items/:itemId', optionalAuth, controller.removeItem);
 router.delete('/', optionalAuth, controller.clearCart);
+router.post('/coupon', optionalAuth, controller.applyCoupon);
+router.delete('/coupon', optionalAuth, controller.removeCoupon);
 
 // 2. Cart Merge Endpoints (Authenticated User only)
 router.get('/merge-preview', authenticate, requireActiveUser, controller.getMergePreview);

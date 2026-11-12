@@ -97,6 +97,10 @@ describe('ONE KEEP — Database TLS Verification & Connection Pool Hardening', (
         detectDatabaseProvider('my-project.pooler.supabase.com', 5432),
         DATABASE_PROVIDERS.SUPABASE_POOLER
       );
+      assert.equal(
+        detectDatabaseProvider('aws-0-ap-south-1.pooler.supabase.com', 5432),
+        DATABASE_PROVIDERS.SUPABASE_POOLER
+      );
     });
 
     test('identifies AWS RDS instances and AWS RDS Proxy hostnames', () => {
@@ -326,6 +330,16 @@ describe('ONE KEEP — Database TLS Verification & Connection Pool Hardening', (
 
       assert.equal(pool.max, 15);
       assert.equal(pool.provider, DATABASE_PROVIDERS.SUPABASE_SHARED_POOLER);
+    });
+
+    test('caps pool max (5) for Supabase Session Pooler (port 5432) to prevent EMAXCONNSESSION', () => {
+      const pool = resolvePoolConfig({
+        connectionString: 'postgresql://postgres:secret@aws-0-ap-south-1.pooler.supabase.com:5432/postgres',
+        isWorker: false,
+      });
+
+      assert.equal(pool.max, 5);
+      assert.equal(pool.provider, DATABASE_PROVIDERS.SUPABASE_POOLER);
     });
 
     test('allocates reduced pool max (3) and tighter timeouts for background workers', () => {

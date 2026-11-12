@@ -297,6 +297,93 @@ class InventoryRepository {
   }
 
   /**
+   * Restock a previously CONSUMED reservation when an order is cancelled prior to vendor acceptance/fulfillment.
+   * Atomically transitions status CONSUMED -> RELEASED_CANCELLED and restores on_hand_qty.
+   *
+   * @param {Object} params
+   * @param {string} params.reservationId - Stock reservation UUID
+   * @param {string} [params.userId] - User ID initiating the cancellation
+   * @param {string} [params.reason='Order cancelled prior to fulfillment'] - Cancellation reason
+   * @param {import('@prisma/client').Prisma.TransactionClient} [params.tx]
+   * @returns {Promise<{success: boolean, skipped?: boolean}>}
+   */
+  async restockConsumedReservation({
+    reservationId,
+    userId = null,
+    reason = 'Order cancelled prior to fulfillment',
+    tx = null,
+  }) {
+    const execute = async (client) => {
+      const reservation = await client.stockReservation.findUnique({
+        where: { id: reservationId },
+      });
+
+      if (!reservation) {
+        return { success: false, skipped: true };
+      }
+
+      const updatedRows = await client.$executeRaw`
+        UPDATE stock_reservations
+        SET
+          reservation_status = 'RELEASED_CANCELLED',
+          released_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ${reservationId}::uuid
+          AND reservation_status = 'CONSUMED';
+      `;
+
+      if (updatedRows === 0) {
+        return { success: false, skipped: true };
+      }
+
+      await client.$executeRaw`
+        UPDATE inventory_balances
+        SET
+          on_hand_qty = on_hand_qty + ${reservation.quantity},
+          last_movement_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE branch_id = ${reservation.branchId}::uuid
+          AND listing_variant_id = ${reservation.listingVariantId}::uuid;
+      `;
+
+      const balance = await client.inventoryBalance.findUnique({
+        where: {
+          branchId_listingVariantId: {
+            branchId: reservation.branchId,
+            listingVariantId: reservation.listingVariantId,
+          },
+        },
+      });
+
+      if (client.inventoryMovement?.create) {
+        await client.inventoryMovement.create({
+          data: {
+            branchId: reservation.branchId,
+            listingVariantId: reservation.listingVariantId,
+            movementType: 'RESERVATION_RELEASE_CANCELLED',
+            quantityDelta: new Prisma.Decimal(reservation.quantity),
+            balanceAfterOnHand: balance ? balance.onHandQty : new Prisma.Decimal(0),
+            balanceAfterReserved: balance ? balance.reservedQty : new Prisma.Decimal(0),
+            balanceAfterTransferReserved: balance ? balance.transferReservedQty : new Prisma.Decimal(0),
+            balanceAfterDamaged: balance ? balance.damagedQty : new Prisma.Decimal(0),
+            referenceDocumentType: 'STOCK_RESERVATION',
+            referenceDocumentId: reservationId,
+            reason,
+            performedByUserId: userId,
+          },
+        });
+      }
+
+      return { success: true };
+    };
+
+    if (tx) {
+      return execute(tx);
+    }
+    return this.prisma.$transaction(execute);
+  }
+
+  /**
    * Converts temporary 5-minute checkout stock reservations into persistent
    * order-committed stock allocations (e.g. for Digital Pay on Delivery orders).
    * Committed allocations are immune to the 5-minute background reaper sweep and

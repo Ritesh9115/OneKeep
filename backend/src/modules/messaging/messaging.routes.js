@@ -4,7 +4,7 @@
 
 const express = require('express');
 const MessagingController = require('./messaging.controller');
-const { authenticate } = require('../../middleware/auth/authenticate');
+const { authenticate, authenticateSse } = require('../../middleware/auth/authenticate');
 const { requireActiveUser } = require('../../middleware/auth/authorize');
 const { generalRateLimiter, messagingRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/redisRateLimiter');
 
@@ -76,10 +76,19 @@ router.delete(
   controller.unsendMessage
 );
 
+// API-MSG-10: Issue short-lived opaque SSE ticket for browser EventSource connections
+router.post(
+  '/sse-token',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.issueSseTicket
+);
+
 // API-MSG-05 / SSE: Real-time conversation event stream
 router.get(
   '/conversations/:id/stream',
-  authenticate,
+  authenticateSse,
   requireActiveUser,
   generalRateLimiter,
   controller.streamConversation
@@ -88,7 +97,7 @@ router.get(
 // API-MSG-06 / SSE: Real-time user event stream (inbox updates, new message alerts)
 router.get(
   '/stream',
-  authenticate,
+  authenticateSse,
   requireActiveUser,
   generalRateLimiter,
   controller.streamUserUpdates

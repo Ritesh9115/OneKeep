@@ -8,6 +8,8 @@ const crypto = require('crypto');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 const { evaluateVendorCompliance } = require('../modules/compliance/compliance-evaluator');
+const { resolveMediaAssetUrl } = require('../shared/utils/mediaUrl');
+const { formatBranchDto } = require('../shared/utils/listingHydrator');
 
 class VendorRepository {
   /**
@@ -18,6 +20,136 @@ class VendorRepository {
   }
 
   /**
+   * List active public customer-facing vendors with real metrics and media URLs
+   */
+  async listPublicVendors({
+    search = '',
+    category = null,
+    minRating = null,
+    limit = 20,
+    offset = 0,
+  } = {}) {
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
+    const safeOffset = Math.max(parseInt(offset, 10) || 0, 0);
+
+    const where = {
+      status: 'ACTIVE',
+    };
+
+    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+    if (trimmedSearch) {
+      where.OR = [
+        { tradeName: { contains: trimmedSearch, mode: 'insensitive' } },
+        { legalName: { contains: trimmedSearch, mode: 'insensitive' } },
+        { slug: { contains: trimmedSearch, mode: 'insensitive' } },
+        { businessType: { contains: trimmedSearch, mode: 'insensitive' } },
+      ];
+    }
+
+    if (category && category !== 'all') {
+      where.businessType = { contains: String(category).trim(), mode: 'insensitive' };
+    }
+
+    const [vendors, total] = await Promise.all([
+      this.prisma.vendor.findMany({
+        where,
+        take: safeLimit,
+        skip: safeOffset,
+        orderBy: [{ isVerified: 'desc' }, { createdAt: 'desc' }],
+        include: {
+          logoMedia: true,
+          bannerMedia: true,
+          branches: {
+            where: { isActive: true },
+            orderBy: { createdAt: 'asc' },
+          },
+          _count: {
+            select: {
+              listings: { where: { listingStatus: 'PUBLISHED' } },
+              followerVendorRelations: true,
+            },
+          },
+        },
+      }),
+      this.prisma.vendor.count({ where }),
+    ]);
+
+    const vendorIds = vendors.map((v) => v.id);
+    const reviewMap = new Map();
+    if (vendorIds.length > 0 && typeof this.prisma.verifiedReview?.groupBy === 'function') {
+      try {
+        const groups = await this.prisma.verifiedReview.groupBy({
+          by: ['vendorId'],
+          where: {
+            vendorId: { in: vendorIds },
+            status: 'PUBLISHED',
+            deletedAt: null,
+          },
+          _avg: { ratingValue: true },
+          _count: { id: true },
+        });
+        for (const g of groups) {
+          const count = g._count?.id || 0;
+          const avg = g._avg?.ratingValue;
+          reviewMap.set(g.vendorId, {
+            reviewCount: count,
+            rating: count > 0 && avg != null ? Number(Number(avg).toFixed(1)) : null,
+          });
+        }
+      } catch {
+        // Gracefully ignore in minimal mocks
+      }
+    }
+
+    let formatted = vendors.map((vendor) => {
+      const stats = reviewMap.get(vendor.id) || { reviewCount: 0, rating: null };
+      const primaryBranch = vendor.branches?.[0] || null;
+      const logoUrl = resolveMediaAssetUrl(vendor.logoMedia, { preferThumbnail: true }) || null;
+      const bannerUrl = resolveMediaAssetUrl(vendor.bannerMedia) || null;
+      const maxRadius = vendor.branches?.reduce(
+        (acc, b) => Math.max(acc, Number(b.deliveryRadiusKm || 0)),
+        0
+      );
+
+      return {
+        id: vendor.id,
+        tradeName: vendor.tradeName,
+        legalName: vendor.legalName,
+        slug: vendor.slug,
+        businessType: vendor.businessType,
+        isVerified: Boolean(
+          vendor.isVerified ||
+          vendor.verificationStatus === 'APPROVED' ||
+          vendor.verificationStatus === 'VERIFIED'
+        ),
+        verificationStatus: vendor.verificationStatus,
+        status: vendor.status,
+        logoUrl,
+        bannerUrl,
+        city: primaryBranch?.city || null,
+        state: primaryBranch?.state || null,
+        addressLine1: primaryBranch?.addressLine1 || null,
+        deliveryRadiusKm: maxRadius > 0 ? maxRadius : null,
+        rating: stats.rating,
+        reviewCount: stats.reviewCount,
+        listingsCount: vendor._count?.listings ?? 0,
+        followersCount: vendor._count?.followerVendorRelations ?? 0,
+        branches: (vendor.branches || []).map(formatBranchDto).filter(Boolean),
+      };
+    });
+
+    if (minRating != null && Number(minRating) > 0) {
+      const minR = Number(minRating);
+      formatted = formatted.filter((v) => v.rating != null && v.rating >= minR);
+    }
+
+    return {
+      vendors: formatted,
+      total: minRating ? formatted.length : total,
+    };
+  }
+
+  /**
    * Get public customer-facing vendor storefront
    */
   async getPublicStorefront(vendorIdOrSlug, currentUserId = null) {
@@ -25,12 +157,17 @@ class VendorRepository {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vendorIdOrSlug);
 
     const vendor = await this.prisma.vendor.findFirst({
-      where: isUuid ? { id: vendorIdOrSlug } : { slug: vendorIdOrSlug },
+      where: isUuid ? { id: vendorIdOrSlug } : { slug: String(vendorIdOrSlug).trim().toLowerCase() },
       include: {
+        logoMedia: true,
+        bannerMedia: true,
         branches: {
           where: { isActive: true },
+          orderBy: { createdAt: 'asc' },
           include: {
-            operatingHours: true,
+            operatingHours: {
+              orderBy: [{ dayOfWeek: 'asc' }, { openTime: 'asc' }],
+            },
           },
         },
       },
@@ -44,7 +181,14 @@ class VendorRepository {
         }).catch(() => 0)
       : 0;
 
+    const listingsCount = this.prisma.vendorListing?.count
+      ? await this.prisma.vendorListing.count({
+          where: { vendorId: vendor.id, listingStatus: 'PUBLISHED' },
+        }).catch(() => 0)
+      : 0;
+
     let isFollowing = false;
+    let isBlockedByViewer = false;
     if (currentUserId && this.prisma.userFollow?.findFirst) {
       try {
         const follow = await this.prisma.userFollow.findFirst({
@@ -59,18 +203,28 @@ class VendorRepository {
         // Fallback gracefully
       }
     }
+    if (currentUserId && typeof this.prisma.userBlock?.findFirst === 'function') {
+      try {
+        const block = await this.prisma.userBlock.findFirst({
+          where: { blockerUserId: currentUserId, blockedVendorId: vendor.id },
+        });
+        isBlockedByViewer = Boolean(block);
+      } catch {
+        // Fallback gracefully
+      }
+    }
 
-    let averageRating = 4.8;
+    let averageRating = null;
     let reviewCount = 0;
     if (this.prisma.verifiedReview?.aggregate) {
       try {
         const reviewAgg = await this.prisma.verifiedReview.aggregate({
-          where: { vendorId: vendor.id, status: 'PUBLISHED' },
+          where: { vendorId: vendor.id, status: 'PUBLISHED', deletedAt: null },
           _avg: { ratingValue: true },
           _count: { id: true },
         });
-        if (reviewAgg._count?.id > 0) {
-          averageRating = Number((reviewAgg._avg?.ratingValue || 4.8).toFixed(1));
+        if (reviewAgg._count?.id > 0 && reviewAgg._avg?.ratingValue != null) {
+          averageRating = Number(Number(reviewAgg._avg.ratingValue).toFixed(1));
           reviewCount = reviewAgg._count.id;
         }
       } catch {
@@ -78,36 +232,45 @@ class VendorRepository {
       }
     }
 
+    const formattedBranches = (vendor.branches || []).map(formatBranchDto).filter(Boolean);
+    const deliveryRadiusKm = formattedBranches.reduce(
+      (max, b) => Math.max(max, Number(b.deliveryRadiusKm || 0)),
+      0
+    );
+
+    const logoUrl = resolveMediaAssetUrl(vendor.logoMedia, { preferThumbnail: true }) || null;
+    const bannerUrl = resolveMediaAssetUrl(vendor.bannerMedia) || null;
+
     return {
       id: vendor.id,
       tradeName: vendor.tradeName,
-      legalName: vendor.legalBusinessName,
+      legalName: vendor.legalName || vendor.legalBusinessName || null,
       slug: vendor.slug,
       businessType: vendor.businessType,
-      isVerified: vendor.verificationStatus === 'APPROVED' || vendor.verificationStatus === 'VERIFIED',
+      isVerified: Boolean(
+        vendor.isVerified ||
+        vendor.verificationStatus === 'APPROVED' ||
+        vendor.verificationStatus === 'VERIFIED'
+      ),
       verificationStatus: vendor.verificationStatus,
-      operationalStatus: vendor.operationalStatus,
-      description: vendor.description || `${vendor.tradeName} is a verified neighbourhood store on WYNKIE.`,
-      logoMediaAssetId: vendor.logoMediaAssetId,
-      bannerMediaAssetId: vendor.bannerMediaAssetId,
-      serviceRadiusKm: vendor.serviceRadiusKm ? Number(vendor.serviceRadiusKm) : 10,
+      status: vendor.status,
+      operationalStatus: vendor.status || vendor.operationalStatus || null,
+      description: vendor.description || null,
+      logoMediaId: vendor.logoMediaId || vendor.logoMediaAssetId || null,
+      bannerMediaId: vendor.bannerMediaId || vendor.bannerMediaAssetId || null,
+      logoUrl,
+      bannerUrl,
+      deliveryRadiusKm: deliveryRadiusKm > 0 ? deliveryRadiusKm : null,
+      serviceRadiusKm: deliveryRadiusKm > 0 ? deliveryRadiusKm : null,
+      taxIdentifier: vendor.taxIdentifier || null,
       followersCount,
+      listingsCount,
       isFollowing,
+      followStatus: isFollowing ? 'FOLLOWING' : 'NOT_FOLLOWING',
+      isBlockedByViewer,
       rating: averageRating,
       reviewCount,
-      branches: (vendor.branches || []).map((b) => ({
-        id: b.id,
-        branchName: b.branchName,
-        isPrimary: b.isPrimary,
-        phone: b.contactPhone,
-        addressLine1: b.addressLine1,
-        city: b.city,
-        state: b.state,
-        postalCode: b.postalCode,
-        latitude: b.latitude != null ? Number(b.latitude) : null,
-        longitude: b.longitude != null ? Number(b.longitude) : null,
-        operatingHours: b.operatingHours || [],
-      })),
+      branches: formattedBranches,
     };
   }
 
@@ -215,6 +378,65 @@ class VendorRepository {
 
       return vendor;
     });
+  }
+
+  /**
+   * List vendor applications/memberships owned or joined by a specific user
+   * for Settings H application status tracking (never elevates customer roles).
+   *
+   * @param {string} userId
+   * @returns {Promise<Array<Object>>}
+   */
+  async listUserVendorApplications(userId) {
+    if (!userId) return [];
+    const memberships = await this.prisma.vendorMembership.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        vendorRole: {
+          select: { roleCode: true, name: true },
+        },
+        vendor: {
+          include: {
+            complianceDocuments: {
+              select: {
+                id: true,
+                documentType: true,
+                verificationStatus: true,
+                createdAt: true,
+              },
+              orderBy: { createdAt: 'desc' },
+            },
+          },
+        },
+      },
+    });
+
+    return (memberships || [])
+      .filter((m) => m.vendor)
+      .map((m) => {
+        const v = m.vendor;
+        const isApproved =
+          v.status === 'ACTIVE' &&
+          (v.isVerified || v.verificationStatus === 'VERIFIED' || v.verificationStatus === 'APPROVED');
+        return {
+          id: v.id,
+          membershipId: m.id,
+          roleCode: m.vendorRole?.roleCode || 'VENDOR_OWNER',
+          legalName: v.legalName,
+          tradeName: v.tradeName,
+          slug: v.slug,
+          businessType: v.businessType,
+          status: v.status,
+          verificationStatus: v.verificationStatus,
+          isVerified: Boolean(v.isVerified),
+          isApproved,
+          rejectionReason: v.rejectionReason || v.suspensionReason || null,
+          complianceDocumentsCount: Array.isArray(v.complianceDocuments) ? v.complianceDocuments.length : 0,
+          createdAt: v.createdAt,
+          updatedAt: v.updatedAt,
+        };
+      });
   }
 
   /**

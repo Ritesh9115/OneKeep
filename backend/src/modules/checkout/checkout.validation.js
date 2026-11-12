@@ -26,6 +26,7 @@ const checkoutQuoteSchema = z.object({
   shippingAddressId: uuidSchema.optional().nullable(),
   destinationLatitude: z.number().min(-90).max(90).optional().nullable(),
   destinationLongitude: z.number().min(-180).max(180).optional().nullable(),
+  couponCode: z.string().trim().max(50).optional().nullable(),
 });
 
 const checkoutCreateSchema = z.object({
@@ -36,6 +37,7 @@ const checkoutCreateSchema = z.object({
   reservationTtlMinutes: z.number().int().min(1).max(15).default(5),
   deliveryFeeAmount: z.union([z.number(), z.string()]).optional().default(0),
   discountAmount: z.union([z.number(), z.string()]).optional().default(0),
+  couponCode: z.string().trim().max(50).optional().nullable(),
 });
 
 module.exports = {

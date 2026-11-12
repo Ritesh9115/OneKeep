@@ -59,6 +59,14 @@ function createMediaRouter(mediaController) {
 
   // Authenticated upload lifecycle
   router.post(
+    '/direct-upload',
+    authenticate,
+    requireActiveUser,
+    socialMediaUploadRateLimiter,
+    (req, res, next) => mediaController.directUpload(req, res, next)
+  );
+
+  router.post(
     '/upload-intent',
     authenticate,
     requireActiveUser,

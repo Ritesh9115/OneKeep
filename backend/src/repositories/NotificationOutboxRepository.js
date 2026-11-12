@@ -5,12 +5,51 @@
 // via PostgreSQL FOR UPDATE SKIP LOCKED, stale claim recovery, and system metrics.
 // =========================================================================
 
+const { resolveMediaAssetUrl } = require('../shared/utils/mediaUrl');
+
 class NotificationOutboxRepository {
   /**
    * @param {import('@prisma/client').PrismaClient} prisma
    */
   constructor(prisma) {
     this.prisma = prisma;
+  }
+
+  _formatNotification(notif) {
+    if (!notif) return notif;
+
+    const actorUser = notif.actorUser
+      ? {
+          ...notif.actorUser,
+          displayName:
+            notif.actorUser.displayName ||
+            [notif.actorUser.firstName, notif.actorUser.lastName].filter(Boolean).join(' ') ||
+            null,
+          avatarUrl:
+            notif.actorUser.avatarUrl ||
+            notif.actorUser.userProfile?.metadata?.avatarUrl ||
+            resolveMediaAssetUrl(notif.actorUser.avatarMedia, { preferThumbnail: true }) ||
+            null,
+        }
+      : null;
+
+    const vendor = notif.vendor
+      ? {
+          ...notif.vendor,
+          name: notif.vendor.tradeName || notif.vendor.legalName || notif.vendor.name || null,
+          tradeName: notif.vendor.tradeName || notif.vendor.name || notif.vendor.legalName || null,
+          logoUrl:
+            notif.vendor.logoUrl ||
+            resolveMediaAssetUrl(notif.vendor.logoMedia, { preferThumbnail: true }) ||
+            null,
+        }
+      : null;
+
+    return {
+      ...notif,
+      actorUser,
+      vendor,
+    };
   }
 
   // =========================================================================
@@ -79,10 +118,23 @@ class NotificationOutboxRepository {
       orderBy: { createdAt: 'desc' },
       include: {
         actorUser: {
-          select: { id: true, firstName: true, lastName: true },
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            avatarMedia: true,
+            userProfile: { select: { metadata: true } },
+          },
         },
         vendor: {
-          select: { id: true, name: true, slug: true },
+          select: {
+            id: true,
+            tradeName: true,
+            legalName: true,
+            slug: true,
+            logoMediaId: true,
+            logoMedia: true,
+          },
         },
       },
     };
@@ -94,7 +146,7 @@ class NotificationOutboxRepository {
 
     const items = await this.prisma.userNotification.findMany(query);
     const hasMore = items.length > take;
-    const results = hasMore ? items.slice(0, take) : items;
+    const results = (hasMore ? items.slice(0, take) : items).map((n) => this._formatNotification(n));
     const nextCursor = hasMore ? results[results.length - 1].id : null;
 
     return {

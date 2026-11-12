@@ -12,8 +12,9 @@ const { sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rate
 const router = express.Router();
 const controller = new PaymentController();
 
-// 1. Payment Initiation
+// 1. Payment Initiation & Gateway Verification
 router.post('/initiate', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.initiatePayment);
+router.post('/verify', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.verifyPayment);
 
 // 2. Public Gateway Webhook (Razorpay / Stripe / Cashfree)
 router.post('/webhook', controller.handleWebhook);

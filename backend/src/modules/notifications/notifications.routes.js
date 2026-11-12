@@ -20,20 +20,20 @@ router.get('/', generalRateLimiter, controller.listNotifications);
 // API-NOT-02: Get unread count badge
 router.get('/unread-count', generalRateLimiter, controller.getUnreadCount);
 
-// API-NOT-03: Mark single notification as read
-router.patch('/:id/read', generalRateLimiter, controller.markRead);
-
 // API-NOT-04: Mark all unread notifications as read
 router.post('/read-all', generalRateLimiter, controller.markAllRead);
 
-// API-NOT-05: Dismiss single in-app notification
-router.delete('/:id', generalRateLimiter, controller.dismissNotification);
-
-// API-NOT-06: Retrieve notification channel/category preferences
+// API-NOT-06: Retrieve notification channel/category preferences (must precede /:id routes)
 router.get('/preferences', generalRateLimiter, controller.getPreferences);
 
 // API-NOT-07: Update notification preferences with critical alert protection
 router.put('/preferences', generalRateLimiter, controller.updatePreferences);
+
+// API-NOT-03: Mark single notification as read
+router.patch('/:id/read', generalRateLimiter, controller.markRead);
+
+// API-NOT-05: Dismiss single in-app notification
+router.delete('/:id', generalRateLimiter, controller.dismissNotification);
 
 module.exports = router;
 

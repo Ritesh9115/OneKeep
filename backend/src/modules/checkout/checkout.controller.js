@@ -43,11 +43,14 @@ class CheckoutController {
         shippingAddressId: parsed.data.shippingAddressId,
         destinationLatitude: parsed.data.destinationLatitude,
         destinationLongitude: parsed.data.destinationLongitude,
+        couponCode: parsed.data.couponCode,
       });
+
+      const { _couponMeta: _internalMeta, ...publicQuote } = quote || {};
 
       return res.status(200).json({
         success: true,
-        data: quote,
+        data: publicQuote,
       });
     } catch (err) {
       next(err);
@@ -79,6 +82,7 @@ class CheckoutController {
         reservationTtlMinutes: parsed.data.reservationTtlMinutes,
         deliveryFeeAmount: parsed.data.deliveryFeeAmount,
         discountAmount: parsed.data.discountAmount,
+        couponCode: parsed.data.couponCode,
       });
 
       return res.status(201).json({
@@ -91,6 +95,13 @@ class CheckoutController {
           currency: result.session.currency,
           subtotalAmount: result.session.subtotalAmount,
           deliveryFeeAmount: result.session.deliveryFeeAmount,
+          packagingFeeAmount: result.session.packagingFeeAmount ?? '0.00',
+          platformFeeAmount: result.session.platformFeeAmount ?? '0.00',
+          taxAmount: result.session.taxAmount ?? '0.00',
+          vendorDiscountAmount: result.session.vendorDiscountAmount ?? '0.00',
+          platformCouponDiscount: result.session.platformCouponDiscount ?? '0.00',
+          discountAmount: result.session.discountAmount ?? '0.00',
+          appliedCouponCode: result.session.appliedCouponCode ?? null,
           itemCount: result.session.items.length,
           reservations: result.reservations.map((r) => ({
             reservationId: r.reservationId || r.id,

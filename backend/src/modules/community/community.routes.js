@@ -34,6 +34,23 @@ router.get(
   controller.getFeed
 );
 
+// Owner-only private post recovery buckets (must precede GET /posts/:id)
+router.get(
+  '/posts/archived',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.getArchivedPosts
+);
+
+router.get(
+  '/posts/deleted',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.getDeletedPosts
+);
+
 // API-SOC-03: Get post details
 router.get(
   '/posts/:id',
@@ -58,6 +75,47 @@ router.post(
   requireActiveUser,
   socialPostRateLimiter,
   controller.createPost
+);
+
+// Post Management Lifecycle (Owner / Vendor Staff enforced in repository)
+router.patch(
+  '/posts/:id',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.updatePost
+);
+
+router.post(
+  '/posts/:id/archive',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.archivePost
+);
+
+router.post(
+  '/posts/:id/restore',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.restorePost
+);
+
+router.delete(
+  '/posts/:id',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.deletePost
+);
+
+router.post(
+  '/posts/:id/recover',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.recoverPost
 );
 
 // API-SOC-04: Toggle reaction (LIKE, LOVE, HELPFUL)
@@ -120,6 +178,49 @@ router.post(
   requireActiveUser,
   socialReactionRateLimiter,
   controller.setCommentPinned
+);
+
+// Soft-delete owned comment or comment on owned post
+router.delete(
+  '/comments/:id',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.deleteComment
+);
+
+// User / Vendor Blocking
+router.get(
+  '/blocks',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.listBlocks
+);
+
+router.post(
+  '/blocks',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.blockTarget
+);
+
+router.delete(
+  '/blocks/:targetId',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.unblockTarget
+);
+
+// Moderation report alias under /community/reports
+router.post(
+  '/reports',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.submitReport
 );
 
 // API-SOC-06: Toggle follow user or vendor

@@ -504,11 +504,27 @@ class InvoiceService {
     });
 
     if (!invoice) {
-      // Auto-generate invoice if order is eligible
+      // Auto-generate invoice if order is eligible (after verifying ownership/tenant authorization)
       const order = await this.prisma.vendorOrder.findUnique({
         where: { id: vendorOrderId },
+        include: {
+          customerOrder: {
+            select: { userId: true },
+          },
+        },
       });
-      if (order && ['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'IN_TRANSIT', 'DELIVERED'].includes(order.fulfillmentStatus)) {
+      if (!order) {
+        throw new AppError(`Invoice for vendor order ${vendorOrderId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      if (!isCoreAdmin) {
+        if (userId && order.customerOrder?.userId !== userId) {
+          throw new AppError('Unauthorized access to invoice', 403, ErrorCodes.FORBIDDEN);
+        }
+        if (vendorId && order.vendorId !== vendorId) {
+          throw new AppError('Unauthorized access to invoice', 403, ErrorCodes.FORBIDDEN);
+        }
+      }
+      if (['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'IN_TRANSIT', 'DELIVERED'].includes(order.fulfillmentStatus)) {
         return this.generateInvoiceForVendorOrder({ vendorOrderId });
       }
       throw new AppError(`Invoice for vendor order ${vendorOrderId} not found`, 404, ErrorCodes.NOT_FOUND);

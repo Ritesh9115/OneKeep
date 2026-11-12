@@ -31,6 +31,7 @@ const POOL_BOUNDS = {
   MAX_POOL_MAX: 50,
   DEFAULT_LOCAL_MAX: 10,
   DEFAULT_REMOTE_MAX: 10,
+  DEFAULT_SESSION_POOLER_MAX: 5,
   DEFAULT_POOLER_MAX: 15,
   DEFAULT_WORKER_MAX: 3,
 
@@ -72,9 +73,9 @@ function detectDatabaseProvider(hostname, port = 5432) {
     return DATABASE_PROVIDERS.LOCAL;
   }
 
-  // Supabase Pooler (Shared or Dedicated)
+  // Supabase Pooler (Transaction Mode :6543 vs Session Mode :5432)
   if (host.endsWith('.pooler.supabase.com')) {
-    if (host.startsWith('aws-0-') || portNum === 6543) {
+    if (portNum === 6543) {
       return DATABASE_PROVIDERS.SUPABASE_SHARED_POOLER;
     }
     return DATABASE_PROVIDERS.SUPABASE_POOLER;
@@ -360,6 +361,8 @@ function resolvePoolConfig(options = {}) {
     defaultMax = POOL_BOUNDS.DEFAULT_WORKER_MAX;
   } else if (provider === DATABASE_PROVIDERS.SUPABASE_SHARED_POOLER) {
     defaultMax = POOL_BOUNDS.DEFAULT_POOLER_MAX;
+  } else if (provider === DATABASE_PROVIDERS.SUPABASE_POOLER) {
+    defaultMax = POOL_BOUNDS.DEFAULT_SESSION_POOLER_MAX;
   } else if (provider === DATABASE_PROVIDERS.LOCAL) {
     defaultMax = POOL_BOUNDS.DEFAULT_LOCAL_MAX;
   }

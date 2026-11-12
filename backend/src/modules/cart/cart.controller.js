@@ -9,6 +9,7 @@ const {
   addItemSchema,
   updateQuantitySchema,
   mergeConfirmSchema,
+  applyCartCouponSchema,
 } = require('./cart.validation');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
@@ -28,6 +29,8 @@ class CartController {
     this.updateQuantity = this.updateQuantity.bind(this);
     this.removeItem = this.removeItem.bind(this);
     this.clearCart = this.clearCart.bind(this);
+    this.applyCoupon = this.applyCoupon.bind(this);
+    this.removeCoupon = this.removeCoupon.bind(this);
     this.getMergePreview = this.getMergePreview.bind(this);
     this.executeMerge = this.executeMerge.bind(this);
   }
@@ -223,6 +226,65 @@ class CartController {
       const guestToken = this._extractGuestToken(req);
 
       const result = await this.service.clearCart({ userId, guestToken });
+      this._handleGuestTokenResponse(res, result.rawGuestToken, result.isNewGuestToken);
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          cart: result.cart,
+          guestToken: result.rawGuestToken || null,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/cart/coupon
+   * Validates and applies a promo coupon code to the current cart.
+   */
+  async applyCoupon(req, res, next) {
+    try {
+      const parsed = applyCartCouponSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 422, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const userId = req.auth?.userId || null;
+      const guestToken = this._extractGuestToken(req);
+
+      const result = await this.service.applyCoupon({
+        userId,
+        guestToken,
+        couponCode: parsed.data.couponCode,
+      });
+
+      this._handleGuestTokenResponse(res, result.rawGuestToken, result.isNewGuestToken);
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          cart: result.cart,
+          couponEvaluation: result.couponEvaluation,
+          guestToken: result.rawGuestToken || null,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/cart/coupon
+   * Removes applied coupon from the current cart.
+   */
+  async removeCoupon(req, res, next) {
+    try {
+      const userId = req.auth?.userId || null;
+      const guestToken = this._extractGuestToken(req);
+
+      const result = await this.service.removeCoupon({ userId, guestToken });
       this._handleGuestTokenResponse(res, result.rawGuestToken, result.isNewGuestToken);
 
       return res.status(200).json({

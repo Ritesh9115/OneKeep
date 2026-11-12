@@ -134,11 +134,11 @@ class PaymentService {
         idempotencyKey: effectiveIdempotencyKey,
       });
 
-      // Update intent status to AUTHORIZED_PENDING_POD_DELIVERY
+      // Update intent status to AWAITING_DOORSTEP_QR_PAYMENT (fits PaymentIntent.status VarChar(30) & chk_pi_status)
       const updatedIntent = await this.prisma.paymentIntent.update({
         where: { id: paymentIntent.id },
         data: {
-          status: 'AUTHORIZED_PENDING_POD_DELIVERY',
+          status: 'AWAITING_DOORSTEP_QR_PAYMENT',
           paymentMethodType: 'DIGITAL_POD',
           authorizedAt: new Date(),
         },
@@ -168,6 +168,22 @@ class PaymentService {
         });
       }
 
+      // Mark originating active cart as CONVERTED cleanly
+      if (order.checkoutSessionId && this.prisma.checkoutSession?.findUnique && this.prisma.cart?.updateMany) {
+        try {
+          const sessionRecord = await this.prisma.checkoutSession.findUnique({
+            where: { id: order.checkoutSessionId },
+            select: { cartId: true },
+          });
+          if (sessionRecord?.cartId) {
+            await this.prisma.cart.updateMany({
+              where: { id: sessionRecord.cartId, status: 'ACTIVE' },
+              data: { status: 'CONVERTED', updatedAt: new Date() },
+            });
+          }
+        } catch (_) {}
+      }
+
       return {
         paymentIntent: updatedIntent,
         customerOrderId: order.id,
@@ -191,16 +207,46 @@ class PaymentService {
 
     if (gatewayProvider === 'CASHFREE') {
       const amountPaise = Math.round(Number(order.totalAmount) * 100);
+      let userProfile = null;
+      if (this.prisma.user?.findUnique) {
+        try {
+          userProfile = await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { displayName: true, email: true, phoneNumber: true },
+          });
+        } catch (_) {}
+      }
+
+      const snap = order.shippingAddressSnapshot || {};
+      const customerName =
+        snap.recipientName || snap.fullName || userProfile?.displayName || 'Wynkie Customer';
+      const rawPhone =
+        snap.recipientPhone || snap.phoneNumber || userProfile?.phoneNumber || '9999999999';
+      const cleanedDigits = String(rawPhone).replace(/\D/g, '');
+      const customerPhone =
+        cleanedDigits.length >= 10 ? cleanedDigits.slice(-10) : '9999999999';
+      const customerEmail = userProfile?.email || 'customer@wynkie.in';
+
+      const shopBaseUrl = (
+        process.env.SHOP_URL ||
+        process.env.FRONTEND_URL ||
+        'https://shop.wynkie.in'
+      ).replace(/\/$/, '');
+      const returnUrl = `${shopBaseUrl}/checkout?order_id=${encodeURIComponent(
+        order.id
+      )}&payment_intent_id=${encodeURIComponent(paymentIntent.id)}`;
+
       const cfOrder = await this.cashfreeAdapter.createOrder({
         orderId: paymentIntent.id,
         amountPaise,
         currency: order.currency || 'INR',
         customer: {
           id: userId,
-          name: order.deliveryAddress?.recipientName || 'Wynkie Customer',
-          phone: order.deliveryAddress?.recipientPhone || '9999999999',
-          email: 'customer@wynkie.in',
+          name: customerName,
+          phone: customerPhone,
+          email: customerEmail,
         },
+        returnUrl,
         notes: `Order ${order.orderNumber}`,
       });
 
@@ -226,6 +272,8 @@ class PaymentService {
         orderNumber: order.orderNumber,
         paymentSessionId: cfOrder.paymentSessionId,
         cashfreeOrderId: cfOrder.cfOrderId,
+        environment: this.cashfreeAdapter.env || 'sandbox',
+        simulated: Boolean(cfOrder.simulated),
         amount: order.totalAmount,
         currency: order.currency,
         status: 'CREATED',
@@ -258,6 +306,208 @@ class PaymentService {
       amount: order.totalAmount,
       currency: order.currency,
       status: 'CREATED',
+    };
+  }
+
+  /**
+   * Verify prepaid online payment status directly with gateway provider (Cashfree PG).
+   * Strictly server-authoritative: only marks order PAID when Cashfree reports PAID.
+   *
+   * @param {Object} params
+   * @param {string} params.userId
+   * @param {string} [params.paymentIntentId]
+   * @param {string} [params.customerOrderId]
+   * @param {string} [params.orderId]
+   * @param {string} [params.cfOrderId]
+   */
+  async verifyPrepaidPayment({
+    userId,
+    paymentIntentId = null,
+    customerOrderId = null,
+    orderId = null,
+    cfOrderId = null,
+  }) {
+    const targetOrderId = customerOrderId || orderId || null;
+    if (!paymentIntentId && !targetOrderId && !cfOrderId) {
+      throw new AppError(
+        'One of paymentIntentId, customerOrderId, orderId, or cfOrderId is required',
+        400,
+        ErrorCodes.BAD_REQUEST
+      );
+    }
+
+    let intent = null;
+    if (paymentIntentId) {
+      intent = await this.prisma.paymentIntent.findUnique({
+        where: { id: paymentIntentId },
+        include: {
+          customerOrder: { include: { vendorOrders: true } },
+        },
+      });
+    } else if (targetOrderId) {
+      intent = await this.prisma.paymentIntent.findFirst({
+        where: { customerOrderId: targetOrderId },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          customerOrder: { include: { vendorOrders: true } },
+        },
+      });
+    } else if (cfOrderId) {
+      intent = await this.prisma.paymentIntent.findFirst({
+        where: {
+          OR: [{ cashfreeOrderId: cfOrderId }, { gatewayOrderId: cfOrderId }],
+        },
+        include: {
+          customerOrder: { include: { vendorOrders: true } },
+        },
+      });
+    }
+
+    if (!intent || !intent.customerOrder) {
+      throw new AppError('Payment intent or order not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    if (intent.customerOrder.userId !== userId) {
+      throw new AppError('Access denied to payment verification for this order', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    if (intent.status === 'SUCCEEDED' || intent.customerOrder.paymentStatus === 'PAID') {
+      return {
+        verified: true,
+        alreadyCaptured: true,
+        paymentIntentId: intent.id,
+        customerOrderId: intent.customerOrderId,
+        orderNumber: intent.customerOrder.orderNumber,
+        paymentStatus: 'PAID',
+        orderStatus: intent.customerOrder.orderStatus,
+        gatewayProvider: intent.gatewayProvider,
+        gatewayStatus: 'PAID',
+      };
+    }
+
+    if (intent.gatewayProvider === 'CASHFREE' && this.cashfreeAdapter) {
+      let orderStatusRes = null;
+      try {
+        orderStatusRes = await this.cashfreeAdapter.getOrderStatus({ orderId: intent.id });
+      } catch (err) {
+        if (this.cashfreeAdapter.simulationMode) {
+          return {
+            verified: false,
+            paymentIntentId: intent.id,
+            customerOrderId: intent.customerOrderId,
+            orderNumber: intent.customerOrder.orderNumber,
+            paymentStatus: intent.customerOrder.paymentStatus,
+            orderStatus: intent.customerOrder.orderStatus,
+            gatewayProvider: 'CASHFREE',
+            gatewayStatus: 'ACTIVE',
+            message: 'Sandbox payment order is awaiting gateway confirmation or webhook delivery.',
+          };
+        }
+        throw new AppError(
+          err.message || 'Unable to reach Cashfree to verify payment status',
+          502,
+          ErrorCodes.EXTERNAL_SERVICE_ERROR
+        );
+      }
+
+      const gatewayStatus = String(orderStatusRes?.orderStatus || 'ACTIVE').toUpperCase();
+      let payments = [];
+      try {
+        payments = await this.cashfreeAdapter.getOrderPayments({ orderId: intent.id });
+      } catch (_) {
+        payments = [];
+      }
+
+      const successPayment = Array.isArray(payments)
+        ? payments.find((p) => String(p.payment_status || '').toUpperCase() === 'SUCCESS')
+        : null;
+
+      if (gatewayStatus === 'PAID') {
+        await this.corePaymentService.processWebhookEvent({
+          gatewayProvider: 'CASHFREE',
+          eventId: `verify_${intent.id}`,
+          eventType: 'PAYMENT_SUCCESS_WEBHOOK',
+          payload: {
+            paymentIntentId: intent.id,
+            order_id: intent.id,
+            capturedAmount: orderStatusRes.orderAmount,
+            currency: orderStatusRes.currency || intent.currency,
+            gatewayTransactionId: successPayment?.cf_payment_id
+              ? String(successPayment.cf_payment_id)
+              : `cf_verify_${intent.id}`,
+            method: successPayment?.payment_group || intent.paymentMethodType || 'ONLINE',
+          },
+        });
+
+        const updatedOrder = await this.prisma.customerOrder.findUnique({
+          where: { id: intent.customerOrderId },
+          select: { id: true, orderNumber: true, paymentStatus: true, orderStatus: true },
+        });
+
+        return {
+          verified: true,
+          alreadyCaptured: false,
+          paymentIntentId: intent.id,
+          customerOrderId: intent.customerOrderId,
+          orderNumber: updatedOrder?.orderNumber || intent.customerOrder.orderNumber,
+          paymentStatus: updatedOrder?.paymentStatus || 'PAID',
+          orderStatus: updatedOrder?.orderStatus || intent.customerOrder.orderStatus,
+          gatewayProvider: 'CASHFREE',
+          gatewayStatus: 'PAID',
+        };
+      }
+
+      if (['EXPIRED', 'TERMINATED', 'FAILED', 'CANCELLED'].includes(gatewayStatus)) {
+        const failedPayment = Array.isArray(payments)
+          ? payments.find((p) => ['FAILED', 'USER_DROPPED', 'CANCELLED'].includes(String(p.payment_status || '').toUpperCase()))
+          : null;
+        await this.corePaymentService.processWebhookEvent({
+          gatewayProvider: 'CASHFREE',
+          eventId: `verify_fail_${intent.id}_${gatewayStatus}`,
+          eventType: 'PAYMENT_FAILED_WEBHOOK',
+          payload: {
+            paymentIntentId: intent.id,
+            order_id: intent.id,
+            error: failedPayment?.payment_message || `Cashfree order ${gatewayStatus.toLowerCase()}`,
+          },
+        });
+
+        return {
+          verified: false,
+          paymentIntentId: intent.id,
+          customerOrderId: intent.customerOrderId,
+          orderNumber: intent.customerOrder.orderNumber,
+          paymentStatus: 'FAILED',
+          orderStatus: intent.customerOrder.orderStatus,
+          gatewayProvider: 'CASHFREE',
+          gatewayStatus,
+          message: failedPayment?.payment_message || `Payment ${gatewayStatus.toLowerCase()} at Cashfree.`,
+        };
+      }
+
+      return {
+        verified: false,
+        paymentIntentId: intent.id,
+        customerOrderId: intent.customerOrderId,
+        orderNumber: intent.customerOrder.orderNumber,
+        paymentStatus: intent.customerOrder.paymentStatus,
+        orderStatus: intent.customerOrder.orderStatus,
+        gatewayProvider: 'CASHFREE',
+        gatewayStatus,
+        message: 'Payment has not completed at Cashfree yet. Complete payment in checkout or try again.',
+      };
+    }
+
+    return {
+      verified: false,
+      paymentIntentId: intent.id,
+      customerOrderId: intent.customerOrderId,
+      orderNumber: intent.customerOrder.orderNumber,
+      paymentStatus: intent.customerOrder.paymentStatus,
+      orderStatus: intent.customerOrder.orderStatus,
+      gatewayProvider: intent.gatewayProvider,
+      gatewayStatus: intent.status,
+      message: 'Payment confirmation pending from payment gateway.',
     };
   }
 
@@ -422,8 +672,14 @@ class PaymentService {
         currency: suborder.currency || 'INR',
         customer: {
           id: suborder.customerOrder?.userId || 'cust_pod',
-          name: suborder.customerOrder?.deliveryAddress?.recipientName || 'Wynkie Customer',
-          phone: suborder.customerOrder?.deliveryAddress?.recipientPhone || '9999999999',
+          name:
+            suborder.customerOrder?.shippingAddressSnapshot?.recipientName ||
+            suborder.customerOrder?.shippingAddressSnapshot?.fullName ||
+            'Wynkie Customer',
+          phone:
+            suborder.customerOrder?.shippingAddressSnapshot?.recipientPhone ||
+            suborder.customerOrder?.shippingAddressSnapshot?.phoneNumber ||
+            '9999999999',
         },
         expiryMinutes: 15,
       });

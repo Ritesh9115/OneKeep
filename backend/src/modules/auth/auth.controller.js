@@ -119,6 +119,96 @@ class AuthController {
   };
 
   /**
+   * POST /api/v1/auth/sessions/revoke-others
+   */
+  revokeOtherSessions = async (req, res, next) => {
+    try {
+      const result = await this.authService.revokeOtherSessions(req.auth.userId, req.auth.sessionId);
+      return sendSuccess(res, result, 200, { message: 'Other sessions revoked successfully' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/login
+   */
+  loginWithPassword = async (req, res, next) => {
+    try {
+      const { email, password, deviceType, deviceLabel } = req.body || {};
+      const result = await this.authService.loginWithPassword({
+        email,
+        password,
+        deviceType: deviceType || 'WEB',
+        deviceLabel: deviceLabel || null,
+        userAgent: req.headers['user-agent'] || null,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+      });
+      return sendSuccess(res, result, 200, { message: 'Signed in successfully' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/signup
+   */
+  signupWithPassword = async (req, res, next) => {
+    try {
+      const { email, password, displayName, fullName, phoneNumber, deviceType, deviceLabel } = req.body || {};
+      const result = await this.authService.signupWithPassword({
+        email,
+        password,
+        displayName: displayName || fullName || null,
+        phoneNumber: phoneNumber || null,
+        deviceType: deviceType || 'WEB',
+        deviceLabel: deviceLabel || null,
+        userAgent: req.headers['user-agent'] || null,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+      });
+      return sendSuccess(res, result, 201, { message: result.message || 'Account created successfully' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/password/change
+   */
+  changePassword = async (req, res, next) => {
+    try {
+      const { currentPassword, newPassword, revokeOtherSessions } = req.body || {};
+      const result = await this.authService.changePassword({
+        userId: req.auth.userId,
+        currentPassword,
+        newPassword,
+        revokeOtherSessions: revokeOtherSessions !== false,
+        currentSessionId: req.auth.sessionId,
+      });
+      return sendSuccess(res, result, 200, { message: result.message });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/sso-handoff
+   */
+  ssoHandoff = async (req, res, next) => {
+    try {
+      const { targetPortal } = req.body || {};
+      const result = await this.authService.issuePortalSsoHandoff({
+        userId: req.auth.userId,
+        targetPortal,
+        sessionId: req.auth.sessionId,
+      });
+      return sendSuccess(res, result, 200, { message: 'Portal SSO handoff authorized' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
    * POST /api/v1/auth/otp/send
    */
   sendOtp = async (req, res, next) => {
@@ -191,6 +281,18 @@ class AuthController {
         userAgent: req.headers['user-agent'] || null,
       });
       return sendSuccess(res, result, 200, { message: result.message });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * GET /api/v1/auth/providers
+   */
+  getProviders = async (req, res, next) => {
+    try {
+      const result = await this.authService.getAuthProviders();
+      return sendSuccess(res, result, 200);
     } catch (err) {
       return next(err);
     }

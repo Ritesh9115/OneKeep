@@ -7,6 +7,8 @@ const { formatSuccessResponse } = require('../../shared/utils/responseFormatter'
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 class InvoiceController {
   constructor() {
     this.invoiceService = new InvoiceService();
@@ -21,10 +23,19 @@ class InvoiceController {
   async getOrderInvoice(req, res, next) {
     try {
       const { id } = req.params;
-      const isCoreAdmin = req.user?.role === 'CORE_ADMIN' || req.user?.role === 'SUPER_ADMIN';
+      if (!UUID_REGEX.test(String(id || ''))) {
+        throw new AppError('Invalid order ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const isCoreAdmin = Boolean(
+        req.auth?.isCoreAdmin ||
+        req.user?.isCoreAdmin ||
+        req.user?.roles?.includes('CORE_ADMIN') ||
+        req.user?.role === 'CORE_ADMIN' ||
+        req.user?.role === 'SUPER_ADMIN'
+      );
 
       const invoice = await this.invoiceService.getInvoiceByVendorOrderId(id, {
-        userId: req.user?.id,
+        userId: req.auth?.userId || req.user?.id,
         vendorId: req.headers['x-vendor-id'],
         isCoreAdmin,
       });
@@ -69,10 +80,19 @@ class InvoiceController {
   async getCreditNote(req, res, next) {
     try {
       const { id } = req.params;
-      const isCoreAdmin = req.user?.role === 'CORE_ADMIN' || req.user?.role === 'SUPER_ADMIN';
+      if (!UUID_REGEX.test(String(id || ''))) {
+        throw new AppError('Invalid credit note ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const isCoreAdmin = Boolean(
+        req.auth?.isCoreAdmin ||
+        req.user?.isCoreAdmin ||
+        req.user?.roles?.includes('CORE_ADMIN') ||
+        req.user?.role === 'CORE_ADMIN' ||
+        req.user?.role === 'SUPER_ADMIN'
+      );
 
       const creditNote = await this.invoiceService.getCreditNoteById(id, {
-        userId: req.user?.id,
+        userId: req.auth?.userId || req.user?.id,
         vendorId: req.headers['x-vendor-id'],
         isCoreAdmin,
       });

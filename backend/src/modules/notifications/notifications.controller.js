@@ -105,7 +105,8 @@ class NotificationsController {
    */
   async getPreferences(req, res, next) {
     try {
-      const result = await this.notificationService.getPreferences(req.user || {});
+      const includeExtended = req.query?.includeExtended === 'true';
+      const result = await this.notificationService.getPreferences(req.user || {}, { includeExtended });
       return res.status(200).json(formatSuccessResponse(result, 'Notification preferences retrieved', req.id));
     } catch (err) {
       next(err);

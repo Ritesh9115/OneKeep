@@ -96,6 +96,18 @@ model User {
   assignedDeliveryTasks   DeliveryTask[]    @relation("RiderDeliveryTasks")
   createdDeliveryFeeRules DeliveryFeeRule[] @relation("CreatedDeliveryFeeRules")
 
+  // Phase 6 Relations (Blocks, Coupons, Partner Onboarding & Advertising Inquiries)
+  blockedTargets               UserBlock[]                  @relation("UserBlockBlocker")
+  blockedByUsers               UserBlock[]                  @relation("UserBlockBlocked")
+  couponGrants                 CouponGrant[]
+  couponRedemptions            CouponRedemption[]
+  couponCampaignsCreated       CouponCampaign[]             @relation("CouponCampaignCreatedBy")
+  couponCampaignsApproved      CouponCampaign[]             @relation("CouponCampaignApprovedBy")
+  deliveryPartnerApplications  DeliveryPartnerApplication[] @relation("DeliveryPartnerApplicant")
+  deliveryApplicationsReviewed DeliveryPartnerApplication[] @relation("DeliveryPartnerReviewer")
+  advertisingInquiries         AdvertisingInquiry[]         @relation("AdvertisingInquirySubmitter")
+  advertisingInquiriesReviewed AdvertisingInquiry[]         @relation("AdvertisingInquiryReviewer")
+
   @@index([isActive])
   @@index([isSuspended])
   @@map("users")
@@ -472,6 +484,11 @@ model Vendor {
 
   // Part 9 Relations
   kitchenOrderTickets KitchenOrderTicket[]
+
+  // Phase 6 Relations
+  blockedByUsers       UserBlock[]          @relation("VendorBlockedByUsers")
+  couponCampaigns      CouponCampaign[]
+  advertisingInquiries AdvertisingInquiry[]
 
   @@index([status])
   @@index([businessType])
@@ -1323,22 +1340,27 @@ model ImportRow {
 // =========================================================================
 
 model Cart {
-  id             String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  userId         String?   @map("user_id") @db.Uuid
-  cartToken      String?   @unique @map("cart_token") @db.VarChar(100)
-  status         String    @default("ACTIVE") @map("status") @db.VarChar(30)
-  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
-  lastActivityAt DateTime? @default(now()) @map("last_activity_at") @db.Timestamptz(6)
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId                  String?   @map("user_id") @db.Uuid
+  cartToken               String?   @unique @map("cart_token") @db.VarChar(100)
+  status                  String    @default("ACTIVE") @map("status") @db.VarChar(30)
+  cartType                String    @default("PERSONAL") @map("cart_type") @db.VarChar(20)
+  appliedCouponCode       String?   @map("applied_coupon_code") @db.VarChar(50)
+  appliedCouponCampaignId String?   @map("applied_coupon_campaign_id") @db.Uuid
+  expiresAt               DateTime? @map("expires_at") @db.Timestamptz(6)
+  lastActivityAt          DateTime? @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  user             User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
-  items            CartItem[]
-  checkoutSessions CheckoutSession[]
+  user                  User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  appliedCouponCampaign CouponCampaign?   @relation("CartAppliedCoupon", fields: [appliedCouponCampaignId], references: [id], onDelete: SetNull)
+  items                 CartItem[]
+  checkoutSessions      CheckoutSession[]
 
   @@index([userId, status])
   @@index([lastActivityAt])
+  @@index([appliedCouponCampaignId])
   @@map("carts")
 }
 
@@ -1367,31 +1389,41 @@ model CartItem {
 }
 
 model CheckoutSession {
-  id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  sessionToken      String   @unique @map("session_token") @db.VarChar(100)
-  userId            String   @map("user_id") @db.Uuid
-  cartId            String?  @map("cart_id") @db.Uuid
-  shippingAddressId String?  @map("shipping_address_id") @db.Uuid
-  billingAddressId  String?  @map("billing_address_id") @db.Uuid
-  fulfillmentType   String   @default("DELIVERY") @map("fulfillment_type") @db.VarChar(30)
-  subtotalAmount    Decimal  @map("subtotal_amount") @db.Decimal(12, 2)
-  deliveryFeeAmount Decimal  @default(0.00) @map("delivery_fee_amount") @db.Decimal(12, 2)
-  taxAmount         Decimal  @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
-  discountAmount    Decimal  @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
-  totalAmount       Decimal  @map("total_amount") @db.Decimal(12, 2)
-  currency          String   @default("INR") @map("currency") @db.Char(3)
-  status            String   @default("PENDING") @map("status") @db.VarChar(30)
-  expiresAt         DateTime @map("expires_at") @db.Timestamptz(6)
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                      String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  sessionToken            String   @unique @map("session_token") @db.VarChar(100)
+  userId                  String   @map("user_id") @db.Uuid
+  cartId                  String?  @map("cart_id") @db.Uuid
+  shippingAddressId       String?  @map("shipping_address_id") @db.Uuid
+  billingAddressId        String?  @map("billing_address_id") @db.Uuid
+  fulfillmentType         String   @default("DELIVERY") @map("fulfillment_type") @db.VarChar(30)
+  subtotalAmount          Decimal  @map("subtotal_amount") @db.Decimal(12, 2)
+  deliveryFeeAmount       Decimal  @default(0.00) @map("delivery_fee_amount") @db.Decimal(12, 2)
+  packagingFeeAmount      Decimal  @default(0.00) @map("packaging_fee_amount") @db.Decimal(12, 2)
+  platformFeeAmount       Decimal  @default(0.00) @map("platform_fee_amount") @db.Decimal(12, 2)
+  taxAmount               Decimal  @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  vendorDiscountAmount    Decimal  @default(0.00) @map("vendor_discount_amount") @db.Decimal(12, 2)
+  platformCouponDiscount  Decimal  @default(0.00) @map("platform_coupon_discount") @db.Decimal(12, 2)
+  discountAmount          Decimal  @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  totalAmount             Decimal  @map("total_amount") @db.Decimal(12, 2)
+  currency                String   @default("INR") @map("currency") @db.Char(3)
+  appliedCouponCampaignId String?  @map("applied_coupon_campaign_id") @db.Uuid
+  appliedCouponGrantId    String?  @map("applied_coupon_grant_id") @db.Uuid
+  appliedCouponCode       String?  @map("applied_coupon_code") @db.VarChar(50)
+  pricingBreakdownJson    Json?    @map("pricing_breakdown_json") @db.JsonB
+  status                  String   @default("PENDING") @map("status") @db.VarChar(30)
+  expiresAt               DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  user            User           @relation(fields: [userId], references: [id], onDelete: Restrict)
-  cart            Cart?          @relation(fields: [cartId], references: [id], onDelete: SetNull)
-  shippingAddress UserAddress?   @relation("CheckoutSessionShippingAddress", fields: [shippingAddressId], references: [id], onDelete: SetNull)
-  billingAddress  UserAddress?   @relation("CheckoutSessionBillingAddress", fields: [billingAddressId], references: [id], onDelete: SetNull)
-  items           CheckoutItem[]
-  customerOrder   CustomerOrder?
+  user                  User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  cart                  Cart?           @relation(fields: [cartId], references: [id], onDelete: SetNull)
+  shippingAddress       UserAddress?    @relation("CheckoutSessionShippingAddress", fields: [shippingAddressId], references: [id], onDelete: SetNull)
+  billingAddress        UserAddress?    @relation("CheckoutSessionBillingAddress", fields: [billingAddressId], references: [id], onDelete: SetNull)
+  appliedCouponCampaign CouponCampaign? @relation(fields: [appliedCouponCampaignId], references: [id], onDelete: SetNull)
+  appliedCouponGrant    CouponGrant?    @relation(fields: [appliedCouponGrantId], references: [id], onDelete: SetNull)
+  items                 CheckoutItem[]
+  customerOrder         CustomerOrder?
 
   @@index([userId, status])
   @@index([expiresAt])
@@ -1441,24 +1473,35 @@ model CustomerOrder {
   billingAddressSnapshot  Json?    @map("billing_address_snapshot") @db.JsonB
   subtotalAmount          Decimal  @map("subtotal_amount") @db.Decimal(12, 2)
   deliveryFeeAmount       Decimal  @default(0.00) @map("delivery_fee_amount") @db.Decimal(12, 2)
+  packagingFeeAmount      Decimal  @default(0.00) @map("packaging_fee_amount") @db.Decimal(12, 2)
+  platformFeeAmount       Decimal  @default(0.00) @map("platform_fee_amount") @db.Decimal(12, 2)
   taxAmount               Decimal  @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  vendorDiscountAmount    Decimal  @default(0.00) @map("vendor_discount_amount") @db.Decimal(12, 2)
+  platformCouponDiscount  Decimal  @default(0.00) @map("platform_coupon_discount") @db.Decimal(12, 2)
   discountAmount          Decimal  @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
   totalAmount             Decimal  @map("total_amount") @db.Decimal(12, 2)
   currency                String   @default("INR") @map("currency") @db.Char(3)
+  appliedCouponCampaignId String?  @map("applied_coupon_campaign_id") @db.Uuid
+  appliedCouponGrantId    String?  @map("applied_coupon_grant_id") @db.Uuid
+  couponCodeSnapshot      String?  @map("coupon_code_snapshot") @db.VarChar(50)
   paymentStatus           String   @default("PENDING") @map("payment_status") @db.VarChar(30)
-  orderStatus             String   @default("PLACED") @map("order_status") @db.VarChar(30)
+  orderStatus             String   @default("PLACED") @map("order_status") @db.VarChar(40)
   placedAt                DateTime @default(now()) @map("placed_at") @db.Timestamptz(6)
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
-  checkoutSession CheckoutSession? @relation(fields: [checkoutSessionId], references: [id], onDelete: SetNull)
-  shippingAddress UserAddress?     @relation("CustomerOrderShippingAddress", fields: [shippingAddressId], references: [id], onDelete: SetNull)
-  billingAddress  UserAddress?     @relation("CustomerOrderBillingAddress", fields: [billingAddressId], references: [id], onDelete: SetNull)
-  vendorOrders    VendorOrder[]
-  paymentIntents  PaymentIntent[]
-  podQrs          DoorstepPodQr[]
+  user                  User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  checkoutSession       CheckoutSession?       @relation(fields: [checkoutSessionId], references: [id], onDelete: SetNull)
+  shippingAddress       UserAddress?           @relation("CustomerOrderShippingAddress", fields: [shippingAddressId], references: [id], onDelete: SetNull)
+  billingAddress        UserAddress?           @relation("CustomerOrderBillingAddress", fields: [billingAddressId], references: [id], onDelete: SetNull)
+  appliedCouponCampaign CouponCampaign?        @relation(fields: [appliedCouponCampaignId], references: [id], onDelete: SetNull)
+  appliedCouponGrant    CouponGrant?           @relation(fields: [appliedCouponGrantId], references: [id], onDelete: SetNull)
+  couponRedemption      CouponRedemption?
+  budgetLedgerEntries   CampaignBudgetLedger[]
+  vendorOrders          VendorOrder[]
+  paymentIntents        PaymentIntent[]
+  podQrs                DoorstepPodQr[]
 
   // Part 4 Relations
   conversations VendorConversation[]
@@ -1472,27 +1515,30 @@ model CustomerOrder {
 }
 
 model VendorOrder {
-  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  vendorOrderNumber  String    @unique @map("vendor_order_number") @db.VarChar(50)
-  customerOrderId    String    @map("customer_order_id") @db.Uuid
-  vendorId           String    @map("vendor_id") @db.Uuid
-  branchId           String    @map("branch_id") @db.Uuid
-  subtotalAmount     Decimal   @map("subtotal_amount") @db.Decimal(12, 2)
-  deliveryFeeAmount  Decimal   @default(0.00) @map("delivery_fee_amount") @db.Decimal(12, 2)
-  taxAmount          Decimal   @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
-  discountAmount     Decimal   @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
-  totalAmount        Decimal   @map("total_amount") @db.Decimal(12, 2)
-  commissionRate     Decimal   @default(0.1000) @map("commission_rate") @db.Decimal(5, 4)
-  commissionAmount   Decimal   @default(0.00) @map("commission_amount") @db.Decimal(12, 2)
-  vendorPayoutAmount Decimal   @map("vendor_payout_amount") @db.Decimal(12, 2)
-  currency           String    @default("INR") @map("currency") @db.Char(3)
-  fulfillmentStatus  String    @default("PENDING_ACCEPTANCE") @map("fulfillment_status") @db.VarChar(30)
-  paymentStatus      String    @default("PENDING") @map("payment_status") @db.VarChar(30)
-  acceptedAt         DateTime? @map("accepted_at") @db.Timestamptz(6)
-  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(6)
-  cancellationReason String?   @map("cancellation_reason") @db.Text
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  vendorOrderNumber      String    @unique @map("vendor_order_number") @db.VarChar(50)
+  customerOrderId        String    @map("customer_order_id") @db.Uuid
+  vendorId               String    @map("vendor_id") @db.Uuid
+  branchId               String    @map("branch_id") @db.Uuid
+  subtotalAmount         Decimal   @map("subtotal_amount") @db.Decimal(12, 2)
+  deliveryFeeAmount      Decimal   @default(0.00) @map("delivery_fee_amount") @db.Decimal(12, 2)
+  packagingFeeAmount     Decimal   @default(0.00) @map("packaging_fee_amount") @db.Decimal(12, 2)
+  taxAmount              Decimal   @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  vendorDiscountAmount   Decimal   @default(0.00) @map("vendor_discount_amount") @db.Decimal(12, 2)
+  platformCouponDiscount Decimal   @default(0.00) @map("platform_coupon_discount") @db.Decimal(12, 2)
+  discountAmount         Decimal   @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  totalAmount            Decimal   @map("total_amount") @db.Decimal(12, 2)
+  commissionRate         Decimal   @default(0.1000) @map("commission_rate") @db.Decimal(5, 4)
+  commissionAmount       Decimal   @default(0.00) @map("commission_amount") @db.Decimal(12, 2)
+  vendorPayoutAmount     Decimal   @map("vendor_payout_amount") @db.Decimal(12, 2)
+  currency               String    @default("INR") @map("currency") @db.Char(3)
+  fulfillmentStatus      String    @default("PENDING_ACCEPTANCE") @map("fulfillment_status") @db.VarChar(30)
+  paymentStatus          String    @default("PENDING") @map("payment_status") @db.VarChar(30)
+  acceptedAt             DateTime? @map("accepted_at") @db.Timestamptz(6)
+  cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason     String?   @map("cancellation_reason") @db.Text
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   customerOrder      CustomerOrder        @relation(fields: [customerOrderId], references: [id], onDelete: Restrict)
@@ -1609,12 +1655,13 @@ model PaymentIntent {
   updatedAt                DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  customerOrder CustomerOrder       @relation(fields: [customerOrderId], references: [id], onDelete: Restrict)
-  vendorOrder   VendorOrder?        @relation(fields: [vendorOrderId], references: [id], onDelete: SetNull)
-  allocations   PaymentAllocation[]
-  refunds       Refund[]
-  podQrs        DoorstepPodQr[]
-  disputes      PaymentDispute[]
+  customerOrder     CustomerOrder       @relation(fields: [customerOrderId], references: [id], onDelete: Restrict)
+  vendorOrder       VendorOrder?        @relation(fields: [vendorOrderId], references: [id], onDelete: SetNull)
+  allocations       PaymentAllocation[]
+  refunds           Refund[]
+  podQrs            DoorstepPodQr[]
+  disputes          PaymentDispute[]
+  couponRedemptions CouponRedemption[]
 
   @@index([customerOrderId])
   @@index([vendorOrderId])
@@ -2812,20 +2859,22 @@ model AdSpendLedger {
 // =========================================================================
 
 model SocialPost {
-  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  authorUserId     String    @map("author_user_id") @db.Uuid
-  authorVendorId   String?   @map("author_vendor_id") @db.Uuid
-  postType         String    @default("STANDARD") @map("post_type") @db.VarChar(20)
-  caption          String?   @map("caption") @db.Text
-  visibility       String    @default("PUBLIC") @map("visibility") @db.VarChar(20)
-  moderationStatus String    @default("APPROVED") @map("moderation_status") @db.VarChar(20)
-  isPinned         Boolean   @default(false) @map("is_pinned")
-  likeCount        Int       @default(0) @map("like_count")
-  commentCount     Int       @default(0) @map("comment_count")
-  shareCount       Int       @default(0) @map("share_count")
-  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  authorUserId       String    @map("author_user_id") @db.Uuid
+  authorVendorId     String?   @map("author_vendor_id") @db.Uuid
+  postType           String    @default("STANDARD") @map("post_type") @db.VarChar(20)
+  caption            String?   @map("caption") @db.Text
+  visibility         String    @default("PUBLIC") @map("visibility") @db.VarChar(20)
+  previousVisibility String?   @map("previous_visibility") @db.VarChar(20)
+  moderationStatus   String    @default("APPROVED") @map("moderation_status") @db.VarChar(20)
+  isPinned           Boolean   @default(false) @map("is_pinned")
+  likeCount          Int       @default(0) @map("like_count")
+  commentCount       Int       @default(0) @map("comment_count")
+  shareCount         Int       @default(0) @map("share_count")
+  archivedAt         DateTime? @map("archived_at") @db.Timestamptz(6)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   authorUser   User             @relation("AuthoredSocialPosts", fields: [authorUserId], references: [id], onDelete: Cascade)
@@ -2838,6 +2887,7 @@ model SocialPost {
   bookmarks    PostBookmark[]
 
   @@index([authorUserId, createdAt(sort: Desc)])
+  @@index([authorUserId, archivedAt, deletedAt])
   @@index([authorVendorId, createdAt(sort: Desc)])
   @@index([moderationStatus, createdAt(sort: Desc)])
   @@index([visibility, createdAt(sort: Desc)])
@@ -2946,10 +2996,10 @@ model PostComment {
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  post          SocialPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  parentComment PostComment?   @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
-  replies       PostComment[]  @relation("CommentReplies")
+  post          SocialPost    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentComment PostComment?  @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies       PostComment[] @relation("CommentReplies")
   likes         CommentLike[]
 
   @@index([postId, parentCommentId, createdAt])
@@ -3434,4 +3484,217 @@ model StoryView {
   @@unique([storyId, viewerId])
   @@index([storyId])
   @@map("story_views")
+}
+
+// =========================================================================
+// DOMAIN 25: USER BLOCKS (TRUST, SAFETY & SOCIAL PRIVACY)
+// =========================================================================
+
+model UserBlock {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  blockerUserId   String   @map("blocker_user_id") @db.Uuid
+  blockedUserId   String?  @map("blocked_user_id") @db.Uuid
+  blockedVendorId String?  @map("blocked_vendor_id") @db.Uuid
+  reason          String?  @map("reason") @db.Text
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  blockerUser   User    @relation("UserBlockBlocker", fields: [blockerUserId], references: [id], onDelete: Cascade)
+  blockedUser   User?   @relation("UserBlockBlocked", fields: [blockedUserId], references: [id], onDelete: Cascade)
+  blockedVendor Vendor? @relation("VendorBlockedByUsers", fields: [blockedVendorId], references: [id], onDelete: Cascade)
+
+  @@index([blockerUserId])
+  @@index([blockedUserId])
+  @@index([blockedVendorId])
+  @@map("user_blocks")
+}
+
+// =========================================================================
+// DOMAIN 26: COUPONS & PROMOTIONAL ENGINE (APPENDIX D)
+// =========================================================================
+
+model CouponCampaign {
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  code                     String?   @unique @map("code") @db.VarChar(50)
+  name                     String    @map("name") @db.VarChar(150)
+  description              String?   @map("description") @db.Text
+  status                   String    @default("DRAFT") @map("status") @db.VarChar(30)
+  fundingSource            String    @default("ONE_KEEP") @map("funding_source") @db.VarChar(20)
+  distributionMode         String    @default("PROMO_CODE") @map("distribution_mode") @db.VarChar(30)
+  discountType             String    @map("discount_type") @db.VarChar(20)
+  fixedAmountPaise         Int?      @map("fixed_amount_paise")
+  percentageBasisPoints    Int?      @map("percentage_basis_points")
+  maxDiscountPaise         Int       @map("max_discount_paise")
+  minEligibleSubtotalPaise Int       @default(0) @map("min_eligible_subtotal_paise")
+  totalBudgetPaise         Int?      @map("total_budget_paise")
+  reservedBudgetPaise      Int       @default(0) @map("reserved_budget_paise")
+  spentBudgetPaise         Int       @default(0) @map("spent_budget_paise")
+  maxRedemptions           Int?      @map("max_redemptions")
+  redemptionCount          Int       @default(0) @map("redemption_count")
+  perCustomerLimit         Int       @default(1) @map("per_customer_limit")
+  stackWithVendorDiscount  Boolean   @default(true) @map("stack_with_vendor_discount")
+  eligibilityScopeType     String    @default("EXPLICIT") @map("eligibility_scope_type") @db.VarChar(30)
+  vendorId                 String?   @map("vendor_id") @db.Uuid
+  eligibleVendorIds        Json      @default("[]") @map("eligible_vendor_ids") @db.JsonB
+  eligibleCategoryIds      Json      @default("[]") @map("eligible_category_ids") @db.JsonB
+  eligibleListingIds       Json      @default("[]") @map("eligible_listing_ids") @db.JsonB
+  customerCohort           String    @default("ALL") @map("customer_cohort") @db.VarChar(30)
+  termsVersion             Int       @default(1) @map("terms_version")
+  startsAt                 DateTime  @map("starts_at") @db.Timestamptz(6)
+  endsAt                   DateTime  @map("ends_at") @db.Timestamptz(6)
+  timezone                 String    @default("Asia/Kolkata") @map("timezone") @db.VarChar(50)
+  createdByUserId          String?   @map("created_by_user_id") @db.Uuid
+  approvedByUserId         String?   @map("approved_by_user_id") @db.Uuid
+  approvedAt               DateTime? @map("approved_at") @db.Timestamptz(6)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  vendor           Vendor?                @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  createdByUser    User?                  @relation("CouponCampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  approvedByUser   User?                  @relation("CouponCampaignApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  grants           CouponGrant[]
+  redemptions      CouponRedemption[]
+  budgetLedger     CampaignBudgetLedger[]
+  carts            Cart[]                 @relation("CartAppliedCoupon")
+  checkoutSessions CheckoutSession[]
+  customerOrders   CustomerOrder[]
+
+  @@index([status, startsAt, endsAt])
+  @@index([vendorId])
+  @@map("coupon_campaigns")
+}
+
+model CouponGrant {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  campaignId            String   @map("campaign_id") @db.Uuid
+  userId                String   @map("user_id") @db.Uuid
+  grantType             String   @default("STANDARD") @map("grant_type") @db.VarChar(20)
+  status                String   @default("ACTIVE") @map("status") @db.VarChar(20)
+  campaignTermsSnapshot Json     @map("campaign_terms_snapshot") @db.JsonB
+  reservedAmountPaise   Int      @default(0) @map("reserved_amount_paise")
+  issuedAt              DateTime @default(now()) @map("issued_at") @db.Timestamptz(6)
+  expiresAt             DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  campaign         CouponCampaign         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redemption       CouponRedemption?
+  budgetLedger     CampaignBudgetLedger[]
+  checkoutSessions CheckoutSession[]
+  customerOrders   CustomerOrder[]
+
+  @@index([userId, status])
+  @@index([campaignId, userId])
+  @@index([expiresAt])
+  @@map("coupon_grants")
+}
+
+model CouponRedemption {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  campaignId          String   @map("campaign_id") @db.Uuid
+  grantId             String   @unique @map("grant_id") @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  customerOrderId     String   @unique @map("customer_order_id") @db.Uuid
+  paymentIntentId     String?  @map("payment_intent_id") @db.Uuid
+  discountPaise       Int      @map("discount_paise")
+  platformFundedPaise Int      @default(0) @map("platform_funded_paise")
+  vendorFundedPaise   Int      @default(0) @map("vendor_funded_paise")
+  allocationsJson     Json     @default("[]") @map("allocations_json") @db.JsonB
+  status              String   @default("REDEEMED") @map("status") @db.VarChar(20)
+  redeemedAt          DateTime @default(now()) @map("redeemed_at") @db.Timestamptz(6)
+
+  // Relations
+  campaign      CouponCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  grant         CouponGrant    @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Restrict)
+  customerOrder CustomerOrder  @relation(fields: [customerOrderId], references: [id], onDelete: Restrict)
+  paymentIntent PaymentIntent? @relation(fields: [paymentIntentId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, userId])
+  @@map("coupon_redemptions")
+}
+
+model CampaignBudgetLedger {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  campaignId      String   @map("campaign_id") @db.Uuid
+  grantId         String?  @map("grant_id") @db.Uuid
+  customerOrderId String?  @map("customer_order_id") @db.Uuid
+  entryType       String   @map("entry_type") @db.VarChar(30)
+  amountPaise     Int      @map("amount_paise")
+  idempotencyKey  String   @unique @map("idempotency_key") @db.VarChar(150)
+  reason          String?  @map("reason") @db.Text
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Relations
+  campaign      CouponCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  grant         CouponGrant?   @relation(fields: [grantId], references: [id], onDelete: SetNull)
+  customerOrder CustomerOrder? @relation(fields: [customerOrderId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, createdAt])
+  @@map("campaign_budget_ledger")
+}
+
+// =========================================================================
+// DOMAIN 27: PARTNER APPLICATIONS & ADVERTISING INQUIRIES
+// =========================================================================
+
+model DeliveryPartnerApplication {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  applicationNumber    String    @unique @map("application_number") @db.VarChar(50)
+  fullName             String    @map("full_name") @db.VarChar(120)
+  phoneNumber          String    @map("phone_number") @db.VarChar(20)
+  email                String?   @map("email") @db.VarChar(255)
+  city                 String    @map("city") @db.VarChar(100)
+  vehicleType          String    @map("vehicle_type") @db.VarChar(40)
+  drivingLicenseNumber String?   @map("driving_license_number") @db.VarChar(60)
+  serviceArea          String?   @map("service_area") @db.VarChar(150)
+  availabilityType     String    @default("FULL_TIME") @map("availability_type") @db.VarChar(30)
+  status               String    @default("SUBMITTED") @map("status") @db.VarChar(30)
+  reviewNotes          String?   @map("review_notes") @db.Text
+  reviewedByUserId     String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt           DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  applicant  User  @relation("DeliveryPartnerApplicant", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("DeliveryPartnerReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@map("delivery_partner_applications")
+}
+
+model AdvertisingInquiry {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  vendorId         String?   @map("vendor_id") @db.Uuid
+  inquiryNumber    String    @unique @map("inquiry_number") @db.VarChar(50)
+  businessName     String    @map("business_name") @db.VarChar(200)
+  contactName      String    @map("contact_name") @db.VarChar(120)
+  contactEmail     String    @map("contact_email") @db.VarChar(255)
+  contactPhone     String    @map("contact_phone") @db.VarChar(20)
+  city             String    @map("city") @db.VarChar(100)
+  category         String?   @map("category") @db.VarChar(80)
+  monthlyBudgetInr Decimal?  @map("monthly_budget_inr") @db.Decimal(12, 2)
+  campaignGoal     String    @map("campaign_goal") @db.VarChar(80)
+  message          String?   @map("message") @db.Text
+  status           String    @default("SUBMITTED") @map("status") @db.VarChar(30)
+  reviewNotes      String?   @map("review_notes") @db.Text
+  reviewedByUserId String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  submitter  User    @relation("AdvertisingInquirySubmitter", fields: [userId], references: [id], onDelete: Cascade)
+  vendor     Vendor? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  reviewedBy User?   @relation("AdvertisingInquiryReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([vendorId])
+  @@map("advertising_inquiries")
 }

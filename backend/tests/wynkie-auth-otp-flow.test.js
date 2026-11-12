@@ -250,4 +250,39 @@ describe('WYNKIE Authentication Flows (OTP & Password Recovery)', () => {
     assert.equal(sentEmails.length, 2);
     assert.equal(sentEmails[1].actionType, 'password_changed_notification');
   });
+
+  it('discovers public auth provider readiness without exposing secrets and reflects Google toggle', async () => {
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_ANON_KEY;
+    try {
+      process.env.SUPABASE_URL = 'https://example-project.supabase.co';
+      process.env.SUPABASE_ANON_KEY = 'public-anon-key-only';
+      authService._providerCache = null;
+
+      const disabledRes = await authService.getAuthProviders({
+        fetchImpl: async () => ({
+          ok: true,
+          json: async () => ({ external: { google: false, email: true } }),
+        }),
+      });
+      assert.equal(disabledRes.google.enabled, false);
+      assert.equal(disabledRes.google.authorizeUrlBase, null);
+      assert.equal(disabledRes.google.reason, 'GOOGLE_PROVIDER_DISABLED_IN_SUPABASE');
+
+      authService._providerCache = null;
+      const enabledRes = await authService.getAuthProviders({
+        fetchImpl: async () => ({
+          ok: true,
+          json: async () => ({ external: { google: true, email: true } }),
+        }),
+      });
+      assert.equal(enabledRes.google.enabled, true);
+      assert.equal(enabledRes.google.authorizeUrlBase, 'https://example-project.supabase.co');
+      assert.equal(enabledRes.google.reason, null);
+    } finally {
+      process.env.SUPABASE_URL = prevUrl;
+      process.env.SUPABASE_ANON_KEY = prevKey;
+      authService._providerCache = null;
+    }
+  });
 });

@@ -9,7 +9,7 @@ const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const uuidSchema = z.string().regex(uuidRegex, 'Must be a valid UUID');
 
 const cancelOrderSchema = z.object({
-  reason: z.string().min(3, 'Cancellation reason must be at least 3 characters').max(500),
+  reason: z.string().trim().min(3, 'Cancellation reason must be at least 3 characters').max(500),
 });
 
 const vendorStatusTransitionSchema = z.object({

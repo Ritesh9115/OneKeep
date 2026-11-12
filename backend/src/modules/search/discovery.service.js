@@ -4,6 +4,10 @@
 // =========================================================================
 
 const SpatialRepository = require('../../repositories/SpatialRepository');
+const {
+  hydrateListing,
+  fetchListingReviewStatsMap,
+} = require('../../shared/utils/listingHydrator');
 
 class DiscoveryService {
   /**
@@ -63,6 +67,7 @@ class DiscoveryService {
     const where = {
       listingStatus: 'PUBLISHED',
       vendorId: { in: vendorIds },
+      vendor: { status: 'ACTIVE' },
     };
     if (categoryId) where.categoryId = categoryId;
     if (search) {
@@ -78,9 +83,34 @@ class DiscoveryService {
         take: parseInt(limit, 10),
         skip: parseInt(offset, 10),
         include: {
-          vendor: { select: { id: true, tradeName: true, slug: true } },
-          category: { select: { id: true, name: true, slug: true } },
-          variants: { where: { isActive: true } },
+          vendor: {
+            select: {
+              id: true,
+              tradeName: true,
+              slug: true,
+              isVerified: true,
+              verificationStatus: true,
+              logoMedia: true,
+              branches: {
+                where: { isActive: true },
+                take: 2,
+                orderBy: { createdAt: 'asc' },
+              },
+            },
+          },
+          category: { select: { id: true, name: true, slug: true, verticalType: true } },
+          variants: {
+            where: { isActive: true },
+            include: {
+              inventoryBalances: {
+                include: {
+                  branch: {
+                    select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true },
+                  },
+                },
+              },
+            },
+          },
           media: {
             include: { mediaAsset: true },
             orderBy: { displayOrder: 'asc' },
@@ -90,11 +120,20 @@ class DiscoveryService {
       this.listingRepo.prisma.vendorListing.count({ where }),
     ]);
 
-    // Attach closest branch distance
-    const enrichedListings = listings.map((l) => ({
-      ...l,
-      nearestBranchDistanceMeters: vendorDistanceMap.get(l.vendorId) || null,
-    })).sort((a, b) => (a.nearestBranchDistanceMeters || 999999) - (b.nearestBranchDistanceMeters || 999999));
+    const reviewStatsMap = await fetchListingReviewStatsMap(
+      this.listingRepo.prisma,
+      listings.map((l) => l.id)
+    );
+
+    // Attach closest branch distance and full product hydration
+    const enrichedListings = listings
+      .map((l) =>
+        hydrateListing(l, {
+          reviewStats: reviewStatsMap.get(l.id) || null,
+          distanceMeters: vendorDistanceMap.get(l.vendorId) || null,
+        })
+      )
+      .sort((a, b) => (a.nearestBranchDistanceMeters || 999999) - (b.nearestBranchDistanceMeters || 999999));
 
     return {
       listings: enrichedListings,

@@ -15,6 +15,14 @@ const {
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function assertValidUuid(id, label = 'ID') {
+  if (!UUID_REGEX.test(String(id || ''))) {
+    throw new AppError(`Invalid ${label} format`, 400, ErrorCodes.VALIDATION_ERROR);
+  }
+}
+
 class OrderController {
   /**
    * @param {OrderService} [service]
@@ -26,6 +34,7 @@ class OrderController {
 
     this.listCustomerOrders = this.listCustomerOrders.bind(this);
     this.getCustomerOrder = this.getCustomerOrder.bind(this);
+    this.getCustomerOrderReceipt = this.getCustomerOrderReceipt.bind(this);
     this.cancelCustomerOrder = this.cancelCustomerOrder.bind(this);
 
     this.listVendorOrders = this.listVendorOrders.bind(this);
@@ -83,6 +92,8 @@ class OrderController {
         throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
       }
 
+      assertValidUuid(req.params.id, 'order ID');
+
       const order = await this.service.getCustomerOrderById({
         userId,
         orderId: req.params.id,
@@ -91,6 +102,33 @@ class OrderController {
       return res.status(200).json({
         success: true,
         data: order,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/orders/:id/receipt
+   * Retrieves itemized customer order receipt payload.
+   */
+  async getCustomerOrderReceipt(req, res, next) {
+    try {
+      const userId = req.auth?.userId;
+      if (!userId) {
+        throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+
+      assertValidUuid(req.params.id, 'order ID');
+
+      const receipt = await this.service.getCustomerOrderReceipt({
+        userId,
+        orderId: req.params.id,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: receipt,
       });
     } catch (err) {
       next(err);
@@ -107,6 +145,8 @@ class OrderController {
       if (!userId) {
         throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
       }
+
+      assertValidUuid(req.params.id, 'order ID');
 
       const parsed = cancelOrderSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -180,6 +220,7 @@ class OrderController {
    */
   async getVendorSuborder(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const vendorId = this._resolveVendorId(req);
       if (!vendorId) {
         throw new AppError('Vendor context required', 403, ErrorCodes.FORBIDDEN);
@@ -205,6 +246,7 @@ class OrderController {
    */
   async acceptSuborder(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const vendorId = this._resolveVendorId(req);
       if (!vendorId) {
         throw new AppError('Vendor context required', 403, ErrorCodes.FORBIDDEN);
@@ -231,6 +273,7 @@ class OrderController {
    */
   async rejectSuborder(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const vendorId = this._resolveVendorId(req);
       if (!vendorId) {
         throw new AppError('Vendor context required', 403, ErrorCodes.FORBIDDEN);
@@ -263,6 +306,7 @@ class OrderController {
    */
   async updateSuborderStatus(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const vendorId = this._resolveVendorId(req);
       if (!vendorId) {
         throw new AppError('Vendor context required', 403, ErrorCodes.FORBIDDEN);
@@ -297,6 +341,7 @@ class OrderController {
    */
   async proposeSubstitution(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const vendorId = this._resolveVendorId(req);
       if (!vendorId) {
         throw new AppError('Vendor context required', 403, ErrorCodes.FORBIDDEN);
@@ -336,6 +381,7 @@ class OrderController {
    */
   async generatePodQr(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const { forceRefresh } = req.body || {};
       const result = await this.paymentService.generatePodQrForSuborder({
         suborderId: req.params.id,
@@ -359,6 +405,7 @@ class OrderController {
    */
   async verifyPodPayment(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const { qrCodeId, mockProviderConfirmation } = req.body || {};
       const result = await this.paymentService.verifyPodPayment({
         suborderId: req.params.id,
@@ -381,6 +428,7 @@ class OrderController {
    */
   async invalidatePodQr(req, res, next) {
     try {
+      assertValidUuid(req.params.id, 'suborder ID');
       const { reason } = req.body || {};
       const result = await this.paymentService.invalidatePodQrForSuborder({
         suborderId: req.params.id,

@@ -23,6 +23,8 @@ User and vendor social feed posts, short video reels, announcements, and showcas
 | `like_count` | `likeCount` | `INTEGER` | No | `0` | None | None | Engagement | Aggregated reaction count |
 | `comment_count` | `commentCount` | `INTEGER` | No | `0` | None | None | Engagement | Aggregated comment count |
 | `share_count` | `shareCount` | `INTEGER` | No | `0` | None | None | Engagement | Aggregated external share count |
+| `archived_at` | `archivedAt` | `TIMESTAMPTZ(6)` | Yes | None | None | Index `(author_user_id, archived_at, deleted_at)` | Lifecycle | Owner archive timestamp (`NULL` = unarchived) |
+| `previous_visibility` | `previousVisibility` | `VARCHAR(20)` | Yes | None | CHECK `IN ('PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED')` | None | Lifecycle | Pre-archive visibility saved for restore |
 | `deleted_at` | `deletedAt` | `TIMESTAMPTZ(6)` | Yes | None | None | None | Tombstone | Soft deletion / moderation timestamp |
 | `created_at` | `createdAt` | `TIMESTAMPTZ(6)` | No | `now()` | None | Feed retrieval index | Immutable | Post creation timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ(6)` | No | `now()` | None | None | Auditable | Last update timestamp |
@@ -99,6 +101,8 @@ Nested comments and replies on social posts with moderation state and tombstones
 | `user_id` | `userId` | `UUID` | No | None | FK -> `users(id)` ON DELETE CASCADE | Index `(user_id)` | Author | Commenting user |
 | `parent_comment_id`| `parentCommentId` | `UUID` | Yes | None | FK -> `post_comments(id)` ON DELETE CASCADE | Threading | Parent comment UUID if reply |
 | `comment_text` | `commentText` | `TEXT` | No | None | None | None | User Content | Text content of comment |
+| `is_pinned` | `isPinned` | `BOOLEAN` | No | `false` | None | Index `(post_id, is_pinned)` | Presentation | Author pinned comment flag |
+| `like_count` | `likeCount` | `INTEGER` | No | `0` | None | None | Engagement | Cached comment like counter |
 | `moderation_status`| `moderationStatus` | `VARCHAR(20)` | No | `'APPROVED'` | None | None | Trust & Safety | Moderation state |
 | `deleted_at` | `deletedAt` | `TIMESTAMPTZ(6)` | Yes | None | None | None | Tombstone | Soft deletion timestamp |
 | `created_at` | `createdAt` | `TIMESTAMPTZ(6)` | No | `now()` | None | None | Immutable | Comment timestamp |
@@ -210,4 +214,24 @@ Audit ledger of deterministic tool invocations with idempotency keys.
 ### 23. `ai_search_query_logs`
 Search query logs and user relevance feedback.
 - **Physical Table**: `ai_search_query_logs` | **Prisma Model**: `AiSearchQueryLog`
+
+---
+
+# Domain 28: Safety Blocks, Comment Likes & Partner Intake (Phase 6)
+
+### 24. `comment_likes`
+Persistent user likes on social post comments with unique `(comment_id, user_id)`.
+- **Physical Table**: `comment_likes` | **Prisma Model**: `CommentLike`
+
+### 25. `user_blocks`
+User-to-user and user-to-vendor safety blocks with self-block guard (`blocker_user_id <> blocked_user_id`), mutual single-target XOR CHECK (`chk_ub_target`), and partial unique indexes `uq_user_blocks_user_target` / `uq_user_blocks_vendor_target`.
+- **Physical Table**: `user_blocks` | **Prisma Model**: `UserBlock`
+
+### 26. `delivery_partner_applications`
+Delivery partner onboarding applications from users (`vehicle_type`, `availability_type`, `city`, `status`).
+- **Physical Table**: `delivery_partner_applications` | **Prisma Model**: `DeliveryPartnerApplication`
+
+### 27. `advertising_inquiries`
+Business advertising and brand campaign intake inquiries (`business_name`, `campaign_goal`, `monthly_budget_inr`, `status`).
+- **Physical Table**: `advertising_inquiries` | **Prisma Model**: `AdvertisingInquiry`
 

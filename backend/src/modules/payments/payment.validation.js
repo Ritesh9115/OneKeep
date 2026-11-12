@@ -24,8 +24,23 @@ const webhookEventSchema = z.object({
   reservationIds: z.array(z.string()).optional().default([]),
 });
 
+const verifyPaymentSchema = z
+  .object({
+    paymentIntentId: uuidSchema.optional().nullable(),
+    customerOrderId: uuidSchema.optional().nullable(),
+    orderId: uuidSchema.optional().nullable(),
+    cfOrderId: z.string().max(120).optional().nullable(),
+  })
+  .refine(
+    (data) => Boolean(data.paymentIntentId || data.customerOrderId || data.orderId || data.cfOrderId),
+    {
+      message: 'One of paymentIntentId, customerOrderId, orderId, or cfOrderId is required',
+    }
+  );
+
 module.exports = {
   initiatePaymentSchema,
   webhookEventSchema,
+  verifyPaymentSchema,
 };
 

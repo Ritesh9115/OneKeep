@@ -12,7 +12,9 @@ class VendorController {
   constructor(vendorService = null) {
     this.service = vendorService || new VendorService();
     this.onboard = this.onboard.bind(this);
+    this.listMyApplications = this.listMyApplications.bind(this);
     this.getVendor = this.getVendor.bind(this);
+    this.listPublicVendors = this.listPublicVendors.bind(this);
     this.getPublicStorefront = this.getPublicStorefront.bind(this);
     this.updateProfile = this.updateProfile.bind(this);
     this.updateStatus = this.updateStatus.bind(this);
@@ -35,10 +37,39 @@ class VendorController {
     }
   }
 
+  async listMyApplications(req, res, next) {
+    try {
+      const applications = await this.service.listMyVendorApplications(req.auth.userId);
+      return res.status(200).json({ status: 'success', data: applications });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async getVendor(req, res, next) {
     try {
       const vendor = await this.service.getVendor(req.params.vendorId);
       return res.status(200).json({ status: 'success', data: vendor });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listPublicVendors(req, res, next) {
+    try {
+      const { search, category, minRating, limit, offset } = req.query;
+      const result = await this.service.listPublicVendors({
+        search,
+        category,
+        minRating: minRating !== undefined && minRating !== '' ? Number(minRating) : null,
+        limit,
+        offset,
+      });
+      return res.status(200).json({
+        status: 'success',
+        data: result.vendors,
+        meta: { total: result.total },
+      });
     } catch (err) {
       return next(err);
     }

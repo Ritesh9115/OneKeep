@@ -103,6 +103,7 @@ class MediaRepository {
       where: { contentSha256 },
     });
 
+    let scopeByUser = false;
     if (existing) {
       const existingIsPrivate = Boolean(existing.s3Key && existing.s3Key.startsWith('private/'));
 
@@ -117,6 +118,9 @@ class MediaRepository {
           };
         }
         // If different vendor: DO NOT deduplicate to prevent ownership/existence leakage!
+      } else if (!vendorId && uploadedByUserId && existing.uploadedByUserId && existing.uploadedByUserId !== uploadedByUserId) {
+        // Personal user uploads (e.g., customer avatars) remain user-owned so avatar ownership validation passes
+        scopeByUser = true;
       } else {
         // Public asset: Only allow deduplication if the existing asset is ALSO public
         if (!existingIsPrivate) {
@@ -134,7 +138,11 @@ class MediaRepository {
     // 3. Generate deterministic Cloudinary public ID & folder
     const cleanExt = (filename.split('.').pop() || 'bin').toLowerCase();
     const datePrefix = new Date().toISOString().split('T')[0];
-    const folderPrefix = isPrivate ? `private/${vendorId || 'global'}` : 'media';
+    const folderPrefix = isPrivate
+      ? `private/${vendorId || 'global'}`
+      : scopeByUser
+      ? `media/u_${String(uploadedByUserId).replace(/[^a-z0-9]/gi, '').slice(0, 12)}`
+      : 'media';
     const publicId = `${folderPrefix}/${datePrefix}/${contentSha256}`;
     const folder = `${this.storage.baseFolder}/${folderPrefix}/${datePrefix}`;
     const resourceType = MediaRepository.getResourceType(mimeType);
@@ -154,10 +162,11 @@ class MediaRepository {
     });
 
     // 4. Generate signed direct-upload parameters for Cloudinary
+    const tags = `onekeep,${folderPrefix}`;
     const signParams = {
       folder,
       public_id: contentSha256,
-      tags: `onekeep,${folderPrefix}`,
+      tags,
     };
     const uploadParams = this.storage.generateUploadSignature(signParams, resourceType);
 
@@ -169,6 +178,9 @@ class MediaRepository {
       uploadRequired: true,
       uploadParams: {
         ...uploadParams,
+        folder,
+        tags,
+        signedPublicId: contentSha256,
         publicId,
         resourceType,
       },
@@ -188,6 +200,7 @@ class MediaRepository {
     requestingVendorId = null,
     isCoreAdmin = false,
     secureUrl = null,
+    cloudinaryPublicId = null,
     signature = null,
   } = {}) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id: mediaAssetId } });
@@ -211,10 +224,21 @@ class MediaRepository {
       sanitizedBuffer = stripExifGps(fileBuffer);
     }
 
+    // Accept verified Cloudinary public_id matching our SHA-256 suffix so delivery URLs resolve cleanly
+    let resolvedS3Key = asset.s3Key;
+    if (
+      typeof cloudinaryPublicId === 'string' &&
+      asset.contentSha256 &&
+      cloudinaryPublicId.endsWith(`/${asset.contentSha256}`)
+    ) {
+      resolvedS3Key = cloudinaryPublicId;
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const updatedAsset = await tx.mediaAsset.update({
         where: { id: mediaAssetId },
         data: {
+          s3Key: resolvedS3Key,
           perceptualHash,
           width: width ? parseInt(width, 10) : null,
           height: height ? parseInt(height, 10) : null,
@@ -223,13 +247,13 @@ class MediaRepository {
       });
 
       // Register responsive derivatives for public images
-      if (!asset.s3Key.startsWith('private/') && asset.mimeType.startsWith('image/')) {
+      if (!resolvedS3Key.startsWith('private/') && asset.mimeType.startsWith('image/')) {
         await tx.mediaDerivative.createMany({
           data: [
             {
               mediaAssetId,
               variantType: 'THUMBNAIL',
-              s3Key: `${asset.s3Key}_thumb`,
+              s3Key: `${resolvedS3Key}_thumb`,
               mimeType: 'image/webp',
               width: 200,
               height: 200,
@@ -238,7 +262,7 @@ class MediaRepository {
             {
               mediaAssetId,
               variantType: 'WEBP',
-              s3Key: `${asset.s3Key}_optimized`,
+              s3Key: `${resolvedS3Key}_optimized`,
               mimeType: 'image/webp',
               width: width ? parseInt(width, 10) : 800,
               height: height ? parseInt(height, 10) : 800,
@@ -250,8 +274,80 @@ class MediaRepository {
       }
 
       const serialized = MediaRepository.serializeMediaAsset(updatedAsset);
-      serialized.secureUrl = secureUrl || this.storage.getPublicUrl(asset.s3Key);
+      serialized.secureUrl = secureUrl || this.storage.getPublicUrl(resolvedS3Key);
       return serialized;
+    });
+  }
+
+  /**
+   * Direct authenticated image/media upload handled server-side to Cloudinary.
+   * Accepts decoded bytes / dataUrl so browsers never depend on CORS or external presets.
+   */
+  async directUpload({
+    vendorId = null,
+    uploadedByUserId = null,
+    filename,
+    mimeType,
+    dataUrl,
+    isPrivate = false,
+  }) {
+    if (!filename || !mimeType || !dataUrl) {
+      throw new AppError('filename, mimeType, and dataUrl are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    const match = String(dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) {
+      throw new AppError('Invalid base64 dataUrl payload', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    const fileBuffer = Buffer.from(match[2], 'base64');
+    const fileSizeBytes = fileBuffer.length;
+    const isDoc = isPrivate || mimeType === 'application/pdf';
+    validateFileSize(fileSizeBytes, isDoc);
+
+    const magicCheck = validateMagicBytes(fileBuffer, mimeType);
+    if (!magicCheck.isValid) {
+      throw new AppError(
+        `Content signature mismatch: declared "${mimeType}" does not match file bytes (${magicCheck.detectedMimeType || 'unknown'})`,
+        400,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    const sanitizedBuffer = mimeType === 'image/jpeg' ? stripExifGps(fileBuffer) : fileBuffer;
+    const contentSha256 = crypto.createHash('sha256').update(sanitizedBuffer).digest('hex');
+
+    const intent = await this.createUploadIntent({
+      vendorId,
+      uploadedByUserId,
+      filename,
+      mimeType,
+      fileSizeBytes: sanitizedBuffer.length,
+      contentSha256,
+      isPrivate,
+      fileBuffer: sanitizedBuffer,
+    });
+
+    if (intent.isDeduplicated) {
+      return {
+        ...intent.mediaAsset,
+        secureUrl: this.storage.getPublicUrl(intent.mediaAsset.s3Key),
+      };
+    }
+
+    const folder = intent.uploadParams?.folder || `${this.storage.baseFolder}/media`;
+    const resourceType = intent.uploadParams?.resourceType || MediaRepository.getResourceType(mimeType);
+    const uploaded = await this.storage.uploadBuffer(sanitizedBuffer, {
+      folder,
+      public_id: contentSha256,
+      resource_type: resourceType,
+    });
+
+    return this.confirmUpload(intent.mediaAsset.id, {
+      width: uploaded?.width || null,
+      height: uploaded?.height || null,
+      secureUrl: uploaded?.secure_url || null,
+      cloudinaryPublicId: uploaded?.public_id || null,
+      requestingVendorId: vendorId,
+      isCoreAdmin: false,
     });
   }
 

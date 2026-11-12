@@ -55,6 +55,7 @@ const searchQuerySchema = z.object({
   radiusKm: coerceScalarNumber('radiusKm', z.number().positive('Radius must be positive').max(100, 'Radius cannot exceed 100km').optional()),
   minPrice: coerceScalarNumber('minPrice', z.number().min(0).optional()),
   maxPrice: coerceScalarNumber('maxPrice', z.number().min(0).optional()),
+  minRating: coerceScalarNumber('minRating', z.number().min(0).max(5).optional()),
   sortBy: coerceScalarString('sortBy', z.string().max(50).optional()),
   inStockOnly: coerceScalarBoolean('inStockOnly'),
   preferVector: coerceScalarBoolean('preferVector'),

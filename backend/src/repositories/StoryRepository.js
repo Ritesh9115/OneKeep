@@ -4,6 +4,7 @@
 // =========================================================================
 
 const { AppError, ERROR_CODES } = require('../shared/errors/AppError');
+const { resolveMediaUrl, resolveMediaAssetUrl } = require('../shared/utils/mediaUrl');
 
 class StoryRepository {
   /**
@@ -11,6 +12,42 @@ class StoryRepository {
    */
   constructor(prisma) {
     this.prisma = prisma;
+  }
+
+  _formatStory(story) {
+    if (!story) return null;
+    const authorUserMeta = story.authorUser?.userProfile?.metadata || {};
+    const avatarUrl =
+      story.authorUser?.avatarUrl ||
+      authorUserMeta.avatarUrl ||
+      resolveMediaAssetUrl(story.authorUser?.avatarMedia, { preferThumbnail: true }) ||
+      null;
+    const vendorLogoUrl =
+      story.authorVendor?.logoUrl ||
+      resolveMediaAssetUrl(story.authorVendor?.logoMedia, { preferThumbnail: true }) ||
+      null;
+    const resolvedMediaUrl =
+      resolveMediaUrl(story.mediaUrl) ||
+      resolveMediaAssetUrl(story.mediaAsset) ||
+      null;
+
+    return {
+      ...story,
+      mediaUrl: resolvedMediaUrl,
+      authorUser: story.authorUser
+        ? {
+            ...story.authorUser,
+            fullName: story.authorUser.displayName || story.authorUser.fullName || 'User',
+            avatarUrl,
+          }
+        : null,
+      authorVendor: story.authorVendor
+        ? {
+            ...story.authorVendor,
+            logoUrl: vendorLogoUrl,
+          }
+        : null,
+    };
   }
 
   /**
@@ -37,7 +74,7 @@ class StoryRepository {
     const defaultExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     const finalExpiresAt = expiresAt ? new Date(expiresAt) : defaultExpiresAt;
 
-    return this.prisma.story.create({
+    const story = await this.prisma.story.create({
       data: {
         authorUserId,
         authorVendorId,
@@ -51,10 +88,13 @@ class StoryRepository {
         isActive: true,
       },
       include: {
+        mediaAsset: true,
         authorUser: {
           select: {
             id: true,
             displayName: true,
+            avatarMedia: true,
+            userProfile: { select: { metadata: true } },
           },
         },
         authorVendor: {
@@ -62,17 +102,13 @@ class StoryRepository {
             id: true,
             tradeName: true,
             slug: true,
+            logoMedia: true,
           },
         },
       },
     });
 
-    return {
-      ...story,
-      authorUser: story.authorUser
-        ? { ...story.authorUser, fullName: story.authorUser.displayName || 'User' }
-        : null,
-    };
+    return this._formatStory(story);
   }
 
   /**
@@ -94,6 +130,34 @@ class StoryRepository {
       expiresAt: { gt: now },
     };
 
+    let blockedUserIds = [];
+    let blockedVendorIds = [];
+    if (actorUserId && typeof this.prisma.userBlock?.findMany === 'function') {
+      try {
+        const blocks = await this.prisma.userBlock.findMany({
+          where: {
+            OR: [{ blockerUserId: actorUserId }, { blockedUserId: actorUserId }],
+          },
+        });
+        blockedUserIds = [
+          ...new Set(
+            blocks
+              .map((b) => (b.blockerUserId === actorUserId ? b.blockedUserId : b.blockerUserId))
+              .filter(Boolean)
+          ),
+        ];
+        blockedVendorIds = [
+          ...new Set(
+            blocks
+              .filter((b) => b.blockerUserId === actorUserId && b.blockedVendorId)
+              .map((b) => b.blockedVendorId)
+          ),
+        ];
+      } catch {
+        // Ignore gracefully
+      }
+    }
+
     // Story Privacy: Guests and unauthorized users can ONLY view public stories
     if (!actorUserId && !isCoreAdmin) {
       where.visibility = 'PUBLIC';
@@ -106,6 +170,21 @@ class StoryRepository {
     }
     // isCoreAdmin can view all active stories
 
+    if (blockedUserIds.length > 0 || blockedVendorIds.length > 0) {
+      where.AND = [];
+      if (blockedUserIds.length > 0) {
+        where.AND.push({ authorUserId: { notIn: blockedUserIds } });
+      }
+      if (blockedVendorIds.length > 0) {
+        where.AND.push({
+          OR: [
+            { authorVendorId: null },
+            { authorVendorId: { notIn: blockedVendorIds } },
+          ],
+        });
+      }
+    }
+
     if (vendorId) where.authorVendorId = vendorId;
     if (userId) where.authorUserId = userId;
     if (category && category !== 'all') where.category = category;
@@ -117,10 +196,13 @@ class StoryRepository {
         skip: offset,
         orderBy: { createdAt: 'desc' },
         include: {
+          mediaAsset: true,
           authorUser: {
             select: {
               id: true,
               displayName: true,
+              avatarMedia: true,
+              userProfile: { select: { metadata: true } },
             },
           },
           authorVendor: {
@@ -128,6 +210,7 @@ class StoryRepository {
               id: true,
               tradeName: true,
               slug: true,
+              logoMedia: true,
             },
           },
           _count: {
@@ -138,12 +221,38 @@ class StoryRepository {
       this.prisma.story.count({ where }),
     ]);
 
-    const formattedStories = stories.map((s) => ({
-      ...s,
-      authorUser: s.authorUser
-        ? { ...s.authorUser, fullName: s.authorUser.displayName || 'User' }
-        : null,
-    }));
+    const followedUserIds = new Set();
+    const followedVendorIds = new Set();
+    if (actorUserId && typeof this.prisma.userFollow?.findMany === 'function') {
+      try {
+        const follows = await this.prisma.userFollow.findMany({
+          where: { followerUserId: actorUserId },
+          select: { followingUserId: true, followingVendorId: true, status: true },
+        });
+        for (const f of follows) {
+          if (f.status && f.status !== 'ACCEPTED') continue;
+          if (f.followingUserId) followedUserIds.add(f.followingUserId);
+          if (f.followingVendorId) followedVendorIds.add(f.followingVendorId);
+        }
+      } catch {
+        // Ignore gracefully
+      }
+    }
+
+    const formattedStories = stories.map((s) => {
+      const formatted = this._formatStory(s);
+      if (!actorUserId) return formatted;
+      const isOwn = s.authorUserId === actorUserId;
+      const isFollowed = Boolean(
+        (s.authorVendorId && followedVendorIds.has(s.authorVendorId)) ||
+        (s.authorUserId && followedUserIds.has(s.authorUserId))
+      );
+      return {
+        ...formatted,
+        isOwn,
+        isFollowed,
+      };
+    });
 
     return { stories: formattedStories, total };
   }
@@ -155,10 +264,13 @@ class StoryRepository {
     const story = await this.prisma.story.findUnique({
       where: { id },
       include: {
+        mediaAsset: true,
         authorUser: {
           select: {
             id: true,
             displayName: true,
+            avatarMedia: true,
+            userProfile: { select: { metadata: true } },
           },
         },
         authorVendor: {
@@ -166,6 +278,7 @@ class StoryRepository {
             id: true,
             tradeName: true,
             slug: true,
+            logoMedia: true,
           },
         },
       },
@@ -175,12 +288,7 @@ class StoryRepository {
       return null;
     }
 
-    const formattedStory = {
-      ...story,
-      authorUser: story.authorUser
-        ? { ...story.authorUser, fullName: story.authorUser.displayName || 'User' }
-        : null,
-    };
+    const formattedStory = this._formatStory(story);
 
     // Expired stories cannot be retrieved
     if (story.expiresAt <= new Date() || !story.isActive) {

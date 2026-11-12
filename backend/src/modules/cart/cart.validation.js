@@ -37,9 +37,14 @@ const mergeConfirmSchema = z.object({
   strategy: z.enum(['MERGE_COMBINE', 'KEEP_AUTHENTICATED', 'OVERWRITE_WITH_GUEST']).default('MERGE_COMBINE'),
 });
 
+const applyCartCouponSchema = z.object({
+  couponCode: z.string().trim().min(2, 'Coupon code is required').max(50, 'Coupon code is too long'),
+});
+
 module.exports = {
   addItemSchema,
   updateQuantitySchema,
   mergeConfirmSchema,
+  applyCartCouponSchema,
 };
 

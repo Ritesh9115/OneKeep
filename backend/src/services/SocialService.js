@@ -10,6 +10,8 @@ const { getPrismaClient } = require('../infrastructure/prisma/client');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 class SocialService {
   constructor({
     socialRepo = null,
@@ -19,6 +21,57 @@ class SocialService {
     this.prisma = prisma || getPrismaClient();
     this.socialRepo = socialRepo || new SocialCommunityRepository(this.prisma);
     this.cacheService = cacheService || new CacheService();
+  }
+
+  async _emitNotification({
+    recipientUserId,
+    actorUserId = null,
+    vendorId = null,
+    notificationType,
+    title,
+    body,
+    referenceType = null,
+    referenceId = null,
+    actionUrl = null,
+  }) {
+    if (!recipientUserId || (actorUserId && recipientUserId === actorUserId)) {
+      return;
+    }
+    try {
+      if (actorUserId && typeof this.socialRepo.isBlocked === 'function') {
+        const blocked = await this.socialRepo.isBlocked({
+          userIdA: recipientUserId,
+          userIdB: actorUserId,
+        });
+        if (blocked) return;
+      }
+      if (typeof this.prisma.userNotification?.create !== 'function') {
+        return;
+      }
+      const safeRefId = referenceId && UUID_REGEX.test(String(referenceId)) ? referenceId : null;
+      const safeVendorId = vendorId && UUID_REGEX.test(String(vendorId)) ? vendorId : null;
+      const notif = await this.prisma.userNotification.create({
+        data: {
+          recipientUserId,
+          actorUserId: actorUserId || null,
+          vendorId: safeVendorId,
+          notificationType,
+          title,
+          body,
+          referenceType,
+          referenceId: safeRefId,
+          actionUrl,
+        },
+      });
+      try {
+        const { sseManager } = require('../infrastructure/realtime/sseManager');
+        sseManager.broadcastToUser(recipientUserId, 'notification.received', notif);
+      } catch {
+        // Non-blocking SSE
+      }
+    } catch {
+      // Non-blocking notification persistence
+    }
   }
 
   /**
@@ -34,8 +87,10 @@ class SocialService {
 
     // If posting on behalf of a vendor, verify vendor membership & permissions
     if (authorVendorId) {
-      const isVendorStaff = userContext.vendorId === authorVendorId;
-      const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+      const hasScope = Array.isArray(userContext.vendorScopes) &&
+        userContext.vendorScopes.some((s) => s.vendorId === authorVendorId);
+      const isVendorStaff = userContext.vendorId === authorVendorId || hasScope;
+      const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'CORE_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
       if (!isVendorStaff && !isAdmin) {
         throw new AppError('Unauthorized: You cannot post on behalf of this vendor', 403, ErrorCodes.FORBIDDEN);
       }
@@ -173,6 +228,8 @@ class SocialService {
    */
   async getFeed(query = {}, userContext = {}) {
     const feedType = (query.feedType || 'TRENDING').toUpperCase();
+    let postType = query.postType ? String(query.postType).toUpperCase() : null;
+    if (postType === 'SHORT_VIDEO') postType = 'REEL_VIDEO';
 
     if (feedType === 'FOLLOWING' && !userContext.id) {
       throw new AppError('Authentication required to view following feed', 401, ErrorCodes.UNAUTHORIZED);
@@ -180,6 +237,7 @@ class SocialService {
 
     return this.socialRepo.getSocialFeed({
       feedType,
+      postType,
       userId: userContext.id || null,
       authorUserId: query.authorUserId || null,
       authorVendorId: query.authorVendorId || null,
@@ -193,7 +251,7 @@ class SocialService {
    * Retrieve a single social post (API-SOC-03).
    */
   async getPostById(postId, userContext = {}) {
-    const post = await this.socialRepo.getSocialPostById(postId);
+    const post = await this.socialRepo.getSocialPostById(postId, userContext.id || null);
     if (!post) {
       throw new AppError(`Social post ${postId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
@@ -208,8 +266,8 @@ class SocialService {
       throw new AppError('Authentication required to react to posts', 401, ErrorCodes.UNAUTHORIZED);
     }
 
-    // Verify post exists and is visible
-    const post = await this.socialRepo.getSocialPostById(postId);
+    // Verify post exists and is visible to viewer
+    const post = await this.socialRepo.getSocialPostById(postId, userContext.id);
     if (!post) {
       throw new AppError(`Social post ${postId} not found or has been removed`, 404, ErrorCodes.NOT_FOUND);
     }
@@ -220,11 +278,28 @@ class SocialService {
       throw new AppError(`Invalid reaction type: ${data.reactionType}. Must be one of: ${validReactions.join(', ')}`, 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    return this.socialRepo.togglePostReaction({
+    const result = await this.socialRepo.togglePostReaction({
       postId,
       userId: userContext.id,
       reactionType,
     });
+
+    if (result?.action === 'ADDED' && post.authorUserId && post.authorUserId !== userContext.id) {
+      const actorName = userContext.displayName || 'Someone';
+      await this._emitNotification({
+        recipientUserId: post.authorUserId,
+        actorUserId: userContext.id,
+        vendorId: post.authorVendorId || null,
+        notificationType: 'POST_LIKE',
+        title: 'New Post Reaction',
+        body: `${actorName} liked your post.`,
+        referenceType: 'SOCIAL_POST',
+        referenceId: post.id,
+        actionUrl: `/post/${post.id}`,
+      });
+    }
+
+    return result;
   }
 
   /**
@@ -235,7 +310,7 @@ class SocialService {
       throw new AppError('Authentication required to bookmark posts', 401, ErrorCodes.UNAUTHORIZED);
     }
 
-    const post = await this.socialRepo.getSocialPostById(postId);
+    const post = await this.socialRepo.getSocialPostById(postId, userContext.id);
     if (!post) {
       throw new AppError(`Social post ${postId} not found or has been removed`, 404, ErrorCodes.NOT_FOUND);
     }
@@ -268,7 +343,7 @@ class SocialService {
       throw new AppError('Authentication required to comment', 401, ErrorCodes.UNAUTHORIZED);
     }
 
-    const post = await this.socialRepo.getSocialPostById(postId);
+    const post = await this.socialRepo.getSocialPostById(postId, userContext.id);
     if (!post) {
       throw new AppError(`Social post ${postId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
@@ -277,19 +352,53 @@ class SocialService {
       throw new AppError('Comment text is required', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    return this.socialRepo.addPostComment({
+    const comment = await this.socialRepo.addPostComment({
       postId,
       userId: userContext.id,
       parentCommentId: data.parentCommentId || null,
       commentText: data.commentText,
     });
+
+    const actorName = userContext.displayName || 'Someone';
+    if (comment.parentAuthorUserId && comment.parentAuthorUserId !== userContext.id) {
+      await this._emitNotification({
+        recipientUserId: comment.parentAuthorUserId,
+        actorUserId: userContext.id,
+        notificationType: 'COMMENT_REPLY',
+        title: 'New Comment Reply',
+        body: `${actorName} replied to your comment.`,
+        referenceType: 'SOCIAL_POST',
+        referenceId: post.id,
+        actionUrl: `/post/${post.id}`,
+      });
+    }
+
+    if (
+      post.authorUserId &&
+      post.authorUserId !== userContext.id &&
+      post.authorUserId !== comment.parentAuthorUserId
+    ) {
+      await this._emitNotification({
+        recipientUserId: post.authorUserId,
+        actorUserId: userContext.id,
+        vendorId: post.authorVendorId || null,
+        notificationType: 'POST_COMMENT',
+        title: 'New Comment on Your Post',
+        body: `${actorName} commented: "${data.commentText.trim().slice(0, 80)}"`,
+        referenceType: 'SOCIAL_POST',
+        referenceId: post.id,
+        actionUrl: `/post/${post.id}`,
+      });
+    }
+
+    return comment;
   }
 
   /**
    * Get comments on a post (API-SOC-05 query).
    */
   async getComments(postId, query = {}, userContext = {}) {
-    const post = await this.socialRepo.getSocialPostById(postId);
+    const post = await this.socialRepo.getSocialPostById(postId, userContext.id || null);
     if (!post) {
       throw new AppError(`Social post ${postId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
@@ -364,6 +473,15 @@ class SocialService {
       if (!vendor) {
         throw new AppError(`Vendor ${entityId} not found`, 404, ErrorCodes.NOT_FOUND);
       }
+      if (typeof this.socialRepo.isBlocked === 'function') {
+        const blocked = await this.socialRepo.isBlocked({
+          userIdA: followerUserId,
+          vendorId: entityId,
+        });
+        if (blocked) {
+          throw new AppError('Cannot follow a blocked store', 403, ErrorCodes.FORBIDDEN);
+        }
+      }
     } else {
       followingUserId = entityId;
       if (followerUserId === followingUserId) {
@@ -372,6 +490,15 @@ class SocialService {
       const user = await this.prisma.user.findUnique({ where: { id: entityId } });
       if (!user) {
         throw new AppError(`User ${entityId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      if (typeof this.socialRepo.isBlocked === 'function') {
+        const blocked = await this.socialRepo.isBlocked({
+          userIdA: followerUserId,
+          userIdB: entityId,
+        });
+        if (blocked) {
+          throw new AppError('Cannot follow a blocked account', 403, ErrorCodes.FORBIDDEN);
+        }
       }
     }
 
@@ -412,39 +539,31 @@ class SocialService {
       status: desiredStatus,
     });
 
-    // Send notification
-    try {
-      if (this.prisma.userNotification?.create && followingUserId) {
-        if (desiredStatus === 'PENDING') {
-          await this.prisma.userNotification.create({
-            data: {
-              recipientUserId: followingUserId,
-              actorUserId: followerUserId,
-              notificationType: 'FOLLOW_REQUEST',
-              title: 'New Follow Request',
-              body: `${userContext.displayName || 'Someone'} requested to follow you.`,
-              referenceType: 'USER',
-              referenceId: followerUserId,
-              actionUrl: `/profile`,
-            },
-          });
-        } else {
-          await this.prisma.userNotification.create({
-            data: {
-              recipientUserId: followingUserId,
-              actorUserId: followerUserId,
-              notificationType: 'NEW_FOLLOWER',
-              title: 'New Follower',
-              body: `${userContext.displayName || 'Someone'} started following you.`,
-              referenceType: 'USER',
-              referenceId: followerUserId,
-              actionUrl: `/u/${followerUserId}`,
-            },
-          });
-        }
+    // Send non-blocking notification + SSE
+    if (followingUserId) {
+      if (desiredStatus === 'PENDING') {
+        await this._emitNotification({
+          recipientUserId: followingUserId,
+          actorUserId: followerUserId,
+          notificationType: 'FOLLOW_REQUEST',
+          title: 'New Follow Request',
+          body: `${userContext.displayName || 'Someone'} requested to follow you.`,
+          referenceType: 'USER',
+          referenceId: followerUserId,
+          actionUrl: `/profile`,
+        });
+      } else {
+        await this._emitNotification({
+          recipientUserId: followingUserId,
+          actorUserId: followerUserId,
+          notificationType: 'NEW_FOLLOWER',
+          title: 'New Follower',
+          body: `${userContext.displayName || 'Someone'} started following you.`,
+          referenceType: 'USER',
+          referenceId: followerUserId,
+          actionUrl: `/u/${followerUserId}`,
+        });
       }
-    } catch {
-      // Non-blocking notification
     }
 
     return {
@@ -454,6 +573,147 @@ class SocialService {
       entityId,
       entityType,
     };
+  }
+
+  async updatePost(postId, data = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to edit a post', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const updated = await this.socialRepo.updateSocialPost({
+      postId,
+      actorUserId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+      caption: data.caption,
+      visibility: data.visibility,
+      listingTags: data.listingTags,
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return updated;
+  }
+
+  async archivePost(postId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to archive a post', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const archived = await this.socialRepo.archiveSocialPost({
+      postId,
+      actorUserId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return archived;
+  }
+
+  async restorePost(postId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to restore a post', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const restored = await this.socialRepo.restoreSocialPost({
+      postId,
+      actorUserId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return restored;
+  }
+
+  async deletePost(postId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to delete a post', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const result = await this.socialRepo.softDeleteSocialPost({
+      postId,
+      actorUserId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return result;
+  }
+
+  async recoverPost(postId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to recover a post', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const recovered = await this.socialRepo.recoverSocialPost({
+      postId,
+      actorUserId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return recovered;
+  }
+
+  async getArchivedPosts(query = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to view archived posts', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    return this.socialRepo.getOwnerArchivedPosts({
+      userId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+      limit: query.limit || 24,
+      cursor: query.cursor || null,
+    });
+  }
+
+  async getDeletedPosts(query = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to view recently deleted posts', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    return this.socialRepo.getOwnerDeletedPosts({
+      userId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+      limit: query.limit || 24,
+      cursor: query.cursor || null,
+    });
+  }
+
+  async deleteComment(commentId, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to delete a comment', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const result = await this.socialRepo.deletePostComment({
+      commentId,
+      actorUserId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return result;
+  }
+
+  async blockTarget(data = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to block an account', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const targetType = (data.targetType || (data.blockedVendorId ? 'VENDOR' : 'USER')).toUpperCase();
+    const targetId = data.targetId || data.blockedVendorId || data.blockedUserId;
+    const result = await this.socialRepo.blockTarget({
+      blockerUserId: userContext.id,
+      blockedUserId: targetType === 'USER' ? targetId : null,
+      blockedVendorId: targetType === 'VENDOR' ? targetId : null,
+      reason: data.reason || null,
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return result;
+  }
+
+  async unblockTarget(targetId, options = {}, userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to unblock an account', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const result = await this.socialRepo.unblockTarget({
+      blockerUserId: userContext.id,
+      targetId,
+      targetType: options.targetType || null,
+    });
+    await this.cacheService.delByPattern('feed:*').catch(() => {});
+    return result;
+  }
+
+  async listBlocks(userContext = {}) {
+    if (!userContext.id) {
+      throw new AppError('Authentication required to view blocked accounts', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    return this.socialRepo.listBlocks(userContext.id);
   }
 
   async getFollowers(targetUserId, options = {}) {

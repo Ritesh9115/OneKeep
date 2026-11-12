@@ -9,6 +9,12 @@ const SessionService = require('./session.service');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { emailService } = require('../../infrastructure/email/email.service');
 const { createTestToken } = require('../../infrastructure/auth/supabaseAuth');
+const {
+  supabaseAnon,
+  supabaseAdmin,
+  SUPABASE_ANON_KEY,
+  SUPABASE_SERVICE_ROLE_KEY,
+} = require('../../config/supabase');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -28,11 +34,50 @@ class AuthService {
    * @param {SessionService} [deps.sessionService]
    * @param {import('../../infrastructure/email/email.service').EmailService} [deps.emailService]
    */
-  constructor({ userRepository = null, sessionService = null, emailService: mailer = null } = {}) {
+  constructor({
+    userRepository = null,
+    sessionService = null,
+    emailService: mailer = null,
+    supabaseAnon: anonClient = null,
+    supabaseAdmin: adminClient = null,
+    prisma = null,
+  } = {}) {
     this.userRepo = userRepository || new UserRepository(dynamicPrisma);
     this.sessionService = sessionService || new SessionService(dynamicPrisma);
     this.emailService = mailer || emailService;
-    this.prisma = dynamicPrisma;
+    this.supabaseAnon = anonClient || supabaseAnon;
+    this.supabaseAdmin = adminClient || supabaseAdmin;
+    this._hasCustomAnonClient = Boolean(anonClient);
+    this._hasCustomAdminClient = Boolean(adminClient);
+    this.prisma = prisma || userRepository?.prisma || sessionService?.prisma || dynamicPrisma;
+  }
+
+  _isLiveRuntime() {
+    return this._hasCustomAdminClient || this.userRepo?.prisma === dynamicPrisma;
+  }
+
+  _isSupabaseAnonConfigured() {
+    if (this._hasCustomAnonClient) return true;
+    const key = process.env.SUPABASE_ANON_KEY || SUPABASE_ANON_KEY || '';
+    return Boolean(key && !key.startsWith('dummy_'));
+  }
+
+  _isSupabaseAdminConfigured() {
+    if (this._hasCustomAdminClient) return true;
+    if (!this._isLiveRuntime()) return false;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || SUPABASE_SERVICE_ROLE_KEY || '';
+    return Boolean(key && !key.startsWith('dummy_'));
+  }
+
+  _decodeJwtSessionId(accessToken) {
+    try {
+      const parts = String(accessToken || '').split('.');
+      if (parts.length !== 3) return null;
+      const decoded = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      return decoded.session_id || decoded.sessionId || null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -52,13 +97,31 @@ class AuthService {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
+    const u = context.user;
+    const verifiedVendorScope = (context.vendorScopes || []).find(
+      (vs) =>
+        vs.vendorStatus === 'ACTIVE' &&
+        (vs.isVerified || vs.verificationStatus === 'VERIFIED' || vs.verificationStatus === 'APPROVED')
+    ) || null;
+
     return {
-      id: context.user.id,
-      email: context.user.email,
-      phoneNumber: context.user.phoneNumber,
-      displayName: context.user.displayName,
-      avatarMediaId: context.user.avatarMediaId,
-      profile: context.user.userProfile || null,
+      id: u.id,
+      email: u.email,
+      phoneNumber: u.phoneNumber,
+      displayName: u.displayName,
+      fullName: u.fullName || u.displayName || null,
+      username: u.username || null,
+      bio: typeof u.bio === 'string' ? u.bio : '',
+      location: typeof u.location === 'string' ? u.location : '',
+      avatarMediaId: u.avatarMediaId,
+      avatarUrl: u.avatarUrl || null,
+      isPrivate: Boolean(u.isPrivate),
+      hideWynksProductSuggestions: Boolean(u.hideWynksProductSuggestions),
+      isVerifiedVendor: Boolean(verifiedVendorScope),
+      managedVendorId: verifiedVendorScope?.vendorId || null,
+      managedVendorSlug: verifiedVendorScope?.vendorCode || null,
+      managedVendorName: verifiedVendorScope?.vendorName || null,
+      profile: u.userProfile || null,
       roles: context.platformRoles,
       permissions: context.permissions,
       districtCode: context.districtJurisdictionCode,
@@ -66,7 +129,7 @@ class AuthService {
       currentSessionId,
       isActive: context.isActive,
       isSuspended: context.isSuspended,
-      lastLoginAt: context.user.lastLoginAt,
+      lastLoginAt: u.lastLoginAt,
     };
   }
 
@@ -223,6 +286,382 @@ class AuthService {
       return this.sessionService.revokeSession(userId, sessionId, 'USER_LOGOUT');
     }
     return { success: true, message: 'Logged out' };
+  }
+
+  async revokeOtherSessions(userId, currentSessionId) {
+    if (!userId) {
+      throw new AppError('userId required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    if (typeof this.sessionService.revokeAllOtherSessions === 'function') {
+      const res = await this.sessionService.revokeAllOtherSessions(userId, currentSessionId, 'USER_LOGOUT_OTHERS');
+      return { success: true, revokedCount: res?.count || 0 };
+    }
+    return { success: true, revokedCount: 0 };
+  }
+
+  /**
+   * Email + Password authentication via authoritative Supabase Auth.
+   */
+  async loginWithPassword({ email, password, deviceType = 'WEB', deviceLabel = null, userAgent = null, ipAddress = null }) {
+    if (!email || !password) {
+      throw new AppError('Email address and password are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    const normalized = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      throw new AppError('Please enter a valid email address', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    if (!this._isSupabaseAnonConfigured()) {
+      throw new AppError(
+        'Email/password authentication requires active Supabase Auth configuration. Please sign in with Phone OTP or Email OTP.',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    let authResult;
+    try {
+      authResult = await this.supabaseAnon.auth.signInWithPassword({
+        email: normalized,
+        password,
+      });
+    } catch (err) {
+      throw new AppError(
+        'Identity provider is currently unreachable. Please try again or use Phone OTP.',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    if (authResult?.error || !authResult?.data?.session?.access_token || !authResult?.data?.user) {
+      throw new AppError('Invalid email or password', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const supaUser = authResult.data.user;
+    const accessToken = authResult.data.session.access_token;
+    const sessionId = this._decodeJwtSessionId(accessToken) || crypto.randomUUID();
+
+    const bootstrapped = await this.bootstrapSession({
+      tokenPayload: {
+        userId: supaUser.id,
+        email: supaUser.email || normalized,
+        phoneNumber: supaUser.phone || null,
+        sessionId,
+        userMetadata: supaUser.user_metadata || {},
+        appMetadata: supaUser.app_metadata || { provider: 'email' },
+        rawPayload: supaUser,
+      },
+      deviceType,
+      deviceLabel,
+      userAgent,
+      ipAddress,
+    });
+
+    const userProfile = await this.getCurrentUserProfile(bootstrapped.user.id, bootstrapped.session.sessionId);
+
+    return {
+      success: true,
+      token: accessToken,
+      user: userProfile,
+      session: {
+        id: bootstrapped.session.sessionId,
+        expiresAt: bootstrapped.session.expiresAt,
+      },
+    };
+  }
+
+  /**
+   * Email + Password registration via authoritative Supabase Auth.
+   */
+  async signupWithPassword({
+    email,
+    password,
+    displayName = null,
+    phoneNumber = null,
+    deviceType = 'WEB',
+    deviceLabel = null,
+    userAgent = null,
+    ipAddress = null,
+  }) {
+    if (!email || !password) {
+      throw new AppError('Email address and password are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    if (String(password).length < 8) {
+      throw new AppError('Password must be at least 8 characters long', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    const normalized = String(email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      throw new AppError('Please enter a valid email address', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    if (!this._isSupabaseAnonConfigured()) {
+      throw new AppError(
+        'Email/password signup requires active Supabase Auth configuration. Please create your account with Mobile OTP.',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    let authResult;
+    try {
+      authResult = await this.supabaseAnon.auth.signUp({
+        email: normalized,
+        password,
+        options: {
+          data: {
+            display_name: displayName ? String(displayName).trim() : normalized.split('@')[0],
+            ...(phoneNumber ? { phone_number: String(phoneNumber).trim() } : {}),
+          },
+        },
+      });
+    } catch {
+      throw new AppError('Identity provider is currently unreachable. Please use Mobile OTP.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+    }
+
+    if (authResult?.error) {
+      throw new AppError(authResult.error.message || 'Unable to register account', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    if (!authResult?.data?.session?.access_token || !authResult?.data?.user) {
+      return {
+        success: true,
+        requiresEmailVerification: true,
+        email: normalized,
+        message: 'Verification email sent. Confirm your email address to activate sign-in.',
+      };
+    }
+
+    const supaUser = authResult.data.user;
+    const accessToken = authResult.data.session.access_token;
+    const sessionId = this._decodeJwtSessionId(accessToken) || crypto.randomUUID();
+
+    const bootstrapped = await this.bootstrapSession({
+      tokenPayload: {
+        userId: supaUser.id,
+        email: supaUser.email || normalized,
+        phoneNumber: supaUser.phone || phoneNumber || null,
+        sessionId,
+        userMetadata: { display_name: displayName || supaUser.user_metadata?.display_name },
+        appMetadata: supaUser.app_metadata || { provider: 'email' },
+        rawPayload: supaUser,
+      },
+      deviceType,
+      deviceLabel,
+      userAgent,
+      ipAddress,
+    });
+
+    const userProfile = await this.getCurrentUserProfile(bootstrapped.user.id, bootstrapped.session.sessionId);
+
+    return {
+      success: true,
+      requiresEmailVerification: false,
+      token: accessToken,
+      user: userProfile,
+      session: {
+        id: bootstrapped.session.sessionId,
+        expiresAt: bootstrapped.session.expiresAt,
+      },
+    };
+  }
+
+  /**
+   * Change password for currently authenticated user via Supabase Auth Admin API.
+   */
+  async changePassword({
+    userId,
+    currentPassword,
+    newPassword,
+    revokeOtherSessions = true,
+    currentSessionId = null,
+  }) {
+    if (!userId || !currentPassword || !newPassword) {
+      throw new AppError('Current password and new password are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    if (String(newPassword).length < 8) {
+      throw new AppError('New password must be at least 8 characters long', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (newPassword === currentPassword) {
+      throw new AppError('New password must differ from current password', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const user = await this.userRepo.findUserById(userId);
+    if (!user) {
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (!user.email) {
+      throw new AppError(
+        'Please link and verify an email address in Account Settings before managing a password.',
+        400,
+        ErrorCodes.BAD_REQUEST
+      );
+    }
+
+    if (!this._isSupabaseAdminConfigured() || !this._isSupabaseAnonConfigured()) {
+      throw new AppError(
+        'Password updates require an active Supabase Auth connection. Use Forgot Password via Email OTP or sign in with Google/OTP.',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    let checkResult;
+    try {
+      checkResult = await this.supabaseAnon.auth.signInWithPassword({
+        email: user.email,
+        password: currentPassword,
+      });
+    } catch {
+      throw new AppError('Unable to reach identity provider to verify current password', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+    }
+
+    if (checkResult?.error || !checkResult?.data?.user || checkResult.data.user.id !== userId) {
+      throw new AppError('Current password is incorrect', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const updateRes = await this.supabaseAdmin.auth.admin.updateUserById(userId, {
+      password: newPassword,
+    });
+    if (updateRes?.error) {
+      throw new AppError(updateRes.error.message || 'Failed to update password', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    let revokedCount = 0;
+    if (revokeOtherSessions && typeof this.sessionService.revokeAllOtherSessions === 'function') {
+      const revoked = await this.sessionService.revokeAllOtherSessions(userId, currentSessionId, 'PASSWORD_CHANGED');
+      revokedCount = revoked?.count || 0;
+    }
+
+    if (this.prisma?.securityAuditLog?.create) {
+      await this.prisma.securityAuditLog.create({
+        data: {
+          actorUserId: userId,
+          actorRole: 'USER',
+          action: 'USER_PASSWORD_CHANGED',
+          targetEntityType: 'USER',
+          targetEntityId: userId,
+          changes: { revokeOtherSessions: Boolean(revokeOtherSessions), changedAt: new Date().toISOString() },
+        },
+      }).catch(() => {});
+    }
+
+    try {
+      await this.emailService.sendAccountSecurityNotification({
+        to: user.email,
+        actionType: 'password_changed_notification',
+      });
+    } catch {}
+
+    return {
+      success: true,
+      revokedOtherSessionsCount: revokedCount,
+      message: 'Password updated successfully.',
+    };
+  }
+
+  /**
+   * Issue an authorized portal SSO handoff token & destination URL for verified Vendors or approved Riders.
+   */
+  async issuePortalSsoHandoff({ userId, targetPortal = 'VENDOR', sessionId = null }) {
+    if (!userId) {
+      throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+    const normalizedPortal = String(targetPortal || '').trim().toUpperCase();
+    if (!['VENDOR', 'DELIVERY'].includes(normalizedPortal)) {
+      throw new AppError('Invalid target portal. Must be VENDOR or DELIVERY.', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const context = await this.userRepo.findUserWithRolesAndPermissions(userId);
+    if (!context || !context.user) {
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    if (normalizedPortal === 'VENDOR') {
+      const verifiedScope = (context.vendorScopes || []).find(
+        (vs) =>
+          vs.vendorStatus === 'ACTIVE' &&
+          (vs.isVerified || vs.verificationStatus === 'VERIFIED' || vs.verificationStatus === 'APPROVED')
+      );
+      if (!verifiedScope) {
+        throw new AppError(
+          'Only verified active vendor accounts can access the Vendor Portal.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+
+      const baseUrl = (process.env.VENDOR_PORTAL_URL || 'https://vendor.wynkie.in').replace(/\/+$/, '');
+      const handoffToken = createTestToken(
+        {
+          sub: userId,
+          email: context.user.email || null,
+          phone: context.user.phoneNumber || null,
+          sessionId: sessionId || crypto.randomUUID(),
+          purpose: 'PORTAL_SSO_HANDOFF',
+          targetPortal: 'VENDOR',
+          vendorId: verifiedScope.vendorId,
+          expInSeconds: 120,
+        }
+      );
+
+      return {
+        authorized: true,
+        targetPortal: 'VENDOR',
+        vendorId: verifiedScope.vendorId,
+        vendorName: verifiedScope.vendorName,
+        baseUrl,
+        handoffToken,
+        targetUrl: `${baseUrl}/#sso_token=${encodeURIComponent(handoffToken)}`,
+        expiresInSeconds: 120,
+      };
+    }
+
+    // DELIVERY portal check: RIDER / DELIVERY_PARTNER role OR approved deliveryPartnerApplication
+    const roles = context.platformRoles || [];
+    let isApprovedRider = roles.includes('RIDER') || roles.includes('DELIVERY_PARTNER');
+    let approvedApplicationId = null;
+
+    if (!isApprovedRider && typeof this.prisma.deliveryPartnerApplication?.findFirst === 'function') {
+      const approvedApp = await this.prisma.deliveryPartnerApplication.findFirst({
+        where: { userId, status: 'APPROVED' },
+        select: { id: true, applicationNumber: true },
+      }).catch(() => null);
+      if (approvedApp) {
+        isApprovedRider = true;
+        approvedApplicationId = approvedApp.id;
+      }
+    }
+
+    if (!isApprovedRider) {
+      throw new AppError(
+        'Delivery Partner access is granted only after your application is approved.',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
+    const baseUrl = (process.env.DELIVERY_PORTAL_URL || 'https://delivery.wynkie.in').replace(/\/+$/, '');
+    const handoffToken = createTestToken(
+      {
+        sub: userId,
+        email: context.user.email || null,
+        phone: context.user.phoneNumber || null,
+        sessionId: sessionId || crypto.randomUUID(),
+        purpose: 'PORTAL_SSO_HANDOFF',
+        targetPortal: 'DELIVERY',
+        applicationId: approvedApplicationId,
+        expInSeconds: 120,
+      }
+    );
+
+    return {
+      authorized: true,
+      targetPortal: 'DELIVERY',
+      baseUrl,
+      handoffToken,
+      targetUrl: `${baseUrl}/#sso_token=${encodeURIComponent(handoffToken)}`,
+      expiresInSeconds: 120,
+    };
   }
 
   /**
@@ -462,6 +901,32 @@ class AuthService {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
+    if (this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.updateUserById === 'function') {
+      let updateRes = await this.supabaseAdmin.auth.admin.updateUserById(user.id, {
+        password: newPassword,
+      });
+      if (
+        updateRes?.error &&
+        /not found/i.test(String(updateRes.error.message || '')) &&
+        typeof this.supabaseAdmin.auth.admin.createUser === 'function'
+      ) {
+        updateRes = await this.supabaseAdmin.auth.admin.createUser({
+          id: user.id,
+          email: user.email || normalized,
+          email_confirm: true,
+          password: newPassword,
+          user_metadata: { display_name: user.displayName || normalized.split('@')[0] },
+        });
+      }
+      if (updateRes?.error) {
+        throw new AppError(
+          updateRes.error.message || 'Unable to update password in identity provider',
+          400,
+          ErrorCodes.BAD_REQUEST
+        );
+      }
+    }
+
     // Send security notification email
     try {
       await this.emailService.sendAccountSecurityNotification({
@@ -476,6 +941,63 @@ class AuthService {
       success: true,
       message: 'Password has been reset successfully. You can now log in with your new credentials.',
     };
+  }
+
+  /**
+   * Discover public authentication provider capabilities safely (no secrets exposed)
+   * Checks live Supabase /auth/v1/settings when configured, cached for 60 seconds.
+   */
+  async getAuthProviders({ fetchImpl = globalThis.fetch } = {}) {
+    const supabaseUrl = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const anonKey = String(process.env.SUPABASE_ANON_KEY || '').trim();
+    const now = Date.now();
+
+    if (
+      this._providerCache &&
+      this._providerCache.supabaseUrl === supabaseUrl &&
+      now - this._providerCache.fetchedAt < 60_000
+    ) {
+      return this._providerCache.data;
+    }
+
+    let googleEnabled = false;
+    let googleReason = !supabaseUrl ? 'SUPABASE_URL_NOT_CONFIGURED' : 'GOOGLE_PROVIDER_DISABLED_IN_SUPABASE';
+
+    if (supabaseUrl && typeof fetchImpl === 'function') {
+      try {
+        const res = await fetchImpl(`${supabaseUrl}/auth/v1/settings`, {
+          headers: anonKey ? { apikey: anonKey } : {},
+          signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(4000) : undefined,
+        });
+        if (res && res.ok) {
+          const settings = await res.json();
+          googleEnabled = Boolean(settings?.external?.google);
+          googleReason = googleEnabled ? null : 'GOOGLE_PROVIDER_DISABLED_IN_SUPABASE';
+        } else {
+          googleReason = 'SUPABASE_SETTINGS_UNAVAILABLE';
+        }
+      } catch {
+        googleReason = 'SUPABASE_SETTINGS_UNREACHABLE';
+      }
+    }
+
+    const result = {
+      google: {
+        enabled: googleEnabled,
+        authorizeUrlBase: googleEnabled ? supabaseUrl : null,
+        reason: googleReason,
+      },
+      emailPassword: { enabled: true },
+      otp: { enabled: true },
+    };
+
+    this._providerCache = {
+      supabaseUrl,
+      fetchedAt: now,
+      data: result,
+    };
+
+    return result;
   }
 }
 

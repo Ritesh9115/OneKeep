@@ -6,6 +6,8 @@
 
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const { resolveMediaAssetUrl } = require('../shared/utils/mediaUrl');
+const { hydrateListing } = require('../shared/utils/listingHydrator');
 
 class SocialCommunityRepository {
   /**
@@ -17,6 +19,13 @@ class SocialCommunityRepository {
 
   _formatPost(post) {
     if (!post) return post;
+    const authorUserMeta = post.authorUser?.userProfile?.metadata || {};
+    const resolvedUserAvatar =
+      post.authorUser?.avatarUrl ||
+      authorUserMeta.avatarUrl ||
+      resolveMediaAssetUrl(post.authorUser?.avatarMedia, { preferThumbnail: true }) ||
+      null;
+
     const authorUser = post.authorUser
       ? {
           ...post.authorUser,
@@ -24,9 +33,15 @@ class SocialCommunityRepository {
           lastName: post.authorUser.lastName || post.authorUser.displayName?.split(' ').slice(1).join(' ') || '',
           fullName: post.authorUser.fullName || post.authorUser.displayName || 'User',
           displayName: post.authorUser.displayName || post.authorUser.fullName || 'User',
-          avatarUrl: post.authorUser.avatarUrl || null,
+          username: post.authorUser.username || authorUserMeta.username || null,
+          avatarUrl: resolvedUserAvatar,
         }
       : null;
+
+    const resolvedVendorLogo =
+      post.authorVendor?.logoUrl ||
+      resolveMediaAssetUrl(post.authorVendor?.logoMedia, { preferThumbnail: true }) ||
+      null;
 
     const authorVendor = post.authorVendor
       ? {
@@ -35,21 +50,19 @@ class SocialCommunityRepository {
           tradeName: post.authorVendor.tradeName || post.authorVendor.name || 'Merchant',
           legalName: post.authorVendor.legalName || post.authorVendor.name || 'Merchant',
           businessName: post.authorVendor.tradeName || post.authorVendor.legalName || post.authorVendor.name || 'Merchant',
-          logoUrl: post.authorVendor.logoUrl || null,
+          isVerified: Boolean(
+            post.authorVendor.isVerified ||
+            post.authorVendor.verificationStatus === 'APPROVED' ||
+            post.authorVendor.verificationStatus === 'VERIFIED'
+          ),
+          logoUrl: resolvedVendorLogo,
         }
       : null;
 
     const mediaItems = Array.isArray(post.mediaItems)
       ? post.mediaItems.map((item) => {
           const asset = item.mediaAsset;
-          let url = null;
-          if (asset) {
-            if (asset.s3Key?.startsWith('http://') || asset.s3Key?.startsWith('https://') || asset.s3Key?.startsWith('data:')) {
-              url = asset.s3Key;
-            } else if (asset.s3Key) {
-              url = `https://res.cloudinary.com/wynkie/image/upload/${asset.s3Key}`;
-            }
-          }
+          const url = asset ? resolveMediaAssetUrl(asset) : null;
           return {
             ...item,
             mediaAsset: asset
@@ -66,17 +79,38 @@ class SocialCommunityRepository {
 
     const firstMediaUrl = mediaItems[0]?.mediaAsset?.url || null;
 
+    const listingTags = Array.isArray(post.listingTags)
+      ? post.listingTags.map((tag) => ({
+          ...tag,
+          listing: tag.listing ? hydrateListing(tag.listing) : null,
+        }))
+      : [];
+
+    const taggedProducts = listingTags
+      .map((t) => t.listing)
+      .filter(Boolean);
+
     return {
       ...post,
       authorUser,
       authorVendor,
       mediaItems,
+      listingTags,
+      taggedProducts,
+      taggedProduct: post.taggedProduct || taggedProducts[0] || null,
       image: post.image || firstMediaUrl,
     };
   }
 
   _formatComment(comment) {
     if (!comment) return comment;
+    const userMeta = comment.user?.userProfile?.metadata || {};
+    const resolvedAvatar =
+      comment.user?.avatarUrl ||
+      userMeta.avatarUrl ||
+      resolveMediaAssetUrl(comment.user?.avatarMedia, { preferThumbnail: true }) ||
+      null;
+
     const user = comment.user
       ? {
           ...comment.user,
@@ -84,15 +118,169 @@ class SocialCommunityRepository {
           lastName: comment.user.lastName || comment.user.displayName?.split(' ').slice(1).join(' ') || '',
           fullName: comment.user.fullName || comment.user.displayName || 'User',
           displayName: comment.user.displayName || comment.user.fullName || 'User',
-          avatarUrl: comment.user.avatarUrl || null,
+          avatarUrl: resolvedAvatar,
         }
       : null;
 
     return {
       ...comment,
+      authorUserId: comment.authorUserId || comment.userId,
+      authorUser: user,
       user,
       replies: Array.isArray(comment.replies) ? comment.replies.map((r) => this._formatComment(r)) : [],
     };
+  }
+
+  async _getBlockedTargets(viewerUserId) {
+    if (!viewerUserId || typeof this.prisma.userBlock?.findMany !== 'function') {
+      return { blockedUserIds: [], blockedVendorIds: [] };
+    }
+    try {
+      const blocks = await this.prisma.userBlock.findMany({
+        where: {
+          OR: [{ blockerUserId: viewerUserId }, { blockedUserId: viewerUserId }],
+        },
+      });
+      const blockedUserIds = [
+        ...new Set(
+          blocks
+            .map((b) => (b.blockerUserId === viewerUserId ? b.blockedUserId : b.blockerUserId))
+            .filter(Boolean)
+        ),
+      ];
+      const blockedVendorIds = [
+        ...new Set(
+          blocks
+            .filter((b) => b.blockerUserId === viewerUserId && b.blockedVendorId)
+            .map((b) => b.blockedVendorId)
+        ),
+      ];
+      return { blockedUserIds, blockedVendorIds };
+    } catch {
+      return { blockedUserIds: [], blockedVendorIds: [] };
+    }
+  }
+
+  async _hydratePostsForViewer(formattedPosts, viewerUserId, options = {}) {
+    if (!Array.isArray(formattedPosts) || formattedPosts.length === 0) {
+      return formattedPosts;
+    }
+
+    const forceBookmarked = Boolean(options.forceBookmarked);
+
+    if (!viewerUserId) {
+      return formattedPosts.map((p) => ({
+        ...p,
+        hasLiked: Boolean(p.hasLiked ?? p.isLiked),
+        isLiked: Boolean(p.isLiked ?? p.hasLiked),
+        isSaved: Boolean(p.isSaved ?? p.isBookmarked ?? forceBookmarked),
+        isBookmarked: Boolean(p.isBookmarked ?? p.isSaved ?? forceBookmarked),
+        isFollowing: Boolean(p.isFollowing),
+        followStatus: p.followStatus || (p.isFollowing ? 'FOLLOWING' : 'NOT_FOLLOWING'),
+        isOwnPost: Boolean(p.isOwnPost),
+      }));
+    }
+
+    const postIds = formattedPosts.map((p) => p.id).filter(Boolean);
+    const authorUserIds = [...new Set(formattedPosts.map((p) => p.authorUserId).filter((id) => id && id !== viewerUserId))];
+    const authorVendorIds = [...new Set(formattedPosts.map((p) => p.authorVendorId).filter(Boolean))];
+
+    const likedSet = new Set();
+    const bookmarkedSet = new Set();
+    const userFollowStatus = new Map();
+    const vendorFollowStatus = new Map();
+
+    if (postIds.length > 0 && typeof this.prisma.postReaction?.findMany === 'function') {
+      try {
+        const reactions = await this.prisma.postReaction.findMany({
+          where: {
+            userId: viewerUserId,
+            postId: { in: postIds },
+            reactionType: 'LIKE',
+          },
+          select: { postId: true },
+        });
+        reactions.forEach((r) => likedSet.add(r.postId));
+      } catch {
+        // Ignore on partial test harness
+      }
+    }
+
+    if (!forceBookmarked && postIds.length > 0 && typeof this.prisma.postBookmark?.findMany === 'function') {
+      try {
+        const bookmarks = await this.prisma.postBookmark.findMany({
+          where: {
+            userId: viewerUserId,
+            postId: { in: postIds },
+          },
+          select: { postId: true },
+        });
+        bookmarks.forEach((b) => bookmarkedSet.add(b.postId));
+      } catch {
+        // Ignore on partial test harness
+      }
+    }
+
+    if ((authorUserIds.length > 0 || authorVendorIds.length > 0) && typeof this.prisma.userFollow?.findMany === 'function') {
+      try {
+        const followOr = [];
+        if (authorUserIds.length > 0) followOr.push({ followingUserId: { in: authorUserIds } });
+        if (authorVendorIds.length > 0) followOr.push({ followingVendorId: { in: authorVendorIds } });
+        const follows = await this.prisma.userFollow.findMany({
+          where: {
+            followerUserId: viewerUserId,
+            OR: followOr,
+          },
+          select: { followingUserId: true, followingVendorId: true, status: true },
+        });
+        follows.forEach((f) => {
+          const st = !f.status || f.status === 'ACCEPTED' ? 'FOLLOWING' : f.status === 'PENDING' ? 'REQUESTED' : 'NOT_FOLLOWING';
+          if (f.followingUserId) userFollowStatus.set(f.followingUserId, st);
+          if (f.followingVendorId) vendorFollowStatus.set(f.followingVendorId, st);
+        });
+      } catch {
+        // Ignore on partial test harness
+      }
+    }
+
+    return formattedPosts.map((p) => {
+      const isOwnPost = p.authorUserId === viewerUserId;
+      const hasLiked = likedSet.has(p.id) || Boolean(p.hasLiked ?? p.isLiked);
+      const isSaved = forceBookmarked || bookmarkedSet.has(p.id) || Boolean(p.isSaved ?? p.isBookmarked);
+      let followStatus = 'NOT_FOLLOWING';
+      if (isOwnPost && !p.authorVendorId) {
+        followStatus = 'SELF';
+      } else if (p.authorVendorId) {
+        followStatus = vendorFollowStatus.get(p.authorVendorId) || 'NOT_FOLLOWING';
+      } else if (p.authorUserId) {
+        followStatus = userFollowStatus.get(p.authorUserId) || 'NOT_FOLLOWING';
+      }
+
+      return {
+        ...p,
+        hasLiked,
+        isLiked: hasLiked,
+        isSaved,
+        isBookmarked: isSaved,
+        isFollowing: followStatus === 'FOLLOWING' || followStatus === 'REQUESTED',
+        followStatus,
+        isOwnPost,
+      };
+    });
+  }
+
+  _assertPostOwnership(post, actorUserId, vendorScopes = []) {
+    if (!post) {
+      throw new AppError('Social post not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    const staffVendorIds = Array.isArray(vendorScopes)
+      ? vendorScopes.map((s) => s.vendorId).filter(Boolean)
+      : [];
+    const isDirectAuthor = post.authorUserId === actorUserId;
+    const isVendorStaff = Boolean(post.authorVendorId && staffVendorIds.includes(post.authorVendorId));
+    if (!isDirectAuthor && !isVendorStaff) {
+      throw new AppError('Forbidden: You do not have permission to modify this post', 403, ErrorCodes.FORBIDDEN);
+    }
   }
 
   /**
@@ -318,6 +506,8 @@ class SocialCommunityRepository {
   async getUserBookmarks({ userId, limit = 50 }) {
     if (!userId) throw new Error('userId is required');
 
+    const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(userId);
+
     const bookmarks = await this.prisma.postBookmark.findMany({
       where: { userId },
       take: limit,
@@ -329,20 +519,57 @@ class SocialCommunityRepository {
               include: { mediaAsset: true },
               orderBy: { displayOrder: 'asc' },
             },
+            listingTags: {
+              include: {
+                listing: {
+                  include: {
+                    vendor: { select: { id: true, tradeName: true, slug: true, logoMedia: true } },
+                    variants: { where: { isActive: true } },
+                    media: { include: { mediaAsset: true }, orderBy: { displayOrder: 'asc' } },
+                  },
+                },
+              },
+            },
             authorUser: {
-              select: { id: true, displayName: true, avatarMediaId: true },
+              select: {
+                id: true,
+                displayName: true,
+                avatarMediaId: true,
+                avatarMedia: true,
+                userProfile: { select: { metadata: true } },
+              },
             },
             authorVendor: {
-              select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true },
+              select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true, logoMedia: true },
             },
           },
         },
       },
     });
 
-    return bookmarks.map((b) => ({
+    const visible = bookmarks.filter((b) => {
+      const p = b.post;
+      if (!p || p.deletedAt || p.archivedAt || p.visibility === 'ARCHIVED' || p.moderationStatus === 'REMOVED') {
+        return false;
+      }
+      if (p.authorUserId && blockedUserIds.includes(p.authorUserId) && p.authorUserId !== userId) {
+        return false;
+      }
+      if (p.authorVendorId && blockedVendorIds.includes(p.authorVendorId)) {
+        return false;
+      }
+      return true;
+    });
+
+    const hydratedPosts = await this._hydratePostsForViewer(
+      visible.map((b) => this._formatPost(b.post)),
+      userId,
+      { forceBookmarked: true }
+    );
+
+    return visible.map((b, idx) => ({
       ...b,
-      post: this._formatPost(b.post),
+      post: hydratedPosts[idx],
     }));
   }
 
@@ -355,11 +582,12 @@ class SocialCommunityRepository {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      let parentComment = null;
       if (parentCommentId) {
-        const parent = await tx.postComment.findUnique({
+        parentComment = await tx.postComment.findUnique({
           where: { id: parentCommentId },
         });
-        if (!parent || parent.postId !== postId) {
+        if (!parentComment || parentComment.postId !== postId || parentComment.deletedAt) {
           throw new Error('Parent comment not found on this post');
         }
       }
@@ -374,7 +602,13 @@ class SocialCommunityRepository {
         },
         include: {
           user: {
-            select: { id: true, displayName: true, avatarMediaId: true },
+            select: {
+              id: true,
+              displayName: true,
+              avatarMediaId: true,
+              avatarMedia: true,
+              userProfile: { select: { metadata: true } },
+            },
           },
         },
       });
@@ -384,7 +618,11 @@ class SocialCommunityRepository {
         data: { commentCount: { increment: 1 } },
       });
 
-      return this._formatComment(comment);
+      const formatted = this._formatComment(comment);
+      return {
+        ...formatted,
+        parentAuthorUserId: parentComment?.userId || null,
+      };
     });
   }
 
@@ -591,6 +829,7 @@ class SocialCommunityRepository {
    */
   async getSocialFeed({
     feedType = 'TRENDING',
+    postType = null,
     userId = null,
     authorUserId = null,
     authorVendorId = null,
@@ -599,13 +838,18 @@ class SocialCommunityRepository {
     limit = 20,
   }) {
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(userId);
 
     const where = {
       deletedAt: null,
+      archivedAt: null,
       moderationStatus: 'APPROVED',
       visibility: { in: ['PUBLIC', 'FOLLOWERS_ONLY'] },
     };
 
+    if (postType) {
+      where.postType = postType;
+    }
     if (authorUserId) {
       where.authorUserId = authorUserId;
     }
@@ -627,17 +871,43 @@ class SocialCommunityRepository {
         throw new Error('Authentication required for following feed');
       }
       const follows = await this.prisma.userFollow.findMany({
-        where: { followerUserId: userId },
-        select: { followingUserId: true, followingVendorId: true },
+        where: { followerUserId: userId, status: 'ACCEPTED' },
+        select: { followingUserId: true, followingVendorId: true, status: true },
       });
 
-      const followingUserIds = follows.map((f) => f.followingUserId).filter(Boolean);
-      const followingVendorIds = follows.map((f) => f.followingVendorId).filter(Boolean);
+      const acceptedFollows = follows.filter((f) => !f.status || f.status === 'ACCEPTED');
+      const followingUserIds = acceptedFollows
+        .map((f) => f.followingUserId)
+        .filter((id) => Boolean(id) && !blockedUserIds.includes(id));
+      const followingVendorIds = acceptedFollows
+        .map((f) => f.followingVendorId)
+        .filter((id) => Boolean(id) && !blockedVendorIds.includes(id));
+
+      if (followingUserIds.length === 0 && followingVendorIds.length === 0) {
+        return {
+          items: [],
+          nextCursor: null,
+          hasMore: false,
+        };
+      }
 
       where.OR = [
         { authorUserId: { in: followingUserIds } },
         { authorVendorId: { in: followingVendorIds } },
       ];
+    } else if (blockedUserIds.length > 0 || blockedVendorIds.length > 0) {
+      where.AND = [];
+      if (blockedUserIds.length > 0) {
+        where.AND.push({ authorUserId: { notIn: blockedUserIds } });
+      }
+      if (blockedVendorIds.length > 0) {
+        where.AND.push({
+          OR: [
+            { authorVendorId: null },
+            { authorVendorId: { notIn: blockedVendorIds } },
+          ],
+        });
+      }
     }
 
     const orderBy = [];
@@ -661,13 +931,57 @@ class SocialCommunityRepository {
           orderBy: { displayOrder: 'asc' },
         },
         listingTags: {
-          include: { listing: true },
+          orderBy: { createdAt: 'asc' },
+          include: {
+            listing: {
+              include: {
+                category: true,
+                vendor: {
+                  select: {
+                    id: true,
+                    tradeName: true,
+                    slug: true,
+                    isVerified: true,
+                    verificationStatus: true,
+                    logoMedia: true,
+                    branches: { where: { isActive: true }, take: 1, orderBy: { createdAt: 'asc' } },
+                  },
+                },
+                variants: {
+                  where: { isActive: true },
+                  include: {
+                    inventoryBalances: {
+                      include: {
+                        branch: { select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true } },
+                      },
+                    },
+                  },
+                },
+                media: { include: { mediaAsset: true }, orderBy: { displayOrder: 'asc' } },
+              },
+            },
+          },
         },
         authorUser: {
-          select: { id: true, displayName: true, avatarMediaId: true },
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            avatarMedia: true,
+            userProfile: { select: { metadata: true } },
+          },
         },
         authorVendor: {
-          select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true },
+          select: {
+            id: true,
+            tradeName: true,
+            legalName: true,
+            slug: true,
+            isVerified: true,
+            verificationStatus: true,
+            logoMediaId: true,
+            logoMedia: true,
+          },
         },
       },
     });
@@ -680,8 +994,11 @@ class SocialCommunityRepository {
       items = posts.slice(0, take);
     }
 
+    const formatted = items.map((p) => this._formatPost(p));
+    const hydrated = await this._hydratePostsForViewer(formatted, userId);
+
     return {
-      items: items.map((p) => this._formatPost(p)),
+      items: hydrated,
       nextCursor,
       hasMore: Boolean(nextCursor),
     };
@@ -690,7 +1007,7 @@ class SocialCommunityRepository {
   /**
    * Retrieve single social post by ID (API-SOC-03).
    */
-  async getSocialPostById(postId) {
+  async getSocialPostById(postId, currentUserId = null) {
     const post = await this.prisma.socialPost.findUnique({
       where: { id: postId },
       include: {
@@ -699,13 +1016,57 @@ class SocialCommunityRepository {
           orderBy: { displayOrder: 'asc' },
         },
         listingTags: {
-          include: { listing: true },
+          orderBy: { createdAt: 'asc' },
+          include: {
+            listing: {
+              include: {
+                category: true,
+                vendor: {
+                  select: {
+                    id: true,
+                    tradeName: true,
+                    slug: true,
+                    isVerified: true,
+                    verificationStatus: true,
+                    logoMedia: true,
+                    branches: { where: { isActive: true }, take: 1, orderBy: { createdAt: 'asc' } },
+                  },
+                },
+                variants: {
+                  where: { isActive: true },
+                  include: {
+                    inventoryBalances: {
+                      include: {
+                        branch: { select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true } },
+                      },
+                    },
+                  },
+                },
+                media: { include: { mediaAsset: true }, orderBy: { displayOrder: 'asc' } },
+              },
+            },
+          },
         },
         authorUser: {
-          select: { id: true, displayName: true, avatarMediaId: true },
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            avatarMedia: true,
+            userProfile: { select: { isPrivate: true, metadata: true } },
+          },
         },
         authorVendor: {
-          select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true },
+          select: {
+            id: true,
+            tradeName: true,
+            legalName: true,
+            slug: true,
+            isVerified: true,
+            verificationStatus: true,
+            logoMediaId: true,
+            logoMedia: true,
+          },
         },
       },
     });
@@ -713,7 +1074,45 @@ class SocialCommunityRepository {
     if (!post || Boolean(post.deletedAt) || post.moderationStatus === 'REMOVED') {
       return null;
     }
-    return this._formatPost(post);
+
+    const isOwner = Boolean(currentUserId && post.authorUserId === currentUserId);
+
+    if ((post.archivedAt || post.visibility === 'ARCHIVED' || post.visibility === 'RESTRICTED') && !isOwner) {
+      return null;
+    }
+
+    if (!isOwner && currentUserId) {
+      const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(currentUserId);
+      if (
+        (post.authorUserId && blockedUserIds.includes(post.authorUserId)) ||
+        (post.authorVendorId && blockedVendorIds.includes(post.authorVendorId))
+      ) {
+        return null;
+      }
+    }
+
+    const ownerIsPrivate = Boolean(
+      post.authorUser?.userProfile?.isPrivate || post.authorUser?.userProfile?.metadata?.isPrivate
+    );
+    if (!isOwner && !post.authorVendorId && (post.visibility === 'FOLLOWERS_ONLY' || ownerIsPrivate)) {
+      let accepted = false;
+      if (currentUserId && typeof this.prisma.userFollow?.findFirst === 'function') {
+        const follow = await this.prisma.userFollow.findFirst({
+          where: {
+            followerUserId: currentUserId,
+            followingUserId: post.authorUserId,
+            status: 'ACCEPTED',
+          },
+        }).catch(() => null);
+        accepted = Boolean(follow && (!follow.status || follow.status === 'ACCEPTED'));
+      }
+      if (!accepted) {
+        throw new AppError('This post is only visible to approved followers', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
+
+    const [hydrated] = await this._hydratePostsForViewer([this._formatPost(post)], currentUserId);
+    return hydrated;
   }
 
   /**
@@ -722,14 +1121,20 @@ class SocialCommunityRepository {
    */
   async getPostComments({ postId, parentCommentId = null, cursor = null, limit = 20, currentUserId = null }) {
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    const { blockedUserIds } = await this._getBlockedTargets(currentUserId);
+
+    const where = {
+      postId,
+      parentCommentId: parentCommentId || null,
+      deletedAt: null,
+      moderationStatus: 'APPROVED',
+    };
+    if (blockedUserIds.length > 0) {
+      where.userId = { notIn: blockedUserIds };
+    }
 
     const comments = await this.prisma.postComment.findMany({
-      where: {
-        postId,
-        parentCommentId: parentCommentId || null,
-        deletedAt: null,
-        moderationStatus: 'APPROVED',
-      },
+      where,
       take: take + 1,
       skip: cursor ? 1 : 0,
       cursor: cursor ? { id: cursor } : undefined,
@@ -739,7 +1144,13 @@ class SocialCommunityRepository {
       ],
       include: {
         user: {
-          select: { id: true, displayName: true, avatarMediaId: true },
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            avatarMedia: true,
+            userProfile: { select: { metadata: true } },
+          },
         },
         likes: currentUserId
           ? {
@@ -748,22 +1159,36 @@ class SocialCommunityRepository {
             }
           : false,
         replies: {
-          where: { deletedAt: null, moderationStatus: 'APPROVED' },
+          where: {
+            deletedAt: null,
+            moderationStatus: 'APPROVED',
+            ...(blockedUserIds.length > 0 ? { userId: { notIn: blockedUserIds } } : {}),
+          },
           orderBy: { createdAt: 'asc' },
           include: {
             user: {
-              select: { id: true, displayName: true, avatarMediaId: true },
+              select: {
+                id: true,
+                displayName: true,
+                avatarMediaId: true,
+                avatarMedia: true,
+                userProfile: { select: { metadata: true } },
+              },
             },
           },
         },
       },
     });
 
+    const visibleComments = blockedUserIds.length > 0
+      ? comments.filter((c) => !blockedUserIds.includes(c.userId))
+      : comments;
+
     let nextCursor = null;
-    let items = comments;
-    if (comments.length > take) {
-      nextCursor = comments[take].id;
-      items = comments.slice(0, take);
+    let items = visibleComments;
+    if (visibleComments.length > take) {
+      nextCursor = visibleComments[take].id;
+      items = visibleComments.slice(0, take);
     }
 
     return {
@@ -896,6 +1321,120 @@ class SocialCommunityRepository {
     };
   }
 
+  async _resolveUserByIdOrHandle(targetUserId) {
+    if (!targetUserId) return null;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(targetUserId));
+    if (isUuid) {
+      return this.prisma.user.findUnique({
+        where: { id: targetUserId },
+        include: { userProfile: true },
+      });
+    }
+    const handle = String(targetUserId).trim().replace(/^@/, '').toLowerCase();
+    let user = null;
+    if (typeof this.prisma.user.findFirst === 'function') {
+      user = await this.prisma.user.findFirst({
+        where: {
+          isActive: true,
+          isSuspended: false,
+          OR: [
+            { userProfile: { is: { metadata: { path: ['username'], equals: handle } } } },
+            { displayName: { equals: handle.replace(/_/g, ' '), mode: 'insensitive' } },
+            { displayName: { equals: handle, mode: 'insensitive' } },
+          ],
+        },
+        include: { userProfile: true },
+      }).catch(() => null);
+    }
+    if (!user) {
+      user = await this.prisma.user.findUnique({
+        where: { id: targetUserId },
+        include: { userProfile: true },
+      }).catch(() => null);
+    }
+    return user;
+  }
+
+  _postOwnerInclude() {
+    return {
+      mediaItems: {
+        include: { mediaAsset: true },
+        orderBy: { displayOrder: 'asc' },
+      },
+      listingTags: {
+        include: {
+          listing: {
+            include: {
+              vendor: {
+                select: {
+                  id: true,
+                  tradeName: true,
+                  slug: true,
+                  logoMedia: true,
+                  branches: { where: { isActive: true }, take: 1, orderBy: { createdAt: 'asc' } },
+                },
+              },
+              variants: {
+                where: { isActive: true },
+                include: {
+                  inventoryBalances: {
+                    include: {
+                      branch: { select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true } },
+                    },
+                  },
+                },
+              },
+              media: { include: { mediaAsset: true }, orderBy: { displayOrder: 'asc' } },
+            },
+          },
+        },
+      },
+      authorUser: {
+        select: {
+          id: true,
+          displayName: true,
+          avatarMediaId: true,
+          avatarMedia: true,
+          userProfile: { select: { isPrivate: true, metadata: true } },
+        },
+      },
+      authorVendor: {
+        select: { id: true, tradeName: true, legalName: true, slug: true, logoMediaId: true, logoMedia: true },
+      },
+    };
+  }
+
+  /**
+   * Check whether a mutual user block or user->vendor block exists.
+   */
+  async isBlocked({ userIdA, userIdB = null, vendorId = null }) {
+    if (!userIdA || typeof this.prisma.userBlock?.findFirst !== 'function') {
+      return false;
+    }
+    try {
+      if (vendorId) {
+        const block = await this.prisma.userBlock.findFirst({
+          where: { blockerUserId: userIdA, blockedVendorId: vendorId },
+        });
+        return Boolean(block);
+      }
+      if (userIdB && userIdA !== userIdB) {
+        const block = await this.prisma.userBlock.findFirst({
+          where: {
+            OR: [
+              { blockerUserId: userIdA, blockedUserId: userIdB },
+              { blockerUserId: userIdB, blockedUserId: userIdA },
+            ],
+          },
+        });
+        return Boolean(block);
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
   /**
    * Check if follow relationship exists.
    */
@@ -929,38 +1468,64 @@ class SocialCommunityRepository {
   }
 
   /**
-   * Get followers list with cursor pagination and search
+   * Get followers list with cursor pagination and search (supports both Users and Vendor Storefronts)
    */
   async getFollowers(targetUserId, { currentUserId = null, limit = 20, cursor = null, search = '' } = {}) {
-    const target = await this.prisma.user.findUnique({
-      where: { id: targetUserId },
-      include: { userProfile: true },
-    });
-    if (!target) {
+    const target = await this._resolveUserByIdOrHandle(targetUserId);
+    let targetVendor = null;
+
+    if (!target && typeof this.prisma.vendor?.findFirst === 'function') {
+      const cleanId = String(targetUserId || '').trim();
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+      targetVendor = await this.prisma.vendor.findFirst({
+        where: isUuid ? { id: cleanId } : { slug: cleanId.toLowerCase() },
+        select: { id: true, tradeName: true, slug: true },
+      }).catch(() => null);
+    }
+
+    if (!target && !targetVendor) {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
-    const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
-    const isOwner = Boolean(currentUserId && currentUserId === targetUserId);
+    const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(currentUserId);
 
-    if (isPrivate && !isOwner) {
-      const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
-        where: {
-          followerUserId: currentUserId,
-          followingUserId: targetUserId,
-          status: 'ACCEPTED',
-        },
-      }) : null;
+    if (targetVendor) {
+      if (blockedVendorIds.includes(targetVendor.id)) {
+        throw new AppError('Storefront not found', 404, ErrorCodes.NOT_FOUND);
+      }
+    } else {
+      const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
+      const isOwner = Boolean(currentUserId && currentUserId === target.id);
 
-      if (!isAcceptedFollower) {
-        throw new AppError('This account is private. Follow this account to see their followers.', 403, ErrorCodes.FORBIDDEN);
+      if (!isOwner && currentUserId) {
+        const blocked = await this.isBlocked({ userIdA: currentUserId, userIdB: target.id });
+        if (blocked) {
+          throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+        }
+      }
+
+      if (isPrivate && !isOwner) {
+        const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
+          where: {
+            followerUserId: currentUserId,
+            followingUserId: target.id,
+            status: 'ACCEPTED',
+          },
+        }) : null;
+
+        if (!isAcceptedFollower) {
+          throw new AppError('This account is private. Follow this account to see their followers.', 403, ErrorCodes.FORBIDDEN);
+        }
       }
     }
 
-    const where = {
-      followingUserId: targetUserId,
-      status: 'ACCEPTED',
-    };
+    const where = targetVendor
+      ? { followingVendorId: targetVendor.id, status: 'ACCEPTED' }
+      : { followingUserId: target.id, status: 'ACCEPTED' };
+
+    if (blockedUserIds.length > 0) {
+      where.followerUserId = { notIn: blockedUserIds };
+    }
 
     if (search && search.trim()) {
       where.followerUser = {
@@ -979,6 +1544,7 @@ class SocialCommunityRepository {
             id: true,
             displayName: true,
             avatarMediaId: true,
+            avatarMedia: true,
             userProfile: { select: { isPrivate: true, metadata: true } },
           },
         },
@@ -1006,7 +1572,12 @@ class SocialCommunityRepository {
           },
         });
         viewerFollows.forEach((vf) => {
-          viewerFollowsMap[vf.followingUserId] = vf.status;
+          const mappedStatus = !vf.status || vf.status === 'ACCEPTED'
+            ? 'FOLLOWING'
+            : vf.status === 'PENDING'
+            ? 'REQUESTED'
+            : 'NOT_FOLLOWING';
+          viewerFollowsMap[vf.followingUserId] = mappedStatus;
         });
       } catch {
         // Fallback gracefully
@@ -1017,13 +1588,16 @@ class SocialCommunityRepository {
       const u = r.followerUser || {};
       const status = u.id === currentUserId ? 'SELF' : (viewerFollowsMap[u.id] || 'NOT_FOLLOWING');
       const meta = u.userProfile?.metadata || {};
+      const avatarUrl = meta.avatarUrl || resolveMediaAssetUrl(u.avatarMedia, { preferThumbnail: true }) || null;
       return {
         id: r.id,
+        entityId: u.id,
+        entityType: 'USER',
         userId: u.id,
         displayName: u.displayName || 'WYNKIE User',
         username: meta.username || u.displayName?.toLowerCase().replace(/\s+/g, '_') || 'user',
         avatarMediaId: u.avatarMediaId,
-        avatarUrl: meta.avatarUrl || null,
+        avatarUrl,
         isPrivate: Boolean(u.userProfile?.isPrivate || meta.isPrivate),
         followStatus: status,
         followedAt: r.createdAt,
@@ -1044,22 +1618,26 @@ class SocialCommunityRepository {
    * Get following list with cursor pagination and search
    */
   async getFollowing(targetUserId, { currentUserId = null, limit = 20, cursor = null, search = '' } = {}) {
-    const target = await this.prisma.user.findUnique({
-      where: { id: targetUserId },
-      include: { userProfile: true },
-    });
+    const target = await this._resolveUserByIdOrHandle(targetUserId);
     if (!target) {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
     const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
-    const isOwner = Boolean(currentUserId && currentUserId === targetUserId);
+    const isOwner = Boolean(currentUserId && currentUserId === target.id);
+
+    if (!isOwner && currentUserId) {
+      const blocked = await this.isBlocked({ userIdA: currentUserId, userIdB: target.id });
+      if (blocked) {
+        throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+      }
+    }
 
     if (isPrivate && !isOwner) {
       const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
         where: {
           followerUserId: currentUserId,
-          followingUserId: targetUserId,
+          followingUserId: target.id,
           status: 'ACCEPTED',
         },
       }) : null;
@@ -1069,10 +1647,32 @@ class SocialCommunityRepository {
       }
     }
 
+    const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(currentUserId);
+
     const where = {
-      followerUserId: targetUserId,
+      followerUserId: target.id,
       status: 'ACCEPTED',
     };
+
+    if (blockedUserIds.length > 0 || blockedVendorIds.length > 0) {
+      where.AND = [];
+      if (blockedUserIds.length > 0) {
+        where.AND.push({
+          OR: [
+            { followingUserId: null },
+            { followingUserId: { notIn: blockedUserIds } },
+          ],
+        });
+      }
+      if (blockedVendorIds.length > 0) {
+        where.AND.push({
+          OR: [
+            { followingVendorId: null },
+            { followingVendorId: { notIn: blockedVendorIds } },
+          ],
+        });
+      }
+    }
 
     if (search && search.trim()) {
       where.OR = [
@@ -1092,6 +1692,7 @@ class SocialCommunityRepository {
             id: true,
             displayName: true,
             avatarMediaId: true,
+            avatarMedia: true,
             userProfile: { select: { isPrivate: true, metadata: true } },
           },
         },
@@ -1099,8 +1700,11 @@ class SocialCommunityRepository {
           select: {
             id: true,
             tradeName: true,
-            legalBusinessName: true,
-            logoMediaAssetId: true,
+            legalName: true,
+            slug: true,
+            logoMediaId: true,
+            logoMedia: true,
+            isVerified: true,
             verificationStatus: true,
           },
         },
@@ -1117,6 +1721,33 @@ class SocialCommunityRepository {
     const items = hasMore ? records.slice(0, take) : records;
     const nextCursor = hasMore ? items[items.length - 1].id : null;
 
+    const viewerUserFollowMap = {};
+    const viewerVendorFollowMap = {};
+    if (currentUserId && !isOwner && typeof this.prisma.userFollow?.findMany === 'function') {
+      const targetUserIds = items.map((r) => r.followingUser?.id).filter(Boolean);
+      const targetVendorIds = items.map((r) => r.followingVendor?.id).filter(Boolean);
+      const followOr = [];
+      if (targetUserIds.length > 0) followOr.push({ followingUserId: { in: targetUserIds } });
+      if (targetVendorIds.length > 0) followOr.push({ followingVendorId: { in: targetVendorIds } });
+      if (followOr.length > 0) {
+        try {
+          const viewerFollows = await this.prisma.userFollow.findMany({
+            where: {
+              followerUserId: currentUserId,
+              OR: followOr,
+            },
+          });
+          viewerFollows.forEach((vf) => {
+            const mappedStatus = !vf.status || vf.status === 'ACCEPTED' ? 'FOLLOWING' : vf.status === 'PENDING' ? 'REQUESTED' : 'NOT_FOLLOWING';
+            if (vf.followingUserId) viewerUserFollowMap[vf.followingUserId] = mappedStatus;
+            if (vf.followingVendorId) viewerVendorFollowMap[vf.followingVendorId] = mappedStatus;
+          });
+        } catch {
+          // Graceful fallback
+        }
+      }
+    }
+
     const formatted = items.map((r) => {
       if (r.followingVendor) {
         const v = r.followingVendor;
@@ -1124,18 +1755,20 @@ class SocialCommunityRepository {
           id: r.id,
           entityId: v.id,
           entityType: 'VENDOR',
-          displayName: v.tradeName || v.legalBusinessName || 'Store',
-          username: v.tradeName?.toLowerCase().replace(/\s+/g, '_') || 'store',
-          isVerified: v.verificationStatus === 'APPROVED' || v.verificationStatus === 'VERIFIED',
-          avatarMediaId: v.logoMediaAssetId,
-          avatarUrl: null,
-          followStatus: 'FOLLOWING',
+          slug: v.slug || v.id,
+          displayName: v.tradeName || v.legalName || 'Store',
+          username: v.slug || v.tradeName?.toLowerCase().replace(/\s+/g, '_') || 'store',
+          isVerified: Boolean(v.isVerified || v.verificationStatus === 'APPROVED' || v.verificationStatus === 'VERIFIED'),
+          avatarMediaId: v.logoMediaId || null,
+          avatarUrl: resolveMediaAssetUrl(v.logoMedia, { preferThumbnail: true }) || null,
+          followStatus: isOwner ? 'FOLLOWING' : (viewerVendorFollowMap[v.id] || 'NOT_FOLLOWING'),
           followedAt: r.createdAt,
         };
       }
 
       const u = r.followingUser || {};
       const meta = u.userProfile?.metadata || {};
+      const avatarUrl = meta.avatarUrl || resolveMediaAssetUrl(u.avatarMedia, { preferThumbnail: true }) || null;
       return {
         id: r.id,
         entityId: u.id,
@@ -1143,9 +1776,9 @@ class SocialCommunityRepository {
         displayName: u.displayName || 'WYNKIE User',
         username: meta.username || u.displayName?.toLowerCase().replace(/\s+/g, '_') || 'user',
         avatarMediaId: u.avatarMediaId,
-        avatarUrl: meta.avatarUrl || null,
+        avatarUrl,
         isPrivate: Boolean(u.userProfile?.isPrivate || meta.isPrivate),
-        followStatus: u.id === currentUserId ? 'SELF' : 'FOLLOWING',
+        followStatus: u.id === currentUserId ? 'SELF' : isOwner ? 'FOLLOWING' : (viewerUserFollowMap[u.id] || 'NOT_FOLLOWING'),
         followedAt: r.createdAt,
       };
     });
@@ -1161,25 +1794,37 @@ class SocialCommunityRepository {
   }
 
   /**
-   * Get user posts with privacy enforcement
+   * Get user posts with privacy, archive, and block enforcement
    */
   async getUserPosts(targetUserId, { currentUserId = null, limit = 18, cursor = null } = {}) {
-    const target = await this.prisma.user.findUnique({
-      where: { id: targetUserId },
-      include: { userProfile: true },
-    });
+    const target = await this._resolveUserByIdOrHandle(targetUserId);
     if (!target) {
-      throw new Error('User not found');
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
     const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
-    const isOwner = Boolean(currentUserId && currentUserId === targetUserId);
+    const isOwner = Boolean(currentUserId && currentUserId === target.id);
+
+    if (!isOwner && currentUserId) {
+      const blocked = await this.isBlocked({ userIdA: currentUserId, userIdB: target.id });
+      if (blocked) {
+        return {
+          isPrivate,
+          isBlocked: true,
+          isLocked: true,
+          items: [],
+          total: 0,
+          hasMore: false,
+          nextCursor: null,
+        };
+      }
+    }
 
     if (isPrivate && !isOwner) {
       const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
         where: {
           followerUserId: currentUserId,
-          followingUserId: targetUserId,
+          followingUserId: target.id,
           status: 'ACCEPTED',
         },
       }) : null;
@@ -1191,33 +1836,25 @@ class SocialCommunityRepository {
           items: [],
           total: 0,
           hasMore: false,
+          nextCursor: null,
         };
       }
     }
 
     const take = Math.min(Math.max(Number(limit) || 18, 1), 50);
     const where = {
-      authorUserId: targetUserId,
+      authorUserId: target.id,
       deletedAt: null,
+      archivedAt: null,
+      moderationStatus: { not: 'REMOVED' },
+      visibility: isOwner ? { in: ['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED'] } : { in: ['PUBLIC', 'FOLLOWERS_ONLY'] },
     };
 
     const queryOptions = {
       where,
       take: take + 1,
       orderBy: { createdAt: 'desc' },
-      include: {
-        authorUser: {
-          select: {
-            id: true,
-            displayName: true,
-            avatarMediaId: true,
-          },
-        },
-        mediaItems: {
-          include: { mediaAsset: true },
-          orderBy: { displayOrder: 'asc' },
-        },
-      },
+      include: this._postOwnerInclude(),
     };
 
     if (cursor) {
@@ -1231,14 +1868,536 @@ class SocialCommunityRepository {
     const nextCursor = hasMore ? items[items.length - 1].id : null;
     const total = await this.prisma.socialPost.count({ where }).catch(() => items.length);
 
+    const formatted = items.map((p) => this._formatPost(p));
+    const hydrated = await this._hydratePostsForViewer(formatted, currentUserId);
+
     return {
       isPrivate,
       isLocked: false,
-      items: items.map((p) => this._formatPost(p)),
+      items: hydrated,
       total,
       hasMore,
       nextCursor,
     };
+  }
+
+  /**
+   * Update an owned post's caption, visibility, or listing tags (media is immutable after publication).
+   */
+  async updateSocialPost({
+    postId,
+    actorUserId,
+    vendorScopes = [],
+    caption,
+    visibility,
+    listingTags,
+  }) {
+    const post = await this.prisma.socialPost.findUnique({ where: { id: postId } });
+    this._assertPostOwnership(post, actorUserId, vendorScopes);
+
+    if (post.deletedAt) {
+      throw new AppError('Cannot edit a deleted post. Recover it first.', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    if (visibility !== undefined) {
+      const validEditable = ['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED'];
+      if (!validEditable.includes(visibility)) {
+        throw new AppError(`Invalid visibility "${visibility}". Must be one of: ${validEditable.join(', ')}`, 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      if (post.archivedAt || post.visibility === 'ARCHIVED') {
+        throw new AppError('Restore archived post before changing visibility', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+    }
+
+    if (Array.isArray(listingTags) && listingTags.length > 0 && typeof this.prisma.vendorListing?.findMany === 'function') {
+      const listingIds = listingTags.map((t) => t.listingId);
+      const listings = await this.prisma.vendorListing.findMany({
+        where: { id: { in: listingIds } },
+      });
+      if (listings.length !== listingIds.length) {
+        throw new AppError('One or more tagged listings do not exist', 404, ErrorCodes.NOT_FOUND);
+      }
+    }
+
+    const updateData = {};
+    if (caption !== undefined) {
+      updateData.caption = caption === null ? null : String(caption).trim();
+    }
+    if (visibility !== undefined) {
+      updateData.visibility = visibility;
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      if (Object.keys(updateData).length > 0) {
+        await tx.socialPost.update({
+          where: { id: postId },
+          data: updateData,
+        });
+      }
+
+      if (Array.isArray(listingTags) && typeof tx.postListingTag?.deleteMany === 'function') {
+        await tx.postListingTag.deleteMany({ where: { postId } });
+        for (const tag of listingTags) {
+          await tx.postListingTag.create({
+            data: {
+              postId,
+              listingId: tag.listingId,
+              xCoordinate: tag.xCoordinate ?? null,
+              yCoordinate: tag.yCoordinate ?? null,
+            },
+          });
+        }
+      }
+    });
+
+    const refreshed = await this.prisma.socialPost.findUnique({
+      where: { id: postId },
+      include: this._postOwnerInclude(),
+    });
+    const [hydrated] = await this._hydratePostsForViewer([this._formatPost(refreshed)], actorUserId);
+    return hydrated;
+  }
+
+  /**
+   * Archive an owned post, hiding it from feeds/public profile while retaining it privately.
+   */
+  async archiveSocialPost({ postId, actorUserId, vendorScopes = [] }) {
+    const post = await this.prisma.socialPost.findUnique({ where: { id: postId } });
+    this._assertPostOwnership(post, actorUserId, vendorScopes);
+
+    if (post.deletedAt) {
+      throw new AppError('Deleted post cannot be archived', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    if (!post.archivedAt && post.visibility !== 'ARCHIVED') {
+      const previousVisibility = ['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED'].includes(post.visibility)
+        ? post.visibility
+        : 'PUBLIC';
+      await this.prisma.socialPost.update({
+        where: { id: postId },
+        data: {
+          visibility: 'ARCHIVED',
+          previousVisibility,
+          archivedAt: new Date(),
+        },
+      });
+    }
+
+    const refreshed = await this.prisma.socialPost.findUnique({
+      where: { id: postId },
+      include: this._postOwnerInclude(),
+    });
+    const [hydrated] = await this._hydratePostsForViewer([this._formatPost(refreshed)], actorUserId);
+    return hydrated;
+  }
+
+  /**
+   * Restore an archived post back to its previous visibility.
+   */
+  async restoreSocialPost({ postId, actorUserId, vendorScopes = [] }) {
+    const post = await this.prisma.socialPost.findUnique({ where: { id: postId } });
+    this._assertPostOwnership(post, actorUserId, vendorScopes);
+
+    if (post.deletedAt) {
+      throw new AppError('Deleted post must be recovered from Recently Deleted first', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const targetVisibility = ['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED'].includes(post.previousVisibility)
+      ? post.previousVisibility
+      : 'PUBLIC';
+
+    await this.prisma.socialPost.update({
+      where: { id: postId },
+      data: {
+        visibility: targetVisibility,
+        archivedAt: null,
+        previousVisibility: null,
+      },
+    });
+
+    const refreshed = await this.prisma.socialPost.findUnique({
+      where: { id: postId },
+      include: this._postOwnerInclude(),
+    });
+    const [hydrated] = await this._hydratePostsForViewer([this._formatPost(refreshed)], actorUserId);
+    return hydrated;
+  }
+
+  /**
+   * Soft-delete an owned post into a controlled 30-day Recently Deleted retention state.
+   */
+  async softDeleteSocialPost({ postId, actorUserId, vendorScopes = [] }) {
+    const post = await this.prisma.socialPost.findUnique({ where: { id: postId } });
+    this._assertPostOwnership(post, actorUserId, vendorScopes);
+
+    const deletedAt = post.deletedAt ? new Date(post.deletedAt) : new Date();
+    if (!post.deletedAt) {
+      const previousVisibility = ['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED'].includes(post.visibility)
+        ? post.visibility
+        : (post.previousVisibility || 'PUBLIC');
+      await this.prisma.socialPost.update({
+        where: { id: postId },
+        data: {
+          deletedAt,
+          archivedAt: null,
+          previousVisibility,
+        },
+      });
+    }
+
+    const purgeAfter = new Date(deletedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+    return {
+      postId,
+      status: 'RECENTLY_DELETED',
+      deletedAt: deletedAt.toISOString(),
+      retentionDays: 30,
+      purgeAfter: purgeAfter.toISOString(),
+      recoverable: true,
+    };
+  }
+
+  /**
+   * Recover a soft-deleted post within the 30-day retention window.
+   */
+  async recoverSocialPost({ postId, actorUserId, vendorScopes = [] }) {
+    const post = await this.prisma.socialPost.findUnique({ where: { id: postId } });
+    this._assertPostOwnership(post, actorUserId, vendorScopes);
+
+    if (!post.deletedAt) {
+      throw new AppError('Post is not in Recently Deleted', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const elapsedMs = Date.now() - new Date(post.deletedAt).getTime();
+    const maxRetentionMs = 30 * 24 * 60 * 60 * 1000;
+    if (elapsedMs > maxRetentionMs) {
+      throw new AppError('30-day recovery window has expired for this post', 410, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const targetVisibility = ['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED'].includes(post.previousVisibility)
+      ? post.previousVisibility
+      : 'PUBLIC';
+
+    await this.prisma.socialPost.update({
+      where: { id: postId },
+      data: {
+        deletedAt: null,
+        archivedAt: null,
+        visibility: targetVisibility,
+        previousVisibility: null,
+      },
+    });
+
+    const refreshed = await this.prisma.socialPost.findUnique({
+      where: { id: postId },
+      include: this._postOwnerInclude(),
+    });
+    const [hydrated] = await this._hydratePostsForViewer([this._formatPost(refreshed)], actorUserId);
+    return hydrated;
+  }
+
+  /**
+   * List owner's archived posts.
+   */
+  async getOwnerArchivedPosts({ userId, vendorScopes = [], limit = 24, cursor = null }) {
+    const staffVendorIds = Array.isArray(vendorScopes)
+      ? vendorScopes.map((s) => s.vendorId).filter(Boolean)
+      : [];
+    const authorOr = [{ authorUserId: userId }];
+    if (staffVendorIds.length > 0) {
+      authorOr.push({ authorVendorId: { in: staffVendorIds } });
+    }
+
+    const take = Math.min(Math.max(Number(limit) || 24, 1), 50);
+    const where = {
+      deletedAt: null,
+      AND: [
+        { OR: authorOr },
+        { OR: [{ archivedAt: { not: null } }, { visibility: 'ARCHIVED' }] },
+      ],
+    };
+
+    const queryOptions = {
+      where,
+      take: take + 1,
+      orderBy: { createdAt: 'desc' },
+      include: this._postOwnerInclude(),
+    };
+    if (cursor) {
+      queryOptions.cursor = { id: cursor };
+      queryOptions.skip = 1;
+    }
+
+    const posts = await this.prisma.socialPost.findMany(queryOptions);
+    const hasMore = posts.length > take;
+    const items = hasMore ? posts.slice(0, take) : posts;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+    const hydrated = await this._hydratePostsForViewer(
+      items.map((p) => this._formatPost(p)),
+      userId
+    );
+    return { items: hydrated, hasMore, nextCursor };
+  }
+
+  /**
+   * List owner's recoverable soft-deleted posts within the 30-day window.
+   */
+  async getOwnerDeletedPosts({ userId, vendorScopes = [], limit = 24, cursor = null }) {
+    const staffVendorIds = Array.isArray(vendorScopes)
+      ? vendorScopes.map((s) => s.vendorId).filter(Boolean)
+      : [];
+    const authorOr = [{ authorUserId: userId }];
+    if (staffVendorIds.length > 0) {
+      authorOr.push({ authorVendorId: { in: staffVendorIds } });
+    }
+
+    const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const take = Math.min(Math.max(Number(limit) || 24, 1), 50);
+    const where = {
+      deletedAt: { gte: cutoff },
+      OR: authorOr,
+    };
+
+    const queryOptions = {
+      where,
+      take: take + 1,
+      orderBy: { deletedAt: 'desc' },
+      include: this._postOwnerInclude(),
+    };
+    if (cursor) {
+      queryOptions.cursor = { id: cursor };
+      queryOptions.skip = 1;
+    }
+
+    const posts = await this.prisma.socialPost.findMany(queryOptions);
+    const hasMore = posts.length > take;
+    const items = hasMore ? posts.slice(0, take) : posts;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+    const hydrated = await this._hydratePostsForViewer(
+      items.map((p) => this._formatPost(p)),
+      userId
+    );
+
+    const annotated = hydrated.map((p) => {
+      const deletedAtMs = p.deletedAt ? new Date(p.deletedAt).getTime() : Date.now();
+      const purgeAfterMs = deletedAtMs + 30 * 24 * 60 * 60 * 1000;
+      const daysRemaining = Math.max(0, Math.ceil((purgeAfterMs - Date.now()) / (24 * 60 * 60 * 1000)));
+      return {
+        ...p,
+        purgeAfter: new Date(purgeAfterMs).toISOString(),
+        daysRemaining,
+        retentionDays: 30,
+      };
+    });
+
+    return { items: annotated, hasMore, nextCursor };
+  }
+
+  /**
+   * Soft-delete an owned comment (or comment on an owned post).
+   */
+  async deletePostComment({ commentId, actorUserId, vendorScopes = [] }) {
+    const comment = await this.prisma.postComment.findUnique({
+      where: { id: commentId },
+      include: {
+        post: {
+          select: { id: true, authorUserId: true, authorVendorId: true },
+        },
+      },
+    });
+    if (!comment || comment.deletedAt) {
+      throw new AppError(`Comment ${commentId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const staffVendorIds = Array.isArray(vendorScopes)
+      ? vendorScopes.map((s) => s.vendorId).filter(Boolean)
+      : [];
+    const isCommentAuthor = comment.userId === actorUserId;
+    const isPostAuthor = Boolean(
+      comment.post &&
+      (comment.post.authorUserId === actorUserId ||
+        (comment.post.authorVendorId && staffVendorIds.includes(comment.post.authorVendorId)))
+    );
+
+    if (!isCommentAuthor && !isPostAuthor) {
+      throw new AppError('Forbidden: You cannot delete another user comment', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.postComment.update({
+        where: { id: commentId },
+        data: { deletedAt: new Date() },
+      });
+      await tx.socialPost.update({
+        where: { id: comment.postId },
+        data: { commentCount: { decrement: 1 } },
+      }).catch(() => {});
+    });
+
+    return {
+      commentId,
+      postId: comment.postId,
+      deleted: true,
+    };
+  }
+
+  /**
+   * Block a user or vendor and dissolve follow edges.
+   */
+  async blockTarget({ blockerUserId, blockedUserId = null, blockedVendorId = null, reason = null }) {
+    if ((!blockedUserId && !blockedVendorId) || (blockedUserId && blockedVendorId)) {
+      throw new AppError('Specify either blockedUserId or blockedVendorId', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (blockedUserId && blockedUserId === blockerUserId) {
+      throw new AppError('Self-blocking is not permitted', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    if (blockedUserId) {
+      const user = await this.prisma.user.findUnique({ where: { id: blockedUserId } });
+      if (!user || user.isActive === false) {
+        throw new AppError(`User ${blockedUserId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+    }
+    if (blockedVendorId) {
+      const vendor = await this.prisma.vendor.findUnique({ where: { id: blockedVendorId } });
+      if (!vendor) {
+        throw new AppError(`Vendor ${blockedVendorId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.userBlock.findFirst({
+        where: {
+          blockerUserId,
+          ...(blockedUserId ? { blockedUserId } : { blockedVendorId }),
+        },
+      });
+
+      const block = existing || (await tx.userBlock.create({
+        data: {
+          blockerUserId,
+          blockedUserId,
+          blockedVendorId,
+          reason: reason ? String(reason).trim() : null,
+        },
+      }));
+
+      // Dissolve follow links so blocked user/vendor cannot see/receive follower access
+      if (blockedUserId && typeof tx.userFollow?.deleteMany === 'function') {
+        await tx.userFollow.deleteMany({
+          where: {
+            OR: [
+              { followerUserId: blockerUserId, followingUserId: blockedUserId },
+              { followerUserId: blockedUserId, followingUserId: blockerUserId },
+            ],
+          },
+        });
+      }
+      if (blockedVendorId && typeof tx.userFollow?.deleteMany === 'function') {
+        await tx.userFollow.deleteMany({
+          where: { followerUserId: blockerUserId, followingVendorId: blockedVendorId },
+        });
+      }
+
+      return {
+        alreadyBlocked: Boolean(existing),
+        block,
+        targetType: blockedVendorId ? 'VENDOR' : 'USER',
+        targetId: blockedVendorId || blockedUserId,
+      };
+    });
+  }
+
+  /**
+   * Unblock a previously blocked user or vendor.
+   */
+  async unblockTarget({ blockerUserId, targetId, targetType = null }) {
+    if (!blockerUserId || !targetId) {
+      throw new AppError('Target ID is required to unblock', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    const normalizedType = targetType ? String(targetType).toUpperCase() : null;
+    const where = { blockerUserId };
+    if (normalizedType === 'VENDOR') {
+      where.blockedVendorId = targetId;
+    } else if (normalizedType === 'USER') {
+      where.blockedUserId = targetId;
+    } else {
+      where.OR = [{ blockedUserId: targetId }, { blockedVendorId: targetId }];
+    }
+
+    const result = await this.prisma.userBlock.deleteMany({ where });
+    return {
+      unblocked: (result?.count || 0) > 0,
+      targetId,
+    };
+  }
+
+  /**
+   * List accounts blocked by the authenticated user.
+   */
+  async listBlocks(blockerUserId) {
+    if (typeof this.prisma.userBlock?.findMany !== 'function') {
+      return [];
+    }
+    const blocks = await this.prisma.userBlock.findMany({
+      where: { blockerUserId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        blockedUser: {
+          select: {
+            id: true,
+            displayName: true,
+            avatarMediaId: true,
+            avatarMedia: true,
+            userProfile: { select: { metadata: true } },
+          },
+        },
+        blockedVendor: {
+          select: {
+            id: true,
+            tradeName: true,
+            legalName: true,
+            slug: true,
+            logoMediaId: true,
+            logoMedia: true,
+            isVerified: true,
+            verificationStatus: true,
+          },
+        },
+      },
+    });
+
+    return blocks.map((b) => {
+      if (b.blockedVendor) {
+        const v = b.blockedVendor;
+        return {
+          id: b.id,
+          targetType: 'VENDOR',
+          targetId: v.id,
+          slug: v.slug || v.id,
+          displayName: v.tradeName || v.legalName || 'Store',
+          username: v.slug || v.tradeName?.toLowerCase().replace(/\s+/g, '_') || 'store',
+          avatarUrl: resolveMediaAssetUrl(v.logoMedia, { preferThumbnail: true }) || null,
+          isVerified: Boolean(v.isVerified || v.verificationStatus === 'APPROVED' || v.verificationStatus === 'VERIFIED'),
+          reason: b.reason || null,
+          createdAt: b.createdAt,
+        };
+      }
+      const u = b.blockedUser || {};
+      const meta = u.userProfile?.metadata || {};
+      return {
+        id: b.id,
+        targetType: 'USER',
+        targetId: b.blockedUserId || u.id,
+        displayName: u.displayName || 'WYNKIE User',
+        username: meta.username || u.displayName?.toLowerCase().replace(/\s+/g, '_') || 'user',
+        avatarUrl: meta.avatarUrl || resolveMediaAssetUrl(u.avatarMedia, { preferThumbnail: true }) || null,
+        isVerified: false,
+        reason: b.reason || null,
+        createdAt: b.createdAt,
+      };
+    });
   }
 
   /**
@@ -1256,6 +2415,7 @@ class SocialCommunityRepository {
             id: true,
             displayName: true,
             avatarMediaId: true,
+            avatarMedia: true,
             userProfile: { select: { metadata: true } },
             createdAt: true,
           },
@@ -1273,7 +2433,7 @@ class SocialCommunityRepository {
         displayName: u.displayName || 'WYNKIE User',
         username: meta.username || u.displayName?.toLowerCase().replace(/\s+/g, '_') || 'user',
         avatarMediaId: u.avatarMediaId,
-        avatarUrl: meta.avatarUrl || null,
+        avatarUrl: meta.avatarUrl || resolveMediaAssetUrl(u.avatarMedia, { preferThumbnail: true }) || null,
         requestedAt: r.createdAt,
       };
     });
@@ -1287,7 +2447,7 @@ class SocialCommunityRepository {
       where: { id: requestId },
     });
     if (!request || request.followingUserId !== targetUserId || request.status !== 'PENDING') {
-      throw new Error('Follow request not found or unauthorized');
+      throw new AppError('Follow request not found or unauthorized', 404, ErrorCodes.NOT_FOUND);
     }
 
     const updated = await this.prisma.userFollow.update({
@@ -1297,7 +2457,7 @@ class SocialCommunityRepository {
 
     try {
       if (this.prisma.userNotification?.create) {
-        await this.prisma.userNotification.create({
+        const notif = await this.prisma.userNotification.create({
           data: {
             recipientUserId: request.followerUserId,
             actorUserId: targetUserId,
@@ -1309,6 +2469,12 @@ class SocialCommunityRepository {
             actionUrl: `/u/${targetUserId}`,
           },
         });
+        try {
+          const { sseManager } = require('../infrastructure/realtime/sseManager');
+          sseManager.broadcastToUser(request.followerUserId, 'notification.received', notif);
+        } catch {
+          // Non-blocking SSE
+        }
       }
     } catch {
       // Non-blocking notification
@@ -1325,7 +2491,7 @@ class SocialCommunityRepository {
       where: { id: requestId },
     });
     if (!request || request.followingUserId !== targetUserId) {
-      throw new Error('Follow request not found or unauthorized');
+      throw new AppError('Follow request not found or unauthorized', 404, ErrorCodes.NOT_FOUND);
     }
 
     await this.prisma.userFollow.delete({
@@ -1364,7 +2530,7 @@ class SocialCommunityRepository {
         orderBy: { createdAt: 'desc' },
         include: {
           reporter: {
-            select: { id: true, firstName: true, lastName: true, email: true },
+            select: { id: true, displayName: true, email: true },
           },
           moderationActions: true,
         },

@@ -40,6 +40,7 @@ const corsOptions = {
     'X-Request-ID',
     'X-Tenant-Vendor-ID',
     'X-Branch-ID',
+    'X-Guest-Cart-Token',
     'Idempotency-Key',
     'X-Internal-System-Key',
     'X-Monitoring-Secret',

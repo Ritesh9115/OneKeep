@@ -8,6 +8,10 @@ const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
 const { evaluateVendorCompliance } = require('../modules/compliance/compliance-evaluator');
+const {
+  hydrateListing,
+  fetchListingReviewStatsMap,
+} = require('../shared/utils/listingHydrator');
 
 class ListingRepository {
   /**
@@ -79,13 +83,50 @@ class ListingRepository {
     categoryId = null,
     status = null,
     search = null,
+    minPrice = null,
+    maxPrice = null,
+    minRating = null,
+    inStockOnly = false,
+    sortBy = null,
     limit = 50,
     offset = 0,
   } = {}) {
+    let resolvedVendorId = vendorId;
+    if (resolvedVendorId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resolvedVendorId)) {
+      if (typeof this.prisma.vendor?.findFirst === 'function') {
+        const matchedVendor = await this.prisma.vendor.findFirst({
+          where: { slug: String(resolvedVendorId).trim().toLowerCase() },
+          select: { id: true },
+        });
+        if (!matchedVendor) {
+          return { listings: [], total: 0 };
+        }
+        resolvedVendorId = matchedVendor.id;
+      }
+    }
+
+    let resolvedCategoryId = categoryId;
+    if (resolvedCategoryId && resolvedCategoryId !== 'all' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resolvedCategoryId)) {
+      if (typeof this.prisma.category?.findFirst === 'function') {
+        const matchedCat = await this.prisma.category.findFirst({
+          where: { slug: String(resolvedCategoryId).trim().toLowerCase(), isEnabled: true },
+          select: { id: true },
+        });
+        resolvedCategoryId = matchedCat ? matchedCat.id : null;
+      } else {
+        resolvedCategoryId = null;
+      }
+    }
+
     const where = {};
-    if (vendorId) where.vendorId = vendorId;
-    if (categoryId) where.categoryId = categoryId;
-    if (status) where.listingStatus = status;
+    if (resolvedVendorId) where.vendorId = resolvedVendorId;
+    if (resolvedCategoryId && resolvedCategoryId !== 'all') where.categoryId = resolvedCategoryId;
+    if (status && status !== 'ALL') {
+      where.listingStatus = status;
+    }
+    if (status === 'PUBLISHED') {
+      where.vendor = { status: 'ACTIVE' };
+    }
     if (search) {
       where.OR = [
         { title: { contains: search, mode: 'insensitive' } },
@@ -93,67 +134,188 @@ class ListingRepository {
       ];
     }
 
-    const [listings, total] = await Promise.all([
+    const parsedMinPrice = minPrice != null && minPrice !== '' ? Number(minPrice) : null;
+    const parsedMaxPrice = maxPrice != null && maxPrice !== '' ? Number(maxPrice) : null;
+    if (parsedMinPrice != null || parsedMaxPrice != null) {
+      where.variants = {
+        some: {
+          isActive: true,
+          ...(parsedMinPrice != null ? { sellingPrice: { gte: parsedMinPrice } } : {}),
+          ...(parsedMaxPrice != null ? { sellingPrice: { lte: parsedMaxPrice } } : {}),
+        },
+      };
+    }
+
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
+    const safeOffset = Math.max(parseInt(offset, 10) || 0, 0);
+
+    const [rawListings, total] = await Promise.all([
       this.prisma.vendorListing.findMany({
         where,
-        take: parseInt(limit, 10),
-        skip: parseInt(offset, 10),
+        take: safeLimit,
+        skip: safeOffset,
         orderBy: { createdAt: 'desc' },
         include: {
-          vendor: { select: { id: true, tradeName: true, status: true } },
-          category: { select: { id: true, name: true, slug: true } },
-          variants: true,
+          vendor: {
+            select: {
+              id: true,
+              tradeName: true,
+              slug: true,
+              status: true,
+              businessType: true,
+              isVerified: true,
+              verificationStatus: true,
+              logoMedia: true,
+              branches: {
+                where: { isActive: true },
+                take: 3,
+                orderBy: { createdAt: 'asc' },
+              },
+            },
+          },
+          category: { select: { id: true, name: true, slug: true, verticalType: true } },
+          variants: {
+            where: { isActive: true },
+            include: {
+              inventoryBalances: {
+                include: {
+                  branch: {
+                    select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true },
+                  },
+                },
+              },
+            },
+          },
           media: {
             include: { mediaAsset: true },
             orderBy: { displayOrder: 'asc' },
           },
+          attributeValues: {
+            include: { attributeDefinition: true },
+          },
+          serviceOffering: true,
+          rentalOffering: true,
         },
       }),
       this.prisma.vendorListing.count({ where }),
     ]);
 
-    return { listings, total };
+    const reviewStatsMap = await fetchListingReviewStatsMap(
+      this.prisma,
+      rawListings.map((l) => l.id)
+    );
+
+    let hydrated = rawListings.map((l) =>
+      hydrateListing(l, { reviewStats: reviewStatsMap.get(l.id) || null })
+    );
+
+    if (inStockOnly === true || inStockOnly === 'true') {
+      hydrated = hydrated.filter((item) => item.inStock);
+    }
+    if (minRating != null && Number(minRating) > 0) {
+      const minR = Number(minRating);
+      hydrated = hydrated.filter((item) => item.rating != null && item.rating >= minR);
+    }
+
+    if (sortBy === 'price_asc') {
+      hydrated.sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
+    } else if (sortBy === 'price_desc') {
+      hydrated.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+    } else if (sortBy === 'rating') {
+      hydrated.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    }
+
+    return {
+      listings: hydrated,
+      total: minRating || inStockOnly === true || inStockOnly === 'true' ? hydrated.length : total,
+    };
   }
 
-  async getListingById(id) {
-    const listing = await this.prisma.vendorListing.findUnique({
-      where: { id },
-      include: {
-        vendor: true,
-        category: {
-          include: {
-            attributeDefinitions: true,
+  async getListingById(idOrSlug) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
+    const include = {
+      vendor: {
+        include: {
+          logoMedia: true,
+          branches: {
+            where: { isActive: true },
+            orderBy: { createdAt: 'asc' },
+            include: { operatingHours: true },
           },
-        },
-        catalogProduct: {
-          include: {
-            brand: true,
-            media: { include: { mediaAsset: true } },
-          },
-        },
-        variants: {
-          include: {
-            identifiers: true,
-          },
-        },
-        attributeValues: {
-          include: {
-            attributeDefinition: true,
-          },
-        },
-        media: {
-          include: {
-            mediaAsset: true,
-          },
-          orderBy: { displayOrder: 'asc' },
         },
       },
-    });
+      category: {
+        include: {
+          attributeDefinitions: true,
+        },
+      },
+      catalogProduct: {
+        include: {
+          brand: true,
+          media: { include: { mediaAsset: true } },
+        },
+      },
+      variants: {
+        include: {
+          identifiers: true,
+          inventoryBalances: {
+            include: {
+              branch: {
+                select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true },
+              },
+            },
+          },
+        },
+      },
+      attributeValues: {
+        include: {
+          attributeDefinition: true,
+        },
+      },
+      media: {
+        include: {
+          mediaAsset: true,
+        },
+        orderBy: { displayOrder: 'asc' },
+      },
+      serviceOffering: true,
+      rentalOffering: true,
+      restaurantMenuItems: {
+        take: 1,
+        include: {
+          modifierGroups: {
+            include: { options: true },
+          },
+        },
+      },
+    };
+
+    let listing = null;
+    if (isUuid || typeof this.prisma.vendorListing.findFirst !== 'function') {
+      listing = await this.prisma.vendorListing.findUnique({
+        where: { id: idOrSlug },
+        include,
+      });
+    } else {
+      listing = await this.prisma.vendorListing.findFirst({
+        where: {
+          OR: [
+            { slug: String(idOrSlug).trim() },
+            { slug: String(idOrSlug).trim().toLowerCase() },
+          ],
+        },
+        include,
+      });
+    }
 
     if (!listing) {
-      throw new AppError(`Listing not found: ${id}`, 404, ErrorCodes.NOT_FOUND);
+      throw new AppError(`Listing not found: ${idOrSlug}`, 404, ErrorCodes.NOT_FOUND);
     }
-    return listing;
+
+    const reviewStatsMap = await fetchListingReviewStatsMap(this.prisma, [listing.id]);
+    return hydrateListing(listing, {
+      reviewStats: reviewStatsMap.get(listing.id) || null,
+    });
   }
 
   async updateListing(id, data) {

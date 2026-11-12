@@ -153,6 +153,16 @@ class LedgerRepository {
       },
     ];
 
+    if (vendorOrder.platformCouponDiscount && new Prisma.Decimal(vendorOrder.platformCouponDiscount).gt(0)) {
+      entries.push({
+        accountType: 'EXPENSE_PROMOTIONAL_SUBSIDY',
+        entryType: 'DEBIT',
+        amount: vendorOrder.platformCouponDiscount,
+        currency: vendorOrder.currency,
+        description: `Platform promotional coupon subsidy for order ${vendorOrder.vendorOrderNumber}`,
+      });
+    }
+
     if (new Prisma.Decimal(vendorOrder.commissionAmount).gt(0)) {
       entries.push({
         accountType: 'REVENUE_PLATFORM_COMMISSION',

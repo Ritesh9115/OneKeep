@@ -4,6 +4,8 @@
 // participant authorization, unread counts, and idempotent messaging.
 // =========================================================================
 
+const { resolveMediaAssetUrl } = require('../shared/utils/mediaUrl');
+
 class MessagingRepository {
   /**
    * @param {import('@prisma/client').PrismaClient} prisma
@@ -12,8 +14,13 @@ class MessagingRepository {
     this.prisma = prisma;
   }
 
-  _formatConversation(c) {
+  _formatConversation(c, viewerContext = null) {
     if (!c) return c;
+    const customerAvatar =
+      c.customer?.avatarUrl ||
+      resolveMediaAssetUrl(c.customer?.avatarMedia, { preferThumbnail: true }) ||
+      null;
+
     const customer = c.customer
       ? {
           ...c.customer,
@@ -21,9 +28,14 @@ class MessagingRepository {
           lastName: c.customer.lastName || c.customer.displayName?.split(' ').slice(1).join(' ') || '',
           fullName: c.customer.fullName || c.customer.displayName || 'Customer',
           displayName: c.customer.displayName || 'Customer',
-          avatarUrl: c.customer.avatarUrl || null,
+          avatarUrl: customerAvatar,
         }
       : null;
+
+    const vendorLogo =
+      c.vendor?.logoUrl ||
+      resolveMediaAssetUrl(c.vendor?.logoMedia, { preferThumbnail: true }) ||
+      null;
 
     const vendor = c.vendor
       ? {
@@ -31,19 +43,49 @@ class MessagingRepository {
           name: c.vendor.name || c.vendor.tradeName || c.vendor.legalName || 'Vendor',
           tradeName: c.vendor.tradeName || c.vendor.name || 'Vendor',
           legalName: c.vendor.legalName || c.vendor.name || 'Vendor',
-          logoUrl: c.vendor.logoUrl || null,
+          logoUrl: vendorLogo,
+          avatarUrl: vendorLogo,
+          isVerified: Boolean(c.vendor.isVerified || c.vendor.verificationStatus === 'VERIFIED'),
         }
       : null;
+
+    const latestRawMsg =
+      c.lastMessage ||
+      (Array.isArray(c.messages) && c.messages.length > 0 ? c.messages[0] : null);
+    const lastMessage = latestRawMsg ? this._formatMessage(latestRawMsg) : null;
+
+    const viewerUserId = viewerContext?.viewerUserId || null;
+    const isViewerCustomer = Boolean(viewerUserId && c.customerUserId === viewerUserId);
+    const isViewerVendorStaff = Boolean(
+      viewerUserId &&
+      !isViewerCustomer &&
+      Array.isArray(viewerContext?.vendorScopes) &&
+      viewerContext.vendorScopes.some((vs) => vs.vendorId === c.vendorId)
+    );
+
+    const unreadCount = isViewerCustomer
+      ? Number(c.customerUnreadCount ?? 0)
+      : isViewerVendorStaff
+      ? Number(c.vendorUnreadCount ?? 0)
+      : Number(c.unreadCount ?? c.customerUnreadCount ?? 0);
 
     return {
       ...c,
       customer,
       vendor,
+      lastMessage,
+      unreadCount,
+      viewerRole: isViewerVendorStaff ? 'VENDOR_STAFF' : 'CUSTOMER',
     };
   }
 
   _formatMessage(m) {
     if (!m) return m;
+    const senderAvatar =
+      m.senderUser?.avatarUrl ||
+      resolveMediaAssetUrl(m.senderUser?.avatarMedia, { preferThumbnail: true }) ||
+      null;
+
     const senderUser = m.senderUser
       ? {
           ...m.senderUser,
@@ -51,17 +93,26 @@ class MessagingRepository {
           lastName: m.senderUser.lastName || m.senderUser.displayName?.split(' ').slice(1).join(' ') || '',
           fullName: m.senderUser.fullName || m.senderUser.displayName || 'User',
           displayName: m.senderUser.displayName || 'User',
-          avatarUrl: m.senderUser.avatarUrl || null,
+          avatarUrl: senderAvatar,
         }
       : null;
 
     const isUnsent = Boolean(m.deletedAt);
+    const mediaUrl = m.mediaUrl || resolveMediaAssetUrl(m.mediaAsset) || null;
+    const mediaAsset = m.mediaAsset
+      ? {
+          ...m.mediaAsset,
+          url: m.mediaAsset.url || mediaUrl,
+        }
+      : null;
 
     return {
       ...m,
       isUnsent,
       content: isUnsent ? 'This message was unsent' : m.messageText,
       senderUser,
+      mediaAsset,
+      mediaUrl,
     };
   }
 
@@ -77,7 +128,7 @@ class MessagingRepository {
     contextBookingId = null,
     contextListingId = null,
   }) {
-    return this.prisma.$transaction(async (tx) => {
+    const txResult = await this.prisma.$transaction(async (tx) => {
       // 1. Cross-tenant check if branchId is provided
       if (branchId) {
         const branch = await tx.vendorBranch.findUnique({
@@ -109,7 +160,7 @@ class MessagingRepository {
       }
 
       if (existing) {
-        return { isNew: false, conversation: existing };
+        return { isNew: false, conversationId: existing.id, raw: existing };
       }
 
       const conversationNumber = `CONV-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -137,8 +188,17 @@ class MessagingRepository {
         },
       });
 
-      return { isNew: true, conversation };
+      return { isNew: true, conversationId: conversation.id, raw: conversation };
     });
+
+    const hydrated = await this.getConversationById(txResult.conversationId, {
+      viewerUserId: customerUserId,
+    }).catch(() => null);
+
+    return {
+      isNew: txResult.isNew,
+      conversation: hydrated || this._formatConversation(txResult.raw, { viewerUserId: customerUserId }),
+    };
   }
 
   /**
@@ -173,10 +233,18 @@ class MessagingRepository {
         throw new Error(`Cannot send message: conversation is in status ${conv.status}`);
       }
 
+      const messageInclude = {
+        senderUser: {
+          select: { id: true, displayName: true, avatarMediaId: true, avatarMedia: true },
+        },
+        mediaAsset: true,
+      };
+
       // Check client message idempotency
       if (clientMessageId) {
         const existingMsg = await tx.conversationMessage.findFirst({
           where: { conversationId, clientMessageId },
+          include: messageInclude,
         });
         if (existingMsg) {
           if (existingMsg.messageText !== messageText.trim()) {
@@ -185,7 +253,7 @@ class MessagingRepository {
             conflictErr.statusCode = 409;
             throw conflictErr;
           }
-          return { isDuplicate: true, message: existingMsg };
+          return { isDuplicate: true, message: this._formatMessage(existingMsg) };
         }
       }
 
@@ -199,6 +267,7 @@ class MessagingRepository {
           mediaAssetId,
           clientMessageId,
         },
+        include: messageInclude,
       });
 
       // Update conversation metadata & unread counters atomically
@@ -218,7 +287,7 @@ class MessagingRepository {
         data: updateData,
       });
 
-      return { isDuplicate: false, message };
+      return { isDuplicate: false, message: this._formatMessage(message) };
     });
   }
 
@@ -353,7 +422,7 @@ class MessagingRepository {
       },
       include: {
         senderUser: {
-          select: { id: true, displayName: true, avatarMediaId: true },
+          select: { id: true, displayName: true, avatarMediaId: true, avatarMedia: true },
         },
         mediaAsset: true,
       },
@@ -369,25 +438,23 @@ class MessagingRepository {
   async getUserConversations({
     userId,
     vendorId = null,
+    scope = null,
     userContext = {},
     cursor = null,
     limit = 20,
   }) {
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
 
-    let where;
-
-    if (vendorId) {
+    const buildVendorScopeFilter = (targetVendorId) => {
       const isCoreAdmin = Boolean(
         userContext.isCoreAdmin ||
         userContext.roles?.includes('CORE_ADMIN') ||
         userContext.roles?.includes('SUPER_ADMIN')
       );
-      const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === vendorId);
+      const vendorScope = userContext.vendorScopes?.find((vs) => vs.vendorId === targetVendorId);
 
       if (!vendorScope && !isCoreAdmin) {
-        // User has no active membership with this vendor: return empty list immediately
-        return { items: [], nextCursor: null, hasMore: false };
+        return null;
       }
 
       const isOwnerOrGlobal = Boolean(
@@ -399,26 +466,44 @@ class MessagingRepository {
       );
 
       if (isOwnerOrGlobal) {
-        // Vendor owner or global admin: all conversations for this vendor
-        where = {
-          vendorId,
-          status: { not: 'ARCHIVED' },
-        };
-      } else if (vendorScope?.branchIds && vendorScope.branchIds.length > 0) {
-        // Branch-scoped staff: strictly query conversations belonging to their authorized branches!
-        where = {
-          vendorId,
+        return { vendorId: targetVendorId, status: { not: 'ARCHIVED' } };
+      }
+      if (vendorScope?.branchIds && vendorScope.branchIds.length > 0) {
+        return {
+          vendorId: targetVendorId,
           branchId: { in: vendorScope.branchIds },
           status: { not: 'ARCHIVED' },
         };
-      } else {
-        // Staff without branch assignment: only view conversations where explicitly added as active participant FOR THIS VENDOR
-        where = {
-          vendorId,
-          participants: { some: { userId, isActive: true, role: 'VENDOR_STAFF' } },
-          status: { not: 'ARCHIVED' },
-        };
       }
+      return {
+        vendorId: targetVendorId,
+        participants: { some: { userId, isActive: true, role: 'VENDOR_STAFF' } },
+        status: { not: 'ARCHIVED' },
+      };
+    };
+
+    let where;
+
+    if (scope === 'all' && Array.isArray(userContext.vendorScopes) && userContext.vendorScopes.length > 0) {
+      const customerOr = [
+        { customerUserId: userId },
+        { participants: { some: { userId, isActive: true, role: 'CUSTOMER' } } },
+      ];
+      const vendorFilters = userContext.vendorScopes
+        .map((vs) => buildVendorScopeFilter(vs.vendorId))
+        .filter(Boolean);
+
+      where = {
+        status: { not: 'ARCHIVED' },
+        OR: [...customerOr, ...vendorFilters],
+      };
+    } else if (vendorId) {
+      const vendorWhere = buildVendorScopeFilter(vendorId);
+      if (!vendorWhere) {
+        // User has no active membership with this vendor: return empty list immediately
+        return { items: [], nextCursor: null, hasMore: false };
+      }
+      where = vendorWhere;
     } else {
       // Customer context (no vendorId): only conversations initiated by the user or where user is customer participant
       where = {
@@ -438,17 +523,30 @@ class MessagingRepository {
       orderBy: { lastMessageAt: 'desc' },
       include: {
         customer: {
-          select: { id: true, displayName: true, avatarMediaId: true },
+          select: { id: true, displayName: true, avatarMediaId: true, avatarMedia: true },
         },
         vendor: {
-          select: { id: true, tradeName: true, legalName: true, logoMediaId: true },
+          select: {
+            id: true,
+            tradeName: true,
+            legalName: true,
+            slug: true,
+            isVerified: true,
+            verificationStatus: true,
+            logoMediaId: true,
+            logoMedia: true,
+          },
         },
         branch: {
           select: { id: true, name: true },
         },
         messages: {
+          where: { deletedAt: null },
           take: 1,
           orderBy: { createdAt: 'desc' },
+          include: {
+            mediaAsset: true,
+          },
         },
         participants: true,
       },
@@ -461,8 +559,13 @@ class MessagingRepository {
       items = conversations.slice(0, take);
     }
 
+    const viewerContext = {
+      viewerUserId: userId,
+      vendorScopes: userContext.vendorScopes || [],
+    };
+
     return {
-      items: items.map((c) => this._formatConversation(c)),
+      items: items.map((c) => this._formatConversation(c, viewerContext)),
       nextCursor,
       hasMore: Boolean(nextCursor),
     };
@@ -471,15 +574,24 @@ class MessagingRepository {
   /**
    * Retrieve a conversation by ID (API-MSG-01 / internal check).
    */
-  async getConversationById(conversationId) {
+  async getConversationById(conversationId, viewerContext = null) {
     const conversation = await this.prisma.vendorConversation.findUnique({
       where: { id: conversationId },
       include: {
         customer: {
-          select: { id: true, displayName: true, avatarMediaId: true },
+          select: { id: true, displayName: true, avatarMediaId: true, avatarMedia: true },
         },
         vendor: {
-          select: { id: true, tradeName: true, legalName: true, logoMediaId: true },
+          select: {
+            id: true,
+            tradeName: true,
+            legalName: true,
+            slug: true,
+            isVerified: true,
+            verificationStatus: true,
+            logoMediaId: true,
+            logoMedia: true,
+          },
         },
         branch: {
           select: { id: true, name: true },
@@ -488,7 +600,7 @@ class MessagingRepository {
       },
     });
 
-    return this._formatConversation(conversation);
+    return this._formatConversation(conversation, viewerContext);
   }
 
   /**
@@ -511,7 +623,7 @@ class MessagingRepository {
       orderBy: { createdAt: 'asc' },
       include: {
         senderUser: {
-          select: { id: true, displayName: true, avatarMediaId: true },
+          select: { id: true, displayName: true, avatarMediaId: true, avatarMedia: true },
         },
         mediaAsset: true,
       },

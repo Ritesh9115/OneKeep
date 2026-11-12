@@ -3,6 +3,7 @@
 // =========================================================================
 
 const MessagingService = require('../../services/MessagingService');
+const { sseTicketStore } = require('../../infrastructure/realtime/sseTicketStore');
 const {
   uuidSchema,
   createConversationSchema,
@@ -25,6 +26,7 @@ class MessagingController {
     this.markDelivered = this.markDelivered.bind(this);
     this.markRead = this.markRead.bind(this);
     this.unsendMessage = this.unsendMessage.bind(this);
+    this.issueSseTicket = this.issueSseTicket.bind(this);
     this.streamConversation = this.streamConversation.bind(this);
     this.streamUserUpdates = this.streamUserUpdates.bind(this);
   }
@@ -158,6 +160,26 @@ class MessagingController {
 
       const result = await this.messagingService.unsendMessage(req.params.id, req.params.messageId, req.user || {});
       return res.status(200).json(formatSuccessResponse(result, 'Message unsent successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/messaging/sse-token (API-MSG-10)
+   */
+  async issueSseTicket(req, res, next) {
+    try {
+      const userId = req.auth?.userId || req.user?.id;
+      if (!userId) {
+        throw new AppError('Authentication required', 401, ErrorCodes.UNAUTHORIZED);
+      }
+      const ticketResult = await sseTicketStore.issueTicket({
+        userId,
+        sessionId: req.auth?.sessionId || null,
+        aal: req.auth?.aal || 'aal1',
+      });
+      return res.status(200).json(formatSuccessResponse(ticketResult, 'SSE ticket issued', req.id));
     } catch (err) {
       next(err);
     }

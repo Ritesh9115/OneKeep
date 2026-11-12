@@ -97,6 +97,10 @@ Status Key:
 | `credit_notes` | Finance | Statutory GST credit notes issued per vendor order upon accepted returns or cancellations. | `vendor_orders`, `vendors`, `refunds` | `IMPLEMENTED (TESTED)` |
 | `credit_note_lines` | Finance | Snapshotted tax breakdown (CGST, SGST, IGST) and item values per credit note line. | `credit_notes`, `order_items` | `IMPLEMENTED (TESTED)` |
 | `payment_disputes` | Finance | Gateway chargeback and customer payment disputes with vendor balance holdbacks. | `payment_intents`, `vendors` | `IMPLEMENTED (TESTED)` |
+| `coupon_campaigns` | Promotions & Coupons | Promotional coupon campaign rules, funding source (`ONE_KEEP`, `VENDOR`, `MIXED`), distribution mode, budget ceiling, and eligibility scope. | `vendors`, `users` | `IMPLEMENTED (TESTED)` |
+| `coupon_grants` | Promotions & Coupons | Per-customer issued coupon grants with snapshotted campaign terms (`campaign_terms_snapshot`) and reservation tracking. | `coupon_campaigns`, `users` | `IMPLEMENTED (TESTED)` |
+| `coupon_redemptions` | Promotions & Coupons | Immutable 1-to-1 coupon redemption records linked to verified customer orders with item/vendor allocations. | `coupon_campaigns`, `coupon_grants`, `customer_orders`, `payment_intents` | `IMPLEMENTED (TESTED)` |
+| `campaign_budget_ledger` | Promotions & Coupons | Append-only financial reserve/spend/release ledger protecting coupon campaign budgets (`trg_prevent_campaign_budget_ledger_mutation`). | `coupon_campaigns`, `coupon_grants`, `customer_orders` | `IMPLEMENTED (TESTED)` |
 
 ---
 
@@ -139,7 +143,11 @@ Status Key:
 | `post_listing_tags` | Community | Visual product tags pinned to social posts linking to catalogue listings. | `social_posts`, `vendor_listings` | `IMPLEMENTED (TESTED)` |
 | `user_follows` | Community | Follow relationships for users and vendors with self-follow guard. | `users`, `vendors` | `IMPLEMENTED (TESTED)` |
 | `post_reactions` | Community | User post likes and reactions with duplicate prevention. | `social_posts`, `users` | `IMPLEMENTED (TESTED)` |
-| `post_comments` | Community | Nested comments and replies on social posts with moderation state. | `social_posts`, `users` | `IMPLEMENTED (TESTED)` |
+| `post_comments` | Community | Nested comments and replies on social posts with pinned state, like counts, and moderation state. | `social_posts`, `users` | `IMPLEMENTED (TESTED)` |
+| `comment_likes` | Community | Persistent user likes on social post comments with unique `(comment_id, user_id)` guard. | `post_comments`, `users` | `IMPLEMENTED (TESTED)` |
+| `user_blocks` | Trust & Safety | Mutual user-to-user and user-to-vendor safety blocks enforced across feeds, discovery, comments, follows, and messaging. | `users`, `vendors` | `IMPLEMENTED (TESTED)` |
+| `delivery_partner_applications` | Logistics Intake | Customer/applicant onboarding submissions to become a WYNKIE delivery partner. | `users` | `IMPLEMENTED (TESTED)` |
+| `advertising_inquiries` | Growth & Ads Intake | Merchant and business advertising inquiry submissions for WYNKIE promoted placements. | `users`, `vendors` | `IMPLEMENTED (TESTED)` |
 | `hashtags` | Community | Normalized discovery hashtags with active post counters. | None | `IMPLEMENTED (TESTED)` |
 | `post_hashtags` | Community | Many-to-many post-to-hashtag index associations. | `social_posts`, `hashtags` | `IMPLEMENTED (TESTED)` |
 | `stories` | Community & Stories | Ephemeral 24h user and vendor visual stories with automated expiration. | `users`, `vendors`, `media_assets` | `IMPLEMENTED (TESTED)` |
