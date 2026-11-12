@@ -27,6 +27,9 @@ function formatCallbackErrorMessage(err) {
   if (/failed to fetch|networkerror|network request failed|timed out|econn/i.test(raw)) {
     return 'Unable to reach authentication servers right now. Please check your connection and try again.';
   }
+  if (/already exists|duplicate|identifier already exists/i.test(raw)) {
+    return 'An account with this email address already exists. Please sign in using your existing account credentials.';
+  }
   return raw;
 }
 

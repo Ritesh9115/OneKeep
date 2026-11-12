@@ -6,6 +6,7 @@
 const fs = require('fs');
 const dotenv = require('dotenv');
 const path = require('path');
+const { validateStagingIsolation } = require('./stagingGuards');
 
 // Load environment variables from .env if present (supports backend/, monorepo root, or custom cwd)
 const cwdEnv = path.resolve(process.cwd(), '.env');
@@ -38,6 +39,10 @@ function validateEnv() {
   const missing = [];
   if (!DATABASE_URL) {
     missing.push('DATABASE_URL');
+  }
+
+  if (NODE_ENV === 'staging') {
+    validateStagingIsolation(process.env);
   }
 
   if (NODE_ENV === 'production') {
@@ -85,6 +90,7 @@ const config = {
   databaseUrl: DATABASE_URL,
   allowedOrigins: ALLOWED_ORIGINS,
   validateEnv,
+  validateStagingIsolation,
   getSafeSummary() {
     return {
       NODE_ENV,

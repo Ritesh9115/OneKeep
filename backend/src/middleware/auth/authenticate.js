@@ -8,6 +8,7 @@ const UserRepository = require('../../repositories/UserRepository');
 const SessionService = require('../../modules/auth/session.service');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { sseTicketStore } = require('../../infrastructure/realtime/sseTicketStore');
+const { logger } = require('../../infrastructure/logger/logger');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -90,14 +91,52 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
 
       // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
       if (!userContext && tokenPayload) {
-        await userRepo.bootstrapUserFromAuth({
+        const rawPayload = tokenPayload.rawPayload || {};
+
+        // 1. Check server-authoritative timestamp on rawPayload
+        let hasConfirmedAt = Boolean(
+          (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+          rawPayload.email_confirmed_at instanceof Date ||
+          (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
+        );
+
+        const normalizedEmail = tokenPayload.email ? String(tokenPayload.email).trim().toLowerCase() : null;
+        const authProvider = String(tokenPayload.appMetadata?.provider || 'google').toLowerCase();
+
+        // 2. Check trusted identity data from GoTrue matching provider AND email
+        let isIdentityEmailVerified = false;
+        if (Array.isArray(rawPayload.identities)) {
+          const matchingIdentity = rawPayload.identities.find((id) => {
+            if (!id || typeof id !== 'object') return false;
+            const idProvider = String(id.provider || '').toLowerCase();
+            if (idProvider !== authProvider && idProvider !== 'google') return false;
+            const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+            if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+            return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+          });
+          if (matchingIdentity) {
+            isIdentityEmailVerified = true;
+          }
+        }
+
+        // Security Invariant: Only trust server-authoritative verification data.
+        // Provider shortcuts (e.g. provider === 'google' without verified email) and client-supplied user_metadata are strictly rejected.
+        const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
+        const isPhoneVerified = Boolean(
+          (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
+          rawPayload.phone_confirmed_at instanceof Date
+        );
+
+        const bootstrappedUser = await userRepo.bootstrapUserFromAuth({
           authId,
           email: tokenPayload.email,
           phoneNumber: tokenPayload.phoneNumber,
           displayName: tokenPayload.userMetadata?.display_name || tokenPayload.userMetadata?.full_name,
           provider: tokenPayload.appMetadata?.provider || 'email',
+          isEmailVerified,
+          isPhoneVerified,
         });
-        userContext = await userRepo.findUserWithRolesAndPermissions(authId);
+        userContext = await userRepo.findUserWithRolesAndPermissions(bootstrappedUser?.id || authId);
       }
 
       if (!userContext) {
@@ -131,7 +170,7 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
         });
       } else if (clientSessionId) {
         session = await sessionService.validateSession(clientSessionId);
-        if (session.userId !== authId) {
+        if (session.userId !== userContext.user.id && session.userId !== authId) {
           throw new AppError('Session does not belong to authenticated user', 401, ErrorCodes.TOKEN_INVALID);
         }
       }

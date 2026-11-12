@@ -75,6 +75,21 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
             vendorMemberships: [],
           };
         },
+        findFirst: async ({ where }) => {
+          if (where?.OR) {
+            for (const cond of where.OR) {
+              for (const u of users.values()) {
+                if (cond.id && u.id === cond.id) return u;
+                if (cond.email && u.email === cond.email) return u;
+                if (cond.phoneNumber && u.phoneNumber === cond.phoneNumber) return u;
+              }
+            }
+          }
+          return null;
+        },
+      },
+      authIdentity: {
+        findFirst: async () => null,
       },
       authSession: {
         findUnique: async ({ where }) => sessions.get(where.id) || null,
@@ -87,6 +102,16 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
           return null;
         },
         create: async ({ data }) => {
+          if (data.supabaseSessionId) {
+            for (const s of sessions.values()) {
+              if (s.supabaseSessionId === data.supabaseSessionId) {
+                const err = new Error('Unique constraint failed on field: supabase_session_id');
+                err.code = 'P2002';
+                err.meta = { target: ['supabase_session_id'] };
+                throw err;
+              }
+            }
+          }
           const id = crypto.randomUUID();
           const record = { id, createdAt: new Date(), ...data };
           sessions.set(id, record);
@@ -110,7 +135,29 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
               if (where.phoneNumber) return Array.from(users.values()).find((x) => x.phoneNumber === where.phoneNumber) || null;
               return null;
             },
+            findFirst: async ({ where }) => {
+              if (where?.OR) {
+                for (const cond of where.OR) {
+                  for (const u of users.values()) {
+                    if (cond.id && u.id === cond.id) return u;
+                    if (cond.email && u.email === cond.email) return u;
+                    if (cond.phoneNumber && u.phoneNumber === cond.phoneNumber) return u;
+                  }
+                }
+              }
+              return null;
+            },
             create: async ({ data }) => {
+              if (data.email) {
+                for (const u of users.values()) {
+                  if (u.email === data.email) {
+                    const err = new Error('Unique constraint failed on field: email');
+                    err.code = 'P2002';
+                    err.meta = { target: ['email'] };
+                    throw err;
+                  }
+                }
+              }
               const u = {
                 id: data.id || crypto.randomUUID(),
                 phoneNumber: data.phoneNumber || null,
@@ -134,11 +181,14 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
             },
           },
           userProfile: {
+            findUnique: async () => null,
             create: async ({ data }) => data,
           },
           authIdentity: {
             findFirst: async () => null,
             create: async ({ data }) => data,
+            update: async ({ data }) => data,
+            updateMany: async () => ({ count: 1 }),
           },
           userPlatformRole: {
             create: async ({ data }) => data,
@@ -528,5 +578,480 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
     assert.equal(verifyStandardWebhookSignature(body, headers, whsecSecret), true);
     assert.equal(verifyStandardWebhookSignature(body, headers, v1Secret), true);
     assert.equal(verifyStandardWebhookSignature(body, headers, wrongSecret), false);
+  });
+
+  it('handles Google OAuth session bootstrap linking to existing email without unique identifier error (P2002)', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
+    const email = 'google.user@wynkie.in';
+
+    // 1. Create existing user with email in DB
+    users.set(existingUserId, {
+      id: existingUserId,
+      email,
+      displayName: 'Existing Wynkie Member',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // 2. Google OAuth signs in: Supabase returns tokenPayload with verified email provenance
+    const tokenPayload = {
+      userId: googleAuthId,
+      email,
+      sessionId,
+      userMetadata: { full_name: 'Google User' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T18:00:00.000Z',
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email, email_verified: true, sub: 'google-sub-123' },
+          },
+        ],
+      },
+    };
+
+    // 3. Bootstrap session through AuthService
+    const result = await authService.bootstrapSession({
+      tokenPayload,
+      deviceType: 'WEB',
+    });
+
+    assert.ok(result);
+    assert.equal(result.user.id, existingUserId, 'Bootstrapped user ID must resolve to the canonical existing user');
+    assert.equal(users.size, 1, 'Must not create a duplicate user record');
+    assert.ok(result.session.sessionId, 'Application session must be returned');
+
+    // 4. Repeated bootstrap call with identical sessionId returns same session without P2002
+    const repeated = await authService.bootstrapSession({
+      tokenPayload,
+      deviceType: 'WEB',
+    });
+    assert.equal(repeated.session.sessionId, result.session.sessionId);
+    assert.equal(repeated.user.id, existingUserId);
+  });
+
+  it('handles 2 simultaneous bootstrap requests for a previously unseen user without P2002', async () => {
+    const newAuthId = crypto.randomUUID();
+    const email = 'new.unseen.user@wynkie.in';
+    const sessionId = crypto.randomUUID();
+
+    const tokenPayload = {
+      userId: newAuthId,
+      email,
+      sessionId,
+      userMetadata: { full_name: 'Unseen User' },
+      appMetadata: { provider: 'google' },
+    };
+
+    const [b1, b2] = await Promise.all([
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+    ]);
+
+    assert.equal(b1.user.id, b2.user.id);
+    assert.equal(b1.session.sessionId, b2.session.sessionId);
+    assert.equal(users.size, 1);
+  });
+
+  it('handles 2 simultaneous bootstrap requests for an existing user without duplicate rows', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const email = 'existing.concurrent@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email,
+      displayName: 'Pre-existing Member',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    const tokenPayload = {
+      userId: googleAuthId,
+      email,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Existing Member Google' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T18:00:00.000Z',
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email, email_verified: true, sub: 'google-sub-456' },
+          },
+        ],
+      },
+    };
+
+    const [b1, b2] = await Promise.all([
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+    ]);
+
+    assert.equal(b1.user.id, existingUserId);
+    assert.equal(b2.user.id, existingUserId);
+    assert.equal(users.size, 1);
+  });
+
+  it('strictly prevents revoked AuthSession from being revived by repeated bootstrap', async () => {
+    const userId = crypto.randomUUID();
+    const supabaseSessionId = crypto.randomUUID();
+
+    users.set(userId, {
+      id: userId,
+      email: 'revocation.test@wynkie.in',
+      displayName: 'Revocation Test User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    const tokenPayload = {
+      userId,
+      email: 'revocation.test@wynkie.in',
+      sessionId: supabaseSessionId,
+      userMetadata: { full_name: 'Revocation Test User' },
+      appMetadata: { provider: 'google' },
+    };
+
+    // 1. Initial bootstrap
+    const b1 = await authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' });
+    assert.ok(b1.session.sessionId);
+
+    // 2. User logs out -> session is revoked
+    await authService.sessionService.revokeSession(userId, b1.session.sessionId, 'USER_LOGOUT');
+
+    // 3. Repeated bootstrap with the same token/session MUST FAIL and NEVER un-revoke
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' });
+      },
+      (err) => err.code === 'SESSION_REVOKED' || /Session has been revoked/i.test(err.message)
+    );
+
+    // Verify session in store remains strictly revoked
+    const stored = sessions.get(b1.session.sessionId);
+    assert.equal(stored.isRevoked, true);
+  });
+
+  it('creates a fresh valid session for a legitimate new login after previous session revocation', async () => {
+    const userId = crypto.randomUUID();
+    const oldSupabaseSessionId = crypto.randomUUID();
+    const newSupabaseSessionId = crypto.randomUUID();
+
+    users.set(userId, {
+      id: userId,
+      email: 'newlogin@wynkie.in',
+      displayName: 'Re-login User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // 1. Old session created and revoked
+    const oldPayload = {
+      userId,
+      email: 'newlogin@wynkie.in',
+      sessionId: oldSupabaseSessionId,
+      userMetadata: { full_name: 'Re-login User' },
+      appMetadata: { provider: 'google' },
+    };
+    const bOld = await authService.bootstrapSession({ tokenPayload: oldPayload, deviceType: 'WEB' });
+    await authService.sessionService.revokeSession(userId, bOld.session.sessionId, 'USER_LOGOUT');
+
+    // 2. User signs in again: Supabase issues new sessionId
+    const newPayload = {
+      userId,
+      email: 'newlogin@wynkie.in',
+      sessionId: newSupabaseSessionId,
+      userMetadata: { full_name: 'Re-login User' },
+      appMetadata: { provider: 'google' },
+    };
+    const bNew = await authService.bootstrapSession({ tokenPayload: newPayload, deviceType: 'WEB' });
+
+    assert.notEqual(bNew.session.sessionId, bOld.session.sessionId, 'New login must produce distinct session ID');
+    assert.equal(sessions.get(bNew.session.sessionId).isRevoked, false, 'New session must be active');
+    assert.equal(sessions.get(bOld.session.sessionId).isRevoked, true, 'Old session must remain revoked');
+  });
+
+  it('strictly prevents spoofed user_metadata.email_verified from linking unverified email to existing account', async () => {
+    const victimUserId = crypto.randomUUID();
+    const attackerAuthId = crypto.randomUUID();
+    const victimEmail = 'victim.security@wynkie.in';
+
+    users.set(victimUserId, {
+      id: victimUserId,
+      email: victimEmail,
+      displayName: 'Legitimate Account Owner',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Attacker crafts an unconfirmed email signup token with spoofed user_metadata.email_verified = true
+    const spoofedTokenPayload = {
+      userId: attackerAuthId,
+      email: victimEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: {
+        email_verified: true, // Spoofed client-supplied metadata
+        full_name: 'Malicious Impersonator',
+      },
+      appMetadata: {
+        provider: 'email', // Email/password provider (not Google OAuth)
+      },
+      rawPayload: {
+        // Missing email_confirmed_at because email has NOT been confirmed with GoTrue
+        user_metadata: { email_verified: true },
+      },
+    };
+
+    // Bootstrap must reject the attempt due to unverified email collision and fail closed
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload: spoofedTokenPayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    // Ensure victim account was untouched
+    const victim = users.get(victimUserId);
+    assert.equal(victim.displayName, 'Legitimate Account Owner', 'Victim account profile must not be overwritten');
+    assert.equal(users.size, 1, 'Attacker record must not be created');
+  });
+
+  it('allows legitimate server-verified email login to link to existing account when email_confirmed_at is present', async () => {
+    const existingUserId = crypto.randomUUID();
+    const newAuthId = crypto.randomUUID();
+    const verifiedEmail = 'verified.owner@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: verifiedEmail,
+      displayName: 'Verified Member',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    const verifiedTokenPayload = {
+      userId: newAuthId,
+      email: verifiedEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Verified Member Updated' },
+      appMetadata: { provider: 'email' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T18:00:00.000Z', // Cryptographically server-authoritative timestamp
+      },
+    };
+
+    const result = await authService.bootstrapSession({
+      tokenPayload: verifiedTokenPayload,
+      deviceType: 'WEB',
+    });
+
+    assert.ok(result);
+    assert.equal(result.user.id, existingUserId, 'Must link to canonical existing user ID');
+    assert.equal(users.size, 1, 'Must not duplicate user rows');
+  });
+
+  it('strictly prevents Google identity without verified email from linking to existing account (no provider shortcut)', async () => {
+    const existingUserId = crypto.randomUUID();
+    const attackerAuthId = crypto.randomUUID();
+    const targetEmail = 'target.unverified@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: targetEmail,
+      displayName: 'Legitimate Target User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Google identity where email_verified is explicitly false (or email_confirmed_at is null)
+    const unverifiedGooglePayload = {
+      userId: attackerAuthId,
+      email: targetEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Unverified Google User' },
+      appMetadata: { provider: 'google' }, // Provider is Google, but email is NOT verified!
+      rawPayload: {
+        email_confirmed_at: null,
+        confirmed_at: null,
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: targetEmail, email_verified: false, sub: 'unverified-google-id' },
+          },
+        ],
+      },
+    };
+
+    // Must fail closed because email is not verified, even though provider is 'google'
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload: unverifiedGooglePayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    // Target user must not be modified
+    const target = users.get(existingUserId);
+    assert.equal(target.displayName, 'Legitimate Target User');
+    assert.equal(users.size, 1);
+  });
+
+  it('allows Google identity with verified email to link cleanly to existing account', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const targetEmail = 'target.googleverified@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: targetEmail,
+      displayName: 'Legitimate Target User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Google identity with server-authoritative verified email
+    const verifiedGooglePayload = {
+      userId: googleAuthId,
+      email: targetEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Verified Google User' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T19:00:00.000Z',
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: targetEmail, email_verified: true, sub: 'google-sub-789' },
+          },
+        ],
+      },
+    };
+
+    const result = await authService.bootstrapSession({
+      tokenPayload: verifiedGooglePayload,
+      deviceType: 'WEB',
+    });
+
+    assert.ok(result);
+    assert.equal(result.user.id, existingUserId, 'Must link to canonical existing user');
+    assert.equal(users.size, 1, 'Must not duplicate rows');
+  });
+
+  it('rejects Google identity if identity_data email does not match token email being linked', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const victimEmail = 'victim.mismatch@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: victimEmail,
+      displayName: 'Victim User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Identity data has email_verified: true, but for a DIFFERENT email address!
+    const mismatchedPayload = {
+      userId: googleAuthId,
+      email: victimEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Mismatched User' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: null,
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: 'different.email@attacker.com', email_verified: true, sub: 'attacker-sub' },
+          },
+        ],
+      },
+    };
+
+    // Must fail closed because identity email does not match victimEmail
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload: mismatchedPayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    const victim = users.get(existingUserId);
+    assert.equal(victim.displayName, 'Victim User');
+    assert.equal(users.size, 1);
+  });
+
+  it('safely handles getUserById() failure and fails closed without treating error as verification success', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const targetEmail = 'target.apifailure@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: targetEmail,
+      displayName: 'API Failure Target',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Mock admin client whose getUserById throws network / 500 error
+    authService.supabaseAdmin = {
+      auth: {
+        admin: {
+          getUserById: async () => {
+            throw new Error('Supabase GoTrue network connection timeout');
+          },
+        },
+      },
+    };
+
+    const tokenPayload = {
+      userId: googleAuthId,
+      email: targetEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Unconfirmed User' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        // No local confirmed timestamps
+      },
+    };
+
+    // Must fail closed when getUserById fails, rejecting account linking
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    const target = users.get(existingUserId);
+    assert.equal(target.displayName, 'API Failure Target');
+    assert.equal(users.size, 1);
   });
 });

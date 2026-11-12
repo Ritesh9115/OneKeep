@@ -64,13 +64,31 @@ class UserRepository {
    */
   async findUserById(userId) {
     if (!userId) return null;
-    const user = await this.prisma.user.findUnique({
+    let user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
         userProfile: true,
         avatarMedia: true,
       },
     });
+
+    if (!user && this.prisma.authIdentity) {
+      const identity = await this.prisma.authIdentity.findFirst({
+        where: { providerSubject: userId },
+        select: { userId: true },
+      }).catch(() => null);
+
+      if (identity?.userId) {
+        user = await this.prisma.user.findUnique({
+          where: { id: identity.userId },
+          include: {
+            userProfile: true,
+            avatarMedia: true,
+          },
+        });
+      }
+    }
+
     if (!user) return null;
     return {
       ...user,
@@ -122,52 +140,68 @@ class UserRepository {
   async findUserWithRolesAndPermissions(userId) {
     if (!userId) return null;
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        userProfile: true,
-        avatarMedia: true,
-        platformRoles: {
-          include: {
-            role: {
-              include: {
-                permissions: {
-                  include: {
-                    permission: true,
-                  },
+    const includeRules = {
+      userProfile: true,
+      avatarMedia: true,
+      platformRoles: {
+        include: {
+          role: {
+            include: {
+              permissions: {
+                include: {
+                  permission: true,
                 },
               },
             },
-            district: true,
           },
+          district: true,
         },
-        vendorMemberships: {
-          where: {
-            status: 'ACTIVE',
-          },
-          include: {
-            vendor: true,
-            vendorRole: {
-              include: {
-                permissions: {
-                  include: {
-                    permission: true,
-                  },
+      },
+      vendorMemberships: {
+        where: {
+          status: 'ACTIVE',
+        },
+        include: {
+          vendor: true,
+          vendorRole: {
+            include: {
+              permissions: {
+                include: {
+                  permission: true,
                 },
               },
             },
-            branchScopes: {
-              where: {
-                isActive: true,
-              },
-              include: {
-                branch: true,
-              },
+          },
+          branchScopes: {
+            where: {
+              isActive: true,
+            },
+            include: {
+              branch: true,
             },
           },
         },
       },
+    };
+
+    let user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: includeRules,
     });
+
+    if (!user && this.prisma.authIdentity) {
+      const identity = await this.prisma.authIdentity.findFirst({
+        where: { providerSubject: userId },
+        select: { userId: true },
+      }).catch(() => null);
+
+      if (identity?.userId) {
+        user = await this.prisma.user.findUnique({
+          where: { id: identity.userId },
+          include: includeRules,
+        });
+      }
+    }
 
     if (!user) return null;
 
@@ -249,43 +283,74 @@ class UserRepository {
    * @param {string} [params.provider='email']
    * @returns {Promise<Object>} The canonical User record
    */
-  async bootstrapUserFromAuth({
+  /**
+   * Internal transactional execution for user bootstrap.
+   * If a unique constraint fails, PostgreSQL aborts the transaction cleanly.
+   * Reconciliation happens via the outer retry loop in bootstrapUserFromAuth.
+   * 
+   * @private
+   */
+  async _executeBootstrapTransaction(tx, {
     authId,
-    email = null,
-    phoneNumber = null,
-    displayName = null,
-    provider = 'email',
+    normalizedEmail,
+    normalizedPhone,
+    displayName,
+    provider,
+    isEmailVerified,
+    isPhoneVerified,
   }) {
-    if (!authId) {
-      throw new AppError('authId is required for user bootstrap', 400, ErrorCodes.BAD_REQUEST);
-    }
+    // 1. Check if user already exists:
+    // Priority A: Direct primary key match on authId (standard path)
+    let existingUser = await tx.user.findUnique({
+      where: { id: authId },
+    });
 
-    const normalizedEmail = email ? email.trim().toLowerCase() : null;
-    const normalizedPhone = phoneNumber ? phoneNumber.trim() : null;
-
-    return this.prisma.$transaction(async (tx) => {
-      // 1. Check if user with this primary UUID already exists
-      let existingUser = await tx.user.findUnique({
-        where: { id: authId },
+    // Priority B: Check if auth_identities maps this providerSubject to a user
+    if (!existingUser && tx.authIdentity) {
+      const identity = await tx.authIdentity.findFirst({
+        where: { provider, providerSubject: authId },
+        select: { userId: true },
       });
 
-      if (!existingUser) {
-        // Create the user with the exact Supabase Auth UUID as primary key
-        existingUser = await tx.user.create({
-          data: {
-            id: authId,
-            email: normalizedEmail,
-            emailVerifiedAt: normalizedEmail ? new Date() : null,
-            phoneNumber: normalizedPhone,
-            phoneVerifiedAt: normalizedPhone ? new Date() : null,
-            displayName: displayName || (normalizedEmail ? normalizedEmail.split('@')[0] : 'User'),
-            isActive: true,
-            isSuspended: false,
-            lastLoginAt: new Date(),
-          },
+      if (identity?.userId) {
+        existingUser = await tx.user.findUnique({
+          where: { id: identity.userId },
         });
+      }
+    }
 
-        // Initialize user profile
+    // Priority C: Check by SERVER-VERIFIED email address
+    // Strict invariant: Only link to an existing account if email is verified by identity provider/server
+    if (!existingUser && normalizedEmail && isEmailVerified) {
+      existingUser = await tx.user.findUnique({
+        where: { email: normalizedEmail },
+      });
+    }
+
+    // Priority D: Check by SERVER-VERIFIED phone number
+    if (!existingUser && normalizedPhone && isPhoneVerified) {
+      existingUser = await tx.user.findUnique({
+        where: { phoneNumber: normalizedPhone },
+      });
+    }
+
+    if (!existingUser) {
+      // Create the user with the exact Supabase Auth UUID as primary key
+      existingUser = await tx.user.create({
+        data: {
+          id: authId,
+          email: normalizedEmail,
+          emailVerifiedAt: normalizedEmail && isEmailVerified ? new Date() : null,
+          phoneNumber: normalizedPhone,
+          phoneVerifiedAt: normalizedPhone && isPhoneVerified ? new Date() : null,
+          displayName: displayName || (normalizedEmail ? normalizedEmail.split('@')[0] : 'User'),
+          isActive: true,
+          isSuspended: false,
+          lastLoginAt: new Date(),
+        },
+      });
+
+      if (tx.userProfile) {
         await tx.userProfile.create({
           data: {
             userId: authId,
@@ -294,28 +359,47 @@ class UserRepository {
             notificationSms: Boolean(normalizedPhone),
           },
         });
-      } else {
-        // Update last login timestamp and optional missing fields
-        const updateData = { lastLoginAt: new Date() };
-        if (!existingUser.email && normalizedEmail) {
-          updateData.email = normalizedEmail;
-          updateData.emailVerifiedAt = new Date();
-        }
-        if (!existingUser.phoneNumber && normalizedPhone) {
-          updateData.phoneNumber = normalizedPhone;
-          updateData.phoneVerifiedAt = new Date();
-        }
-        if (!existingUser.displayName && displayName) {
-          updateData.displayName = displayName;
-        }
-
-        existingUser = await tx.user.update({
-          where: { id: authId },
-          data: updateData,
-        });
+      }
+    } else {
+      // Update last login timestamp and optional missing fields
+      const updateData = { lastLoginAt: new Date() };
+      if (!existingUser.email && normalizedEmail && isEmailVerified) {
+        updateData.email = normalizedEmail;
+        updateData.emailVerifiedAt = new Date();
+      }
+      if (!existingUser.phoneNumber && normalizedPhone && isPhoneVerified) {
+        updateData.phoneNumber = normalizedPhone;
+        updateData.phoneVerifiedAt = new Date();
+      }
+      if (!existingUser.displayName && displayName) {
+        updateData.displayName = displayName;
       }
 
-      // 2. Ensure auth identity mapping exists
+      existingUser = await tx.user.update({
+        where: { id: existingUser.id },
+        data: updateData,
+      });
+
+      // Ensure UserProfile exists
+      if (tx.userProfile) {
+        const existingProfile = await tx.userProfile.findUnique({
+          where: { userId: existingUser.id },
+        });
+        if (!existingProfile) {
+          await tx.userProfile.create({
+            data: {
+              userId: existingUser.id,
+              preferredLanguage: 'en',
+              notificationEmail: Boolean(existingUser.email || normalizedEmail),
+              notificationSms: Boolean(existingUser.phoneNumber || normalizedPhone),
+            },
+          });
+        }
+      }
+    }
+
+    // Ensure AuthIdentity mapping exists idempotently
+    if (tx.authIdentity) {
       const existingIdentity = await tx.authIdentity.findFirst({
         where: {
           provider,
@@ -337,14 +421,88 @@ class UserRepository {
         await tx.authIdentity.update({
           where: { id: existingIdentity.id },
           data: {
+            userId: existingUser.id,
             lastAuthenticatedAt: new Date(),
             providerEmail: normalizedEmail || existingIdentity.providerEmail,
           },
         });
       }
+    }
 
-      return existingUser;
-    });
+    return existingUser;
+  }
+
+  /**
+   * Idempotently bootstrap or link a canonical internal user from Supabase Auth
+   * 
+   * @param {Object} params
+   * @param {string} params.authId - Supabase Auth user UUID
+   * @param {string} [params.email]
+   * @param {string} [params.phoneNumber]
+   * @param {string} [params.displayName]
+   * @param {string} [params.provider='email']
+   * @param {boolean} [params.isEmailVerified=false] - Cryptographically verified by Supabase/provider
+   * @param {boolean} [params.isPhoneVerified=false] - Cryptographically verified by Supabase/provider
+   * @returns {Promise<Object>} The canonical User record
+   */
+  async bootstrapUserFromAuth({
+    authId,
+    email = null,
+    phoneNumber = null,
+    displayName = null,
+    provider = 'email',
+    isEmailVerified = false,
+    isPhoneVerified = false,
+  }) {
+    if (!authId) {
+      throw new AppError('authId is required for user bootstrap', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const normalizedEmail = email ? email.trim().toLowerCase() : null;
+    const normalizedPhone = phoneNumber ? phoneNumber.trim() : null;
+
+    const params = {
+      authId,
+      normalizedEmail,
+      normalizedPhone,
+      displayName,
+      provider,
+      isEmailVerified,
+      isPhoneVerified,
+    };
+
+    // Retry loop with clean transaction boundaries:
+    // If a concurrent transaction commits a unique constraint in between our check and create,
+    // the failed transaction rolls back cleanly in PostgreSQL.
+    // We then retry in a fresh transaction, where the lookup will find the committed record.
+    const maxAttempts = 3;
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          return this._executeBootstrapTransaction(tx, params);
+        });
+      } catch (err) {
+        lastError = err;
+        const isConflict =
+          err.code === 'P2002' ||
+          (err.message && err.message.includes('unique constraint')) ||
+          (err.message && err.message.includes('deadlock detected')) ||
+          (err.message && err.message.includes('could not serialize access'));
+
+        if (isConflict && attempt < maxAttempts) {
+          // Jittered backoff between attempts to allow the competing transaction to commit
+          const backoffMs = attempt * 15 + Math.floor(Math.random() * 20);
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          continue;
+        }
+
+        throw err;
+      }
+    }
+
+    throw lastError;
   }
 
   /**

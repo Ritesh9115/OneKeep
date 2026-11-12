@@ -121,6 +121,12 @@ class SessionService {
           where: { supabaseSessionId: providerSessionId },
         });
         if (raceExisting) {
+          if (raceExisting.isRevoked) {
+            throw new AppError('Session has been revoked', 401, ErrorCodes.SESSION_REVOKED);
+          }
+          if (raceExisting.expiresAt <= new Date()) {
+            throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
+          }
           return raceExisting;
         }
       }
@@ -188,20 +194,48 @@ class SessionService {
           where: { supabaseSessionId: providerSessionId },
         });
         if (existing) {
-          if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
-            existing.deviceType = deviceType;
-            await this.prisma.authSession.update({
-              where: { id: existing.id },
-              data: { deviceType },
-            }).catch(() => {});
+          // Security Invariant 1: Revoked sessions must NEVER be reactivated merely because their session ID appears again
+          if (existing.isRevoked) {
+            throw new AppError('Session has been revoked', 401, ErrorCodes.SESSION_REVOKED);
           }
+          // Security Invariant 2: Expired sessions must NOT be silently revived
+          if (existing.expiresAt <= now) {
+            throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
+          }
+          // Security Invariant 3: Session must belong to authenticated user
+          if (existing.userId !== userId) {
+            throw new AppError('Session does not belong to authenticated user', 401, ErrorCodes.TOKEN_INVALID);
+          }
+
+          // Active, non-expired, unrevoked session reused idempotently (e.g. concurrent bootstrap or multi-tab)
+          const updates = { lastActivityAt: now };
+          if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
+            updates.deviceType = deviceType;
+          }
+          const updated = await this.prisma.authSession.update({
+            where: { id: existing.id },
+            data: updates,
+          }).catch(() => existing);
+
           return {
-            sessionId: existing.id,
-            sessionToken: existing.supabaseSessionId,
-            expiresAt: existing.expiresAt,
-            deviceType: existing.deviceType,
-            deviceLabel: existing.deviceLabel,
+            sessionId: updated.id,
+            sessionToken: updated.supabaseSessionId,
+            expiresAt: updated.expiresAt,
+            deviceType: updated.deviceType,
+            deviceLabel: updated.deviceLabel,
           };
+        }
+
+        if (!existing && !supabaseSessionId) {
+          return this.createSession({
+            userId,
+            supabaseSessionId: crypto.randomUUID(),
+            userAgent,
+            ipAddress,
+            deviceType,
+            deviceLabel,
+            ttlHours,
+          });
         }
       }
       throw err;
