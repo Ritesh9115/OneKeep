@@ -425,6 +425,7 @@ export const authService = {
         provider: 'google',
         options: {
           redirectTo: callbackUrl,
+          skipBrowserRedirect: true,
           queryParams: {
             prompt: 'select_account',
           },
