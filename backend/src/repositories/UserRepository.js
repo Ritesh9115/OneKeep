@@ -321,10 +321,24 @@ class UserRepository {
 
     // Priority C: Check by SERVER-VERIFIED email address
     // Strict invariant: Only link to an existing account if email is verified by identity provider/server
-    if (!existingUser && normalizedEmail && isEmailVerified) {
-      existingUser = await tx.user.findUnique({
-        where: { email: normalizedEmail },
-      });
+    if (!existingUser && normalizedEmail) {
+      if (isEmailVerified) {
+        existingUser = await tx.user.findUnique({
+          where: { email: normalizedEmail },
+        });
+      } else {
+        // If an account already exists with this email but the incoming login has unverified email,
+        // safe account linking cannot be performed. Fail closed with unique constraint collision.
+        const userWithEmail = await tx.user.findUnique({
+          where: { email: normalizedEmail },
+        });
+        if (userWithEmail) {
+          const err = new Error('Unique constraint failed on field: email');
+          err.code = 'P2002';
+          err.meta = { target: ['email'] };
+          throw err;
+        }
+      }
     }
 
     // Priority D: Check by SERVER-VERIFIED phone number
@@ -366,9 +380,13 @@ class UserRepository {
       if (!existingUser.email && normalizedEmail && isEmailVerified) {
         updateData.email = normalizedEmail;
         updateData.emailVerifiedAt = new Date();
+      } else if (existingUser.email && !existingUser.emailVerifiedAt && isEmailVerified) {
+        updateData.emailVerifiedAt = new Date();
       }
       if (!existingUser.phoneNumber && normalizedPhone && isPhoneVerified) {
         updateData.phoneNumber = normalizedPhone;
+        updateData.phoneVerifiedAt = new Date();
+      } else if (existingUser.phoneNumber && !existingUser.phoneVerifiedAt && isPhoneVerified) {
         updateData.phoneVerifiedAt = new Date();
       }
       if (!existingUser.displayName && displayName) {

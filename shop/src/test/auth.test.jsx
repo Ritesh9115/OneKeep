@@ -5,7 +5,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { AuthModal } from '../features/auth/AuthModal';
 import { LoginPage } from '../features/auth/LoginPage';
 import { SignupPage } from '../features/auth/SignupPage';
-import { AuthCallbackPage } from '../features/auth/AuthCallbackPage';
+import { AuthCallbackPage, formatCallbackErrorMessage } from '../features/auth/AuthCallbackPage';
 import { AuthContext, AuthProvider } from '../context/AuthContext';
 import { ThemeProvider } from '../context/ThemeContext';
 import { authService, sanitizeReturnTo } from '../services/api/authService';
@@ -664,5 +664,32 @@ describe('WYNKIE — Google OAuth PKCE Storage & Callback Exchange', () => {
     expect(localStorage.getItem('wynkie_auth_token')).toBeNull();
     expect(localStorage.getItem('sb-urzdpqitwtliccgjrufh-auth-token')).toBeNull();
     expect(sessionStorage.getItem(TEST_VERIFIER_KEY)).toBe('active-pkce-verifier-value');
+  });
+
+  describe('formatCallbackErrorMessage', () => {
+    it('distinguishes email conflict from other unique constraint / identifier conflicts', () => {
+      // Email-specific conflict
+      expect(
+        formatCallbackErrorMessage({ message: 'A record with this identifier already exists on field(s): email' })
+      ).toBe('An account with this email address already exists. Please sign in using your existing account credentials.');
+
+      expect(
+        formatCallbackErrorMessage({ message: 'An account with this email already exists' })
+      ).toBe('An account with this email address already exists. Please sign in using your existing account credentials.');
+
+      // Phone-specific conflict
+      expect(
+        formatCallbackErrorMessage({ message: 'A record with this identifier already exists on field(s): phone_number' })
+      ).toBe('An account with this phone number already exists. Please sign in using your existing account credentials.');
+
+      // Other conflicts (e.g. session id, duplicate pkey) do NOT misreport as email conflict
+      expect(
+        formatCallbackErrorMessage({ message: 'duplicate key value violates unique constraint auth_sessions_pkey' })
+      ).toBe('An account conflict occurred while signing in. Please sign in using your existing account credentials.');
+
+      expect(
+        formatCallbackErrorMessage({ message: 'A record with this identifier already exists on field(s): supabase_session_id' })
+      ).toBe('An account conflict occurred while signing in. Please sign in using your existing account credentials.');
+    });
   });
 });

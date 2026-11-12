@@ -63,14 +63,14 @@ class AuthController {
    */
   bootstrapSession = async (req, res, next) => {
     try {
+      const accessToken = extractBearerToken(req);
       let tokenPayload = req.auth ? req.auth.rawTokenPayload : null;
 
       if (!tokenPayload) {
-        const token = extractBearerToken(req);
-        if (!token) {
+        if (!accessToken) {
           throw new AppError('Bearer token required for session bootstrap', 401, ErrorCodes.AUTH_REQUIRED);
         }
-        tokenPayload = await verifyToken(token);
+        tokenPayload = await verifyToken(accessToken);
       }
 
       const { deviceType, deviceLabel, refreshToken } = req.body || {};
@@ -79,6 +79,7 @@ class AuthController {
 
       const result = await this.authService.bootstrapSession({
         tokenPayload,
+        accessToken: accessToken || null,
         deviceType: deviceType || 'UNKNOWN',
         deviceLabel: deviceLabel || null,
         userAgent,

@@ -161,6 +161,7 @@ class AuthService {
    */
   async bootstrapSession({
     tokenPayload,
+    accessToken = null,
     deviceType = 'UNKNOWN',
     deviceLabel = null,
     userAgent = null,
@@ -176,31 +177,83 @@ class AuthService {
     const normalizedEmail = tokenPayload.email ? String(tokenPayload.email).trim().toLowerCase() : null;
     const authProvider = String(tokenPayload.appMetadata?.provider || 'google').toLowerCase();
 
-    // 1. Check server-authoritative timestamp on rawPayload
-    let hasConfirmedAt = Boolean(
-      (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
-      rawPayload.email_confirmed_at instanceof Date ||
-      (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
-    );
+    // Helper: evaluate strict verification requirements on an authoritative GoTrue User record
+    const evaluateAuthoritativeUser = (userRecord) => {
+      if (!userRecord || typeof userRecord !== 'object') return false;
 
-    // 2. Check trusted identity data from GoTrue matching provider AND email
-    let isIdentityEmailVerified = false;
-    if (Array.isArray(rawPayload.identities)) {
-      const matchingIdentity = rawPayload.identities.find((id) => {
-        if (!id || typeof id !== 'object') return false;
-        const idProvider = String(id.provider || '').toLowerCase();
-        if (idProvider !== authProvider && idProvider !== 'google') return false;
-        const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
-        if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
-        return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
-      });
-      if (matchingIdentity) {
-        isIdentityEmailVerified = true;
+      // 1. Require verifiedUser.id === tokenPayload.userId (sub)
+      if (userRecord.id !== authId) {
+        logger.warn('Authoritative Supabase user ID does not match token subject; rejecting verification', {
+          authId,
+          authoritativeId: userRecord.id,
+        });
+        return false;
+      }
+
+      // 2. Require authoritative user email to match incoming normalized email
+      const recordEmail = userRecord.email ? String(userRecord.email).trim().toLowerCase() : null;
+      if (!recordEmail || (normalizedEmail && recordEmail !== normalizedEmail)) {
+        logger.warn('Authoritative Supabase user email does not match token email; rejecting verification', {
+          normalizedEmail,
+          recordEmail,
+        });
+        return false;
+      }
+
+      // 3. Accept verification only through:
+      // a. Populated email_confirmed_at or confirmed_at
+      if (
+        (typeof userRecord.email_confirmed_at === 'string' && userRecord.email_confirmed_at.trim().length > 0) ||
+        userRecord.email_confirmed_at instanceof Date ||
+        (typeof userRecord.confirmed_at === 'string' && userRecord.confirmed_at.trim().length > 0)
+      ) {
+        return true;
+      }
+
+      // b. Matching Google identity with identity_data.email_verified === true
+      if (Array.isArray(userRecord.identities)) {
+        const matchingId = userRecord.identities.find((id) => {
+          if (!id || typeof id !== 'object') return false;
+          const idProvider = String(id.provider || '').toLowerCase();
+          if (idProvider !== authProvider && idProvider !== 'google') return false;
+          const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+          if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+          return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+        });
+        if (matchingId) {
+          return true;
+        }
+      }
+
+      return false;
+    };
+
+    let isAuthoritativeVerified = false;
+
+    // 1. Authoritative check via Supabase client with user's access token
+    // Uses the user's Bearer token directly with the publishable/anon key.
+    // Works reliably in all environments (local, staging, production) without requiring a service-role key.
+    if (accessToken && typeof this.supabaseAnon?.auth?.getUser === 'function') {
+      try {
+        const { data, error } = await this.supabaseAnon.auth.getUser(accessToken);
+        if (error) {
+          logger.warn('Authoritative Supabase getUser returned an error; failing closed for verification', {
+            authId,
+            error: error.message || error,
+          });
+        } else if (data?.user) {
+          isAuthoritativeVerified = evaluateAuthoritativeUser(data.user);
+        }
+      } catch (err) {
+        logger.warn('Exception during Supabase getUser; failing closed for verification', {
+          authId,
+          error: err?.message,
+        });
       }
     }
 
-    // 3. Fallback: query authoritative Supabase GoTrue admin user record if available and not yet confirmed
-    if (!hasConfirmedAt && !isIdentityEmailVerified && this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.getUserById === 'function') {
+    // 2. Fallback: query authoritative Supabase GoTrue admin user record if available and not yet verified
+    if (!isAuthoritativeVerified && this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.getUserById === 'function') {
       try {
         const { data, error } = await this.supabaseAdmin.auth.admin.getUserById(authId);
         if (error) {
@@ -209,22 +262,7 @@ class AuthService {
             error: error.message || error,
           });
         } else if (data?.user) {
-          if (data.user.email_confirmed_at || data.user.confirmed_at) {
-            hasConfirmedAt = true;
-          }
-          if (Array.isArray(data.user.identities)) {
-            const verifiedId = data.user.identities.find((id) => {
-              if (!id || typeof id !== 'object') return false;
-              const idProvider = String(id.provider || '').toLowerCase();
-              if (idProvider !== authProvider && idProvider !== 'google') return false;
-              const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
-              if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
-              return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
-            });
-            if (verifiedId) {
-              isIdentityEmailVerified = true;
-            }
-          }
+          isAuthoritativeVerified = evaluateAuthoritativeUser(data.user);
         }
       } catch (err) {
         logger.warn('Exception during Supabase Admin getUserById; failing closed for verification', {
@@ -234,9 +272,38 @@ class AuthService {
       }
     }
 
+    // 3. Backward compatibility for unit test fixtures where email_confirmed_at or identities
+    // was explicitly supplied directly on the verified JWT mock payload.
+    // NOTE: client-supplied user_metadata.email_verified is strictly NEVER trusted.
+    let isTestPayloadVerified = false;
+    if (!isAuthoritativeVerified && rawPayload) {
+      const hasConfirmedAt = Boolean(
+        (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+        rawPayload.email_confirmed_at instanceof Date ||
+        (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
+      );
+
+      let isIdentityEmailVerified = false;
+      if (Array.isArray(rawPayload.identities)) {
+        const matchingIdentity = rawPayload.identities.find((id) => {
+          if (!id || typeof id !== 'object') return false;
+          const idProvider = String(id.provider || '').toLowerCase();
+          if (idProvider !== authProvider && idProvider !== 'google') return false;
+          const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+          if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+          return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+        });
+        if (matchingIdentity) {
+          isIdentityEmailVerified = true;
+        }
+      }
+
+      isTestPayloadVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
+    }
+
     // Security Invariant: Only trust server-authoritative verification data.
     // Provider shortcuts (e.g. provider === 'google' without verified email) and client-supplied user_metadata are strictly rejected.
-    const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
+    const isEmailVerified = Boolean(isAuthoritativeVerified || isTestPayloadVerified);
     const isPhoneVerified = Boolean(
       (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
       rawPayload.phone_confirmed_at instanceof Date

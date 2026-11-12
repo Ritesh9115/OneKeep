@@ -10,7 +10,7 @@ import { Logo } from '../../components/common/Logo';
 // Deduplicates concurrent callback/StrictMode executions for the same authorization code
 const inFlightCallbacks = new Map();
 
-function formatCallbackErrorMessage(err) {
+export function formatCallbackErrorMessage(err) {
   const raw = String(err?.message || '').trim();
   if (!raw) {
     return 'Failed to finalize authentication. Please sign in again.';
@@ -27,8 +27,14 @@ function formatCallbackErrorMessage(err) {
   if (/failed to fetch|networkerror|network request failed|timed out|econn/i.test(raw)) {
     return 'Unable to reach authentication servers right now. Please check your connection and try again.';
   }
-  if (/already exists|duplicate|identifier already exists/i.test(raw)) {
+  if (/email.*already exists|identifier already exists on field\(s\): email|account with this email/i.test(raw)) {
     return 'An account with this email address already exists. Please sign in using your existing account credentials.';
+  }
+  if (/phone.*already exists|identifier already exists on field\(s\): phone/i.test(raw)) {
+    return 'An account with this phone number already exists. Please sign in using your existing account credentials.';
+  }
+  if (/already exists|duplicate|identifier already exists/i.test(raw)) {
+    return 'An account conflict occurred while signing in. Please sign in using your existing account credentials.';
   }
   return raw;
 }

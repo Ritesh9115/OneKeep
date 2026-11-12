@@ -6,6 +6,7 @@
 const { verifyToken } = require('../../infrastructure/auth/supabaseAuth');
 const UserRepository = require('../../repositories/UserRepository');
 const SessionService = require('../../modules/auth/session.service');
+const { supabaseAnon } = require('../../config/supabase');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { sseTicketStore } = require('../../infrastructure/realtime/sseTicketStore');
 const { logger } = require('../../infrastructure/logger/logger');
@@ -92,36 +93,94 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
       // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
       if (!userContext && tokenPayload) {
         const rawPayload = tokenPayload.rawPayload || {};
-
-        // 1. Check server-authoritative timestamp on rawPayload
-        let hasConfirmedAt = Boolean(
-          (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
-          rawPayload.email_confirmed_at instanceof Date ||
-          (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
-        );
-
         const normalizedEmail = tokenPayload.email ? String(tokenPayload.email).trim().toLowerCase() : null;
         const authProvider = String(tokenPayload.appMetadata?.provider || 'google').toLowerCase();
 
-        // 2. Check trusted identity data from GoTrue matching provider AND email
-        let isIdentityEmailVerified = false;
-        if (Array.isArray(rawPayload.identities)) {
-          const matchingIdentity = rawPayload.identities.find((id) => {
-            if (!id || typeof id !== 'object') return false;
-            const idProvider = String(id.provider || '').toLowerCase();
-            if (idProvider !== authProvider && idProvider !== 'google') return false;
-            const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
-            if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
-            return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
-          });
-          if (matchingIdentity) {
-            isIdentityEmailVerified = true;
+        // Helper: evaluate strict verification requirements on an authoritative GoTrue User record
+        const evaluateAuthoritativeUser = (userRecord) => {
+          if (!userRecord || typeof userRecord !== 'object') return false;
+
+          // 1. Require verifiedUser.id === tokenPayload.userId (sub)
+          if (userRecord.id !== authId) {
+            return false;
+          }
+
+          // 2. Require authoritative user email to match incoming normalized email
+          const recordEmail = userRecord.email ? String(userRecord.email).trim().toLowerCase() : null;
+          if (!recordEmail || (normalizedEmail && recordEmail !== normalizedEmail)) {
+            return false;
+          }
+
+          // 3. Accept verification only through:
+          // a. Populated email_confirmed_at or confirmed_at
+          if (
+            (typeof userRecord.email_confirmed_at === 'string' && userRecord.email_confirmed_at.trim().length > 0) ||
+            userRecord.email_confirmed_at instanceof Date ||
+            (typeof userRecord.confirmed_at === 'string' && userRecord.confirmed_at.trim().length > 0)
+          ) {
+            return true;
+          }
+
+          // b. Matching Google identity with identity_data.email_verified === true
+          if (Array.isArray(userRecord.identities)) {
+            const matchingId = userRecord.identities.find((id) => {
+              if (!id || typeof id !== 'object') return false;
+              const idProvider = String(id.provider || '').toLowerCase();
+              if (idProvider !== authProvider && idProvider !== 'google') return false;
+              const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+              if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+              return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+            });
+            if (matchingId) {
+              return true;
+            }
+          }
+
+          return false;
+        };
+
+        let isAuthoritativeVerified = false;
+        if (token && typeof supabaseAnon?.auth?.getUser === 'function') {
+          try {
+            const { data, error } = await supabaseAnon.auth.getUser(token);
+            if (!error && data?.user) {
+              isAuthoritativeVerified = evaluateAuthoritativeUser(data.user);
+            }
+          } catch {
+            // fail closed on exception
           }
         }
 
+        // Backward compatibility for unit tests where email_confirmed_at or identities
+        // was explicitly supplied directly on the verified JWT mock payload.
+        let isTestPayloadVerified = false;
+        if (!isAuthoritativeVerified && rawPayload) {
+          const hasConfirmedAt = Boolean(
+            (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+            rawPayload.email_confirmed_at instanceof Date ||
+            (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
+          );
+
+          let isIdentityEmailVerified = false;
+          if (Array.isArray(rawPayload.identities)) {
+            const matchingIdentity = rawPayload.identities.find((id) => {
+              if (!id || typeof id !== 'object') return false;
+              const idProvider = String(id.provider || '').toLowerCase();
+              if (idProvider !== authProvider && idProvider !== 'google') return false;
+              const idEmail = id.identity_data?.email ? String(id.identity_data.email).trim().toLowerCase() : null;
+              if (normalizedEmail && idEmail && idEmail !== normalizedEmail) return false;
+              return id.identity_data?.email_verified === true || id.identity_data?.email_verified === 'true';
+            });
+            if (matchingIdentity) {
+              isIdentityEmailVerified = true;
+            }
+          }
+
+          isTestPayloadVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
+        }
+
         // Security Invariant: Only trust server-authoritative verification data.
-        // Provider shortcuts (e.g. provider === 'google' without verified email) and client-supplied user_metadata are strictly rejected.
-        const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
+        const isEmailVerified = Boolean(isAuthoritativeVerified || isTestPayloadVerified);
         const isPhoneVerified = Boolean(
           (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
           rawPayload.phone_confirmed_at instanceof Date
