@@ -7,7 +7,7 @@
 // owner Archive & Recently Deleted management, and user/vendor Block & Report.
 // =========================================================================
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Grid,
@@ -35,6 +35,7 @@ import {
   ShieldOff,
   Copy,
   Archive,
+  Share2,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useCart } from '../../../context/CartContext';
@@ -49,6 +50,8 @@ import { PostDetailModal } from '../../../components/social/PostDetailModal';
 import { ReportContentModal } from '../../../components/social/ReportContentModal';
 import { WynkieLoader } from '../../../components/ui/WynkieLoader';
 import { SafeImage } from '../../../components/ui/ProductPlaceholder';
+import { useSafeQuery } from '../../../lib/queryClient';
+import { extractPostPosterUrl } from '../../../utils/mediaTransform';
 
 function normalizeFollowStatus(rawStatus, isFollowingFlag = false) {
   const s = String(rawStatus || '').toUpperCase();
@@ -101,41 +104,17 @@ export const UnifiedProfileView = ({
 
   const defaultTab = isVendor ? 'LISTINGS' : 'POSTS';
   const [activeTab, setActiveTab] = useState(defaultTab);
+  const tabsRef = useRef(null);
 
-  // Profile data
-  const [profile, setProfile] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [reloadNonce, setReloadNonce] = useState(0);
+  // Optimistic / override state layered smoothly atop cached queries
+  const [profileOverride, setProfileOverride] = useState(null);
+  const [postsOverride, setPostsOverride] = useState(null);
+  const [wynksOverride, setWynksOverride] = useState(null);
+  const [listingsOverride, setListingsOverride] = useState(null);
+  const [savedOverride, setSavedOverride] = useState(null);
+  const [followStatusOverride, setFollowStatusOverride] = useState(null);
+  const [pendingRequestsOverride, setPendingRequestsOverride] = useState(null);
 
-  // Determine whether viewing own profile
-  const isOwnProfile = useMemo(() => {
-    if (isVendor) {
-      const targetVendorIds = [profile?.id, profile?.slug, identifier].filter(Boolean);
-      return Boolean(
-        targetVendorIds.some((tid) => user?.vendorId === tid || user?.managedVendorId === tid) ||
-        user?.vendorScopes?.some((s) => targetVendorIds.includes(s.vendorId)) ||
-        user?.vendorMemberships?.some(
-          (m) => targetVendorIds.includes(m.vendorId) || targetVendorIds.includes(m.vendor?.id)
-        )
-      );
-    }
-    if (!identifier) return true; // `/profile` route
-    return Boolean(
-      user?.id === identifier ||
-      user?.username === identifier ||
-      (profile?.id && user?.id === profile.id)
-    );
-  }, [isVendor, identifier, user, profile?.id, profile?.slug]);
-
-  // Content state
-  const [posts, setPosts] = useState([]);
-  const [wynks, setWynks] = useState([]);
-  const [savedItems, setSavedItems] = useState([]);
-  const [listings, setListings] = useState([]);
-
-  // Follow & block state
-  const [followStatus, setFollowStatus] = useState('NOT_FOLLOWING');
   const [isFollowLoading, setIsFollowLoading] = useState(false);
   const [isBlockLoading, setIsBlockLoading] = useState(false);
 
@@ -143,7 +122,6 @@ export const UnifiedProfileView = ({
   const [socialModal, setSocialModal] = useState({ isOpen: false, mode: 'FOLLOWERS' });
   const [isRequestsModalOpen, setIsRequestsModalOpen] = useState(false);
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
-  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedPost, setSelectedPost] = useState(null);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -157,244 +135,281 @@ export const UnifiedProfileView = ({
     setTimeout(() => setToastMessage(null), 2500);
   }, []);
 
+  const targetKey = isVendor ? identifier : identifier || user?.id;
+  const isViewingSelf =
+    !isVendor &&
+    (!identifier ||
+      Boolean(user?.id && (user.id === identifier || user.username === identifier)));
+  const viewerScope = user?.id || 'guest';
+
+  // Reset UI-only transients cleanly when navigating between profiles
+  useEffect(() => {
+    setProfileOverride(null);
+    setPostsOverride(null);
+    setWynksOverride(null);
+    setListingsOverride(null);
+    setSavedOverride(null);
+    setFollowStatusOverride(null);
+    setPendingRequestsOverride(null);
+    setShowProfileMenu(false);
+    setIsConfirmBlockOpen(false);
+    setActiveTab(isVendor ? 'LISTINGS' : 'POSTS');
+  }, [identifier, isVendor]);
+
+  // 1. Primary Profile / Storefront Query (keyed by viewer scope to prevent leakage)
+  const selfSeedProfile = useMemo(() => {
+    if (!isViewingSelf || !user) return undefined;
+    return {
+      id: user.id,
+      fullName: user.fullName || user.displayName || user.name || 'WYNKIE Member',
+      username: user.username || 'member',
+      avatar: user.avatarUrl || user.avatar || null,
+      bio: user.bio || '',
+      location: user.location || null,
+      isPrivate: Boolean(user.isPrivate),
+      isLocked: false,
+      followersCount: user.followersCount ?? 0,
+      followingCount: user.followingCount ?? 0,
+      postsCount: user.postsCount ?? 0,
+      followStatus: 'SELF',
+    };
+  }, [isViewingSelf, user]);
+
+  const {
+    data: fetchedProfileData,
+    isLoading: isProfileLoading,
+    error: profileQueryError,
+    refetch: refetchProfile,
+  } = useSafeQuery({
+    queryKey: ['profile', isVendor ? 'vendor' : 'user', targetKey || 'missing', viewerScope],
+    enabled: isVendor ? Boolean(identifier) : Boolean(targetKey),
+    staleTime: 1000 * 60,
+    placeholderData: selfSeedProfile,
+    queryFn: async ({ signal }) => {
+      if (isVendor) {
+        const data = await userService.getPublicVendor(identifier, signal);
+        if (!data) return null;
+        const resolvedName = data.tradeName || data.name || 'Neighborhood Store';
+        const primaryBranch = Array.isArray(data.branches) ? data.branches[0] : null;
+        const resolvedAddress =
+          [primaryBranch?.city || data.city, primaryBranch?.state || data.state]
+            .filter(Boolean)
+            .join(', ') ||
+          primaryBranch?.addressLine1 ||
+          data.address ||
+          null;
+        const resolvedHours = data.operatingHours || summarizeBranchHours(data.branches);
+        return {
+          ...data,
+          name: resolvedName,
+          logo: data.logoUrl || data.logo || null,
+          bannerImage: data.bannerUrl || data.bannerImage || null,
+          address: resolvedAddress,
+          operatingHours: resolvedHours,
+        };
+      }
+      const data = await userService.getUserPublicProfile(targetKey, signal);
+      if (!data) return selfSeedProfile || null;
+      return {
+        ...data,
+        avatar: data.avatarUrl || data.avatar || selfSeedProfile?.avatar || null,
+      };
+    },
+  });
+
+  const profile = profileOverride ?? fetchedProfileData ?? selfSeedProfile ?? null;
+  const setProfile = useCallback(
+    (updater) => {
+      setProfileOverride((prev) => {
+        const base = prev ?? fetchedProfileData ?? selfSeedProfile ?? null;
+        return typeof updater === 'function' ? updater(base) : updater;
+      });
+    },
+    [fetchedProfileData, selfSeedProfile]
+  );
+
+  // Determine whether viewing own profile
+  const isOwnProfile = useMemo(() => {
+    if (isVendor) {
+      const targetVendorIds = [profile?.id, profile?.slug, identifier].filter(Boolean);
+      return Boolean(
+        targetVendorIds.some((tid) => user?.vendorId === tid || user?.managedVendorId === tid) ||
+          user?.vendorScopes?.some((s) => targetVendorIds.includes(s.vendorId)) ||
+          user?.vendorMemberships?.some(
+            (m) => targetVendorIds.includes(m.vendorId) || targetVendorIds.includes(m.vendor?.id)
+          )
+      );
+    }
+    if (!identifier) return true; // `/profile` route
+    return Boolean(
+      user?.id === identifier ||
+        user?.username === identifier ||
+        (profile?.id && user?.id === profile.id)
+    );
+  }, [isVendor, identifier, user, profile?.id, profile?.slug]);
+
+  const isBlockedProfile = !isOwnProfile && Boolean(profile?.isBlockedByViewer);
+  const isLockedProfile = !isOwnProfile && !isBlockedProfile && Boolean(profile?.isLocked);
+
+  // 2. Vendor Listings Query
+  const { data: fetchedListings = [], refetch: refetchListings } = useSafeQuery({
+    queryKey: ['profileListings', profile?.id || 'none', viewerScope],
+    enabled: Boolean(isVendor && profile?.id && !profile?.isBlockedByViewer),
+    staleTime: 1000 * 60,
+    queryFn: async ({ signal }) => {
+      const res = await catalogService.getListings({ vendorId: profile.id, limit: 24 }, signal);
+      return res?.listings || res?.data?.listings || [];
+    },
+  });
+
+  // 3. Posts & Wynks Query
+  const { data: fetchedPostsPayload, refetch: refetchPosts } = useSafeQuery({
+    queryKey: ['profilePosts', isVendor ? 'vendor' : 'user', profile?.id || 'none', viewerScope],
+    enabled: Boolean(profile?.id && !isBlockedProfile && !isLockedProfile),
+    staleTime: 1000 * 60,
+    queryFn: async ({ signal }) => {
+      if (isVendor) {
+        const res = await socialService.getFeed(
+          { authorVendorId: profile.id, limit: 24 },
+          signal
+        );
+        const list = res?.posts || [];
+        return {
+          posts: list.filter((p) => p.postType !== 'REEL_VIDEO'),
+          wynks: list.filter((p) => p.postType === 'REEL_VIDEO'),
+        };
+      }
+      const res = await socialService.getUserPosts(profile.id, { limit: 24 }, signal);
+      const list = res?.items || res?.posts || (Array.isArray(res) ? res : []);
+      return {
+        posts: list.filter((p) => p.postType !== 'REEL_VIDEO'),
+        wynks: list.filter((p) => p.postType === 'REEL_VIDEO'),
+      };
+    },
+  });
+
+  // 4. Owner Follow Requests Query
+  const { data: fetchedPendingReqCount = 0, refetch: refetchFollowRequests } = useSafeQuery({
+    queryKey: ['profileFollowRequests', viewerScope],
+    enabled: Boolean(!isVendor && isOwnProfile && isAuthenticated),
+    staleTime: 1000 * 30,
+    queryFn: async ({ signal }) => {
+      if (typeof socialService.getFollowRequests !== 'function') return 0;
+      const reqs = await socialService.getFollowRequests(signal);
+      return Array.isArray(reqs) ? reqs.length : reqs?.requests?.length || 0;
+    },
+  });
+
+  // 5. Owner Bookmarks / Saved Items Query
+  const { data: fetchedSavedItems = [], refetch: refetchBookmarks } = useSafeQuery({
+    queryKey: ['profileBookmarks', viewerScope],
+    enabled: Boolean(isOwnProfile && isAuthenticated),
+    staleTime: 1000 * 60,
+    queryFn: async ({ signal }) => {
+      if (typeof socialService.getBookmarks !== 'function') return [];
+      const data = await socialService.getBookmarks(signal);
+      return Array.isArray(data) ? data : data?.items || data?.bookmarks || [];
+    },
+  });
+
+  const listings = listingsOverride ?? fetchedListings;
+  const posts = postsOverride ?? fetchedPostsPayload?.posts ?? [];
+  const wynks = wynksOverride ?? fetchedPostsPayload?.wynks ?? [];
+  const savedItems = savedOverride ?? fetchedSavedItems;
+  const pendingRequestsCount = pendingRequestsOverride ?? fetchedPendingReqCount;
+
+  const setListings = useCallback(
+    (updater) =>
+      setListingsOverride((prev) => {
+        const base = prev ?? fetchedListings;
+        return typeof updater === 'function' ? updater(base) : updater;
+      }),
+    [fetchedListings]
+  );
+  const setPosts = useCallback(
+    (updater) =>
+      setPostsOverride((prev) => {
+        const base = prev ?? fetchedPostsPayload?.posts ?? [];
+        return typeof updater === 'function' ? updater(base) : updater;
+      }),
+    [fetchedPostsPayload]
+  );
+  const setWynks = useCallback(
+    (updater) =>
+      setWynksOverride((prev) => {
+        const base = prev ?? fetchedPostsPayload?.wynks ?? [];
+        return typeof updater === 'function' ? updater(base) : updater;
+      }),
+    [fetchedPostsPayload]
+  );
+  const setSavedItems = useCallback(
+    (updater) =>
+      setSavedOverride((prev) => {
+        const base = prev ?? fetchedSavedItems;
+        return typeof updater === 'function' ? updater(base) : updater;
+      }),
+    [fetchedSavedItems]
+  );
+  const setPendingRequestsCount = useCallback(
+    (updater) =>
+      setPendingRequestsOverride((prev) => {
+        const base = prev ?? fetchedPendingReqCount;
+        return typeof updater === 'function' ? updater(base) : updater;
+      }),
+    [fetchedPendingReqCount]
+  );
+
+  const followStatus =
+    followStatusOverride ??
+    (isViewingSelf
+      ? 'SELF'
+      : normalizeFollowStatus(profile?.followStatus, profile?.isFollowing));
+  const setFollowStatus = useCallback((nextVal) => setFollowStatusOverride(nextVal), []);
+
+  const isLoading = isVendor
+    ? Boolean(identifier) && !profile && isProfileLoading
+    : Boolean(targetKey) && !profile && isProfileLoading;
+
+  const error = isVendor && !identifier
+    ? 'Vendor identifier is missing.'
+    : !isVendor && !targetKey
+      ? 'Sign in to view your profile.'
+      : profileQueryError && !profile
+        ? profileQueryError?.message ||
+          (isVendor ? 'Unable to load storefront profile.' : 'Profile could not be loaded.')
+        : null;
+
   // Refresh profile & posts when posts or profile settings mutate anywhere in Shop
   useEffect(() => {
-    const handleSync = () => setReloadNonce((n) => n + 1);
+    const handleSync = () => {
+      setProfileOverride(null);
+      setPostsOverride(null);
+      setWynksOverride(null);
+      setListingsOverride(null);
+      setSavedOverride(null);
+      refetchProfile();
+      refetchListings();
+      refetchPosts();
+      refetchFollowRequests();
+      refetchBookmarks();
+    };
     window.addEventListener('wynkie:posts-updated', handleSync);
     window.addEventListener('wynkie:profile-updated', handleSync);
     return () => {
       window.removeEventListener('wynkie:posts-updated', handleSync);
       window.removeEventListener('wynkie:profile-updated', handleSync);
     };
-  }, []);
+  }, [refetchProfile, refetchListings, refetchPosts, refetchFollowRequests, refetchBookmarks]);
 
-  // Load profile data
-  useEffect(() => {
-    let isMounted = true;
-    const controller = new AbortController();
-    setIsLoading(true);
-    setError(null);
-    setShowProfileMenu(false);
-    setIsConfirmBlockOpen(false);
-    setActiveTab(isVendor ? 'LISTINGS' : 'POSTS');
-
-    if (isVendor) {
-      if (!identifier) {
-        setError('Vendor identifier is missing.');
-        setIsLoading(false);
-        return () => controller.abort();
-      }
-
-      userService
-        .getPublicVendor(identifier, controller.signal)
-        .then(async (data) => {
-          if (!isMounted || !data) return;
-          const resolvedName = data.tradeName || data.name || 'Neighborhood Store';
-          const primaryBranch = Array.isArray(data.branches) ? data.branches[0] : null;
-          const resolvedAddress =
-            [primaryBranch?.city || data.city, primaryBranch?.state || data.state]
-              .filter(Boolean)
-              .join(', ') ||
-            primaryBranch?.addressLine1 ||
-            data.address ||
-            null;
-          const resolvedHours = data.operatingHours || summarizeBranchHours(data.branches);
-
-          setProfile({
-            ...data,
-            name: resolvedName,
-            logo: data.logoUrl || data.logo || null,
-            bannerImage: data.bannerUrl || data.bannerImage || null,
-            address: resolvedAddress,
-            operatingHours: resolvedHours,
-          });
-          setFollowStatus(normalizeFollowStatus(data.followStatus, data.isFollowing));
-
-          if (data.isBlockedByViewer) {
-            setListings([]);
-            setPosts([]);
-            setWynks([]);
-            return;
-          }
-
-          const vendorId = data.id;
-          if (vendorId) {
-            const [listingsRes, feedRes] = await Promise.allSettled([
-              catalogService.getListings({ vendorId, limit: 24 }, controller.signal),
-              socialService.getFeed({ authorVendorId: vendorId, limit: 24 }, controller.signal),
-            ]);
-
-            if (!isMounted) return;
-
-            if (listingsRes.status === 'fulfilled') {
-              const items =
-                listingsRes.value?.listings || listingsRes.value?.data?.listings || [];
-              setListings(items);
-            } else {
-              setListings([]);
-            }
-
-            if (feedRes.status === 'fulfilled') {
-              const allVendorPosts = feedRes.value?.posts || [];
-              setPosts(allVendorPosts.filter((p) => p.postType !== 'REEL_VIDEO'));
-              setWynks(allVendorPosts.filter((p) => p.postType === 'REEL_VIDEO'));
-            } else {
-              setPosts([]);
-              setWynks([]);
-            }
-          }
-        })
-        .catch((err) => {
-          if (!isMounted || err?.name === 'AbortError') return;
-          setError(err?.message || 'Unable to load storefront profile.');
-        })
-        .finally(() => {
-          if (isMounted) setIsLoading(false);
-        });
-    } else {
-      const targetUser = identifier || user?.id;
-      const isViewingSelf =
-        !identifier ||
-        Boolean(user?.id && (user.id === identifier || user.username === identifier));
-
-      if (isViewingSelf && user) {
-        // Seed immediately from verified Auth context so profile shell renders without layout shift
-        setProfile({
-          id: user.id,
-          fullName: user.fullName || user.displayName || user.name || 'WYNKIE Member',
-          username: user.username || 'member',
-          avatar: user.avatarUrl || user.avatar || null,
-          bio: user.bio || '',
-          location: user.location || null,
-          isPrivate: Boolean(user.isPrivate),
-          isLocked: false,
-          followersCount: user.followersCount ?? 0,
-          followingCount: user.followingCount ?? 0,
-          postsCount: user.postsCount ?? 0,
-          followStatus: 'SELF',
-        });
-        setFollowStatus('SELF');
-        setIsLoading(false);
-
-        if (user.id && typeof userService.getUserPublicProfile === 'function') {
-          userService
-            .getUserPublicProfile(user.id, controller.signal)
-            .then((data) => {
-              if (!isMounted || !data) return;
-              setProfile((prev) => ({
-                ...prev,
-                ...data,
-                avatar: data.avatarUrl || data.avatar || prev?.avatar || null,
-              }));
-            })
-            .catch(() => { });
-        }
-        if (user.id && typeof socialService.getUserPosts === 'function') {
-          socialService
-            .getUserPosts(user.id, { limit: 24 }, controller.signal)
-            .then((postsRes) => {
-              if (!isMounted) return;
-              const list =
-                postsRes?.items || postsRes?.posts || (Array.isArray(postsRes) ? postsRes : []);
-              setPosts(list.filter((p) => p.postType !== 'REEL_VIDEO'));
-              setWynks(list.filter((p) => p.postType === 'REEL_VIDEO'));
-            })
-            .catch(() => { });
-        }
-      } else if (targetUser) {
-        userService
-          .getUserPublicProfile(targetUser, controller.signal)
-          .then((data) => {
-            if (!isMounted || !data) return;
-            setProfile({
-              ...data,
-              avatar: data.avatarUrl || data.avatar || null,
-            });
-            setFollowStatus(normalizeFollowStatus(data.followStatus, data.isFollowing));
-
-            if (!data.isLocked && !data.isBlockedByViewer && data.id) {
-              socialService
-                .getUserPosts(data.id, { limit: 24 }, controller.signal)
-                .then((postsRes) => {
-                  if (!isMounted) return;
-                  const list =
-                    postsRes?.items || postsRes?.posts || (Array.isArray(postsRes) ? postsRes : []);
-                  setPosts(list.filter((p) => p.postType !== 'REEL_VIDEO'));
-                  setWynks(list.filter((p) => p.postType === 'REEL_VIDEO'));
-                })
-                .catch(() => {
-                  if (isMounted) {
-                    setPosts([]);
-                    setWynks([]);
-                  }
-                });
-            } else {
-              setPosts([]);
-              setWynks([]);
-            }
-          })
-          .catch((err) => {
-            if (!isMounted || err?.name === 'AbortError') return;
-            setError(err?.message || 'Profile could not be loaded.');
-          })
-          .finally(() => {
-            if (isMounted) setIsLoading(false);
-          });
-      } else {
-        setError('Sign in to view your profile.');
-        setIsLoading(false);
-      }
-
-      if (isViewingSelf && isAuthenticated) {
-        if (typeof socialService.getFollowRequests === 'function') {
-          socialService
-            .getFollowRequests(controller.signal)
-            .then((reqs) => {
-              if (!isMounted) return;
-              const count = Array.isArray(reqs) ? reqs.length : reqs?.requests?.length || 0;
-              setPendingRequestsCount(count);
-            })
-            .catch(() => { });
-        }
-
-        if (typeof socialService.getBookmarks === 'function') {
-          socialService
-            .getBookmarks(controller.signal)
-            .then((data) => {
-              if (!isMounted) return;
-              const list = Array.isArray(data) ? data : data?.items || data?.bookmarks || [];
-              setSavedItems(list);
-            })
-            .catch(() => { });
-        }
-      }
-    }
-
-    return () => {
-      isMounted = false;
-      controller.abort();
-    };
-  }, [identifier, isVendor, isAuthenticated, user, reloadNonce]);
-
-  // Also load saved bookmarks when vendor owner inspects their own storefront
-  useEffect(() => {
-    if (!isVendor || !isOwnProfile || !isAuthenticated) return;
-    if (typeof socialService.getBookmarks !== 'function') return;
-    let mounted = true;
-    const controller = new AbortController();
-    socialService
-      .getBookmarks(controller.signal)
-      .then((data) => {
-        if (!mounted) return;
-        const list = Array.isArray(data) ? data : data?.items || data?.bookmarks || [];
-        setSavedItems(list);
-      })
-      .catch(() => { });
-    return () => {
-      mounted = false;
-      controller.abort();
-    };
-  }, [isVendor, isOwnProfile, isAuthenticated, reloadNonce]);
+  const setReloadNonce = useCallback(() => {
+    setProfileOverride(null);
+    setPostsOverride(null);
+    setWynksOverride(null);
+    setListingsOverride(null);
+    refetchProfile();
+    refetchListings();
+    refetchPosts();
+  }, [refetchProfile, refetchListings, refetchPosts]);
 
   // Follow / Unfollow Toggle
   const handleToggleFollow = async () => {
@@ -642,9 +657,25 @@ export const UnifiedProfileView = ({
   const isLocked = !isOwnProfile && !isBlocked && Boolean(profile?.isLocked);
   const displayName =
     profile?.displayName || profile?.fullName || profile?.name || 'WYNKIE Member';
-  const handleOrCategory = isVendor
+  const rawSlugOrHandle = isVendor
+    ? profile?.slug ||
+      profile?.username ||
+      displayName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') ||
+      'store'
+    : profile?.username || 'member';
+  const topHandle = `@${String(rawSlugOrHandle).replace(/^@+/, '')}`;
+  const vendorCategory = isVendor
     ? profile?.category || profile?.primaryVertical || profile?.businessType || 'Local Business'
-    : `@${profile?.username || 'member'}`;
+    : null;
+  const isPrivateAccount = Boolean(
+    profile?.isPrivate || profile?.privacyMode === 'PRIVATE' || profile?.isLocked
+  );
+  const realHighlights = Array.isArray(profile?.highlights)
+    ? profile.highlights.filter((h) => h && (h.title || h.label || h.coverUrl || h.image))
+    : [];
   const avatarSrc =
     profile?.logo || profile?.logoUrl || profile?.avatar || profile?.avatarUrl || null;
   const isVerified =
@@ -652,9 +683,16 @@ export const UnifiedProfileView = ({
     profile?.verificationStatus === 'APPROVED' ||
     profile?.isVerified;
 
+  const scrollToProfileTab = (tabName) => {
+    setActiveTab(tabName);
+    if (tabsRef?.current?.scrollIntoView) {
+      tabsRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <div
-      className={`w-full bg-[var(--bg-card)] text-[var(--text-main)] select-none ${isModal ? 'p-4 sm:p-6' : 'pb-24 pt-2 px-3 sm:px-6 max-w-4xl mx-auto'
+      className={`w-full overflow-x-clip bg-[var(--bg-card)] text-[var(--text-main)] select-none ${isModal ? 'p-4 sm:p-6' : 'pb-24 pt-2 px-3 sm:px-6 max-w-4xl mx-auto'
         }`}
     >
       {/* Toast */}
@@ -664,37 +702,119 @@ export const UnifiedProfileView = ({
         </div>
       )}
 
-      {/* Modal Top Bar (when rendered inside dialog) */}
-      {isModal && (
-        <div className="flex items-center justify-between pb-4 border-b border-[var(--border-line)] mb-4">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {isVendor ? (
-              <Store className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-            ) : (
-              <span className="font-bold text-sm truncate">{handleOrCategory}</span>
-            )}
-            {isVerified && (
-              <CheckCircle2 className="w-4 h-4 text-[var(--brand-primary)] fill-[var(--brand-primary)] text-white shrink-0" />
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
-            aria-label="Close profile"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      {/* ── TOP INSTAGRAM-STYLE IDENTITY BAR ── */}
+      <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[var(--border-line)]/70">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {!isVendor && isPrivateAccount && (
+            <Lock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-label="Private account" />
+          )}
+          {isVendor && (
+            <Store className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+          )}
+          <span className="font-extrabold text-base sm:text-lg tracking-tight text-[var(--text-main)] truncate">
+            {topHandle}
+          </span>
+          {isVerified && (
+            <CheckCircle2 className="w-4 h-4 text-[var(--brand-primary)] fill-[var(--brand-primary)] text-white shrink-0" />
+          )}
         </div>
-      )}
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isOwnProfile ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsArchiveModalOpen(true)}
+                className="p-2 rounded-xl bg-[var(--bg-secondary)]/80 hover:bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
+                title="Manage archived and recently deleted posts"
+                aria-label="Archive and Trash"
+              >
+                <Archive className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/settings')}
+                className="p-2 rounded-xl bg-[var(--bg-secondary)]/80 hover:bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
+                aria-label="Settings"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </>
+          ) : !isBlocked ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowProfileMenu((v) => !v)}
+                className="p-2 rounded-xl bg-[var(--bg-secondary)]/80 hover:bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
+                aria-label="Profile options"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+              {showProfileMenu && (
+                <div className="absolute right-0 mt-1.5 w-48 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-xl py-1.5 z-30">
+                  <button
+                    type="button"
+                    onClick={handleCopyProfileLink}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] flex items-center gap-2"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>Copy profile link</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      if (!isAuthenticated) {
+                        openAuthModal();
+                        return;
+                      }
+                      setIsReportOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 flex items-center gap-2"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    <span>Report {isVendor ? 'store' : 'profile'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      if (!isAuthenticated) {
+                        openAuthModal();
+                        return;
+                      }
+                      setIsConfirmBlockOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 flex items-center gap-2"
+                  >
+                    <ShieldBan className="w-3.5 h-3.5" />
+                    <span>Block {isVendor ? 'store' : 'account'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {isModal && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl hover:bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
+              aria-label="Close profile"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* ── UNIFIED PROFILE HEADER ARCHITECTURE ── */}
-      <div className="space-y-4">
-        {/* Top Identity Row: Avatar + Stats */}
-        <div className="flex items-center gap-5 sm:gap-8">
-          {/* Avatar with Gradient Ring */}
+      <div className="space-y-3.5 pb-4 border-b border-[var(--border-line)]">
+        {/* Top Identity Row: Avatar left + Compact Clickable Stats right */}
+        <div className="flex items-center gap-4 sm:gap-8">
+          {/* Avatar with Crisp Gradient Ring */}
           <div className="relative shrink-0">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-[2.5px] bg-gradient-to-tr from-[#FF5A1F] via-[#FF9A1F] to-[#FFC83D] shadow-md">
+            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-[2.5px] bg-gradient-to-tr from-[#FF5A1F] via-[#FF9A1F] to-[#FFC83D] shadow-sm">
               <div className="w-full h-full rounded-full overflow-hidden bg-[var(--bg-card)] border-2 border-[var(--bg-card)]">
                 <SafeImage
                   src={avatarSrc}
@@ -702,36 +822,47 @@ export const UnifiedProfileView = ({
                   placeholderType={isVendor ? 'store' : 'avatar'}
                   className="w-full h-full object-cover"
                   iconClassName="w-7 h-7"
-                  loading="eager"
+                  priority
+                  targetWidth={192}
+                  widths={[96, 192]}
+                  sizes="(max-width: 640px) 80px, 96px"
                 />
               </div>
             </div>
             {isVerified && (
-              <div className="absolute bottom-0 right-0 p-1 rounded-full bg-[var(--bg-card)] shadow-xs">
+              <div className="absolute bottom-0 right-0 p-0.5 rounded-full bg-[var(--bg-card)] shadow-xs">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 fill-emerald-500 text-white" />
               </div>
             )}
           </div>
 
-          {/* Metric Stats Row */}
-          <div className="flex-1 flex items-center justify-around text-center">
+          {/* Compact Metric Stats Row (kept compact on desktop like Instagram) */}
+          <div className="flex-1 max-w-sm sm:max-w-md grid grid-flow-col auto-cols-fr gap-1 sm:gap-3 text-center">
             {isVendor ? (
               <>
-                <div>
-                  <div className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-tight">
+                <button
+                  type="button"
+                  onClick={() => scrollToProfileTab('LISTINGS')}
+                  className="cursor-pointer group py-1 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors"
+                >
+                  <div className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-tight group-hover:text-[var(--brand-primary)] transition-colors">
                     {profile?.listingsCount ?? listings.length}
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)] font-medium">Listings</div>
-                </div>
-                <div>
-                  <div className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-tight">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToProfileTab('WYNKS')}
+                  className="cursor-pointer group py-1 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors"
+                >
+                  <div className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-tight group-hover:text-[var(--brand-primary)] transition-colors">
                     {wynks.length}
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)] font-medium">Wynks</div>
-                </div>
+                </button>
                 <button
                   type="button"
-                  className="cursor-pointer group text-center"
+                  className="cursor-pointer group py-1 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors"
                   onClick={() =>
                     isBlocked
                       ? showToast('Unblock store to inspect followers')
@@ -744,7 +875,7 @@ export const UnifiedProfileView = ({
                   <div className="text-[11px] text-[var(--text-muted)] font-medium">Followers</div>
                 </button>
                 {profile?.rating != null && (
-                  <div>
+                  <div className="py-1">
                     <div className="font-extrabold text-base sm:text-lg text-amber-500 leading-tight flex items-center justify-center gap-0.5">
                       <Star className="w-3.5 h-3.5 fill-amber-500" />
                       <span>{profile.rating}</span>
@@ -755,15 +886,19 @@ export const UnifiedProfileView = ({
               </>
             ) : (
               <>
-                <div>
-                  <div className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-tight">
+                <button
+                  type="button"
+                  onClick={() => scrollToProfileTab('POSTS')}
+                  className="cursor-pointer group py-1 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors"
+                >
+                  <div className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-tight group-hover:text-[var(--brand-primary)] transition-colors">
                     {profile?.postsCount ?? posts.length}
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)] font-medium">Posts</div>
-                </div>
+                </button>
                 <button
                   type="button"
-                  className="cursor-pointer group text-center"
+                  className="cursor-pointer group py-1 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors"
                   onClick={() =>
                     isBlocked || isLocked
                       ? showToast('Follow this account to see followers')
@@ -777,7 +912,7 @@ export const UnifiedProfileView = ({
                 </button>
                 <button
                   type="button"
-                  className="cursor-pointer group text-center"
+                  className="cursor-pointer group py-1 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors"
                   onClick={() =>
                     isBlocked || isLocked
                       ? showToast('Follow this account to see following')
@@ -794,39 +929,40 @@ export const UnifiedProfileView = ({
           </div>
         </div>
 
-        {/* Identity Details: Name, Category/Handle, Bio, Location */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <h2 className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-snug truncate">
-                {displayName}
-              </h2>
-              {isVerified && (
-                <CheckCircle2 className="w-4 h-4 text-emerald-500 fill-emerald-500 text-white shrink-0" />
-              )}
-            </div>
+        {/* Identity Details: Name, Category Badge (vendors), Bio, Location/Hours */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-bold text-sm sm:text-base text-[var(--text-main)] leading-snug truncate max-w-full">
+              {displayName}
+            </h2>
+            {isVerified && (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500 text-white shrink-0" />
+            )}
+            {vendorCategory && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-muted)]">
+                {vendorCategory}
+              </span>
+            )}
           </div>
 
-          <p className="text-xs font-semibold text-[var(--text-muted)]">{handleOrCategory}</p>
-
           {!isBlocked && (profile?.description || profile?.bio) ? (
-            <p className="text-xs text-[var(--text-main)] leading-relaxed pt-0.5 whitespace-pre-line">
+            <p className="text-xs sm:text-[13px] text-[var(--text-main)]/95 leading-relaxed whitespace-pre-line max-w-2xl">
               {profile.description || profile.bio}
             </p>
           ) : null}
 
-          {/* Location & Hours */}
-          {!isBlocked && (
-            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-[var(--text-muted)]">
+          {/* Location & Operating Hours */}
+          {!isBlocked && (profile?.address || profile?.location || profile?.operatingHours) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[11px] text-[var(--text-muted)]">
               {(profile?.address || profile?.location) && (
-                <span className="flex items-center gap-1 text-[var(--brand-primary)] font-medium">
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{profile.address || profile.location}</span>
+                <span className="inline-flex items-center gap-1 text-[var(--brand-primary)] font-medium">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate max-w-[260px] sm:max-w-md">{profile.address || profile.location}</span>
                 </span>
               )}
               {profile?.operatingHours && (
-                <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                  <Clock className="w-3.5 h-3.5" />
+                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
                   <span>{profile.operatingHours}</span>
                 </span>
               )}
@@ -834,43 +970,33 @@ export const UnifiedProfileView = ({
           )}
         </div>
 
-        {/* Action Buttons Row */}
-        <div className="pt-1 flex items-center gap-2 relative">
+        {/* Balanced Action Buttons Row */}
+        <div className="pt-0.5 flex flex-wrap sm:flex-nowrap items-center gap-2 max-w-lg">
           {isOwnProfile ? (
             <>
               <button
                 type="button"
                 onClick={() => navigate('/settings?section=account')}
-                className="flex-1 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)]/80 text-[var(--text-main)] transition-colors"
+                className="flex-1 min-w-[92px] h-9 px-2.5 sm:px-3 whitespace-nowrap rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)]/80 text-[var(--text-main)] transition-colors inline-flex items-center justify-center"
               >
                 Edit Profile
               </button>
               <button
                 type="button"
-                onClick={() => setIsArchiveModalOpen(true)}
-                className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)]/80 text-[var(--text-main)] transition-colors flex items-center gap-1.5"
-                title="Manage archived and recently deleted posts"
-                aria-label="Archive and Trash"
+                onClick={handleCopyProfileLink}
+                className="flex-1 min-w-[104px] h-9 px-2.5 sm:px-3 whitespace-nowrap rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)]/80 text-[var(--text-main)] transition-colors inline-flex items-center justify-center gap-1.5"
               >
-                <Archive className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Archive</span>
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Share Profile</span>
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/orders')}
-                className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)]/80 text-[var(--text-main)] transition-colors flex items-center gap-1.5"
+                className="flex-1 min-w-[82px] h-9 px-2.5 sm:px-3 whitespace-nowrap rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)]/80 text-[var(--text-main)] transition-colors inline-flex items-center justify-center gap-1.5"
                 title="View your orders"
               >
-                <ShoppingBag className="w-3.5 h-3.5" />
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                 <span>Orders</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/settings')}
-                className="p-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
-                aria-label="Settings"
-              >
-                <Settings className="w-4 h-4" />
               </button>
             </>
           ) : isBlocked ? (
@@ -878,7 +1004,7 @@ export const UnifiedProfileView = ({
               type="button"
               onClick={handleUnblock}
               disabled={isBlockLoading}
-              className="flex-1 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold text-[var(--text-main)] hover:border-[var(--brand-primary)]/40 flex items-center justify-center gap-1.5 disabled:opacity-60"
+              className="flex-1 py-2.5 px-4 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold text-[var(--text-main)] hover:border-[var(--brand-primary)]/40 flex items-center justify-center gap-1.5 disabled:opacity-60"
             >
               {isBlockLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -894,17 +1020,17 @@ export const UnifiedProfileView = ({
                 type="button"
                 onClick={handleToggleFollow}
                 disabled={isFollowLoading}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-1.5 disabled:opacity-60 ${followStatus === 'FOLLOWING'
+                className={`flex-1 min-w-[100px] py-2 px-3 rounded-xl text-xs font-bold shadow-xs transition-all flex items-center justify-center gap-1.5 disabled:opacity-60 ${followStatus === 'FOLLOWING'
                   ? 'bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] hover:border-rose-500/40 hover:text-rose-500'
                   : followStatus === 'REQUESTED'
                     ? 'bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400'
                     : 'bg-[var(--brand-primary)] text-white hover:opacity-95 active:scale-95'
                   }`}
               >
-                {followStatus === 'FOLLOWING' && <Check className="w-3.5 h-3.5" />}
-                {followStatus === 'REQUESTED' && <Clock className="w-3.5 h-3.5" />}
-                {followStatus === 'NOT_FOLLOWING' && <Plus className="w-3.5 h-3.5" />}
-                <span>
+                {followStatus === 'FOLLOWING' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                {followStatus === 'REQUESTED' && <Clock className="w-3.5 h-3.5 shrink-0" />}
+                {followStatus === 'NOT_FOLLOWING' && <Plus className="w-3.5 h-3.5 shrink-0" />}
+                <span className="truncate">
                   {followStatus === 'FOLLOWING'
                     ? isVendor
                       ? 'Following Store'
@@ -922,69 +1048,49 @@ export const UnifiedProfileView = ({
                 <button
                   type="button"
                   onClick={handleMessage}
-                  className="flex-1 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold text-[var(--text-main)] hover:border-[var(--brand-primary)]/50 transition-colors flex items-center justify-center gap-1.5"
+                  className="flex-1 min-w-[100px] py-2 px-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold text-[var(--text-main)] hover:border-[var(--brand-primary)]/50 transition-colors flex items-center justify-center gap-1.5"
                 >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>{isVendor ? 'Message Store' : 'Message'}</span>
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{isVendor ? 'Message Store' : 'Message'}</span>
                 </button>
               )}
 
-              {/* Overflow menu (Copy link / Report / Block) */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowProfileMenu((v) => !v)}
-                  className="p-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
-                  aria-label="Profile options"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
-                {showProfileMenu && (
-                  <div className="absolute right-0 mt-1.5 w-48 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-xl py-1.5 z-30">
-                    <button
-                      type="button"
-                      onClick={handleCopyProfileLink}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] flex items-center gap-2"
-                    >
-                      <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      <span>Copy profile link</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowProfileMenu(false);
-                        if (!isAuthenticated) {
-                          openAuthModal();
-                          return;
-                        }
-                        setIsReportOpen(true);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 flex items-center gap-2"
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                      <span>Report {isVendor ? 'store' : 'profile'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowProfileMenu(false);
-                        if (!isAuthenticated) {
-                          openAuthModal();
-                          return;
-                        }
-                        setIsConfirmBlockOpen(true);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-500 hover:bg-rose-500/10 flex items-center gap-2"
-                    >
-                      <ShieldBan className="w-3.5 h-3.5" />
-                      <span>Block {isVendor ? 'store' : 'account'}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+              {/* Share Button */}
+              <button
+                type="button"
+                onClick={handleCopyProfileLink}
+                className="py-2 px-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold text-[var(--text-main)] hover:bg-[var(--bg-secondary)]/80 transition-colors inline-flex items-center justify-center gap-1.5"
+                aria-label="Share profile"
+                title="Share profile"
+              >
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Share</span>
+              </button>
             </>
           )}
         </div>
+
+        {/* Highlights Strip (ONLY rendered when real API highlights exist) */}
+        {!isBlocked && !isLocked && realHighlights.length > 0 && (
+          <div className="flex items-center gap-3 overflow-x-auto pt-1 pb-1 no-scrollbar">
+            {realHighlights.map((hl, idx) => (
+              <div key={hl.id || idx} className="flex flex-col items-center gap-1 shrink-0 w-16">
+                <div className="w-14 h-14 rounded-full p-0.5 border border-[var(--border-line)] bg-[var(--bg-secondary)] overflow-hidden">
+                  <SafeImage
+                    src={hl.coverUrl || hl.image || hl.thumbnailUrl}
+                    alt={hl.title || hl.label || 'Highlight'}
+                    placeholderType="store"
+                    className="w-full h-full rounded-full object-cover"
+                    targetWidth={112}
+                  />
+                </div>
+                <span className="text-[10px] font-medium text-[var(--text-muted)] truncate w-full text-center">
+                  {hl.title || hl.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Inline Block Confirmation */}
         {isConfirmBlockOpen && (
@@ -1204,7 +1310,7 @@ export const UnifiedProfileView = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {listings.map((item) => {
+                  {listings.map((item, idx) => {
                     const itemTitle = item.title || item.name || 'Product';
                     const itemThumb = item.thumbnailUrl || item.image || item.imageUrl || null;
                     const itemPrice = item.price != null ? Number(item.price) : 0;
@@ -1229,6 +1335,10 @@ export const UnifiedProfileView = ({
                             placeholderType="product"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             iconClassName="w-7 h-7"
+                            priority={idx < 3}
+                            targetWidth={400}
+                            widths={[240, 480]}
+                            sizes="(max-width: 640px) 46vw, 280px"
                           />
                           {itemDiscount && (
                             <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[var(--brand-primary)] text-white shadow-xs">
@@ -1303,13 +1413,7 @@ export const UnifiedProfileView = ({
               ) : (
                 <div className="grid grid-cols-3 gap-1 sm:gap-2">
                   {posts.map((p, idx) => {
-                    const postThumb =
-                      p.mediaItems?.[0]?.mediaAsset?.thumbnailUrl ||
-                      p.mediaItems?.[0]?.mediaAsset?.url ||
-                      p.mediaUrl ||
-                      p.image ||
-                      p.imageUrl ||
-                      null;
+                    const postThumb = extractPostPosterUrl(p);
                     return (
                       <button
                         type="button"
@@ -1324,6 +1428,10 @@ export const UnifiedProfileView = ({
                           placeholderType="product"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           iconClassName="w-5 h-5"
+                          priority={idx < 3}
+                          targetWidth={360}
+                          widths={[240, 480]}
+                          sizes="(max-width: 640px) 32vw, 280px"
                         />
                         {p.postType === 'REEL_VIDEO' && (
                           <div className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60 text-white">
@@ -1348,11 +1456,7 @@ export const UnifiedProfileView = ({
               ) : (
                 <div className="grid grid-cols-3 gap-1 sm:gap-2">
                   {wynks.map((w, idx) => {
-                    const thumb =
-                      w.mediaItems?.[0]?.mediaAsset?.thumbnailUrl ||
-                      w.mediaItems?.[0]?.mediaAsset?.url ||
-                      w.thumbnail ||
-                      null;
+                    const thumb = extractPostPosterUrl(w);
                     return (
                       <div
                         key={w.id || idx}
@@ -1368,6 +1472,10 @@ export const UnifiedProfileView = ({
                           placeholderType="reel"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           iconClassName="w-6 h-6"
+                          priority={idx < 3}
+                          targetWidth={360}
+                          widths={[240, 480]}
+                          sizes="(max-width: 640px) 32vw, 280px"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-2">
                           <span className="text-[10px] font-bold text-white line-clamp-1">
@@ -1397,13 +1505,7 @@ export const UnifiedProfileView = ({
                 <div className="grid grid-cols-3 gap-1 sm:gap-2">
                   {savedItems.map((s, idx) => {
                     const postObj = s.post || s;
-                    const savedThumb =
-                      postObj.mediaItems?.[0]?.mediaAsset?.thumbnailUrl ||
-                      postObj.mediaItems?.[0]?.mediaAsset?.url ||
-                      postObj.mediaUrl ||
-                      postObj.image ||
-                      postObj.thumbnail ||
-                      null;
+                    const savedThumb = extractPostPosterUrl(postObj);
                     return (
                       <button
                         type="button"
@@ -1420,6 +1522,10 @@ export const UnifiedProfileView = ({
                           placeholderType="product"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           iconClassName="w-5 h-5"
+                          priority={idx < 3}
+                          targetWidth={360}
+                          widths={[240, 480]}
+                          sizes="(max-width: 640px) 32vw, 280px"
                         />
                         <div className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60 text-[var(--brand-primary)]">
                           <Bookmark className="w-3 h-3 fill-[var(--brand-primary)]" />
