@@ -167,6 +167,7 @@ describe('WYNKIE SHOP — Priority 7: Cart, Coupons & Appendix D Checkout', () =
 
     await waitFor(() => {
       expect(screen.getByText('Organic Whole Milk 1L')).toBeInTheDocument();
+      expect(screen.getByLabelText('Promo code')).not.toBeDisabled();
     });
 
     // Personal cart must NOT show ACTIVE GROUP banner; shows MRP strike-through & low stock badge
@@ -178,6 +179,9 @@ describe('WYNKIE SHOP — Priority 7: Cart, Coupons & Appendix D Checkout', () =
     cartService.applyCoupon.mockRejectedValueOnce(new Error('Coupon code "BADCODE" was not found.'));
     const input = screen.getByLabelText('Promo code');
     fireEvent.change(input, { target: { value: 'BADCODE' } });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Apply' })).not.toBeDisabled();
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => {
