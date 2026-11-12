@@ -624,4 +624,140 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
     assert.equal(repeated.session.sessionId, result.session.sessionId);
     assert.equal(repeated.user.id, existingUserId);
   });
+
+  it('handles 2 simultaneous bootstrap requests for a previously unseen user without P2002', async () => {
+    const newAuthId = crypto.randomUUID();
+    const email = 'new.unseen.user@wynkie.in';
+    const sessionId = crypto.randomUUID();
+
+    const tokenPayload = {
+      userId: newAuthId,
+      email,
+      sessionId,
+      userMetadata: { full_name: 'Unseen User' },
+      appMetadata: { provider: 'google' },
+    };
+
+    const [b1, b2] = await Promise.all([
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+    ]);
+
+    assert.equal(b1.user.id, b2.user.id);
+    assert.equal(b1.session.sessionId, b2.session.sessionId);
+    assert.equal(users.size, 1);
+  });
+
+  it('handles 2 simultaneous bootstrap requests for an existing user without duplicate rows', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const email = 'existing.concurrent@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email,
+      displayName: 'Pre-existing Member',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    const tokenPayload = {
+      userId: googleAuthId,
+      email,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Existing Member Google' },
+      appMetadata: { provider: 'google' },
+    };
+
+    const [b1, b2] = await Promise.all([
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+      authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' }),
+    ]);
+
+    assert.equal(b1.user.id, existingUserId);
+    assert.equal(b2.user.id, existingUserId);
+    assert.equal(users.size, 1);
+  });
+
+  it('strictly prevents revoked AuthSession from being revived by repeated bootstrap', async () => {
+    const userId = crypto.randomUUID();
+    const supabaseSessionId = crypto.randomUUID();
+
+    users.set(userId, {
+      id: userId,
+      email: 'revocation.test@wynkie.in',
+      displayName: 'Revocation Test User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    const tokenPayload = {
+      userId,
+      email: 'revocation.test@wynkie.in',
+      sessionId: supabaseSessionId,
+      userMetadata: { full_name: 'Revocation Test User' },
+      appMetadata: { provider: 'google' },
+    };
+
+    // 1. Initial bootstrap
+    const b1 = await authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' });
+    assert.ok(b1.session.sessionId);
+
+    // 2. User logs out -> session is revoked
+    await authService.sessionService.revokeSession(userId, b1.session.sessionId, 'USER_LOGOUT');
+
+    // 3. Repeated bootstrap with the same token/session MUST FAIL and NEVER un-revoke
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({ tokenPayload, deviceType: 'WEB' });
+      },
+      (err) => err.code === 'SESSION_REVOKED' || /Session has been revoked/i.test(err.message)
+    );
+
+    // Verify session in store remains strictly revoked
+    const stored = sessions.get(b1.session.sessionId);
+    assert.equal(stored.isRevoked, true);
+  });
+
+  it('creates a fresh valid session for a legitimate new login after previous session revocation', async () => {
+    const userId = crypto.randomUUID();
+    const oldSupabaseSessionId = crypto.randomUUID();
+    const newSupabaseSessionId = crypto.randomUUID();
+
+    users.set(userId, {
+      id: userId,
+      email: 'newlogin@wynkie.in',
+      displayName: 'Re-login User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // 1. Old session created and revoked
+    const oldPayload = {
+      userId,
+      email: 'newlogin@wynkie.in',
+      sessionId: oldSupabaseSessionId,
+      userMetadata: { full_name: 'Re-login User' },
+      appMetadata: { provider: 'google' },
+    };
+    const bOld = await authService.bootstrapSession({ tokenPayload: oldPayload, deviceType: 'WEB' });
+    await authService.sessionService.revokeSession(userId, bOld.session.sessionId, 'USER_LOGOUT');
+
+    // 2. User signs in again: Supabase issues new sessionId
+    const newPayload = {
+      userId,
+      email: 'newlogin@wynkie.in',
+      sessionId: newSupabaseSessionId,
+      userMetadata: { full_name: 'Re-login User' },
+      appMetadata: { provider: 'google' },
+    };
+    const bNew = await authService.bootstrapSession({ tokenPayload: newPayload, deviceType: 'WEB' });
+
+    assert.notEqual(bNew.session.sessionId, bOld.session.sessionId, 'New login must produce distinct session ID');
+    assert.equal(sessions.get(bNew.session.sessionId).isRevoked, false, 'New session must be active');
+    assert.equal(sessions.get(bOld.session.sessionId).isRevoked, true, 'Old session must remain revoked');
+  });
 });

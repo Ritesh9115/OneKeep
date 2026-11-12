@@ -90,12 +90,22 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
 
       // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
       if (!userContext && tokenPayload) {
+        const rawPayload = tokenPayload.rawPayload || {};
+        const isEmailVerified = Boolean(
+          rawPayload.email_confirmed_at ||
+          tokenPayload.appMetadata?.provider === 'google' ||
+          rawPayload.user_metadata?.email_verified === true
+        );
+        const isPhoneVerified = Boolean(rawPayload.phone_confirmed_at);
+
         const bootstrappedUser = await userRepo.bootstrapUserFromAuth({
           authId,
           email: tokenPayload.email,
           phoneNumber: tokenPayload.phoneNumber,
           displayName: tokenPayload.userMetadata?.display_name || tokenPayload.userMetadata?.full_name,
           provider: tokenPayload.appMetadata?.provider || 'email',
+          isEmailVerified,
+          isPhoneVerified,
         });
         userContext = await userRepo.findUserWithRolesAndPermissions(bootstrappedUser?.id || authId);
       }

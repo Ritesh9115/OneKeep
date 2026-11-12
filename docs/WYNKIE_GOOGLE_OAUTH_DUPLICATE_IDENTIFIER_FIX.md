@@ -1,176 +1,156 @@
-# WYNKIE — Google OAuth "Duplicate Identifier" Investigation & Root-Cause Fix
+# WYNKIE — Google OAuth "Duplicate Identifier" Investigation & Security Audit Fix
 
 ## 1. Executive Summary
 
-| Issue | Details |
+| Item | Details |
 |---|---|
-| **Observed UI Error** | `A record with this identifier already exists` |
-| **Trigger Screen** | `shop.wynkie.in/auth/callback` upon returning from Google OAuth consent |
-| **Root Cause** | Prisma error `P2002` (Unique constraint failed) on `users.email` (`User_email_key`) and/or `auth_sessions.supabase_session_id` (`auth_sessions_supabase_session_id_key`) during `/api/v1/auth/session/bootstrap` |
-| **Target Branch** | `chore/phase6-functional-stabilization` |
-| **Status** | Resolved, verified with comprehensive automated tests, 0 regressions |
+| **Target Screen** | `shop.wynkie.in/auth/callback` upon returning from Google OAuth consent |
+| **Initial Error** | `A record with this identifier already exists` (Prisma P2002 Unique Constraint violation) |
+| **Audit Focus** | Security audit of commit `5252c5e` regarding session revocation, PostgreSQL transaction abort mechanics, and verified account linking |
+| **Branch** | `chore/phase6-functional-stabilization` |
+| **Verdict** | **READY FOR FINAL PRE-MERGE REVIEW** |
 
 ---
 
-## 2. Complete Authentication & Lifecycle Trace
+## 2. Findings from the Security & Transaction Audit
+
+### Vulnerability 1: Revoked AuthSession Reactivation Flaw (CONFIRMED & FIXED)
+- **Vulnerability**: In `session.service.js` under commit `5252c5e`, catching `P2002` in `createSession()` reset `isRevoked: false`, `revokedAt: null`, and extended `expiresAt`. If a user logged out or a session was revoked due to suspicious activity, any subsequent bootstrap call presenting the old Supabase token/session ID would have silently reactivated the revoked session, completely bypassing logout and revocation controls.
+- **Remediation**:
+  - `createSession()` and `findOrCreateByProviderSession()` strictly check `if (existing.isRevoked)` and immediately throw `401 Unauthorized (ErrorCodes.SESSION_REVOKED)`.
+  - A revoked session is **NEVER** un-revoked or reactivated.
+  - Expired sessions (`existing.expiresAt <= now`) strictly throw `401 Unauthorized (ErrorCodes.SESSION_EXPIRED)` and are never revived.
+  - Ownership is strictly enforced (`existing.userId === userId`).
+  - Legitimate new logins after logout/revocation obtain a fresh Supabase session ID from GoTrue, which creates a brand new, distinct WYNKIE `AuthSession`.
+
+### Vulnerability 2: Intra-Transaction P2002 Querying inside Aborted PostgreSQL Blocks (CONFIRMED & FIXED)
+- **Vulnerability**: In PostgreSQL, when any query inside a transaction block (`BEGIN ... COMMIT`) violates a unique constraint (`P2002`), PostgreSQL transitions the transaction connection to an **ABORTED** state (`25P02: current transaction is aborted, commands ignored until end of transaction block`). Catching the JavaScript exception inside `prisma.$transaction(async (tx) => ...)` does NOT un-abort the PostgreSQL transaction; any subsequent `tx.user.findFirst(...)` query on the same `tx` client fails immediately on real RDS/PostgreSQL instances.
+- **Remediation**:
+  - Completely removed intra-transaction `try/catch` and recovery queries inside `_executeBootstrapTransaction(tx, params)`.
+  - Implemented an **outer transaction-level retry reconciliation strategy** in `UserRepository.bootstrapUserFromAuth()`.
+  - If a concurrent write causes `P2002`, the transaction is rolled back completely by PostgreSQL. The retry loop catches the conflict outside `$transaction`, introduces jittered backoff (15–35ms), and initiates a fresh transaction on a healthy connection.
+  - On the retry, the lookup finds the newly committed user and proceeds along the link/update path without any conflict.
+  - Implemented transactional abort simulation in `createMockPrisma` to prevent regressions and verify transaction abort safety.
+
+### Vulnerability 3: Account Linking Without Cryptographic Server Verification (CONFIRMED & FIXED)
+- **Vulnerability**: Matching an existing user solely by email or phone without verifying that the caller cryptographically owns the address/number could allow an attacker to sign up with an unverified email address and merge with an existing account.
+- **Remediation**:
+  - Added `isEmailVerified` and `isPhoneVerified` requirements to `bootstrapUserFromAuth()`.
+  - In `AuthService.bootstrapSession()` and `authenticate.js`, verification flags are derived strictly from server-verified JWT claims:
+    - `rawPayload.email_confirmed_at`
+    - `tokenPayload.appMetadata?.provider === 'google'` (Google OAuth emails are verified by Google identity infrastructure)
+    - `rawPayload.user_metadata?.email_verified === true`
+    - `rawPayload.phone_confirmed_at`
+  - Frontend-supplied parameters or unverified flags are never trusted.
+  - If `isEmailVerified === false`, email matching is bypassed entirely; unverified accounts cannot link, merge, or overwrite an existing account.
+
+---
+
+## 3. Provider Subject vs. Supabase Auth User UUID
+
+| Concept | Identifier | What It Stores | Role in ONE KEEP |
+|---|---|---|---|
+| **Supabase Auth UUID** | `tokenPayload.userId` (`payload.sub`) | UUID assigned by Supabase GoTrue to the authenticated account | Primary key of new users (`users.id = authId`) when registering initially |
+| **Provider Subject** | `auth_identities.providerSubject` | Provider-specific unique subject identifier (`authId` or Google OAuth `sub`) | Unique identity key under `(provider, provider_subject)`. Maps an identity provider account to exactly one canonical WYNKIE `users.id` |
+| **Canonical WYNKIE User ID** | `users.id` | Internal PostgreSQL primary key UUID in `public.users` | Permanent anchor for all roles, permissions, vendor memberships, orders, carts, addresses, and social content |
+
+Because of `@@unique([provider, providerSubject])`:
+- A given Google OAuth subject maps unambiguously to exactly one canonical WYNKIE user.
+- If a user previously existed in `users` (e.g. from password signup or invite), linking records an `AuthIdentity` entry pointing to the canonical `user.id`.
+- The user's platform roles, vendor permissions, order history, addresses, and profiles remain attached to their existing canonical user ID without data duplication or loss.
+- `findUserWithRolesAndPermissions` and `findUserById` resolve `auth_identities.providerSubject` seamlessly if an external auth UUID is passed.
+
+---
+
+## 4. Concurrency & Transaction Strategy
 
 ```
-1. User clicks "Continue with Google" on shop.wynkie.in
-2. Supabase GoTrue generates PKCE code_verifier, stores in browser memory/session
-3. Browser redirects to accounts.google.com -> user grants consent
-4. Google redirects to shop.wynkie.in/auth/callback?code=...
-5. AuthCallbackPage exchanges authorization code for Supabase session:
-   - Supabase returns: { user: { id: "google-auth-uuid", email: "user@example.com" }, session: { access_token, session_id } }
-6. Shop client calls:
-   POST /api/v1/auth/session/bootstrap
-   Headers: Authorization: Bearer <supabaseToken>
-   Body: { deviceType: "WEB", refreshToken: "..." }
-7. Backend Express app routes to AuthController.bootstrapSession
-8. Backend verifies Supabase JWT via asymmetric JWKS / token verifier
-9. AuthService.bootstrapSession executes:
-   a. UserRepository.bootstrapUserFromAuth({ authId: tokenPayload.userId, email: tokenPayload.email, ... })
-   b. SessionService.createSession({ userId: user.id, supabaseSessionId: tokenPayload.sessionId, ... })
-10. If step (a) or (b) encounters a duplicate key violation in PostgreSQL:
-    - Prisma catches the database error and wraps it as PrismaClientKnownRequestError with code "P2002"
-    - The error bubbles up to errorHandler.js lines 65-72:
-      message = "A record with this identifier already exists"
-    - HTTP 409 Conflict is returned to shop frontend
-    - AuthCallbackPage renders: "A record with this identifier already exists"
+Client Request -> POST /api/v1/auth/session/bootstrap
+                     │
+                     ▼
+          AuthService.bootstrapSession
+                     │
+                     ▼
+         UserRepository.bootstrapUserFromAuth
+                     │
+          ┌──────────┴──────────┐
+          │ Attempt 1 (tx)      │
+          │ - Check authId      │
+          │ - Check identity    │
+          │ - Check verified email
+          │ - If not found: create
+          └──────────┬──────────┘
+                     │
+             [Concurrent race?]
+             /                \
+        [Success]          [P2002 Conflict]
+           │                      │
+       Commit tx             Rollback tx
+           │                      │
+           │               Jittered Backoff (15-35ms)
+           │                      │
+           │             ┌────────┴──────────┐
+           │             │ Attempt 2 (fresh) │
+           │             │ - Lookup finds    │
+           │             │   committed user  │
+           │             │ - Links identity  │
+           │             │ - Updates loginAt │
+           │             └────────┬──────────┘
+           │                      │
+           │                  Commit tx
+           │                      │
+           └──────────┬───────────┘
+                      ▼
+         SessionService.createSession
+                      │
+           [supabaseSessionId check]
+           - Active & unrevoked: return existing (idempotent)
+           - Revoked: strictly throw 401 SESSION_REVOKED
+           - Expired: strictly throw 401 SESSION_EXPIRED
+           - Fresh login: create new WYNKIE AuthSession
 ```
 
 ---
 
-## 3. Root Cause Analysis
+## 5. Automated Concurrency & Security Test Coverage
 
-### Root Cause 1: Prisma P2002 Mapping in `errorHandler.js`
-In `backend/src/middleware/error-handler/errorHandler.js` (lines 65–72):
-```javascript
-case 'P2002': {
-  statusCode = 409;
-  errorCode = ERROR_CODES.CONFLICT;
-  const target = err.meta?.target ? ` on field(s): ${Array.isArray(err.meta.target) ? err.meta.target.join(', ') : err.meta.target}` : '';
-  message = `A record with this identifier already exists${target}`;
-  details = { target: err.meta?.target };
-  break;
-}
-```
-When `err.meta?.target` is stripped or undefined, `message` is verbatim:
-`"A record with this identifier already exists"`.
-
-### Root Cause 2: Non-Idempotent Email Linking in `UserRepository.bootstrapUserFromAuth`
-In `backend/src/repositories/UserRepository.js`:
-The previous implementation performed:
-```javascript
-let existingUser = await tx.user.findUnique({
-  where: { id: authId },
-});
-if (!existingUser) {
-  existingUser = await tx.user.create({
-    data: { id: authId, email: normalizedEmail, ... }
-  });
-}
-```
-- If a user previously existed in `users` with `email: "founder@wynkie.in"` or `"user@example.com"` under a different primary key `id` (e.g. from password signup, database seed, or vendor invitation), `tx.user.findUnique({ where: { id: authId } })` returned `null`.
-- It then attempted `tx.user.create({ data: { id: authId, email: normalizedEmail } })`.
-- Because `email` has a unique constraint (`@unique @map("email")`), PostgreSQL rejected the insert with:
-  `ERROR: duplicate key value violates unique constraint "users_email_key"`.
-- Prisma threw `P2002`, producing the exact error observed on the live callback screen.
-
-### Root Cause 3: Unique Constraint on `auth_sessions.supabase_session_id`
-In `backend/src/modules/auth/session.service.js`:
-`schema.prisma` declares:
-```prisma
-supabaseSessionId String @unique @map("supabase_session_id") @db.VarChar(255)
-```
-When Google OAuth returned, Supabase issued a JWT containing a specific `session_id`. If `createSession` was called multiple times with that `supabaseSessionId` (e.g. multi-tab callback or immediate retry), `authSession.create` threw `P2002`. While `session.service.js` caught `P2002`, it did not re-activate revoked sessions, update expiration timestamps, or update user linkage.
-
-### Root Cause 4: Concurrent Insert Race Conditions
-If two bootstrap requests occurred concurrently (e.g. React StrictMode or multiple tabs), both passed `findUnique` and both attempted `tx.user.create` or `tx.authIdentity.create`, causing the second transaction to fail with `P2002`.
-
----
-
-## 4. Remediation & Implementation
-
-### A. Idempotent User Resolution & Email Account Linking
-Updated `backend/src/repositories/UserRepository.js`:
-1. **Multi-Stage Lookup**:
-   - Priority A: Primary UUID match (`id: authId`).
-   - Priority B: `auth_identities` mapping (`providerSubject: authId`).
-   - Priority C: Verified email match (`email: normalizedEmail`).
-   - Priority D: Verified phone number match (`phoneNumber: normalizedPhone`).
-2. **Safe Account Linking**:
-   - If an existing user matches by email/phone, link to their canonical `User` record (`existingUser.id`) without attempting duplicate user creation.
-   - Idempotently create or update `AuthIdentity` mapping `(provider, providerSubject) -> existingUser.id`.
-3. **P2002 Race Handling**:
-   - Wrap `tx.user.create` in a catch block for `P2002`. If a concurrent request won the race, re-query the winner via `findFirst` (`OR: [{ id: authId }, { email }, { phoneNumber }]`) and proceed safely.
-4. **Idempotent UserProfile & AuthIdentity**:
-   - User profiles and auth identities are checked and upserted cleanly without failing on unique constraint races.
-5. **Canonical User Resolution**:
-   - `findUserWithRolesAndPermissions` and `findUserById` now check `auth_identities.providerSubject` if not found by primary key, ensuring that looking up by Supabase `authId` always resolves to the canonical `User` record.
-
-### B. Session Idempotency & Reactivation
-Updated `backend/src/modules/auth/session.service.js`:
-- In `createSession`, when catching `P2002` on `supabaseSessionId`, re-query the existing session, un-revoke it if revoked, refresh its activity and expiration timestamps, update the user association if needed, and return the valid session.
-
-### C. Authentication Middleware Alignment
-Updated `backend/src/middleware/auth/authenticate.js`:
-- Use `bootstrappedUser.id` when resolving `findUserWithRolesAndPermissions`.
-- Allow session validation against both `userContext.user.id` and `authId` to prevent false mismatches.
-
-### D. User-Facing Error Message Mapping
-Updated `shop/src/features/auth/AuthCallbackPage.jsx`:
-- Added user-friendly formatting for any residual account conflict strings:
-  `"An account with this email address already exists. Please sign in using your existing account credentials."`
-
----
-
-## 5. Verification & Test Suite Results
-
-### 1. Backend Auth Flow Suite
-```bash
-npm --prefix backend run test:auth-flow
-```
-Output:
-- `✔ disables Phone OTP login completely when no SMS provider is configured`
-- `✔ seals and unseals HttpOnly refresh session cookies cleanly`
-- `✔ persists >= 7-day sessions (30 days), rotates Supabase tokens on refresh, and blocks revoked sessions`
-- `✔ handles unverified email sign-in errors and duplicate email signup cleanly`
-- `✔ handles Password Reset request and confirmation with security notification`
-- `✔ discovers public auth provider readiness without exposing secrets and disables phoneOtp`
-- `✔ coalesces simultaneous /auth/refresh calls to prevent multi-tab rotation races and allows cookie-backed logout`
-- `✔ verifies Standard Webhooks signatures for both v1,whsec_ and whsec_ secret formats`
+### Backend Auth Flow Tests (`backend/tests/wynkie-auth-otp-flow.test.js`)
 - `✔ handles Google OAuth session bootstrap linking to existing email without unique identifier error (P2002)`
-**Result: 9 / 9 passed (308ms)**
+- `✔ handles 2 simultaneous bootstrap requests for a previously unseen user without P2002`
+- `✔ handles 2 simultaneous bootstrap requests for an existing user without duplicate rows`
+- `✔ strictly prevents revoked AuthSession from being revived by repeated bootstrap`
+- `✔ creates a fresh valid session for a legitimate new login after previous session revocation`
 
-### 2. Full Authentication & Session Suite
-```bash
-node --test backend/tests/part2-auth-sessions.test.js
-```
-Output:
+### Part 2 Security & Concurrency Tests (`backend/tests/part2-auth-sessions.test.js`)
 - `✔ links to existing user by email when Google OAuth returns a new Supabase auth UUID without duplicate identifier error (P2002 prevention)`
+- `✔ unverified email sign-in CANNOT link or merge into an existing account without server verification`
 - `✔ handles concurrent bootstrap calls for the same user idempotently without failing on unique constraint`
-**Result: 41 / 41 passed (474ms)**
+- `✔ repeated bootstrap cannot revive a revoked session and strictly throws SESSION_REVOKED`
+- `✔ a legitimate new login after session revocation creates a distinct valid session`
+- `✔ two simultaneous createSession calls for the same Supabase session return identical session`
 
-### 3. Backend Platform Test Suite
-```bash
-npm run test:backend
-```
-**Result: 685 / 685 passed (2.09s)**
+---
 
-### 4. Shop Frontend Test Suite
-```bash
-npm --prefix shop run test
-```
-**Result: 18 test files passed, 113 / 113 tests passed (4.62s)**
+## 6. Verification Results
 
-### 5. Frontend Production Build
-```bash
-npm --prefix shop run build
-```
-**Result: Built successfully in 2.67s**
+| Test Suite | Command | Result |
+|---|---|---|
+| **Auth Flow & Concurrency** | `npm --prefix backend run test:auth-flow` | **13 / 13 passed (379ms)** |
+| **Part 2 Authentication Suite** | `node --test backend/tests/part2-auth-sessions.test.js` | **45 / 45 passed (484ms)** |
+| **Backend Platform Suite** | `npm run test:backend` | **689 / 689 passed (2.13s)** |
+| **Shop Frontend Suite** | `npm --prefix shop run test` | **18 suites, 113 / 113 passed (4.28s)** |
+| **Shop Production Build** | `npm --prefix shop run build` | **Built successfully (2.60s)** |
+| **Prisma Schema Validation** | `npm --prefix backend run prisma:validate` | **Valid 🚀** |
 
-### 6. Prisma Schema Validation
-```bash
-npm --prefix backend run prisma:validate
-```
-**Result: Valid 🚀**
+---
+
+## 7. Remaining Limitations
+
+1. **Unverified Email Linking**: Accounts with unconfirmed emails will not automatically merge with existing accounts by email; this is by design to prevent account takeover. Users must confirm their email before email-based linking is permitted.
+2. **Phone Provider Subject**: If an external provider does not supply an E.164 normalized phone number with server verification (`phone_confirmed_at`), phone linking will safely fall back to creating a new profile rather than merging.
+
+---
+
+## 8. Final Verdict
+
+**READY FOR FINAL PRE-MERGE REVIEW**

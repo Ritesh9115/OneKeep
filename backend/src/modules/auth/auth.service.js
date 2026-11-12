@@ -171,6 +171,14 @@ class AuthService {
 
     const authId = tokenPayload.userId;
 
+    const rawPayload = tokenPayload.rawPayload || {};
+    const isEmailVerified = Boolean(
+      rawPayload.email_confirmed_at ||
+      tokenPayload.appMetadata?.provider === 'google' ||
+      rawPayload.user_metadata?.email_verified === true
+    );
+    const isPhoneVerified = Boolean(rawPayload.phone_confirmed_at);
+
     // 1. Ensure canonical user exists in public.users
     const user = await this.userRepo.bootstrapUserFromAuth({
       authId,
@@ -178,6 +186,8 @@ class AuthService {
       phoneNumber: tokenPayload.phoneNumber,
       displayName: tokenPayload.userMetadata?.display_name || tokenPayload.userMetadata?.full_name,
       provider: tokenPayload.appMetadata?.provider || 'email',
+      isEmailVerified,
+      isPhoneVerified,
     });
 
     if (user.isSuspended) {
@@ -195,10 +205,9 @@ class AuthService {
     });
 
     // 3. Verified-Signup Welcome Email (Dispatched exactly once per user via PostgreSQL idempotency)
-    const rawPayload = tokenPayload.rawPayload || {};
-    const isEmailVerified = Boolean(rawPayload.email_confirmed_at || user.emailVerifiedAt);
+    const canReceiveWelcome = Boolean(user.email && (rawPayload.email_confirmed_at || user.emailVerifiedAt));
 
-    if (user.email && isEmailVerified) {
+    if (canReceiveWelcome) {
       await this._ensureWelcomeEmailSent(user, rawPayload.email_confirmed_at);
     }
 

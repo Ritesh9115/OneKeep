@@ -283,99 +283,91 @@ class UserRepository {
    * @param {string} [params.provider='email']
    * @returns {Promise<Object>} The canonical User record
    */
-  async bootstrapUserFromAuth({
+  /**
+   * Internal transactional execution for user bootstrap.
+   * If a unique constraint fails, PostgreSQL aborts the transaction cleanly.
+   * Reconciliation happens via the outer retry loop in bootstrapUserFromAuth.
+   * 
+   * @private
+   */
+  async _executeBootstrapTransaction(tx, {
     authId,
-    email = null,
-    phoneNumber = null,
-    displayName = null,
-    provider = 'email',
+    normalizedEmail,
+    normalizedPhone,
+    displayName,
+    provider,
+    isEmailVerified,
+    isPhoneVerified,
   }) {
-    if (!authId) {
-      throw new AppError('authId is required for user bootstrap', 400, ErrorCodes.BAD_REQUEST);
-    }
+    // 1. Check if user already exists:
+    // Priority A: Direct primary key match on authId (standard path)
+    let existingUser = await tx.user.findUnique({
+      where: { id: authId },
+    });
 
-    const normalizedEmail = email ? email.trim().toLowerCase() : null;
-    const normalizedPhone = phoneNumber ? phoneNumber.trim() : null;
-
-    return this.prisma.$transaction(async (tx) => {
-      // 1. Check if user already exists:
-      // Priority A: Direct primary key match on authId (standard path)
-      let existingUser = await tx.user.findUnique({
-        where: { id: authId },
+    // Priority B: Check if auth_identities maps this providerSubject to a user
+    if (!existingUser && tx.authIdentity) {
+      const identity = await tx.authIdentity.findFirst({
+        where: { provider, providerSubject: authId },
+        select: { userId: true },
       });
 
-      // Priority B: Check if auth_identities maps this providerSubject to a user
-      if (!existingUser && tx.authIdentity) {
-        const identity = await tx.authIdentity.findFirst({
-          where: { provider, providerSubject: authId },
-          select: { userId: true },
-        }).catch(() => null);
-
-        if (identity?.userId) {
-          existingUser = await tx.user.findUnique({
-            where: { id: identity.userId },
-          });
-        }
-      }
-
-      // Priority C: Check by verified email address (links accounts cleanly without unique collision)
-      if (!existingUser && normalizedEmail) {
+      if (identity?.userId) {
         existingUser = await tx.user.findUnique({
-          where: { email: normalizedEmail },
+          where: { id: identity.userId },
         });
       }
+    }
 
-      // Priority D: Check by verified phone number
-      if (!existingUser && normalizedPhone) {
-        existingUser = await tx.user.findUnique({
-          where: { phoneNumber: normalizedPhone },
+    // Priority C: Check by SERVER-VERIFIED email address
+    // Strict invariant: Only link to an existing account if email is verified by identity provider/server
+    if (!existingUser && normalizedEmail && isEmailVerified) {
+      existingUser = await tx.user.findUnique({
+        where: { email: normalizedEmail },
+      });
+    }
+
+    // Priority D: Check by SERVER-VERIFIED phone number
+    if (!existingUser && normalizedPhone && isPhoneVerified) {
+      existingUser = await tx.user.findUnique({
+        where: { phoneNumber: normalizedPhone },
+      });
+    }
+
+    if (!existingUser) {
+      // Create the user with the exact Supabase Auth UUID as primary key
+      existingUser = await tx.user.create({
+        data: {
+          id: authId,
+          email: normalizedEmail,
+          emailVerifiedAt: normalizedEmail && isEmailVerified ? new Date() : null,
+          phoneNumber: normalizedPhone,
+          phoneVerifiedAt: normalizedPhone && isPhoneVerified ? new Date() : null,
+          displayName: displayName || (normalizedEmail ? normalizedEmail.split('@')[0] : 'User'),
+          isActive: true,
+          isSuspended: false,
+          lastLoginAt: new Date(),
+        },
+      });
+
+      if (tx.userProfile) {
+        await tx.userProfile.create({
+          data: {
+            userId: authId,
+            preferredLanguage: 'en',
+            notificationEmail: Boolean(normalizedEmail),
+            notificationSms: Boolean(normalizedPhone),
+          },
         });
       }
-
-      if (!existingUser) {
-        // Create the user with the exact Supabase Auth UUID as primary key
-        try {
-          existingUser = await tx.user.create({
-            data: {
-              id: authId,
-              email: normalizedEmail,
-              emailVerifiedAt: normalizedEmail ? new Date() : null,
-              phoneNumber: normalizedPhone,
-              phoneVerifiedAt: normalizedPhone ? new Date() : null,
-              displayName: displayName || (normalizedEmail ? normalizedEmail.split('@')[0] : 'User'),
-              isActive: true,
-              isSuspended: false,
-              lastLoginAt: new Date(),
-            },
-          });
-        } catch (err) {
-          if (err.code === 'P2002' || (err.message && err.message.includes('unique constraint'))) {
-            // Concurrent race or collision: re-fetch the user that won the race
-            existingUser = await tx.user.findFirst({
-              where: {
-                OR: [
-                  { id: authId },
-                  ...(normalizedEmail ? [{ email: normalizedEmail }] : []),
-                  ...(normalizedPhone ? [{ phoneNumber: normalizedPhone }] : []),
-                ],
-              },
-            });
-            if (!existingUser) {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
-      }
-
-      // 2. Ensure lastLoginAt and missing profile fields are updated
+    } else {
+      // Update last login timestamp and optional missing fields
       const updateData = { lastLoginAt: new Date() };
-      if (!existingUser.email && normalizedEmail) {
+      if (!existingUser.email && normalizedEmail && isEmailVerified) {
         updateData.email = normalizedEmail;
         updateData.emailVerifiedAt = new Date();
       }
-      if (!existingUser.phoneNumber && normalizedPhone) {
+      if (!existingUser.phoneNumber && normalizedPhone && isPhoneVerified) {
         updateData.phoneNumber = normalizedPhone;
         updateData.phoneVerifiedAt = new Date();
       }
@@ -383,29 +375,16 @@ class UserRepository {
         updateData.displayName = displayName;
       }
 
-      try {
-        existingUser = await tx.user.update({
-          where: { id: existingUser.id },
-          data: updateData,
-        });
-      } catch (err) {
-        if (err.code === 'P2002') {
-          // Fallback to updating only lastLoginAt if an optional field conflicted
-          existingUser = await tx.user.update({
-            where: { id: existingUser.id },
-            data: { lastLoginAt: new Date() },
-          }).catch(() => existingUser);
-        } else {
-          throw err;
-        }
-      }
+      existingUser = await tx.user.update({
+        where: { id: existingUser.id },
+        data: updateData,
+      });
 
-      // 3. Ensure UserProfile exists idempotently
+      // Ensure UserProfile exists
       if (tx.userProfile) {
-        const existingProfile = await tx.userProfile.findUnique?.({
+        const existingProfile = await tx.userProfile.findUnique({
           where: { userId: existingUser.id },
-        }).catch(() => null);
-
+        });
         if (!existingProfile) {
           await tx.userProfile.create({
             data: {
@@ -414,58 +393,116 @@ class UserRepository {
               notificationEmail: Boolean(existingUser.email || normalizedEmail),
               notificationSms: Boolean(existingUser.phoneNumber || normalizedPhone),
             },
-          }).catch((err) => {
-            if (err.code !== 'P2002') {
-              // Ignore unique constraint race safely
-            }
           });
         }
       }
+    }
 
-      // 4. Ensure auth identity mapping exists
-      if (tx.authIdentity) {
-        const existingIdentity = await tx.authIdentity.findFirst({
-          where: {
+    // Ensure AuthIdentity mapping exists idempotently
+    if (tx.authIdentity) {
+      const existingIdentity = await tx.authIdentity.findFirst({
+        where: {
+          provider,
+          providerSubject: authId,
+        },
+      });
+
+      if (!existingIdentity) {
+        await tx.authIdentity.create({
+          data: {
+            userId: existingUser.id,
             provider,
             providerSubject: authId,
+            providerEmail: normalizedEmail,
+            lastAuthenticatedAt: new Date(),
           },
-        }).catch(() => null);
-
-        if (!existingIdentity) {
-          await tx.authIdentity.create({
-            data: {
-              userId: existingUser.id,
-              provider,
-              providerSubject: authId,
-              providerEmail: normalizedEmail,
-              lastAuthenticatedAt: new Date(),
-            },
-          }).catch(async (err) => {
-            if (err.code === 'P2002') {
-              await tx.authIdentity.updateMany?.({
-                where: { provider, providerSubject: authId },
-                data: {
-                  userId: existingUser.id,
-                  lastAuthenticatedAt: new Date(),
-                  providerEmail: normalizedEmail || undefined,
-                },
-              }).catch(() => {});
-            }
-          });
-        } else {
-          await tx.authIdentity.update({
-            where: { id: existingIdentity.id },
-            data: {
-              userId: existingUser.id,
-              lastAuthenticatedAt: new Date(),
-              providerEmail: normalizedEmail || existingIdentity.providerEmail,
-            },
-          }).catch(() => {});
-        }
+        });
+      } else {
+        await tx.authIdentity.update({
+          where: { id: existingIdentity.id },
+          data: {
+            userId: existingUser.id,
+            lastAuthenticatedAt: new Date(),
+            providerEmail: normalizedEmail || existingIdentity.providerEmail,
+          },
+        });
       }
+    }
 
-      return existingUser;
-    });
+    return existingUser;
+  }
+
+  /**
+   * Idempotently bootstrap or link a canonical internal user from Supabase Auth
+   * 
+   * @param {Object} params
+   * @param {string} params.authId - Supabase Auth user UUID
+   * @param {string} [params.email]
+   * @param {string} [params.phoneNumber]
+   * @param {string} [params.displayName]
+   * @param {string} [params.provider='email']
+   * @param {boolean} [params.isEmailVerified=false] - Cryptographically verified by Supabase/provider
+   * @param {boolean} [params.isPhoneVerified=false] - Cryptographically verified by Supabase/provider
+   * @returns {Promise<Object>} The canonical User record
+   */
+  async bootstrapUserFromAuth({
+    authId,
+    email = null,
+    phoneNumber = null,
+    displayName = null,
+    provider = 'email',
+    isEmailVerified = false,
+    isPhoneVerified = false,
+  }) {
+    if (!authId) {
+      throw new AppError('authId is required for user bootstrap', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const normalizedEmail = email ? email.trim().toLowerCase() : null;
+    const normalizedPhone = phoneNumber ? phoneNumber.trim() : null;
+
+    const params = {
+      authId,
+      normalizedEmail,
+      normalizedPhone,
+      displayName,
+      provider,
+      isEmailVerified,
+      isPhoneVerified,
+    };
+
+    // Retry loop with clean transaction boundaries:
+    // If a concurrent transaction commits a unique constraint in between our check and create,
+    // the failed transaction rolls back cleanly in PostgreSQL.
+    // We then retry in a fresh transaction, where the lookup will find the committed record.
+    const maxAttempts = 3;
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          return this._executeBootstrapTransaction(tx, params);
+        });
+      } catch (err) {
+        lastError = err;
+        const isConflict =
+          err.code === 'P2002' ||
+          (err.message && err.message.includes('unique constraint')) ||
+          (err.message && err.message.includes('deadlock detected')) ||
+          (err.message && err.message.includes('could not serialize access'));
+
+        if (isConflict && attempt < maxAttempts) {
+          // Jittered backoff between attempts to allow the competing transaction to commit
+          const backoffMs = attempt * 15 + Math.floor(Math.random() * 20);
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          continue;
+        }
+
+        throw err;
+      }
+    }
+
+    throw lastError;
   }
 
   /**
