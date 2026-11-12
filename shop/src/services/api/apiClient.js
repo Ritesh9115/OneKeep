@@ -17,10 +17,11 @@ export class ApiError extends Error {
 export function isValidJwt(token) {
   if (!token || typeof token !== 'string') return false;
   const trimmed = token.trim();
-  if (trimmed === '' || trimmed === 'undefined' || trimmed === 'null') return false;
-  if (trimmed.startsWith('demo_')) return true;
+  if (trimmed === '' || trimmed === 'undefined' || trimmed === 'null' || trimmed.startsWith('demo_')) {
+    return false;
+  }
   const parts = trimmed.split('.');
-  return parts.length === 3;
+  return parts.length === 3 && parts.every((part) => part.length > 0);
 }
 
 // In-memory auth token store (prevents token leakage in localStorage)
@@ -92,7 +93,7 @@ export function getGuestToken() {
   return guestCartToken;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
 
 export async function apiRequest(endpoint, options = {}) {
   const { timeoutMs = 15000, params, headers: customHeaders, ...fetchOptions } = options;
@@ -132,7 +133,11 @@ export async function apiRequest(endpoint, options = {}) {
 
   // Link signal if already provided
   if (fetchOptions.signal) {
-    fetchOptions.signal.addEventListener('abort', () => controller.abort());
+    if (fetchOptions.signal.aborted) {
+      controller.abort();
+    } else {
+      fetchOptions.signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
   }
 
   try {
@@ -179,6 +184,9 @@ export async function apiRequest(endpoint, options = {}) {
     clearTimeout(timeoutId);
 
     if (err.name === 'AbortError') {
+      if (fetchOptions.signal?.aborted) {
+        throw err;
+      }
       throw new ApiError('Request timed out or was cancelled', 'TIMEOUT', 408);
     }
 

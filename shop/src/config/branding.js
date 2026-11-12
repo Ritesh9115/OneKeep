@@ -32,6 +32,15 @@ export const BRAND_CONFIG = {
     symbolSrc: '/assets/wynkie-logo-light.png',
     symbolDarkSrc: '/assets/wynkie-logo-dark.png',
     symbolLightSrc: '/assets/wynkie-logo-light.png',
+    mascotLightSrc: '/assets/wynkie-mascot-light.png',
+    mascotDarkSrc: '/assets/wynkie-mascot-dark.png',
+    mascotFallbackSrc: '/assets/wynkie-mascot-transparent.png',
+    mascotSpriteLightSrc: '/assets/wynkie-mascot-sprite-light.png',
+    mascotSpriteDarkSrc: '/assets/wynkie-mascot-sprite-dark.png',
+    mascotRunnerLightSrc: '/assets/wynkie-mascot-runner-light.png',
+    mascotRunnerDarkSrc: '/assets/wynkie-mascot-runner-dark.png',
+    mascotSpriteFrames: 14,
+    mascotAspectRatio: '320 / 278',
     mascotVideo: '/assets/wynkie-mascot-loader-540p.mp4',
     mascotVideoFull: '/assets/wynkie-mascot-loader.mp4',
     mascotPoster: '/assets/wynkie-mascot-poster-720p.png',
@@ -47,4 +56,20 @@ export const BRAND_CONFIG = {
  */
 export function getLogoAsset(theme = 'light') {
   return theme === 'dark' ? BRAND_CONFIG.logo.symbolDarkSrc : BRAND_CONFIG.logo.symbolLightSrc;
+}
+
+/**
+ * Returns transparent mascot loader assets matched to active theme (#27)
+ * @param {string} [theme='light']
+ */
+export function getMascotAssets(theme = 'light') {
+  const isDark = theme === 'dark';
+  return {
+    spriteSrc: isDark ? BRAND_CONFIG.logo.mascotSpriteDarkSrc : BRAND_CONFIG.logo.mascotSpriteLightSrc,
+    runnerSrc: isDark ? BRAND_CONFIG.logo.mascotRunnerDarkSrc : BRAND_CONFIG.logo.mascotRunnerLightSrc,
+    staticSrc: isDark ? BRAND_CONFIG.logo.mascotDarkSrc : BRAND_CONFIG.logo.mascotLightSrc,
+    fallbackSrc: BRAND_CONFIG.logo.mascotFallbackSrc,
+    frames: BRAND_CONFIG.logo.mascotSpriteFrames,
+    aspectRatio: BRAND_CONFIG.logo.mascotAspectRatio,
+  };
 }

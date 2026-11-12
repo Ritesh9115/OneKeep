@@ -1,19 +1,24 @@
 // =========================================================================
 // WYNKIE — Comprehensive Authentication Modal
-// Real OTP (Phone / Email), Password Recovery, Google OAuth, and Dev Helpers
+// Real OTP (Phone / Email), Email/Password sign-in, Password Recovery,
+// Google OAuth (/auth/callback), and full body-scroll isolation.
 // =========================================================================
 
 import React, { useState, useEffect } from 'react';
-import { X, Phone, Mail, Lock, KeyRound, ArrowRight, Loader2, CheckCircle2 } from 'lucide-react';
+import { X, Phone, Mail, Lock, KeyRound, ArrowRight, Loader2, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { authService } from '../../services/api/authService';
 import { Logo } from '../../components/common/Logo';
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { OverlayPortal } from '../../components/ui/OverlayPortal';
 
 export const AuthModal = () => {
-  const { isAuthModalOpen, closeAuthModal, login, loginWithOtp } = useAuth();
-  const isProduction = Boolean(import.meta.env.PROD);
+  const { isAuthModalOpen, closeAuthModal, loginWithOtp, loginWithPassword } = useAuth();
+  const { zIndex } = useBodyScrollLock(Boolean(isAuthModalOpen), closeAuthModal, {
+    minZIndex: 90,
+  });
 
-  const [activeTab, setActiveTab] = useState('PHONE'); // 'PHONE' | 'EMAIL' | 'DEMO'
+  const [activeTab, setActiveTab] = useState('PHONE'); // 'PHONE' | 'EMAIL'
 
   // Phone State
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -24,9 +29,11 @@ export const AuthModal = () => {
 
   // Email State
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [emailOtp, setEmailOtp] = useState('');
+  const [emailStep, setEmailStep] = useState('ENTER_EMAIL'); // 'ENTER_EMAIL' | 'ENTER_OTP' | 'FORGOT_PASSWORD' | 'RESET_CONFIRM'
   const [newPassword, setNewPassword] = useState('');
-  const [emailStep, setEmailStep] = useState('ENTER_EMAIL'); // 'ENTER_EMAIL' | 'ENTER_OTP' | 'FORGOT_PASSWORD'
   const [emailResendTimer, setEmailResendTimer] = useState(0);
   const [devEmailOtpHint, setDevEmailOtpHint] = useState(null);
 
@@ -34,7 +41,6 @@ export const AuthModal = () => {
   const [errorMessage, setErrorMessage] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
 
-  // Countdown timers
   useEffect(() => {
     let interval;
     if (phoneResendTimer > 0) {
@@ -108,7 +114,36 @@ export const AuthModal = () => {
     }
   };
 
-  // --- EMAIL OTP & PASSWORD RECOVERY HANDLERS ---
+  // --- EMAIL PASSWORD & OTP HANDLERS ---
+  const handleEmailPasswordLogin = async (e) => {
+    e.preventDefault();
+    if (!email || !email.includes('@')) {
+      setErrorMessage('Please enter a valid email address');
+      return;
+    }
+    if (!password) {
+      setErrorMessage('Please enter your password');
+      return;
+    }
+
+    setIsLoading(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      await loginWithPassword({
+        email: email.trim(),
+        password,
+        deviceType: 'WEB',
+      });
+      closeAuthModal();
+    } catch (err) {
+      setErrorMessage(err.message || 'Invalid credentials. You can also sign in with a 1-time Email Code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleSendEmailOtp = async (e) => {
     if (e) e.preventDefault();
     if (!email || !email.includes('@')) {
@@ -192,7 +227,7 @@ export const AuthModal = () => {
 
     try {
       const res = await authService.confirmPasswordReset(email.trim(), emailOtp, newPassword);
-      setSuccessMessage(res.message || 'Password reset successful! Please log in.');
+      setSuccessMessage(res.message || 'Password reset successful! Please sign in.');
       setEmailStep('ENTER_EMAIL');
       setEmailOtp('');
       setNewPassword('');
@@ -203,58 +238,48 @@ export const AuthModal = () => {
     }
   };
 
-  // --- GOOGLE OAUTH CONFIGURATION CHECK ---
-  // Google OAuth is only enabled when explicit Google credentials/flags are provided.
-  // In staging/production where Google Client ID is not yet configured, the button is hidden/disabled.
-  const isGoogleAuthEnabled = Boolean(
-    import.meta.env.VITE_ENABLE_GOOGLE_AUTH === 'true' ||
-    import.meta.env.VITE_GOOGLE_CLIENT_ID
-  );
+  const [authProviders, setAuthProviders] = useState(null);
 
-  // --- GOOGLE OAUTH TRIGGER ---
+  useEffect(() => {
+    if (!isAuthModalOpen) return;
+    let active = true;
+    authService.getAuthProviders().then((info) => {
+      if (active && info) setAuthProviders(info);
+    });
+    return () => { active = false; };
+  }, [isAuthModalOpen]);
+
+  const googleConfig = authService.resolveGoogleAuthorizeConfig(authProviders);
+  const isGoogleAuthEnabled = googleConfig.enabled;
+
   const handleGoogleLogin = () => {
-    if (!isGoogleAuthEnabled) {
-      setErrorMessage('Google OAuth is currently in configuration. Please use Phone OTP or Email.');
+    if (!googleConfig.enabled || !googleConfig.authorizeUrlBase) {
+      setErrorMessage('Google Sign-In is not enabled in the authentication provider yet. Please use Phone OTP or Email.');
       return;
     }
     setIsLoading(true);
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    if (!supabaseUrl) {
-      setErrorMessage('Google OAuth is being configured by the platform administrator.');
-      setIsLoading(false);
-      return;
-    }
-    // Direct OAuth redirect
-    window.location.href = `${supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(window.location.origin)}`;
-  };
-
-  // --- DEMO LOGIN HANDLER (NON-PROD ONLY) ---
-  const handleQuickDemoLogin = async (role) => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const demoToken = role === 'VENDOR' ? 'demo_vendor_sharma_electronics' : 'demo_customer_pooja_verma';
-      if (login) {
-        await login(demoToken);
-      }
-      closeAuthModal();
-    } catch (err) {
-      setErrorMessage(err.message || 'Demo session bootstrap failed');
-    } finally {
-      setIsLoading(false);
-    }
+    const returnTo = `${window.location.pathname}${window.location.search}`;
+    const redirectUrl = `${window.location.origin}/auth/callback?returnTo=${encodeURIComponent(returnTo)}`;
+    window.location.href = `${googleConfig.authorizeUrlBase}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectUrl)}`;
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
-      onClick={closeAuthModal}
-    >
+    <OverlayPortal>
       <div
-        className="relative w-full max-w-md bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5"
-        onClick={(e) => e.stopPropagation()}
+        className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in overflow-hidden"
+        style={{ zIndex }}
+        onClick={closeAuthModal}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Sign in to WYNKIE"
+        data-lenis-prevent
       >
+        <div
+          className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5"
+          onClick={(e) => e.stopPropagation()}
+        >
         <button
+          type="button"
           onClick={closeAuthModal}
           className="absolute top-5 right-5 p-2 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
           aria-label="Close auth dialog"
@@ -277,6 +302,7 @@ export const AuthModal = () => {
         {/* Tab Switcher */}
         <div className="flex bg-[var(--bg-secondary)] p-1 rounded-2xl">
           <button
+            type="button"
             onClick={() => {
               setActiveTab('PHONE');
               setErrorMessage(null);
@@ -291,6 +317,7 @@ export const AuthModal = () => {
             Phone OTP
           </button>
           <button
+            type="button"
             onClick={() => {
               setActiveTab('EMAIL');
               setErrorMessage(null);
@@ -304,22 +331,6 @@ export const AuthModal = () => {
           >
             Email
           </button>
-          {!isProduction && (
-            <button
-              onClick={() => {
-                setActiveTab('DEMO');
-                setErrorMessage(null);
-                setSuccessMessage(null);
-              }}
-              className={`flex-1 py-2 text-xs font-semibold rounded-xl transition-all ${
-                activeTab === 'DEMO'
-                  ? 'bg-[var(--bg-card)] text-[var(--text-main)] shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-              }`}
-            >
-              Quick Demo Login
-            </button>
-          )}
         </div>
 
         {errorMessage && (
@@ -407,7 +418,7 @@ export const AuthModal = () => {
 
                   {devPhoneOtpHint && (
                     <div className="text-[11px] font-mono text-[var(--brand-primary)] bg-[var(--brand-primary)]/10 px-2 py-1 rounded-lg text-center">
-                      🧪 Test Code: <strong>{devPhoneOtpHint}</strong>
+                      Test Code: <strong>{devPhoneOtpHint}</strong>
                     </div>
                   )}
 
@@ -436,7 +447,7 @@ export const AuthModal = () => {
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <>
-                      <span>Verify & Continue</span>
+                      <span>Verify &amp; Continue</span>
                       <CheckCircle2 className="w-4 h-4" />
                     </>
                   )}
@@ -446,11 +457,11 @@ export const AuthModal = () => {
           </div>
         )}
 
-        {/* 2. EMAIL TAB */}
+        {/* 2. EMAIL PASSWORD & OTP TAB */}
         {activeTab === 'EMAIL' && (
           <div>
             {emailStep === 'ENTER_EMAIL' && (
-              <form onSubmit={handleSendEmailOtp} className="space-y-4">
+              <form onSubmit={handleEmailPasswordLogin} className="space-y-3.5">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-[var(--text-main)]">
                     Email Address
@@ -465,21 +476,48 @@ export const AuthModal = () => {
                     />
                     <Mail className="w-4 h-4 text-[var(--text-muted)] ml-2" />
                   </div>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    We will send a 6-digit magic code to your inbox.
-                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-[var(--text-main)]">Password</label>
+                    <button
+                      type="button"
+                      onClick={() => setEmailStep('FORGOT_PASSWORD')}
+                      className="text-[11px] text-[var(--brand-primary)] font-semibold hover:underline"
+                    >
+                      Forgot?
+                    </button>
+                  </div>
+                  <div className="flex items-center bg-[var(--bg-secondary)] border border-[var(--border-line)] rounded-2xl px-3.5 py-2.5 focus-within:border-[var(--brand-primary)]">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full bg-transparent text-sm text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="text-[var(--text-muted)] ml-2"
+                      aria-label="Toggle password visibility"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={isLoading || !email.includes('@')}
+                  disabled={isLoading || !email.includes('@') || !password}
                   className="w-full py-3 rounded-full bg-[var(--brand-primary)] text-white font-semibold text-xs sm:text-sm hover:opacity-95 shadow-md shadow-[var(--brand-primary)]/20 disabled:opacity-40 flex items-center justify-center gap-2 transition-all"
                 >
                   {isLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <>
-                      <span>Continue with Email</span>
+                      <span>Sign In</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -488,10 +526,11 @@ export const AuthModal = () => {
                 <div className="text-center pt-1">
                   <button
                     type="button"
-                    onClick={() => setEmailStep('FORGOT_PASSWORD')}
-                    className="text-[11px] text-[var(--text-muted)] hover:text-[var(--brand-primary)]"
+                    onClick={handleSendEmailOtp}
+                    disabled={isLoading || !email.includes('@')}
+                    className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline disabled:opacity-50"
                   >
-                    Forgot your password?
+                    Or sign in with 1-time Email Code
                   </button>
                 </div>
               </form>
@@ -529,7 +568,7 @@ export const AuthModal = () => {
 
                   {devEmailOtpHint && (
                     <div className="text-[11px] font-mono text-[var(--brand-primary)] bg-[var(--brand-primary)]/10 px-2 py-1 rounded-lg text-center">
-                      🧪 Test Code: <strong>{devEmailOtpHint}</strong>
+                      Test Code: <strong>{devEmailOtpHint}</strong>
                     </div>
                   )}
 
@@ -558,7 +597,7 @@ export const AuthModal = () => {
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <>
-                      <span>Sign In</span>
+                      <span>Verify &amp; Sign In</span>
                       <CheckCircle2 className="w-4 h-4" />
                     </>
                   )}
@@ -612,7 +651,7 @@ export const AuthModal = () => {
               <form onSubmit={handleConfirmPasswordReset} className="space-y-4">
                 <div className="space-y-2">
                   <label className="text-xs font-semibold text-[var(--text-main)]">
-                    Enter Verification Code & New Password
+                    Enter Verification Code &amp; New Password
                   </label>
                   <input
                     type="text"
@@ -638,7 +677,7 @@ export const AuthModal = () => {
                   {isLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <span>Update Password & Return</span>
+                    <span>Update Password &amp; Return</span>
                   )}
                 </button>
               </form>
@@ -646,54 +685,7 @@ export const AuthModal = () => {
           </div>
         )}
 
-        {/* 3. DEMO QUICK LOGIN TAB (DEVELOPMENT ONLY) */}
-        {!isProduction && activeTab === 'DEMO' && (
-          <div className="space-y-3">
-            <p className="text-xs text-[var(--text-muted)] text-center pb-1">
-              Select an identity to test live authenticated API endpoints instantly:
-            </p>
-
-            <button
-              onClick={() => handleQuickDemoLogin('CUSTOMER')}
-              disabled={isLoading}
-              className="w-full p-3.5 rounded-2xl border border-[var(--border-line)] hover:border-[var(--brand-primary)] bg-[var(--bg-secondary)] flex items-center justify-between text-left transition-all group"
-            >
-              <div>
-                <h4 className="font-semibold text-xs text-[var(--text-main)] group-hover:text-[var(--brand-primary)]">
-                  Pooja Verma (Shopper)
-                </h4>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  Customer · Sector 62, Noida
-                </span>
-              </div>
-              <span className="text-xs font-semibold text-[var(--brand-primary)] flex items-center gap-1">
-                <span>Login</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
-
-            <button
-              onClick={() => handleQuickDemoLogin('VENDOR')}
-              disabled={isLoading}
-              className="w-full p-3.5 rounded-2xl border border-[var(--border-line)] hover:border-[var(--brand-primary)] bg-[var(--bg-secondary)] flex items-center justify-between text-left transition-all group"
-            >
-              <div>
-                <h4 className="font-semibold text-xs text-[var(--text-main)] group-hover:text-[var(--brand-primary)]">
-                  Sharma Electronics (Merchant)
-                </h4>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  Vendor Partner · Indirapuram Branch
-                </span>
-              </div>
-              <span className="text-xs font-semibold text-[var(--brand-primary)] flex items-center gap-1">
-                <span>Login</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
-          </div>
-        )}
-
-        {/* Google OAuth & Social Auth (Conditionally rendered when configured) */}
+        {/* Google OAuth (Conditionally rendered when configured) */}
         {isGoogleAuthEnabled && (
           <div className="pt-2 border-t border-[var(--border-line)] space-y-3">
             <button
@@ -727,10 +719,11 @@ export const AuthModal = () => {
 
         <div className="pt-2 border-t border-[var(--border-line)]">
           <p className="text-[10px] text-center text-[var(--text-muted)]">
-            By proceeding, you agree to WYNKIE's Terms of Service and Privacy Policy.
+            By proceeding, you agree to WYNKIE&apos;s Terms of Service and Privacy Policy.
           </p>
         </div>
       </div>
-    </div>
+      </div>
+    </OverlayPortal>
   );
 };

@@ -9,6 +9,7 @@ import { Home, Film, MessageCircle, ShoppingBag, User } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { messagingService } from '../../services/api/messagingService';
+import { SafeImage } from '../ui/ProductPlaceholder';
 
 export const MobileBottomNav = () => {
   const { cart } = useCart();
@@ -21,15 +22,20 @@ export const MobileBottomNav = () => {
       return;
     }
     let mounted = true;
-    messagingService
-      .getUnreadCount()
-      .then((count) => {
-        if (mounted) setUnreadMessagesCount(count);
-      })
-      .catch(() => {});
+    const refreshCount = () => {
+      messagingService
+        .getUnreadCount()
+        .then((count) => {
+          if (mounted) setUnreadMessagesCount(count);
+        })
+        .catch(() => {});
+    };
+    refreshCount();
+    window.addEventListener('wynkie:messages-updated', refreshCount);
 
     return () => {
       mounted = false;
+      window.removeEventListener('wynkie:messages-updated', refreshCount);
     };
   }, [isAuthenticated]);
 
@@ -75,7 +81,8 @@ export const MobileBottomNav = () => {
       to: '/profile',
       icon: User,
       guardAuth: true,
-      userAvatar: isAuthenticated ? user?.avatar : null,
+      isProfile: true,
+      userAvatar: isAuthenticated ? (user?.avatarUrl || user?.avatar || null) : null,
     },
   ];
 
@@ -106,17 +113,23 @@ export const MobileBottomNav = () => {
             >
               {({ isActive }) => (
                 <>
-                  {item.userAvatar ? (
+                  {item.isProfile && isAuthenticated ? (
                     <div className="relative flex items-center justify-center">
-                      <img
-                        src={item.userAvatar}
-                        alt={item.label}
-                        className={`w-6 h-6 rounded-full object-cover transition-all ${
+                      <div
+                        className={`w-6 h-6 rounded-full overflow-hidden transition-all ${
                           isActive
                             ? 'ring-2 ring-[var(--brand-primary)] ring-offset-1 ring-offset-[var(--bg-card)]'
                             : 'ring-1 ring-[var(--border-line)]'
                         }`}
-                      />
+                      >
+                        <SafeImage
+                          src={item.userAvatar}
+                          alt={user?.fullName || user?.displayName || item.label}
+                          placeholderType="avatar"
+                          className="w-full h-full object-cover"
+                          loading="eager"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <div className="relative flex items-center justify-center">

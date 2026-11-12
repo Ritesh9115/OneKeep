@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import Lenis from 'lenis';
+import { isBodyScrollLocked, subscribeBodyScrollLock } from './useBodyScrollLock';
 
 export function useLenis(enabled = true) {
   useEffect(() => {
@@ -19,6 +20,18 @@ export function useLenis(enabled = true) {
       infinite: false,
     });
 
+    if (isBodyScrollLocked()) {
+      lenis.stop();
+    }
+
+    const unsubscribe = subscribeBodyScrollLock((locked) => {
+      if (locked) {
+        lenis.stop();
+      } else {
+        lenis.start();
+      }
+    });
+
     let rafId;
     function raf(time) {
       lenis.raf(time);
@@ -27,9 +40,9 @@ export function useLenis(enabled = true) {
     rafId = requestAnimationFrame(raf);
 
     return () => {
+      unsubscribe();
       cancelAnimationFrame(rafId);
       lenis.destroy();
     };
   }, [enabled]);
 }
-

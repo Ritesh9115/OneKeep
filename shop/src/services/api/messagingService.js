@@ -1,54 +1,35 @@
 // =========================================================================
 // WYNKIE — Customer-Vendor Messaging API & SSE Real-time Service
 // Supports conversation listing, cursor pagination, message sending with
-// idempotency keys, and EventSource SSE real-time stream with polling fallback.
+// idempotency keys & media attachments, and short-lived ticket SSE streams.
 // =========================================================================
 
-import { apiRequest } from './apiClient';
+import { apiRequest, API_BASE_URL } from './apiClient';
+
+function buildStreamUrl(path, ticket) {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const base = `${API_BASE_URL}${cleanPath}`;
+  if (!ticket) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}ticket=${encodeURIComponent(ticket)}`;
+}
 
 export const messagingService = {
   /**
-   * List customer conversations
+   * List customer and authorized branch-scoped conversations
    */
-  async listConversations(signal) {
-    try {
-      const res = await apiRequest('/messaging/conversations', {
-        method: 'GET',
-        signal,
-      });
-      return res.data?.items || res.data?.conversations || (Array.isArray(res.data) ? res.data : []);
-    } catch {
-      return [
-        {
-          id: 'conv_1',
-          vendor: {
-            id: 'vnd_1',
-            tradeName: 'Sharma Electronics & Mobile Hub',
-            avatarUrl: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=100&auto=format&fit=crop&q=80',
-          },
-          lastMessage: {
-            content: 'Your screen replacement has arrived at the store and is ready for pickup!',
-            createdAt: new Date(Date.now() - 1800000).toISOString(),
-            senderType: 'VENDOR',
-          },
-          unreadCount: 1,
-        },
-        {
-          id: 'conv_2',
-          vendor: {
-            id: 'vnd_2',
-            tradeName: 'Cake Corner',
-            avatarUrl: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=100&auto=format&fit=crop&q=80',
-          },
-          lastMessage: {
-            content: 'We have customized the message on your chocolate truffle cake.',
-            createdAt: new Date(Date.now() - 7200000).toISOString(),
-            senderType: 'VENDOR',
-          },
-          unreadCount: 0,
-        },
-      ];
-    }
+  async listConversations(signal, options = {}) {
+    const res = await apiRequest('/messaging/conversations', {
+      method: 'GET',
+      params: {
+        scope: options.scope || 'all',
+        vendorId: options.vendorId,
+        cursor: options.cursor,
+        limit: options.limit,
+      },
+      signal,
+    });
+    return res.data?.items || res.data?.conversations || (Array.isArray(res.data) ? res.data : []);
   },
 
   /**
@@ -56,67 +37,53 @@ export const messagingService = {
    */
   async getUnreadCount(signal) {
     try {
-      const list = await this.listConversations(signal);
-      return (list || []).filter((c) => (c.unreadCount || 0) > 0).length;
+      const list = await this.listConversations(signal, { limit: 50 });
+      return (list || []).filter((c) => Number(c.unreadCount || 0) > 0).length;
     } catch {
       return 0;
     }
   },
 
   /**
-   * Retrieve conversation messages with cursor pagination
+   * Retrieve conversation header & messages with cursor pagination
    */
-  async getMessages(conversationId, cursor, limit = 30, signal) {
-    try {
-      const res = await apiRequest(
-        `/messaging/conversations/${conversationId}/messages`,
-        {
-          method: 'GET',
-          params: { cursor, limit },
-          signal,
-        }
-      );
-      return {
-        messages: res.data?.items || res.data?.messages || (Array.isArray(res.data) ? res.data : []),
-        nextCursor: res.data?.nextCursor,
-      };
-    } catch {
-      return {
-        messages: [
-          {
-            id: 'm1',
-            content: 'Hello! Is the tempered glass for iPhone 15 in stock?',
-            senderType: 'CUSTOMER',
-            createdAt: new Date(Date.now() - 3600000).toISOString(),
-          },
-          {
-            id: 'm2',
-            content: 'Yes! We have edge-to-edge privacy glass and clear HD glass available.',
-            senderType: 'VENDOR',
-            createdAt: new Date(Date.now() - 3500000).toISOString(),
-          },
-          {
-            id: 'm3',
-            content: 'Your screen replacement has arrived at the store and is ready for pickup!',
-            senderType: 'VENDOR',
-            createdAt: new Date(Date.now() - 1800000).toISOString(),
-          },
-        ],
-        nextCursor: null,
-      };
-    }
+  async getMessages(conversationId, cursor, limit = 50, signal) {
+    const res = await apiRequest(
+      `/messaging/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: 'GET',
+        params: { cursor, limit },
+        signal,
+      }
+    );
+    return {
+      conversation: res.data?.conversation || null,
+      messages: res.data?.items || res.data?.messages || (Array.isArray(res.data) ? res.data : []),
+      nextCursor: res.data?.nextCursor || null,
+      hasMore: Boolean(res.data?.hasMore),
+    };
   },
 
   /**
-   * Send a direct message with client idempotency key
+   * Send a direct message with client idempotency key & optional uploaded mediaAssetId
    */
-  async sendMessage(conversationId, content, clientMessageId) {
+  async sendMessage(conversationId, content, clientMessageId, options = {}) {
     const cid = clientMessageId || `msg_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    const res = await apiRequest(`/messaging/conversations/${conversationId}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({ messageText: content, clientMessageId: cid }),
-    });
-    return res.data;
+    const payload = {
+      messageText: content,
+      clientMessageId: cid,
+    };
+    if (options?.mediaAssetId) {
+      payload.mediaAssetId = options.mediaAssetId;
+    }
+    const res = await apiRequest(
+      `/messaging/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.data?.message || res.data;
   },
 
   /**
@@ -125,10 +92,13 @@ export const messagingService = {
   async markDelivered(conversationId, messageIds) {
     if (!conversationId || !messageIds || messageIds.length === 0) return null;
     try {
-      const res = await apiRequest(`/messaging/conversations/${conversationId}/delivered`, {
-        method: 'POST',
-        body: JSON.stringify({ messageIds }),
-      });
+      const res = await apiRequest(
+        `/messaging/conversations/${encodeURIComponent(conversationId)}/delivered`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ messageIds }),
+        }
+      );
       return res.data;
     } catch {
       return null;
@@ -141,10 +111,13 @@ export const messagingService = {
   async markRead(conversationId, messageIds) {
     if (!conversationId || !messageIds || messageIds.length === 0) return null;
     try {
-      const res = await apiRequest(`/messaging/conversations/${conversationId}/read`, {
-        method: 'POST',
-        body: JSON.stringify({ messageIds }),
-      });
+      const res = await apiRequest(
+        `/messaging/conversations/${encodeURIComponent(conversationId)}/read`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ messageIds }),
+        }
+      );
       return res.data;
     } catch {
       return null;
@@ -156,103 +129,160 @@ export const messagingService = {
    */
   async unsendMessage(conversationId, messageId) {
     if (!conversationId || !messageId) return null;
-    const res = await apiRequest(`/messaging/conversations/${conversationId}/messages/${messageId}`, {
-      method: 'DELETE',
-    });
+    const res = await apiRequest(
+      `/messaging/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
     return res.data;
   },
 
   /**
-   * Initiate a new conversation with a vendor
+   * Initiate or resume a conversation with a vendor
    */
-  async createConversation(vendorId, branchId, subject) {
+  async createConversation(vendorId, branchId, subjectOrOptions) {
+    const opts =
+      typeof subjectOrOptions === 'string'
+        ? { subject: subjectOrOptions }
+        : subjectOrOptions || {};
+
+    const body = { vendorId };
+    if (branchId) body.branchId = branchId;
+    if (opts.subject) body.subject = opts.subject;
+    if (opts.contextOrderId) {
+      body.contextOrderId = opts.contextOrderId;
+      body.contextType = opts.contextType || 'ORDER_INQUIRY';
+    } else if (opts.contextListingId) {
+      body.contextListingId = opts.contextListingId;
+      if (opts.contextType) body.contextType = opts.contextType;
+    } else if (opts.contextType) {
+      body.contextType = opts.contextType;
+    }
+
     const res = await apiRequest('/messaging/conversations', {
       method: 'POST',
-      body: JSON.stringify({ vendorId, branchId, subject }),
+      body: JSON.stringify(body),
     });
-    return res.data;
+    return res.data?.conversation || res.data;
   },
 
   /**
-   * Connect to real-time SSE stream with automatic reconnection & polling fallback
+   * Issue short-lived opaque SSE ticket for EventSource authentication
    */
-  subscribeToStream(
-    conversationId,
-    onMessageOrHandlers,
-    onError
-  ) {
+  async getSseTicket(signal) {
+    const res = await apiRequest('/messaging/sse-token', {
+      method: 'POST',
+      signal,
+    });
+    return res.data?.ticket || null;
+  },
+
+  /**
+   * Connect to conversation SSE stream using a short-lived ticket with polling fallback
+   */
+  subscribeToStream(conversationId, onMessageOrHandlers, onError) {
     const handlers =
       typeof onMessageOrHandlers === 'function'
         ? { onMessage: onMessageOrHandlers }
         : onMessageOrHandlers || {};
 
-    const url = `/api/v1/messaging/conversations/${conversationId}/stream`;
     let eventSource = null;
     let pollInterval = null;
     let isDisposed = false;
+    const controller = new AbortController();
 
-    try {
-      eventSource = new EventSource(url, { withCredentials: true });
-
-      eventSource.addEventListener('message.created', (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data && (data.content || data.messageText)) {
-            handlers.onMessage?.(data);
-          }
-        } catch (_) {}
-      });
-
-      eventSource.addEventListener('message.delivered', (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          handlers.onDelivered?.(data);
-        } catch (_) {}
-      });
-
-      eventSource.addEventListener('message.read', (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          handlers.onRead?.(data);
-        } catch (_) {}
-      });
-
-      eventSource.addEventListener('message.deleted', (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          handlers.onDeleted?.(data);
-        } catch (_) {}
-      });
-
-      eventSource.onerror = (err) => {
-        if (onError) onError(err);
-        // Fallback to cursor polling if SSE connection closes
-        if (!pollInterval && !isDisposed) {
-          pollInterval = setInterval(async () => {
-            try {
-              const latest = await messagingService.getMessages(conversationId, undefined, 5);
-              if (latest.messages && latest.messages.length > 0 && handlers.onMessage) {
-                latest.messages.forEach(handlers.onMessage);
-              }
-            } catch (_) {}
-          }, 8000);
-        }
-      };
-    } catch (e) {
-      if (onError) onError(e);
-      // Immediate polling fallback
+    const startPolling = () => {
+      if (pollInterval || isDisposed) return;
+      handlers.onConnectionChange?.('POLLING');
       pollInterval = setInterval(async () => {
+        if (isDisposed) return;
         try {
-          const latest = await messagingService.getMessages(conversationId, undefined, 5);
+          const latest = await messagingService.getMessages(conversationId, undefined, 10);
           if (latest.messages && latest.messages.length > 0 && handlers.onMessage) {
             latest.messages.forEach(handlers.onMessage);
           }
-        } catch (_) {}
-      }, 5000);
-    }
+        } catch {
+          // Transient polling error ignored until next interval
+        }
+      }, 8000);
+    };
+
+    const connect = async () => {
+      if (typeof EventSource === 'undefined') {
+        startPolling();
+        return;
+      }
+
+      try {
+        const ticket = await messagingService.getSseTicket(controller.signal);
+        if (isDisposed) return;
+        if (!ticket) {
+          startPolling();
+          return;
+        }
+
+        const url = buildStreamUrl(
+          `/messaging/conversations/${encodeURIComponent(conversationId)}/stream`,
+          ticket
+        );
+        eventSource = new EventSource(url, { withCredentials: true });
+
+        eventSource.onopen = () => {
+          handlers.onConnectionChange?.('LIVE');
+          if (pollInterval) {
+            clearInterval(pollInterval);
+            pollInterval = null;
+          }
+        };
+
+        eventSource.addEventListener('message.created', (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data && (data.id || data.content || data.messageText)) {
+              handlers.onMessage?.(data);
+            }
+          } catch {}
+        });
+
+        eventSource.addEventListener('message.delivered', (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            handlers.onDelivered?.(data);
+          } catch {}
+        });
+
+        eventSource.addEventListener('message.read', (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            handlers.onRead?.(data);
+          } catch {}
+        });
+
+        eventSource.addEventListener('message.deleted', (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            handlers.onDeleted?.(data);
+          } catch {}
+        });
+
+        eventSource.onerror = (err) => {
+          if (onError) onError(err);
+          startPolling();
+        };
+      } catch (err) {
+        if (!isDisposed) {
+          if (onError) onError(err);
+          startPolling();
+        }
+      }
+    };
+
+    connect();
 
     return () => {
       isDisposed = true;
+      controller.abort();
       if (eventSource) {
         eventSource.close();
       }
@@ -263,14 +293,59 @@ export const messagingService = {
   },
 
   /**
+   * Connect to user-level SSE channel for live inbox updates and notifications
+   */
+  subscribeToUserStream(handlers = {}, onError) {
+    let eventSource = null;
+    let isDisposed = false;
+    const controller = new AbortController();
+
+    const connect = async () => {
+      if (typeof EventSource === 'undefined') return;
+      try {
+        const ticket = await messagingService.getSseTicket(controller.signal);
+        if (isDisposed || !ticket) return;
+
+        const url = buildStreamUrl('/messaging/stream', ticket);
+        eventSource = new EventSource(url, { withCredentials: true });
+
+        eventSource.addEventListener('inbox.updated', (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            handlers.onInboxUpdated?.(data);
+          } catch {}
+        });
+
+        eventSource.addEventListener('notification.received', (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            handlers.onNotification?.(data);
+          } catch {}
+        });
+
+        eventSource.onerror = (err) => {
+          if (onError) onError(err);
+        };
+      } catch (err) {
+        if (!isDisposed && onError) onError(err);
+      }
+    };
+
+    connect();
+
+    return () => {
+      isDisposed = true;
+      controller.abort();
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  },
+
+  /**
    * Alias for subscribeToStream
    */
-  subscribeToConversation(
-    conversationId,
-    onMessage,
-    onError
-  ) {
+  subscribeToConversation(conversationId, onMessage, onError) {
     return this.subscribeToStream(conversationId, onMessage, onError);
   },
 };
-

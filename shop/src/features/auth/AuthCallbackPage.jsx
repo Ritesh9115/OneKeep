@@ -16,12 +16,8 @@ export const AuthCallbackPage = () => {
         // 1. Check URL hash (Supabase default OAuth return fragment: #access_token=...&refresh_token=...)
         const hash = window.location.hash;
         const search = window.location.search;
-        let accessToken = null;
-
-        if (hash) {
-          const params = new URLSearchParams(hash.replace(/^#/, ''));
-          accessToken = params.get('access_token');
-        }
+        const hashParams = hash ? new URLSearchParams(hash.replace(/^#/, '')) : null;
+        let accessToken = hashParams ? hashParams.get('access_token') : null;
 
         // 2. Fallback to query params if configured via code exchange
         if (!accessToken && search) {
@@ -34,8 +30,13 @@ export const AuthCallbackPage = () => {
           await login(accessToken);
           navigate(returnTo, { replace: true });
         } else {
-          // If no token, check for error params
-          const errorDesc = searchParams.get('error_description') || 'Authentication response missing access token.';
+          // Check both query params and URL hash fragments for OAuth error details
+          const errorDesc =
+            searchParams.get('error_description') ||
+            hashParams?.get('error_description') ||
+            searchParams.get('error') ||
+            hashParams?.get('error') ||
+            'Authentication response missing access token.';
           setError(errorDesc);
         }
       } catch (err) {

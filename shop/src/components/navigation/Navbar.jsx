@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Logo } from '../common/Logo';
+import { SafeImage } from '../ui/ProductPlaceholder';
 import { useTheme } from '../../context/ThemeContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useCart } from '../../context/CartContext';
@@ -172,13 +173,15 @@ export const Navbar = () => {
                 className="flex items-center gap-2 p-1.5 rounded-full border border-surface-line bg-surface-card hover:border-brand-orange transition-all"
                 aria-label="User profile"
               >
-                {user?.avatarUrl ? (
-                  <img src={user.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
-                ) : (
-                  <div className="w-7 h-7 rounded-full bg-brand-orange/20 text-brand-orange font-bold text-xs flex items-center justify-center">
-                    {user?.fullName?.charAt(0) || user?.email?.charAt(0) || 'U'}
-                  </div>
-                )}
+                <div className="w-7 h-7 rounded-full overflow-hidden">
+                  <SafeImage
+                    src={user?.avatarUrl || user?.avatar || null}
+                    alt={user?.fullName || user?.displayName || 'WYNKIE'}
+                    placeholderType="avatar"
+                    className="w-full h-full object-cover"
+                    loading="eager"
+                  />
+                </div>
               </button>
               {/* Dropdown Menu */}
               <div className="absolute right-0 mt-2 w-48 rounded-2xl bg-surface-card border border-surface-line shadow-xl py-2 hidden group-hover:block transition-all z-50">

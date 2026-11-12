@@ -101,6 +101,7 @@ export const DiscoveryPage = () => {
           radiusKm: radius,
           minPrice: minPrice ? parseFloat(minPrice) : undefined,
           maxPrice: maxPrice ? parseFloat(maxPrice) : undefined,
+          minRating: minRating > 0 ? minRating : undefined,
           sortBy,
           inStockOnly,
           limit: 30,
@@ -114,7 +115,7 @@ export const DiscoveryPage = () => {
         setIsSearching(false);
       }
     },
-    [minPrice, maxPrice, sortBy, inStockOnly]
+    [minPrice, maxPrice, minRating, sortBy, inStockOnly]
   );
 
   // Filtered & Sorted Search Results
@@ -125,30 +126,37 @@ export const DiscoveryPage = () => {
     if (minPrice) {
       const min = parseFloat(minPrice);
       if (!isNaN(min)) {
-        items = items.filter((item) => (item.price ?? 0) >= min);
+        items = items.filter((item) => Number(item.price ?? 0) >= min);
       }
     }
     if (maxPrice) {
       const max = parseFloat(maxPrice);
       if (!isNaN(max)) {
-        items = items.filter((item) => (item.price ?? 0) <= max);
+        items = items.filter((item) => Number(item.price ?? 0) <= max);
       }
     }
 
     // Filter by rating
     if (minRating > 0) {
-      items = items.filter(() => true); // Verified local items
+      items = items.filter((item) => Number(item.rating ?? 0) >= minRating);
+    }
+
+    // Filter by stock availability
+    if (inStockOnly) {
+      items = items.filter((item) => item.inStock !== false);
     }
 
     // Sort items
     if (sortBy === 'price_asc') {
-      items.sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
+      items.sort((a, b) => Number(a.price ?? 0) - Number(b.price ?? 0));
     } else if (sortBy === 'price_desc') {
-      items.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+      items.sort((a, b) => Number(b.price ?? 0) - Number(a.price ?? 0));
+    } else if (sortBy === 'rating') {
+      items.sort((a, b) => Number(b.rating ?? 0) - Number(a.rating ?? 0));
     }
 
     return items;
-  }, [searchResults, minPrice, maxPrice, minRating, sortBy]);
+  }, [searchResults, minPrice, maxPrice, minRating, inStockOnly, sortBy]);
 
   // Fetch initial social feed
   const loadSocialFeed = useCallback(async (feedType) => {
@@ -567,7 +575,20 @@ export const DiscoveryPage = () => {
                 ) : (
                   <div className="space-y-5">
                     {posts.map((post) => (
-                      <SocialPostCard key={post.id} post={post} />
+                      <SocialPostCard
+                        key={post.id}
+                        post={post}
+                        onSelectProduct={(p) => setSelectedProduct(p)}
+                        onSelectVendor={handleOpenVendorModal}
+                        onPostUpdated={(updated) => {
+                          setPosts((prev) =>
+                            prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
+                          );
+                        }}
+                        onPostRemoved={(removedId) => {
+                          setPosts((prev) => prev.filter((p) => p.id !== removedId));
+                        }}
+                      />
                     ))}
                   </div>
                 )}

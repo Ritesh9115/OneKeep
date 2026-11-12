@@ -15,12 +15,11 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'around-you',
       heading: 'Around You',
       description: 'Discover nearby shops and local finds.',
-      image: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=400&q=80',
       icon: MapPin,
       badge: 'Local',
       accentColor: 'text-[#FF5A1F]',
       badgeBg: 'bg-[#FF5A1F]/15 text-[#FF5A1F] border-[#FF5A1F]/30',
-      gradientGlow: 'hover:border-[#FF5A1F]/40 from-[#FF5A1F]/10 via-transparent to-transparent',
+      gradientGlow: 'hover:border-[#FF5A1F]/40 from-[#FF5A1F]/15 via-[#FF5A1F]/5 to-transparent',
       onClick: () => {
         if (onOpenLocationModal) {
           onOpenLocationModal();
@@ -33,12 +32,11 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'trending-now',
       heading: 'Trending Now',
       description: "Explore what's popular on WYNKIE.",
-      image: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=400&q=80',
       icon: Flame,
       badge: 'Hot',
       accentColor: 'text-[#FF9A1F]',
       badgeBg: 'bg-[#FF9A1F]/15 text-[#FF9A1F] border-[#FF9A1F]/30',
-      gradientGlow: 'hover:border-[#FF9A1F]/40 from-[#FF9A1F]/10 via-transparent to-transparent',
+      gradientGlow: 'hover:border-[#FF9A1F]/40 from-[#FF9A1F]/15 via-[#FF9A1F]/5 to-transparent',
       onClick: () => {
         navigate('/discover?filter=trending');
       },
@@ -47,12 +45,11 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'fresh-finds',
       heading: 'Fresh Finds',
       description: 'Discover new arrivals and interesting products.',
-      image: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=400&q=80',
       icon: Sparkles,
       badge: 'New',
       accentColor: 'text-[#FFC83D]',
       badgeBg: 'bg-[#FFC83D]/20 text-amber-500 dark:text-amber-300 border-[#FFC83D]/40',
-      gradientGlow: 'hover:border-[#FFC83D]/40 from-[#FFC83D]/10 via-transparent to-transparent',
+      gradientGlow: 'hover:border-[#FFC83D]/40 from-[#FFC83D]/15 via-[#FFC83D]/5 to-transparent',
       onClick: () => {
         navigate('/search?sort=newest');
       },
@@ -61,12 +58,11 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'services-rentals',
       heading: 'Services & Rentals',
       description: 'Find local services and things to rent.',
-      image: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=400&q=80',
       icon: BriefcaseBusiness,
       badge: 'On-Demand',
       accentColor: 'text-indigo-400',
       badgeBg: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30',
-      gradientGlow: 'hover:border-indigo-500/40 from-indigo-500/10 via-transparent to-transparent',
+      gradientGlow: 'hover:border-indigo-500/40 from-indigo-500/15 via-indigo-500/5 to-transparent',
       onClick: () => {
         navigate('/discover?category=services');
       },
@@ -75,7 +71,6 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
 
   return (
     <section className={`w-full select-none ${className}`} aria-label="Quick Discovery Pillars">
-      {/* Exactly four 2-column x 2-row substantial discovery cards with compact mobile height */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
         {cards.map((card) => {
           const IconComponent = card.icon;
@@ -87,16 +82,11 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
               className={`group relative text-left p-3 sm:p-4 rounded-2xl sm:rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:shadow-lg transition-all duration-200 flex flex-col justify-between overflow-hidden active:scale-98 min-h-[105px] sm:min-h-[128px]`}
               aria-label={`${card.heading}: ${card.description}`}
             >
-              {/* Authentic subtle background photography with scrim */}
-              <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-                <img
-                  src={card.image}
-                  alt={card.heading}
-                  className="w-full h-full object-cover opacity-15 dark:opacity-20 group-hover:scale-105 group-hover:opacity-25 transition-all duration-500"
-                  loading="lazy"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-card)] via-[var(--bg-card)]/80 to-transparent" />
-              </div>
+              {/* Subtle theme-aware radial ambient gradient */}
+              <div
+                className={`absolute inset-0 z-0 pointer-events-none bg-gradient-to-br ${card.gradientGlow} opacity-80 group-hover:opacity-100 transition-opacity`}
+                aria-hidden="true"
+              />
 
               {/* Top row: Icon Badge & Subtle Directional Arrow */}
               <div className="flex items-center justify-between w-full mb-1 sm:mb-2 relative z-10">

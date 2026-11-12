@@ -1,82 +1,10 @@
 // =========================================================================
 // WYNKIE — Authentication & Session API Service
-// Manages OTP authentication, Supabase token exchange, session bootstrap,
-// and profile inspection.
+// Manages real OTP, email/password, password management, Supabase token
+// bootstrap, active device sessions, and authorized cross-portal SSO.
 // =========================================================================
 
-import { apiRequest, setAuthToken, getAuthToken, ApiError } from './apiClient';
-
-export function resolveDemoUser(token) {
-  if (token.includes('vendor')) {
-    return {
-      id: 'usr_demo_vendor_1',
-      fullName: 'Rajesh Sharma',
-      name: 'Rajesh Sharma',
-      email: 'rajesh@sharmaelectronics.in',
-      role: 'VENDOR',
-      roles: ['VENDOR'],
-      vendorId: 'vnd_demo_sharma',
-      vendorName: 'Sharma Electronics & Mobile Hub',
-      branchScope: 'Indirapuram Branch (Shop 14, Main Market)',
-      phone: '+91 98765 00001',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80',
-    };
-  }
-  if (token.includes('district_admin') || token.includes('district')) {
-    return {
-      id: 'usr_demo_district_admin_1',
-      fullName: 'Amit Singhal',
-      name: 'Amit Singhal',
-      email: 'amit.singhal@wynkie.in',
-      role: 'DISTRICT_ADMIN',
-      roles: ['DISTRICT_ADMIN'],
-      district: 'Noida & Ghaziabad Sector East',
-      branchScope: 'District Zone 102 - Gautam Buddha Nagar',
-      phone: '+91 98765 00003',
-      avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=200&auto=format&fit=crop&q=80',
-    };
-  }
-  if (token.includes('core_admin') || token.includes('core')) {
-    return {
-      id: 'usr_demo_core_admin_1',
-      fullName: 'Neha Kapoor',
-      name: 'Neha Kapoor',
-      email: 'neha.kapoor@wynkie.in',
-      role: 'CORE_ADMIN',
-      roles: ['CORE_ADMIN'],
-      branchScope: 'Global Platform Control (Root Tier)',
-      clearance: 'Tier-1 Superadmin',
-      phone: '+91 98765 00004',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-    };
-  }
-  if (token.includes('customer_care') || token.includes('care') || token.includes('support')) {
-    return {
-      id: 'usr_demo_care_1',
-      fullName: 'Vikram Rathore',
-      name: 'Vikram Rathore',
-      email: 'care@wynkie.in',
-      role: 'CUSTOMER_CARE',
-      roles: ['CUSTOMER_CARE'],
-      branchScope: 'NCR Regional Escalations Desk',
-      phone: '+91 98765 00005',
-      avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=200&auto=format&fit=crop&q=80',
-    };
-  }
-  return {
-    id: 'usr_demo_customer_1',
-    fullName: 'Pooja Verma',
-    name: 'Pooja Verma',
-    email: 'pooja.verma@example.com',
-    role: 'CUSTOMER',
-    roles: ['CUSTOMER'],
-    vendorId: null,
-    vendorName: null,
-    branchScope: 'Sector 62, Noida Customer Hub',
-    phone: '+91 98765 43210',
-    avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200&auto=format&fit=crop&q=80',
-  };
-}
+import { apiRequest, setAuthToken, ApiError } from './apiClient';
 
 export const authService = {
   /**
@@ -93,14 +21,53 @@ export const authService = {
   /**
    * Verify OTP and establish authenticated session
    */
-  async verifyOtp({ identifier, otp, purpose = 'LOGIN', displayName = null }) {
+  async verifyOtp({ identifier, type = null, otp, purpose = 'LOGIN', displayName = null }) {
     const res = await apiRequest('/auth/otp/verify', {
       method: 'POST',
-      body: JSON.stringify({ identifier, otp, purpose, displayName }),
+      body: JSON.stringify({ identifier, type, otp, purpose, displayName }),
     });
     if (res.data?.token) {
       setAuthToken(res.data.token);
     }
+    return res.data;
+  },
+
+  /**
+   * Sign in with email and password via Supabase Auth backend verification
+   */
+  async loginWithPassword({ email, password, deviceType = 'WEB', deviceLabel = null }) {
+    const res = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, deviceType, deviceLabel }),
+    });
+    if (res.data?.token) {
+      setAuthToken(res.data.token);
+    }
+    return res.data;
+  },
+
+  /**
+   * Register account with email and password via Supabase Auth backend
+   */
+  async signupWithPassword({ email, password, displayName = null, phoneNumber = null, deviceType = 'WEB' }) {
+    const res = await apiRequest('/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, displayName, phoneNumber, deviceType }),
+    });
+    if (res.data?.token) {
+      setAuthToken(res.data.token);
+    }
+    return res.data;
+  },
+
+  /**
+   * Change password for authenticated user (verifies current password)
+   */
+  async changePassword({ currentPassword, newPassword, revokeOtherSessions = true }) {
+    const res = await apiRequest('/auth/password/change', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions }),
+    });
     return res.data;
   },
 
@@ -140,9 +107,6 @@ export const authService = {
       });
       return res.data;
     } catch (err) {
-      if (typeof supabaseToken === 'string' && supabaseToken.startsWith('demo_')) {
-        return resolveDemoUser(supabaseToken);
-      }
       setAuthToken(null);
       throw err;
     }
@@ -152,10 +116,6 @@ export const authService = {
    * Fetch current authenticated user profile
    */
   async getMe(signal) {
-    const token = getAuthToken();
-    if (typeof token === 'string' && token.startsWith('demo_')) {
-      return resolveDemoUser(token);
-    }
     try {
       const res = await apiRequest('/auth/me', {
         method: 'GET',
@@ -171,6 +131,37 @@ export const authService = {
   },
 
   /**
+   * List active device sessions for the authenticated user
+   */
+  async listSessions(signal) {
+    const res = await apiRequest('/auth/sessions', {
+      method: 'GET',
+      signal,
+    });
+    return res.data?.sessions || [];
+  },
+
+  /**
+   * Revoke an individual device session
+   */
+  async revokeSession(sessionId) {
+    const res = await apiRequest(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+    return res.data;
+  },
+
+  /**
+   * Revoke all other active device sessions except current
+   */
+  async revokeOtherSessions() {
+    const res = await apiRequest('/auth/sessions/revoke-others', {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  /**
    * Terminate current session
    */
   async logout() {
@@ -180,4 +171,64 @@ export const authService = {
       setAuthToken(null);
     }
   },
+
+  /**
+   * Terminate all device sessions including current
+   */
+  async logoutAll() {
+    try {
+      const res = await apiRequest('/auth/logout-all', { method: 'POST' });
+      return res.data;
+    } finally {
+      setAuthToken(null);
+    }
+  },
+
+  /**
+   * Issue short-lived portal SSO handoff token & destination URL for verified
+   * vendor or approved delivery partner accounts.
+   */
+  async issuePortalSsoHandoff(targetPortal = 'VENDOR') {
+    const res = await apiRequest('/auth/sso-handoff', {
+      method: 'POST',
+      body: JSON.stringify({ targetPortal }),
+    });
+    return res.data;
+  },
+
+  /**
+   * Query backend for live public auth provider readiness (e.g. Google OAuth on Supabase)
+   * Fails closed safely so client never hardcodes secrets or navigates blindly.
+   */
+  async getAuthProviders() {
+    try {
+      const res = await apiRequest('/auth/providers', { method: 'GET' });
+      return res.data || null;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Resolve Google OAuth authorize URL only when provider is genuinely enabled.
+   */
+  resolveGoogleAuthorizeConfig(providerInfo = null) {
+    const backendEnabled = Boolean(
+      providerInfo?.google?.enabled && providerInfo?.google?.authorizeUrlBase
+    );
+    const envEnabled = Boolean(
+      import.meta.env.VITE_ENABLE_GOOGLE_AUTH === 'true' &&
+      import.meta.env.VITE_SUPABASE_URL
+    );
+
+    const baseUrl = providerInfo?.google?.authorizeUrlBase || (envEnabled ? import.meta.env.VITE_SUPABASE_URL : null);
+    const enabled = backendEnabled || (providerInfo == null && envEnabled);
+    return {
+      enabled: Boolean(enabled && baseUrl),
+      authorizeUrlBase: baseUrl ? String(baseUrl).replace(/\/+$/, '') : null,
+      reason: providerInfo?.google?.reason || (!baseUrl ? 'SUPABASE_URL_NOT_CONFIGURED' : null),
+    };
+  },
 };
+
+export default authService;

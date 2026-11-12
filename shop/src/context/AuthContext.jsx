@@ -43,13 +43,29 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  // Keep global auth context avatar/name/privacy synchronized when profile mutates
+  useEffect(() => {
+    const handleProfileUpdated = () => {
+      refreshUser().catch(() => {});
+    };
+    window.addEventListener('wynkie:profile-updated', handleProfileUpdated);
+    return () => window.removeEventListener('wynkie:profile-updated', handleProfileUpdated);
+  }, [refreshUser]);
+
   const loginWithToken = async (token) => {
     setIsLoading(true);
     try {
-      const profile = await authService.bootstrapSession(token);
-      setUser(profile);
+      const bootstrapped = await authService.bootstrapSession(token);
+      let fullProfile = bootstrapped?.user || bootstrapped;
+      try {
+        const me = await authService.getMe();
+        if (me) fullProfile = me;
+      } catch {
+        // fallback to bootstrapped user summary if /auth/me fails transiently
+      }
+      setUser(fullProfile);
       setIsAuthModalOpen(false);
-      return profile;
+      return fullProfile;
     } finally {
       setIsLoading(false);
     }
@@ -67,12 +83,52 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const loginWithPassword = async (params) => {
+    setIsLoading(true);
+    try {
+      const result = await authService.loginWithPassword(params);
+      setUser(result.user);
+      setIsAuthModalOpen(false);
+      return result;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const signupWithPassword = async (params) => {
+    setIsLoading(true);
+    try {
+      const result = await authService.signupWithPassword(params);
+      if (result?.user && result?.token) {
+        setUser(result.user);
+        setIsAuthModalOpen(false);
+      }
+      return result;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const logout = async () => {
     setIsLoading(true);
     try {
       await authService.logout();
       setUser(null);
-      // Clean up legacy or guest social state on logout to prevent cross-account stale state
+      try {
+        localStorage.removeItem('wynkie_liked_reels');
+        localStorage.removeItem('wynkie_saved_reels');
+        localStorage.removeItem('wynkie_followed_creators');
+      } catch {}
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const logoutAll = async () => {
+    setIsLoading(true);
+    try {
+      await authService.logoutAll();
+      setUser(null);
       try {
         localStorage.removeItem('wynkie_liked_reels');
         localStorage.removeItem('wynkie_saved_reels');
@@ -92,9 +148,12 @@ export function AuthProvider({ children }) {
         isAuthModalOpen,
         login: loginWithToken,
         loginWithOtp,
+        loginWithPassword,
+        signupWithPassword,
         refreshUser,
         setUser,
         logout,
+        logoutAll,
         openAuthModal: () => setIsAuthModalOpen(true),
         closeAuthModal: () => setIsAuthModalOpen(false),
       }}

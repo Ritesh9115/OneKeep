@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { X, Volume2, VolumeX, Store, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { storyService } from '../../services/api/storyService';
-import { DEMO_STORIES } from '../../config/demoData';
 import { useProfileModal } from '../../context/ProfileModalContext';
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { OverlayPortal } from '../../components/ui/OverlayPortal';
+import { SafeImage } from '../../components/ui/ProductPlaceholder';
 
 // Helper to group flat story items by creator
 export function groupStoriesByCreator(storiesList = []) {
@@ -32,7 +34,7 @@ export function groupStoriesByCreator(storiesList = []) {
       story.authorVendor?.logoUrl ||
       story.authorUser?.avatarUrl ||
       story.avatar ||
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120';
+      null;
 
     if (!groups.has(creatorId)) {
       groups.set(creatorId, {
@@ -58,12 +60,12 @@ export const StoryViewerModal = ({
   onClose,
   onSelectVendor,
 }) => {
-  // Normalize into creator groups so stories are grouped by account
+  // Normalize into creator groups
   const groups = useMemo(() => {
     if (incomingGroups && incomingGroups.length > 0) {
       return incomingGroups;
     }
-    const raw = (incomingStories && incomingStories.length > 0) ? incomingStories : DEMO_STORIES;
+    const raw = Array.isArray(incomingStories) ? incomingStories : [];
     return groupStoriesByCreator(raw);
   }, [incomingGroups, incomingStories]);
 
@@ -79,15 +81,7 @@ export const StoryViewerModal = ({
   const activeStories = activeGroup?.stories || [];
   const currentStory = activeStories[storyIndexInCreator] || activeStories[0];
 
-  // Prevent background scroll
-  useEffect(() => {
-    if (!isOpen) return;
-    const orig = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = orig;
-    };
-  }, [isOpen]);
+  const { zIndex } = useBodyScrollLock(Boolean(isOpen && currentStory), onClose);
 
   // Synchronize initial indices when modal opens
   useEffect(() => {
@@ -164,12 +158,11 @@ export const StoryViewerModal = ({
     };
   }, [isOpen, isPaused, currentStory, handleNext]);
 
-  // Keyboard navigation
+  // Keyboard navigation (Escape is handled LIFO by useBodyScrollLock)
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight') handleNext();
       if (e.key === 'ArrowLeft') handlePrev();
       if (e.key === ' ') {
@@ -180,25 +173,28 @@ export const StoryViewerModal = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, handleNext, handlePrev]);
+  }, [isOpen, handleNext, handlePrev]);
 
   if (!isOpen || !currentStory || !activeGroup) return null;
 
   const isVideo = currentStory.mediaType === 'VIDEO' || currentStory.mediaUrl?.includes('.mp4');
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-md animate-in fade-in duration-200 select-none"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Story by ${activeGroup.creatorName}`}
-    >
-      {/* Click outside to close on desktop */}
-      <div className="absolute inset-0" onClick={onClose} />
-
-      {/* Story Card Container */}
+    <OverlayPortal>
       <div
-        className="relative w-full h-full sm:h-[90vh] sm:max-w-md sm:rounded-3xl overflow-hidden bg-neutral-900 shadow-2xl z-10 flex flex-col justify-between"
+        className="fixed inset-0 flex items-center justify-center bg-black/95 backdrop-blur-md animate-in fade-in duration-200 select-none overflow-hidden"
+        style={{ zIndex }}
+        data-lenis-prevent
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Story by ${activeGroup.creatorName}`}
+      >
+        {/* Click outside to close on desktop */}
+        <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+
+        {/* Story Card Container */}
+        <div
+          className="relative w-full h-full sm:h-[90dvh] sm:max-w-md sm:rounded-3xl overflow-hidden overscroll-contain bg-neutral-900 shadow-2xl z-10 flex flex-col justify-between"
         onMouseDown={() => setIsPaused(true)}
         onMouseUp={() => setIsPaused(false)}
         onTouchStart={() => setIsPaused(true)}
@@ -216,10 +212,12 @@ export const StoryViewerModal = ({
             className="absolute inset-0 w-full h-full object-cover"
           />
         ) : (
-          <img
-            src={currentStory.mediaUrl || currentStory.avatar}
+          <SafeImage
+            src={currentStory.mediaUrl || currentStory.thumbnailUrl || null}
             alt={activeGroup.creatorName}
+            placeholderType="reel"
             className="absolute inset-0 w-full h-full object-cover"
+            iconClassName="w-12 h-12"
           />
         )}
 
@@ -265,11 +263,15 @@ export const StoryViewerModal = ({
                 openProfile(activeGroup.creatorId || activeGroup.creatorName, isVendor ? 'VENDOR' : 'USER');
               }}
             >
-              <img
-                src={activeGroup.creatorAvatar}
-                alt={activeGroup.creatorName}
-                className="w-9 h-9 rounded-full object-cover border-2 border-[var(--brand-primary)] shrink-0 hover:scale-105 transition-transform"
-              />
+              <div className="w-9 h-9 rounded-full overflow-hidden border-2 border-[var(--brand-primary)] shrink-0 hover:scale-105 transition-transform">
+                <SafeImage
+                  src={activeGroup.creatorAvatar}
+                  alt={activeGroup.creatorName}
+                  placeholderType="avatar"
+                  className="w-full h-full object-cover"
+                  iconClassName="w-4 h-4"
+                />
+              </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 truncate">
                   <span className="font-semibold text-sm truncate hover:underline">{activeGroup.creatorName}</span>
@@ -390,7 +392,8 @@ export const StoryViewerModal = ({
       >
         <ChevronRight className="w-6 h-6" />
       </button>
-    </div>
+      </div>
+    </OverlayPortal>
   );
 };
 

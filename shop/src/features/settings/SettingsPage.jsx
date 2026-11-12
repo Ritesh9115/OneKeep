@@ -1,285 +1,174 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+// =========================================================================
+// WYNKIE — Complete Settings & Account Management Center (Sections A–I)
+// Connects Account/Avatar/OTP Verification, Addresses, Privacy/Blocks,
+// Password/Sessions Security, Notifications Matrix, Appearance/Language,
+// Shopping Policies, Partner Onboarding, and Authorized Vendor SSO Portal.
+// =========================================================================
+
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Settings,
+  User,
+  MapPin,
+  Lock,
   Shield,
   Bell,
-  Globe,
-  Moon,
   Sun,
-  Lock,
-  Unlock,
-  ChevronRight,
+  ShoppingBag,
+  Store,
   CheckCircle2,
-  Loader2,
-  Users,
-  Smartphone,
+  AlertCircle,
+  ArrowLeft,
 } from 'lucide-react';
-import { useTheme } from '../../context/ThemeContext';
-import { useLanguage } from '../../context/LanguageContext';
-import { useAuth } from '../../context/AuthContext';
-import { userService } from '../../services/api/userService';
+import { AccountSection } from './components/AccountSection';
+import { AddressesSection } from './components/AddressesSection';
+import { PrivacySection } from './components/PrivacySection';
+import { SecuritySection } from './components/SecuritySection';
+import { NotificationsSection } from './components/NotificationsSection';
+import { AppearanceSection } from './components/AppearanceSection';
+import { ShoppingSection } from './components/ShoppingSection';
+import { PartnerSection } from './components/PartnerSection';
+
+export const SETTINGS_SECTIONS = [
+  { id: 'account', label: 'Account', icon: User },
+  { id: 'addresses', label: 'Addresses', icon: MapPin },
+  { id: 'privacy', label: 'Privacy', icon: Lock },
+  { id: 'security', label: 'Security', icon: Shield },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'appearance', label: 'Appearance', icon: Sun },
+  { id: 'shopping', label: 'Shopping', icon: ShoppingBag },
+  { id: 'partner', label: 'Partner Access', icon: Store },
+];
 
 export const SettingsPage = () => {
-  const { theme, toggleTheme, shakeToSwitchTheme, setShakeToSwitchTheme } = useTheme();
-  const { language, setLanguage } = useLanguage();
-  const { user, setUser } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedSection = searchParams.get('section');
+  const validInitial = SETTINGS_SECTIONS.some((s) => s.id === requestedSection)
+    ? requestedSection
+    : 'account';
 
-  const [notifications, setNotifications] = useState({
-    orders: true,
-    promos: false,
-    email: true,
-    sms: true,
-  });
-  const [savedMsg, setSavedMsg] = useState('');
+  const [activeSection, setActiveSection] = useState(validInitial);
+  const [banner, setBanner] = useState(null);
 
-  // Privacy state — derived from authenticated user record
-  const [isPrivate, setIsPrivate] = useState(Boolean(user?.isPrivate));
-  const [isUpdatingPrivacy, setIsUpdatingPrivacy] = useState(false);
+  useEffect(() => {
+    if (requestedSection && SETTINGS_SECTIONS.some((s) => s.id === requestedSection)) {
+      setActiveSection(requestedSection);
+    }
+  }, [requestedSection]);
 
-  const toggleNotification = (key) => {
-    setNotifications((prev) => ({ ...prev, [key]: !prev[key] }));
-    setSavedMsg('Preferences saved');
-    setTimeout(() => setSavedMsg(''), 2000);
+  const handleSelectSection = (sectionId) => {
+    setActiveSection(sectionId);
+    setBanner(null);
+    setSearchParams({ section: sectionId }, { replace: true });
   };
 
-  const handleTogglePrivacy = async () => {
-    const newValue = !isPrivate;
-    setIsPrivate(newValue);
-    setIsUpdatingPrivacy(true);
+  const handleBanner = useCallback((nextBanner) => {
+    setBanner(nextBanner);
+  }, []);
 
-    try {
-      await userService.updatePrivacy(newValue);
-      if (setUser && user) setUser({ ...user, isPrivate: newValue });
-      setSavedMsg(newValue ? 'Account set to Private' : 'Account set to Public');
-    } catch (err) {
-      // Rollback on API failure
-      setIsPrivate(!newValue);
-      setSavedMsg(err?.message || 'Failed to update privacy setting');
-    } finally {
-      setIsUpdatingPrivacy(false);
-      setTimeout(() => setSavedMsg(''), 2500);
+  useEffect(() => {
+    if (!banner?.text) return undefined;
+    const timer = setTimeout(() => setBanner(null), 4000);
+    return () => clearTimeout(timer);
+  }, [banner]);
+
+  const renderSection = () => {
+    switch (activeSection) {
+      case 'addresses':
+        return <AddressesSection onBanner={handleBanner} />;
+      case 'privacy':
+        return <PrivacySection onBanner={handleBanner} />;
+      case 'security':
+        return <SecuritySection onBanner={handleBanner} />;
+      case 'notifications':
+        return <NotificationsSection onBanner={handleBanner} />;
+      case 'appearance':
+        return <AppearanceSection onBanner={handleBanner} />;
+      case 'shopping':
+        return <ShoppingSection />;
+      case 'partner':
+        return <PartnerSection onBanner={handleBanner} />;
+      case 'account':
+      default:
+        return <AccountSection onBanner={handleBanner} />;
     }
   };
 
   return (
-    <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] py-8">
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 space-y-6">
-        <div>
-          <h1 className="font-display font-extrabold text-2xl text-[var(--text-main)]">Account Settings</h1>
-          <p className="text-xs text-[var(--text-muted)] pt-1">Manage display, regional, privacy and communication preferences</p>
+    <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] py-6 sm:py-8">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-5">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <Link
+              to="/profile"
+              className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--brand-primary)] font-semibold mb-1.5 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Profile</span>
+            </Link>
+            <h1 className="font-display font-extrabold text-2xl text-[var(--text-main)]">
+              Settings &amp; Account
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] pt-0.5">
+              Manage your profile identity, saved addresses, privacy, device security, preferences, and partner access
+            </p>
+          </div>
         </div>
 
-        {savedMsg && (
-          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 text-xs font-semibold flex items-center gap-2 animate-in fade-in">
-            <CheckCircle2 className="w-4 h-4" />
-            <span>{savedMsg}</span>
+        {/* Status Banner */}
+        {banner?.text && (
+          <div
+            role="status"
+            className={`p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2 ${
+              banner.type === 'error'
+                ? 'bg-rose-500/10 border border-rose-500/20 text-rose-500'
+                : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-600'
+            }`}
+          >
+            {banner.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            <span>{banner.text}</span>
           </div>
         )}
 
-        {/* Display & Language Settings */}
-        <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-sm space-y-4">
-          <h3 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
-            <Globe className="w-4 h-4 text-[var(--brand-primary)]" />
-            <span>Display & Region</span>
-          </h3>
-
-          <div className="divide-y divide-[var(--border-line)] text-xs">
-            {/* Theme Toggle */}
-            <div className="py-3 flex items-center justify-between">
-              <div>
-                <span className="font-semibold block text-[var(--text-main)]">Appearance Theme</span>
-                <span className="text-[var(--text-muted)]">Current mode: {theme === 'dark' ? 'Dark Obsidian' : 'Warm Minimal Cream'}</span>
-              </div>
-              <button
-                onClick={toggleTheme}
-                className="px-3.5 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] flex items-center gap-2 font-medium"
-              >
-                {theme === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5 text-amber-500" />}
-                <span>{theme === 'dark' ? 'Dark' : 'Light'}</span>
-              </button>
-            </div>
-
-            {/* Shake to Switch Theme (Opt-in) */}
-            <div className="py-3 flex items-center justify-between">
-              <div className="pr-4">
-                <span className="font-semibold block text-[var(--text-main)] flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
-                  <span>Shake to Switch Theme</span>
-                </span>
-                <span className="text-[var(--text-muted)] leading-tight block pt-0.5">
-                  Shake your device briskly to toggle light and dark mode
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const nextVal = !shakeToSwitchTheme;
-                  if (nextVal && typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-                    DeviceMotionEvent.requestPermission()
-                      .then((response) => {
-                        if (response === 'granted') {
-                          setShakeToSwitchTheme(true);
-                          setSavedMsg('Shake gesture enabled');
-                        } else {
-                          setSavedMsg('Motion permission denied');
-                        }
-                      })
-                      .catch(() => {
-                        setShakeToSwitchTheme(true);
-                        setSavedMsg('Shake gesture enabled');
-                      });
-                  } else {
-                    setShakeToSwitchTheme(nextVal);
-                    setSavedMsg(nextVal ? 'Shake gesture enabled' : 'Shake gesture disabled');
-                  }
-                  setTimeout(() => setSavedMsg(''), 2500);
-                }}
-                className={`w-11 h-6 rounded-full transition-colors relative p-0.5 shrink-0 ${
-                  shakeToSwitchTheme ? 'bg-[var(--brand-primary)]' : 'bg-[var(--bg-secondary)] border border-[var(--border-line)]'
-                }`}
-                aria-label="Toggle shake to switch theme"
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-                    shakeToSwitchTheme ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-
-            {/* Language Toggle */}
-            <div className="py-3 flex items-center justify-between">
-              <div>
-                <span className="font-semibold block text-[var(--text-main)]">Language (भाषा)</span>
-                <span className="text-[var(--text-muted)]">English or Hindi local experience</span>
-              </div>
-              <div className="flex rounded-xl overflow-hidden border border-[var(--border-line)]">
+        {/* Section Layout: Horizontal pills on mobile, sidebar + panel on md+ */}
+        <div className="grid grid-cols-1 md:grid-cols-[230px_minmax(0,1fr)] gap-5 items-start">
+          <nav
+            aria-label="Settings sections"
+            role="tablist"
+            className="flex md:flex-col gap-1.5 overflow-x-auto no-scrollbar pb-1 md:pb-0 md:sticky md:top-6 bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl p-2"
+          >
+            {SETTINGS_SECTIONS.map((sec) => {
+              const Icon = sec.icon;
+              const isSelected = activeSection === sec.id;
+              return (
                 <button
-                  onClick={() => setLanguage('en')}
-                  className={`px-3 py-1 font-semibold ${language === 'en' ? 'bg-[var(--brand-primary)] text-white' : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}`}
-                >
-                  EN
-                </button>
-                <button
-                  onClick={() => setLanguage('hi')}
-                  className={`px-3 py-1 font-semibold ${language === 'hi' ? 'bg-[var(--brand-primary)] text-white' : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]'}`}
-                >
-                  हिन्दी
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ========================================================================= */}
-        {/* ACCOUNT PRIVACY SECTION (Phase 1)                                         */}
-        {/* ========================================================================= */}
-        <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-sm space-y-4">
-          <h3 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
-            <Lock className="w-4 h-4 text-[var(--brand-primary)]" />
-            <span>Privacy</span>
-          </h3>
-
-          <div className="text-xs">
-            <div className="py-3 flex items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className={`mt-0.5 w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${isPrivate ? 'bg-rose-500/10 text-rose-500' : 'bg-emerald-500/10 text-emerald-600'}`}>
-                  {isPrivate ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
-                </div>
-                <div>
-                  <span className="font-semibold block text-[var(--text-main)] text-sm">
-                    {isPrivate ? 'Private Account' : 'Public Account'}
-                  </span>
-                  <p className="text-[var(--text-muted)] leading-relaxed mt-0.5 max-w-xs">
-                    {isPrivate
-                      ? 'Only your approved followers can see your posts, reels, and stories. New follow requests require your approval.'
-                      : 'Anyone can see your posts, reels, and follow you without approval. Your content may appear in public search and discovery.'}
-                  </p>
-                  {isPrivate && (
-                    <div className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-600 font-medium">
-                      <Users className="w-3 h-3" />
-                      <span>Your existing approved followers keep their access.</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Privacy toggle switch */}
-              <button
-                onClick={handleTogglePrivacy}
-                disabled={isUpdatingPrivacy}
-                aria-pressed={isPrivate}
-                aria-label={isPrivate ? 'Switch to Public account' : 'Switch to Private account'}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] disabled:opacity-60 ${
-                  isPrivate ? 'bg-rose-500' : 'bg-emerald-500'
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                    isPrivate ? 'translate-x-5' : 'translate-x-0'
+                  key={sec.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-testid={`settings-tab-${sec.id}`}
+                  onClick={() => handleSelectSection(sec.id)}
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors shrink-0 md:w-full text-left ${
+                    isSelected
+                      ? 'bg-[var(--brand-primary)] text-white shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]'
                   }`}
-                />
-                {isUpdatingPrivacy && (
-                  <span className="absolute inset-0 flex items-center justify-center">
-                    <Loader2 className="w-3 h-3 text-white animate-spin" />
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{sec.label}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-        {/* Notifications */}
-        <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-sm space-y-4">
-          <h3 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
-            <Bell className="w-4 h-4 text-[var(--brand-primary)]" />
-            <span>Notifications</span>
-          </h3>
-
-          <div className="divide-y divide-[var(--border-line)] text-xs">
-            <div className="py-3 flex items-center justify-between">
-              <div>
-                <span className="font-semibold block text-[var(--text-main)]">Order Tracking Alerts</span>
-                <span className="text-[var(--text-muted)]">Live delivery partner updates and ETA notifications</span>
-              </div>
-              <input type="checkbox" checked={notifications.orders} onChange={() => toggleNotification('orders')} className="w-4 h-4 accent-[var(--brand-primary)] cursor-pointer" />
-            </div>
-
-            <div className="py-3 flex items-center justify-between">
-              <div>
-                <span className="font-semibold block text-[var(--text-main)]">Transactional Emails</span>
-                <span className="text-[var(--text-muted)]">Invoices and delivery confirmation receipts</span>
-              </div>
-              <input type="checkbox" checked={notifications.email} onChange={() => toggleNotification('email')} className="w-4 h-4 accent-[var(--brand-primary)] cursor-pointer" />
-            </div>
-
-            <div className="py-3 flex items-center justify-between">
-              <div>
-                <span className="font-semibold block text-[var(--text-main)]">Local Shop Drops & Offers</span>
-                <span className="text-[var(--text-muted)]">Discounts from stores you follow in your sector</span>
-              </div>
-              <input type="checkbox" checked={notifications.promos} onChange={() => toggleNotification('promos')} className="w-4 h-4 accent-[var(--brand-primary)] cursor-pointer" />
-            </div>
-          </div>
-        </div>
-
-        {/* Security & Sessions Link */}
-        <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-sm">
-          <Link to="/settings/security" className="flex items-center justify-between group cursor-pointer text-xs">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
-                <Shield className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="font-bold text-sm text-[var(--text-main)] group-hover:text-[var(--brand-primary)] transition-colors">
-                  Security & Active Sessions
-                </h4>
-                <p className="text-[var(--text-muted)]">Manage password, OTP verification, and device sessions</p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-1 transition-transform" />
-          </Link>
+          <section aria-live="polite" className="min-w-0">
+            {renderSection()}
+          </section>
         </div>
       </div>
     </div>

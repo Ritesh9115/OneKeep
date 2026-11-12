@@ -66,7 +66,7 @@ describe('WYNKIE — ProductDetailModal Component', () => {
     expect(screen.getByText('Organic Almond Milk 1L')).toBeInTheDocument();
     expect(screen.getByText('Fresh Basket Grocers')).toBeInTheDocument();
     expect(screen.getAllByText(/₹240/)[0]).toBeInTheDocument();
-    expect(screen.getByText(/OFF/)).toBeInTheDocument();
+    expect(screen.getAllByText(/OFF/).length).toBeGreaterThan(0);
     expect(screen.getByText('Pure organic almond milk, unsweetened and dairy-free.')).toBeInTheDocument();
   });
 

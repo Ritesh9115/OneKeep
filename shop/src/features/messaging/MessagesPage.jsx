@@ -1,10 +1,11 @@
 // =========================================================================
 // WYNKIE — Direct Messages (DMs) Page
-// Instagram Direct-inspired messaging between shoppers and local merchants
+// Instagram Direct-inspired customer-vendor messaging with Store-to-DM
+// deep linking (?vendorId=...), real image uploads, SSE + polling fallback.
 // =========================================================================
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   MessageSquare,
   Send,
@@ -26,131 +27,390 @@ import {
   Copy,
   Undo2,
   ShieldCheck,
+  AlertCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { messagingService } from '../../services/api/messagingService';
+import { userService } from '../../services/api/userService';
+import { mediaService } from '../../services/api/mediaService';
 import { useAuth } from '../../context/AuthContext';
 import { useProfileModal } from '../../context/ProfileModalContext';
+import { SafeImage, OverlayPortal } from '../../components/ui';
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+
+function formatInboxTime(dateInput) {
+  if (!dateInput) return '';
+  const date = new Date(dateInput);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  if (diffMs < 60 * 1000) return 'Now';
+  if (diffMs < 24 * 60 * 60 * 1000 && date.getDate() === now.getDate()) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+function resolveCounterparty(conv) {
+  if (!conv) {
+    return {
+      name: 'Local Store',
+      subtitle: 'Neighborhood Store',
+      avatarUrl: null,
+      placeholderType: 'store',
+      isVerified: false,
+      profileId: null,
+      profileType: 'VENDOR',
+    };
+  }
+  if (conv.viewerRole === 'VENDOR_STAFF') {
+    const customerName =
+      conv.customer?.displayName ||
+      conv.customer?.fullName ||
+      'Customer';
+    return {
+      name: customerName,
+      subtitle: 'Customer Inquiry',
+      avatarUrl: conv.customer?.avatarUrl || null,
+      placeholderType: 'avatar',
+      isVerified: false,
+      profileId: conv.customerUserId || conv.customer?.id || null,
+      profileType: 'USER',
+    };
+  }
+  const vendorName =
+    conv.vendor?.tradeName ||
+    conv.vendor?.name ||
+    'Neighborhood Store';
+  return {
+    name: vendorName,
+    subtitle: conv.vendor?.isVerified ? 'Verified Local Store' : 'Local Store',
+    avatarUrl: conv.vendor?.logoUrl || conv.vendor?.avatarUrl || null,
+    placeholderType: 'store',
+    isVerified: Boolean(conv.vendor?.isVerified),
+    profileId: conv.vendorId || conv.vendor?.id || conv.vendor?.slug || null,
+    profileType: 'VENDOR',
+  };
+}
 
 export const MessagesPage = () => {
   const { conversationId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { isAuthenticated, user, openAuthModal } = useAuth();
   const { openProfile } = useProfileModal();
   const userId = user?.id || null;
 
+  const targetVendorId = searchParams.get('vendorId');
+  const targetBranchId = searchParams.get('branchId');
+  const targetSubject = searchParams.get('subject');
+  const targetListingId = searchParams.get('listingId');
+  const targetOrderId = searchParams.get('orderId');
+  const targetUserId = searchParams.get('userId');
+
   const [conversations, setConversations] = useState([]);
+  const [activeConversationDetail, setActiveConversationDetail] = useState(null);
   const [messages, setMessages] = useState([]);
   const [newMessageText, setNewMessageText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoadingConversations, setIsLoadingConversations] = useState(true);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [isResolvingTarget, setIsResolvingTarget] = useState(false);
+  const [resolutionError, setResolutionError] = useState(null);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState(null);
+  const [threadError, setThreadError] = useState(null);
+  const [streamMode, setStreamMode] = useState('LIVE');
   const [toastMessage, setToastMessage] = useState('');
 
-  // Replying to state
   const [replyingTo, setReplyingTo] = useState(null);
-
-  // Message Action Menu & Message Info Modal State
   const [activeMenuMessageId, setActiveMenuMessageId] = useState(null);
   const [infoModalMessage, setInfoModalMessage] = useState(null);
+  const [previewLightboxUrl, setPreviewLightboxUrl] = useState(null);
 
-  // Locally deleted messages (Delete for me)
-  const [deletedMessageIds, setDeletedMessageIds] = useState(() => {
+  const { zIndex: lightboxZIndex } = useBodyScrollLock(
+    Boolean(previewLightboxUrl),
+    () => setPreviewLightboxUrl(null)
+  );
+  const { zIndex: infoModalZIndex } = useBodyScrollLock(
+    Boolean(infoModalMessage),
+    () => setInfoModalMessage(null)
+  );
+
+  const [deletedMessageIds, setDeletedMessageIds] = useState([]);
+  const [attachedImage, setAttachedImage] = useState(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState(null);
+
+  const fileInputRef = useRef(null);
+  const messagesEndRef = useRef(null);
+  const resolvingKeyRef = useRef(null);
+  const objectUrlsRef = useRef(new Set());
+
+  // Sync user-scoped locally hidden messages ("Delete for me")
+  useEffect(() => {
     try {
       const key = `wynkie_deleted_msgs_${userId || 'anon'}`;
       const stored = localStorage.getItem(key);
-      return stored ? JSON.parse(stored) : [];
+      setDeletedMessageIds(stored ? JSON.parse(stored) : []);
     } catch {
-      return [];
+      setDeletedMessageIds([]);
     }
-  });
+  }, [userId]);
 
-  // Image attachment state
-  const [attachedImage, setAttachedImage] = useState(null);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState(null);
-  const fileInputRef = useRef(null);
-  const messagesEndRef = useRef(null);
-
-  // Auto-clear toast
+  // Revoke any created object URLs on unmount
   useEffect(() => {
-    if (toastMessage) {
-      const timer = setTimeout(() => setToastMessage(''), 2500);
-      return () => clearTimeout(timer);
-    }
+    const urls = objectUrlsRef.current;
+    return () => {
+      urls.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {}
+      });
+      urls.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return undefined;
+    const timer = setTimeout(() => setToastMessage(''), 2800);
+    return () => clearTimeout(timer);
   }, [toastMessage]);
 
+  const upsertConversation = useCallback((conv) => {
+    if (!conv?.id) return;
+    setConversations((prev) => {
+      const exists = prev.some((c) => c.id === conv.id);
+      if (exists) {
+        return prev.map((c) => (c.id === conv.id ? { ...c, ...conv } : c));
+      }
+      return [conv, ...prev];
+    });
+  }, []);
+
   // Load conversations list
+  const fetchConversations = useCallback(
+    async (signal) => {
+      if (!isAuthenticated) return;
+      try {
+        const data = await messagingService.listConversations(signal);
+        setConversations(data || []);
+        setError(null);
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setError(err.message || 'Failed to load conversations');
+        }
+      } finally {
+        setIsLoadingConversations(false);
+      }
+    },
+    [isAuthenticated]
+  );
+
   useEffect(() => {
     if (!isAuthenticated) {
       setIsLoadingConversations(false);
-      return;
+      return undefined;
     }
 
     const abortController = new AbortController();
     setIsLoadingConversations(true);
-
-    messagingService
-      .listConversations(abortController.signal)
-      .then((data) => {
-        setConversations(data || []);
-        setIsLoadingConversations(false);
-      })
-      .catch((err) => {
-        if (err.name !== 'AbortError') {
-          setError(err.message || 'Failed to fetch conversations');
-          setIsLoadingConversations(false);
-        }
-      });
-
+    fetchConversations(abortController.signal);
     return () => abortController.abort();
-  }, [isAuthenticated]);
+  }, [isAuthenticated, fetchConversations]);
 
-  // Load messages & subscribe to real-time SSE when active conversationId changes
+  // Subscribe to user-level SSE inbox updates
+  useEffect(() => {
+    if (!isAuthenticated || typeof messagingService.subscribeToUserStream !== 'function') {
+      return undefined;
+    }
+    return messagingService.subscribeToUserStream({
+      onInboxUpdated: (evt) => {
+        if (evt?.conversationId && evt?.lastMessage) {
+          setConversations((prev) =>
+            prev.map((c) => {
+              if (c.id !== evt.conversationId) return c;
+              const isOpen = conversationId === evt.conversationId;
+              return {
+                ...c,
+                lastMessage: evt.lastMessage,
+                lastMessageAt: evt.lastMessage.createdAt || new Date().toISOString(),
+                unreadCount: isOpen ? 0 : (Number(c.unreadCount || 0) + 1),
+              };
+            })
+          );
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('wynkie:messages-updated'));
+          }
+        } else {
+          fetchConversations();
+        }
+      },
+    });
+  }, [isAuthenticated, conversationId, fetchConversations]);
+
+  // Handle Store-to-DM / Deep Link Query Parameters (?vendorId=... or ?userId=...)
+  useEffect(() => {
+    if (!isAuthenticated || conversationId) return;
+    if (!targetVendorId && !targetUserId) {
+      resolvingKeyRef.current = null;
+      setResolutionError(null);
+      return;
+    }
+
+    const requestKey = `${targetVendorId || ''}|${targetBranchId || ''}|${targetOrderId || ''}|${targetListingId || ''}|${targetUserId || ''}`;
+    if (resolvingKeyRef.current === requestKey) return;
+    resolvingKeyRef.current = requestKey;
+
+    let cancelled = false;
+    setIsResolvingTarget(true);
+    setResolutionError(null);
+
+    const resolveTarget = async () => {
+      try {
+        let vendorIdToOpen = targetVendorId;
+
+        if (!vendorIdToOpen && targetUserId) {
+          const publicUser = await userService.getUserPublicProfile(targetUserId);
+          if (publicUser?.managedVendorId) {
+            vendorIdToOpen = publicUser.managedVendorId;
+          } else {
+            throw new Error(
+              'Direct messaging connects you with verified WYNKIE merchant stores. This user profile does not currently manage a storefront.'
+            );
+          }
+        }
+
+        const conv = await messagingService.createConversation(
+          vendorIdToOpen,
+          targetBranchId || undefined,
+          {
+            subject: targetSubject || undefined,
+            contextOrderId: targetOrderId || undefined,
+            contextListingId: targetListingId || undefined,
+          }
+        );
+
+        if (cancelled) return;
+        if (!conv?.id) {
+          throw new Error('Could not initialize store conversation.');
+        }
+
+        upsertConversation(conv);
+        setActiveConversationDetail(conv);
+        navigate(`/messages/${conv.id}`, { replace: true });
+      } catch (err) {
+        if (!cancelled) {
+          setResolutionError(err?.message || 'Unable to start conversation with this store.');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsResolvingTarget(false);
+        }
+      }
+    };
+
+    resolveTarget();
+
+    return () => {
+      cancelled = true;
+      if (resolvingKeyRef.current === requestKey) {
+        resolvingKeyRef.current = null;
+      }
+    };
+  }, [
+    isAuthenticated,
+    conversationId,
+    targetVendorId,
+    targetBranchId,
+    targetSubject,
+    targetListingId,
+    targetOrderId,
+    targetUserId,
+    navigate,
+    upsertConversation,
+  ]);
+
+  const activeConversation = useMemo(() => {
+    const fromList = conversations.find((c) => c.id === conversationId);
+    if (fromList) return fromList;
+    if (activeConversationDetail?.id === conversationId) return activeConversationDetail;
+    return null;
+  }, [conversations, conversationId, activeConversationDetail]);
+
+  const activeViewerRoleRef = useRef('CUSTOMER');
+  activeViewerRoleRef.current = activeConversation?.viewerRole || 'CUSTOMER';
+
+  const isMessageFromMe = useCallback(
+    (msg, convOverride = null) => {
+      if (!msg) return false;
+      if (msg.senderUserId && userId) {
+        return msg.senderUserId === userId;
+      }
+      const viewerRole = convOverride?.viewerRole || activeViewerRoleRef.current || 'CUSTOMER';
+      const sender = msg.senderType || msg.senderRole;
+      if (!sender) return false;
+      if (viewerRole === 'VENDOR_STAFF') {
+        return sender === 'VENDOR_STAFF' || sender === 'VENDOR';
+      }
+      return sender === 'CUSTOMER';
+    },
+    [userId]
+  );
+
+  // Load messages & subscribe to SSE stream when active conversationId changes
   useEffect(() => {
     if (!conversationId || !isAuthenticated) {
       setMessages([]);
-      return;
+      setThreadError(null);
+      return undefined;
     }
 
     const abortController = new AbortController();
     setIsLoadingMessages(true);
+    setThreadError(null);
 
     messagingService
       .getMessages(conversationId, undefined, 50, abortController.signal)
       .then((res) => {
         const loadedMessages = res?.messages || [];
+        const convMeta = res?.conversation || null;
+        if (convMeta) {
+          setActiveConversationDetail(convMeta);
+          upsertConversation({ ...convMeta, unreadCount: 0 });
+        } else {
+          setConversations((prev) =>
+            prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
+          );
+        }
+
         setMessages(loadedMessages);
         setIsLoadingMessages(false);
 
-        // Auto acknowledge delivery and read for incoming messages
         const unreadIncoming = loadedMessages.filter(
-          (m) =>
-            m.senderRole !== 'CUSTOMER' &&
-            m.senderType !== 'CUSTOMER' &&
-            m.senderUserId !== userId &&
-            (!m.isRead || !m.deliveredAt)
+          (m) => !isMessageFromMe(m, convMeta) && (!m.isRead || !m.deliveredAt)
         );
-
         if (unreadIncoming.length > 0) {
           const ids = unreadIncoming.map((m) => m.id).filter(Boolean);
           if (ids.length > 0) {
             messagingService.markDelivered(conversationId, ids);
             messagingService.markRead(conversationId, ids);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('wynkie:messages-updated'));
+            }
           }
         }
       })
       .catch((err) => {
         if (err.name !== 'AbortError') {
-          setError(err.message);
+          setThreadError(err.message || 'Unable to load conversation messages.');
           setIsLoadingMessages(false);
         }
       });
 
-    // Real-time SSE subscription with event dispatching
     const unsubscribe = messagingService.subscribeToStream(
       conversationId,
       {
+        onConnectionChange: (mode) => setStreamMode(mode),
         onMessage: (incomingMsg) => {
           setMessages((prev) => {
             const exists = prev.some(
@@ -162,20 +422,27 @@ export const MessagesPage = () => {
               return prev.map((m) =>
                 m.id === incomingMsg.id ||
                 (incomingMsg.clientMessageId && m.clientMessageId === incomingMsg.clientMessageId)
-                  ? { ...m, ...incomingMsg }
+                  ? { ...m, ...incomingMsg, isSending: false, sendFailed: false, sendError: null }
                   : m
               );
             }
             return [...prev, incomingMsg];
           });
 
-          // If incoming from vendor, mark delivered and read
-          const isMe =
-            incomingMsg.senderRole === 'CUSTOMER' ||
-            incomingMsg.senderType === 'CUSTOMER' ||
-            incomingMsg.senderUserId === userId;
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === conversationId
+                ? {
+                    ...c,
+                    lastMessage: incomingMsg,
+                    lastMessageAt: incomingMsg.createdAt || c.lastMessageAt,
+                    unreadCount: 0,
+                  }
+                : c
+            )
+          );
 
-          if (!isMe && incomingMsg.id) {
+          if (!isMessageFromMe(incomingMsg) && incomingMsg.id) {
             messagingService.markDelivered(conversationId, [incomingMsg.id]);
             messagingService.markRead(conversationId, [incomingMsg.id]);
           }
@@ -234,25 +501,21 @@ export const MessagesPage = () => {
           );
         },
       },
-      (streamErr) => {
-        // SSE error handled gracefully
-      }
+      () => {}
     );
 
     return () => {
       abortController.abort();
       unsubscribe();
     };
-  }, [conversationId, isAuthenticated, userId]);
+  }, [conversationId, isAuthenticated, userId, upsertConversation, isMessageFromMe]);
 
-  // Scroll to bottom on new message
   useEffect(() => {
     if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
       messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages]);
 
-  // Close message action menu on click outside
   useEffect(() => {
     const handleOutsideClick = (e) => {
       if (!e.target.closest('.message-action-menu-container')) {
@@ -263,73 +526,191 @@ export const MessagesPage = () => {
     return () => window.removeEventListener('click', handleOutsideClick);
   }, []);
 
-  // Handle Image attachment
   const handleImageChange = (e) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setAttachedImage(file);
-      setImagePreviewUrl(URL.createObjectURL(file));
+    if (!file) return;
+    if (imagePreviewUrl && !messages.some((m) => m.localPreviewUrl === imagePreviewUrl)) {
+      URL.revokeObjectURL(imagePreviewUrl);
+      objectUrlsRef.current.delete(imagePreviewUrl);
     }
+    const url = URL.createObjectURL(file);
+    objectUrlsRef.current.add(url);
+    setAttachedImage(file);
+    setImagePreviewUrl(url);
   };
 
-  const handleRemoveAttachedImage = () => {
-    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+  const handleRemoveAttachedImage = ({ revoke = true } = {}) => {
+    if (revoke && imagePreviewUrl) {
+      try {
+        URL.revokeObjectURL(imagePreviewUrl);
+      } catch {}
+      objectUrlsRef.current.delete(imagePreviewUrl);
+    }
     setAttachedImage(null);
     setImagePreviewUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const transmitMessage = async ({ content, file, existingClientId, existingMediaAssetId, previewUrl }) => {
+    const clientMessageId =
+      existingClientId || `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+    let mediaAssetId = existingMediaAssetId || null;
+    try {
+      if (file && !mediaAssetId) {
+        const uploaded = await mediaService.uploadFile(file);
+        mediaAssetId = uploaded?.id || null;
+      }
+
+      const textToSend = content || (mediaAssetId ? 'Photo message' : '');
+      const delivered = await messagingService.sendMessage(
+        conversationId,
+        textToSend,
+        clientMessageId,
+        { mediaAssetId }
+      );
+
+      if (delivered) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.clientMessageId === clientMessageId
+              ? {
+                  ...m,
+                  ...delivered,
+                  isSending: false,
+                  sendFailed: false,
+                  sendError: null,
+                  retryPayload: null,
+                }
+              : m
+          )
+        );
+        setConversations((prev) => {
+          const updated = prev.map((c) =>
+            c.id === conversationId
+              ? {
+                  ...c,
+                  lastMessage: delivered,
+                  lastMessageAt: delivered.createdAt || new Date().toISOString(),
+                }
+              : c
+          );
+          return updated.sort(
+            (a, b) =>
+              new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()
+          );
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('wynkie:messages-updated'));
+        }
+      }
+      if (previewUrl) {
+        try {
+          URL.revokeObjectURL(previewUrl);
+        } catch {}
+        objectUrlsRef.current.delete(previewUrl);
+      }
+    } catch (err) {
+      const errorMsg = err?.message || 'Message failed to send. Tap retry.';
+      setToastMessage(errorMsg);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.clientMessageId === clientMessageId
+            ? {
+                ...m,
+                isSending: false,
+                sendFailed: true,
+                sendError: errorMsg,
+                retryPayload: {
+                  content,
+                  file,
+                  existingMediaAssetId: mediaAssetId,
+                  previewUrl,
+                },
+              }
+            : m
+        )
+      );
+    }
+  };
+
   const handleSendMessage = async (e) => {
     e?.preventDefault();
-    if ((!newMessageText.trim() && !attachedImage) || !conversationId || isSending) return;
+    if ((!newMessageText.trim() && !attachedImage) || !conversationId || isSending || isLoadingMessages) return;
 
     const content = newMessageText.trim();
+    const fileToSend = attachedImage;
+    const previewToKeep = imagePreviewUrl;
     const replyMeta = replyingTo ? { replyToMessageId: replyingTo.id } : {};
+
     setNewMessageText('');
     setReplyingTo(null);
-    handleRemoveAttachedImage();
+    // Do not revoke preview URL while optimistic bubble may show it
+    handleRemoveAttachedImage({ revoke: false });
     setIsSending(true);
 
     const clientMessageId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    // Optimistic message
+    const myRole = activeConversation?.viewerRole || 'CUSTOMER';
     const optimisticMessage = {
       id: clientMessageId,
       conversationId,
       senderUserId: userId,
-      senderRole: 'CUSTOMER',
-      senderType: 'CUSTOMER',
-      content: content || '📷 Photo message',
-      messageText: content || '📷 Photo message',
+      senderRole: myRole,
+      senderType: myRole,
+      content: content || 'Photo message',
+      messageText: content || 'Photo message',
+      localPreviewUrl: previewToKeep || null,
       clientMessageId,
-      createdAt: new Date().toISOString(),
+      createdAt: null,
       deliveredAt: null,
       readAt: null,
       isRead: false,
+      isSending: true,
+      sendFailed: false,
       replyToMessageId: replyMeta.replyToMessageId || null,
     };
+
     setMessages((prev) => [...prev, optimisticMessage]);
 
     try {
-      const delivered = await messagingService.sendMessage(
-        conversationId,
-        content || 'Photo message',
-        clientMessageId
-      );
-      if (delivered) {
-        setMessages((prev) =>
-          prev.map((m) => (m.clientMessageId === clientMessageId ? { ...m, ...delivered } : m))
-        );
-      }
-    } catch {
-      // Revert or mark error
+      await transmitMessage({
+        content,
+        file: fileToSend,
+        existingClientId: clientMessageId,
+        previewUrl: previewToKeep,
+      });
     } finally {
       setIsSending(false);
     }
   };
 
-  // Message Actions
+  const handleRetryMessage = async (failedMessage) => {
+    if (!failedMessage?.retryPayload || isSending) return;
+    const { clientMessageId, retryPayload } = failedMessage;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.clientMessageId === clientMessageId
+          ? { ...m, isSending: true, sendFailed: false, sendError: null }
+          : m
+      )
+    );
+    setIsSending(true);
+    try {
+      await transmitMessage({
+        ...retryPayload,
+        existingClientId: clientMessageId,
+      });
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleDiscardFailedMessage = (clientMessageId) => {
+    setMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId));
+  };
+
   const handleCopyText = (text) => {
-    if (navigator?.clipboard?.writeText) {
+    if (navigator?.clipboard?.writeText && text) {
       navigator.clipboard.writeText(text);
       setToastMessage('Copied to clipboard');
     }
@@ -348,7 +729,7 @@ export const MessagesPage = () => {
 
   const handleUnsendForEveryone = async (message) => {
     setActiveMenuMessageId(null);
-    if (!message.id) return;
+    if (!message.id || message.sendFailed || message.isSending) return;
     try {
       await messagingService.unsendMessage(conversationId, message.id);
       setMessages((prev) =>
@@ -370,20 +751,21 @@ export const MessagesPage = () => {
     }
   };
 
-  // Filter conversations by search query
   const filteredConversations = useMemo(() => {
     if (!searchQuery.trim()) return conversations;
     const q = searchQuery.toLowerCase();
     return conversations.filter((c) => {
-      const name = c.vendor?.tradeName || c.vendor?.name || '';
+      const party = resolveCounterparty(c);
       const last = c.lastMessage?.content || c.lastMessage?.messageText || c.subject || '';
-      return name.toLowerCase().includes(q) || last.toLowerCase().includes(q);
+      return party.name.toLowerCase().includes(q) || last.toLowerCase().includes(q);
     });
   }, [conversations, searchQuery]);
 
-  const activeConversation = conversations.find((c) => c.id === conversationId);
+  const activeCounterparty = useMemo(
+    () => resolveCounterparty(activeConversation),
+    [activeConversation]
+  );
 
-  // Visible messages (excluding those deleted for current user)
   const visibleMessages = useMemo(() => {
     return messages.filter((m) => !deletedMessageIds.includes(m.id));
   }, [messages, deletedMessageIds]);
@@ -392,15 +774,57 @@ export const MessagesPage = () => {
     <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] transition-colors py-3 sm:py-6 px-2 sm:px-6 lg:px-8">
       {/* Toast Notice */}
       {toastMessage && (
-        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-neutral-900/90 text-white text-xs font-semibold backdrop-blur shadow-2xl animate-in fade-in slide-in-from-top-2 border border-white/10">
+        <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-full bg-neutral-900/95 text-white text-xs font-semibold backdrop-blur shadow-2xl animate-in fade-in slide-in-from-top-2 border border-white/10">
           {toastMessage}
         </div>
       )}
 
+      {/* Attachment Lightbox */}
+      {previewLightboxUrl && (
+        <OverlayPortal>
+          <div
+            className="fixed inset-0 flex items-center justify-center p-4 bg-black/85 backdrop-blur-xs overflow-hidden"
+            style={{ zIndex: lightboxZIndex }}
+            onClick={() => setPreviewLightboxUrl(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Image attachment preview"
+            data-lenis-prevent
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewLightboxUrl(null)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-black/60 text-white hover:bg-black/80"
+              aria-label="Close image preview"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={previewLightboxUrl}
+              alt="Shared photo"
+              className="max-w-full max-h-[85dvh] rounded-2xl object-contain shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        </OverlayPortal>
+      )}
+
       {/* Message Info Modal */}
       {infoModalMessage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-sm bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-2xl space-y-4">
+        <OverlayPortal>
+          <div
+            className="fixed inset-0 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in overflow-hidden"
+            style={{ zIndex: infoModalZIndex }}
+            onClick={() => setInfoModalMessage(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Message details"
+            data-lenis-prevent
+          >
+            <div
+              className="w-full max-w-sm bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-2xl space-y-4 max-h-[85dvh] overflow-y-auto overscroll-contain"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-3">
               <div className="flex items-center gap-2">
                 <Info className="w-4 h-4 text-[var(--brand-primary)]" />
@@ -411,19 +835,17 @@ export const MessagesPage = () => {
               <button
                 onClick={() => setInfoModalMessage(null)}
                 className="p-1.5 rounded-full hover:bg-[var(--bg-secondary)] text-[var(--text-muted)]"
+                aria-label="Close details"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Message Bubble Preview */}
             <div className="p-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs text-[var(--text-main)] italic">
               "{infoModalMessage.content || infoModalMessage.messageText}"
             </div>
 
-            {/* Status Timeline */}
             <div className="space-y-3 pt-1">
-              {/* Read / Seen Status */}
               <div className="flex items-start gap-3 text-xs">
                 <div
                   className={`p-1.5 rounded-full shrink-0 ${
@@ -450,7 +872,6 @@ export const MessagesPage = () => {
                 </div>
               </div>
 
-              {/* Delivered Status */}
               <div className="flex items-start gap-3 text-xs">
                 <div
                   className={`p-1.5 rounded-full shrink-0 ${
@@ -465,21 +886,21 @@ export const MessagesPage = () => {
                   <div className="font-bold text-[var(--text-main)]">Delivered</div>
                   <div className="text-[11px] text-[var(--text-muted)]">
                     {infoModalMessage.deliveredAt || infoModalMessage.readAt
-                      ? new Date(
-                          infoModalMessage.deliveredAt || infoModalMessage.readAt
-                        ).toLocaleString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          second: '2-digit',
-                        })
-                      : 'Waiting for merchant device'}
+                      ? new Date(infoModalMessage.deliveredAt || infoModalMessage.readAt).toLocaleString(
+                          'en-IN',
+                          {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          }
+                        )
+                      : 'Waiting for recipient'}
                   </div>
                 </div>
               </div>
 
-              {/* Sent Status */}
               <div className="flex items-start gap-3 text-xs">
                 <div className="p-1.5 rounded-full shrink-0 bg-neutral-500/10 text-[var(--text-main)]">
                   <Check className="w-4 h-4" />
@@ -495,33 +916,38 @@ export const MessagesPage = () => {
                           minute: '2-digit',
                           second: '2-digit',
                         })
-                      : 'Just now'}
+                      : 'Pending'}
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Recipient Details */}
             {activeConversation && (
               <div className="pt-2 border-t border-[var(--border-line)] flex items-center gap-2.5 text-xs">
-                <div className="w-7 h-7 rounded-xl bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20 flex items-center justify-center font-bold text-[10px]">
-                  {activeConversation.vendor?.tradeName?.charAt(0) || 'V'}
+                <div className="w-7 h-7 rounded-xl overflow-hidden bg-[var(--brand-glow)] border border-[var(--brand-primary)]/20 shrink-0">
+                  <SafeImage
+                    src={activeCounterparty.avatarUrl}
+                    alt={activeCounterparty.name}
+                    placeholderType={activeCounterparty.placeholderType}
+                    className="w-full h-full object-cover"
+                    iconClassName="w-3.5 h-3.5 text-[var(--brand-primary)]"
+                  />
                 </div>
                 <div className="truncate">
                   <span className="text-[var(--text-muted)]">Recipient: </span>
                   <span className="font-semibold text-[var(--text-main)]">
-                    {activeConversation.vendor?.tradeName}
+                    {activeCounterparty.name}
                   </span>
                 </div>
               </div>
             )}
           </div>
-        </div>
+          </div>
+        </OverlayPortal>
       )}
 
       {/* Main Card Container */}
       <div className="max-w-5xl mx-auto h-[calc(100vh-100px)] sm:h-[calc(100vh-140px)] min-h-[500px] flex flex-col bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-sm">
-        {/* Unauthenticated View */}
         {!isAuthenticated ? (
           <div className="m-auto p-8 text-center space-y-4 max-w-sm">
             <div className="w-16 h-16 rounded-full bg-[var(--brand-glow)] text-[var(--brand-primary)] flex items-center justify-center mx-auto">
@@ -550,20 +976,24 @@ export const MessagesPage = () => {
                 conversationId ? 'hidden md:flex' : 'flex'
               }`}
             >
-              {/* Header */}
               <div className="p-3.5 sm:p-4 border-b border-[var(--border-line)] space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="font-display font-bold text-base text-[var(--text-main)] flex items-center gap-2">
                     <MessageSquare className="w-4 h-4 text-[var(--brand-primary)]" />
                     <span>Direct Messages</span>
                   </h3>
-                  <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                  <span
+                    className={`flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      streamMode === 'LIVE'
+                        ? 'text-emerald-600 bg-emerald-500/10 border-emerald-500/20'
+                        : 'text-amber-600 bg-amber-500/10 border-amber-500/20'
+                    }`}
+                  >
                     <Radio className="w-2.5 h-2.5 animate-pulse" />
-                    <span>Live</span>
+                    <span>{streamMode === 'LIVE' ? 'Live' : 'Sync'}</span>
                   </span>
                 </div>
 
-                {/* Search Conversations Input */}
                 <div className="relative">
                   <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -571,12 +1001,13 @@ export const MessagesPage = () => {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search chats or merchants..."
-                    className="w-full bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl pl-9 pr-3 py-1.5 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
+                    className="w-full bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl pl-9 pr-8 py-1.5 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
                   />
                   {searchQuery && (
                     <button
                       onClick={() => setSearchQuery('')}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                      aria-label="Clear search"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -584,15 +1015,28 @@ export const MessagesPage = () => {
                 </div>
               </div>
 
-              {/* Conversations List */}
-              <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-line)]/50">
-                {isLoadingConversations ? (
+              <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--border-line)]/50" data-lenis-prevent>
+                {error && !isLoadingConversations ? (
+                  <div className="p-6 text-center space-y-3">
+                    <AlertCircle className="w-7 h-7 text-rose-500 mx-auto" />
+                    <p className="text-xs text-[var(--text-muted)]">{error}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsLoadingConversations(true);
+                        fetchConversations();
+                      }}
+                      className="px-4 py-1.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-line)] text-xs font-semibold hover:border-[var(--brand-primary)]"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : isLoadingConversations ? (
                   <div className="py-12 text-center space-y-2">
                     <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-primary)] mx-auto" />
                     <p className="text-xs text-[var(--text-muted)]">Loading conversations...</p>
                   </div>
                 ) : filteredConversations.length === 0 ? (
-                  /* Empty State with Connect/Discover Action */
                   <div className="p-8 text-center text-xs text-[var(--text-muted)] space-y-3 m-auto">
                     <div className="w-12 h-12 rounded-2xl bg-[var(--bg-secondary)] text-[var(--text-muted)] flex items-center justify-center mx-auto border border-[var(--border-line)]">
                       <Store className="w-6 h-6 opacity-60" />
@@ -616,24 +1060,41 @@ export const MessagesPage = () => {
                 ) : (
                   filteredConversations.map((c) => {
                     const isSelected = conversationId === c.id;
-                    const vendorName = c.vendor?.tradeName || c.vendor?.name || 'Local Store';
-                    const hasUnread = Boolean(c.unreadCount && c.unreadCount > 0);
+                    const party = resolveCounterparty(c);
+                    const hasUnread = Boolean(c.unreadCount && Number(c.unreadCount) > 0);
+                    const lastPreview = c.lastMessage?.isUnsent
+                      ? 'Message unsent'
+                      : c.lastMessage?.content ||
+                        c.lastMessage?.messageText ||
+                        (c.lastMessage?.mediaAssetId ? 'Photo attachment' : null) ||
+                        c.subject ||
+                        'Open conversation';
+                    const timeStr = formatInboxTime(c.lastMessage?.createdAt || c.lastMessageAt);
 
                     return (
                       <button
                         key={c.id}
-                        onClick={() => navigate(`/messages/${c.id}`)}
+                        onClick={() => {
+                          setActiveConversationDetail(c);
+                          navigate(`/messages/${c.id}`);
+                        }}
                         className={`w-full p-3.5 sm:p-4 flex items-start gap-3 text-left transition-colors ${
                           isSelected
                             ? 'bg-[var(--bg-card)] border-l-4 border-l-[var(--brand-primary)]'
                             : 'hover:bg-[var(--bg-secondary)]'
                         }`}
                       >
-                        <div className="w-10 h-10 rounded-2xl bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20 flex items-center justify-center font-bold text-sm shrink-0">
-                          {vendorName.charAt(0) || 'V'}
+                        <div className="w-10 h-10 rounded-2xl overflow-hidden bg-[var(--brand-glow)] border border-[var(--brand-primary)]/20 shrink-0">
+                          <SafeImage
+                            src={party.avatarUrl}
+                            alt={party.name}
+                            placeholderType={party.placeholderType}
+                            className="w-full h-full object-cover"
+                            iconClassName="w-5 h-5 text-[var(--brand-primary)]"
+                          />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between mb-0.5">
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
                             <h4
                               className={`text-xs truncate ${
                                 hasUnread
@@ -641,9 +1102,11 @@ export const MessagesPage = () => {
                                   : 'font-bold text-[var(--text-main)]'
                               }`}
                             >
-                              {vendorName}
+                              {party.name}
                             </h4>
-                            <span className="text-[10px] text-[var(--text-muted)]">Recent</span>
+                            <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                              {timeStr}
+                            </span>
                           </div>
                           <p
                             className={`text-[11px] truncate ${
@@ -652,14 +1115,13 @@ export const MessagesPage = () => {
                                 : 'text-[var(--text-muted)]'
                             }`}
                           >
-                            {c.lastMessage?.content ||
-                              c.lastMessage?.messageText ||
-                              c.subject ||
-                              'Click to view conversation'}
+                            {lastPreview}
                           </p>
                         </div>
                         {hasUnread && (
-                          <div className="w-2 h-2 rounded-full bg-[var(--brand-primary)] shrink-0 self-center" />
+                          <div className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-primary)] text-white text-[10px] font-bold flex items-center justify-center shrink-0 self-center">
+                            {c.unreadCount}
+                          </div>
                         )}
                       </button>
                     );
@@ -673,15 +1135,61 @@ export const MessagesPage = () => {
             {/* ========================================================================= */}
             <div
               className={`md:col-span-7 lg:col-span-8 flex flex-col h-full bg-[var(--bg-card)] ${
-                !conversationId ? 'hidden md:flex' : 'flex'
+                !conversationId && !isResolvingTarget && !resolutionError ? 'hidden md:flex' : 'flex'
               }`}
             >
-              {conversationId && activeConversation ? (
+              {isResolvingTarget ? (
+                <div className="m-auto text-center p-8 space-y-3">
+                  <Loader2 className="w-8 h-8 animate-spin text-[var(--brand-primary)] mx-auto" />
+                  <p className="text-xs font-semibold text-[var(--text-main)]">
+                    Opening store conversation...
+                  </p>
+                </div>
+              ) : resolutionError ? (
+                <div className="m-auto text-center max-w-sm p-8 space-y-4">
+                  <div className="w-14 h-14 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center mx-auto">
+                    <AlertCircle className="w-7 h-7" />
+                  </div>
+                  <h3 className="font-display font-bold text-base text-[var(--text-main)]">
+                    Unable to Open Chat
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    {resolutionError}
+                  </p>
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/messages', { replace: true })}
+                      className="px-4 py-2 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-semibold text-[var(--text-main)]"
+                    >
+                      Inbox
+                    </button>
+                    <Link
+                      to="/discover"
+                      className="px-4 py-2 rounded-full bg-[var(--brand-primary)] text-white text-xs font-bold"
+                    >
+                      Discover Stores
+                    </Link>
+                  </div>
+                </div>
+              ) : conversationId && threadError && !activeConversation ? (
+                <div className="m-auto text-center max-w-sm p-8 space-y-4">
+                  <AlertCircle className="w-8 h-8 text-rose-500 mx-auto" />
+                  <h3 className="font-bold text-base text-[var(--text-main)]">Conversation Unavailable</h3>
+                  <p className="text-xs text-[var(--text-muted)]">{threadError}</p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/messages')}
+                    className="px-4 py-2 rounded-full bg-[var(--brand-primary)] text-white text-xs font-bold"
+                  >
+                    Back to Messages
+                  </button>
+                </div>
+              ) : conversationId && (activeConversation || isLoadingMessages) ? (
                 <>
                   {/* Thread Header */}
                   <div className="p-3.5 sm:p-4 border-b border-[var(--border-line)] flex items-center justify-between bg-[var(--bg-card)]/90 backdrop-blur">
                     <div className="flex items-center gap-3 min-w-0">
-                      {/* Mobile Back to Inbox button */}
                       <button
                         onClick={() => navigate('/messages')}
                         className="md:hidden p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)] shrink-0"
@@ -691,55 +1199,61 @@ export const MessagesPage = () => {
                       </button>
 
                       <div
-                        className="flex items-center gap-3 cursor-pointer min-w-0"
-                        onClick={() =>
-                          openProfile(
-                            activeConversation.vendorId ||
-                              activeConversation.vendor?.id ||
-                              activeConversation.vendor?.tradeName ||
-                              'theobroma',
-                            'VENDOR'
-                          )
-                        }
+                        className={`flex items-center gap-3 min-w-0 ${
+                          activeCounterparty.profileId ? 'cursor-pointer' : ''
+                        }`}
+                        onClick={() => {
+                          if (activeCounterparty.profileId) {
+                            openProfile(activeCounterparty.profileId, activeCounterparty.profileType);
+                          }
+                        }}
                       >
-                        <div className="w-9 h-9 rounded-2xl bg-[var(--brand-glow)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/20 flex items-center justify-center font-bold text-xs shrink-0">
-                          {activeConversation.vendor?.tradeName?.charAt(0) || 'V'}
+                        <div className="w-9 h-9 rounded-2xl overflow-hidden bg-[var(--brand-glow)] border border-[var(--brand-primary)]/20 shrink-0">
+                          <SafeImage
+                            src={activeCounterparty.avatarUrl}
+                            alt={activeCounterparty.name}
+                            placeholderType={activeCounterparty.placeholderType}
+                            className="w-full h-full object-cover"
+                            iconClassName="w-4 h-4 text-[var(--brand-primary)]"
+                          />
                         </div>
                         <div className="min-w-0">
                           <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] leading-tight flex items-center gap-1.5 hover:text-[var(--brand-primary)] transition-colors truncate">
-                            <span>{activeConversation.vendor?.tradeName || 'Vendor Merchant'}</span>
-                            <ShieldCheck className="w-3.5 h-3.5 text-[var(--brand-primary)] inline shrink-0" />
+                            <span>{activeCounterparty.name}</span>
+                            {activeCounterparty.isVerified && (
+                              <ShieldCheck className="w-3.5 h-3.5 text-[var(--brand-primary)] inline shrink-0" />
+                            )}
                           </h4>
                           <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                            Verified Local Store
+                            {activeCounterparty.subtitle}
                           </span>
                         </div>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openProfile(
-                          activeConversation.vendorId ||
-                            activeConversation.vendor?.id ||
-                            activeConversation.vendor?.tradeName ||
-                            'theobroma',
-                          'VENDOR'
-                        )
-                      }
-                      className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline hidden sm:block shrink-0"
-                    >
-                      View Shop
-                    </button>
+                    {activeCounterparty.profileId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openProfile(activeCounterparty.profileId, activeCounterparty.profileType)
+                        }
+                        className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline hidden sm:block shrink-0"
+                      >
+                        {activeCounterparty.profileType === 'VENDOR' ? 'View Shop' : 'View Profile'}
+                      </button>
+                    )}
                   </div>
 
                   {/* Message Thread Scroll View */}
-                  <div className="flex-1 p-3 sm:p-4 overflow-y-auto space-y-3">
+                  <div className="flex-1 p-3 sm:p-4 overflow-y-auto overscroll-contain space-y-3" data-lenis-prevent>
                     {isLoadingMessages ? (
                       <div className="py-12 text-center space-y-2">
                         <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-primary)] mx-auto" />
                         <p className="text-xs text-[var(--text-muted)]">Loading messages...</p>
+                      </div>
+                    ) : threadError ? (
+                      <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 text-center">
+                        {threadError}
                       </div>
                     ) : visibleMessages.length === 0 ? (
                       <div className="text-center py-12 text-xs text-[var(--text-muted)] space-y-1">
@@ -750,16 +1264,18 @@ export const MessagesPage = () => {
                       </div>
                     ) : (
                       visibleMessages.map((m) => {
-                        const isMe =
-                          m.senderRole === 'CUSTOMER' ||
-                          m.senderType === 'CUSTOMER' ||
-                          m.senderUserId === userId;
-
-                        const isPending = !m.createdAt || m.id?.startsWith?.('msg_');
-                        const isSent = Boolean(m.createdAt) && !m.deliveredAt && !m.isRead;
+                        const isMe = isMessageFromMe(m);
+                        const isFailed = Boolean(m.sendFailed);
+                        const isPending = !isFailed && (!m.createdAt || Boolean(m.isSending));
                         const isDelivered = Boolean(m.deliveredAt) && !m.isRead;
                         const isRead = Boolean(m.isRead || m.readAt);
                         const isUnsent = Boolean(m.isUnsent || m.deletedAt);
+                        const mediaSrc = !isUnsent
+                          ? m.mediaUrl || m.mediaAsset?.url || m.localPreviewUrl || null
+                          : null;
+                        const quotedMsg = m.replyToMessageId
+                          ? messages.find((x) => x.id === m.replyToMessageId)
+                          : null;
 
                         const isMenuOpen = activeMenuMessageId === m.id;
 
@@ -770,9 +1286,8 @@ export const MessagesPage = () => {
                               isMe ? 'justify-end' : 'justify-start'
                             }`}
                           >
-                            {/* Action Menu Trigger (Outbound left, Inbound right) */}
-                            {isMe && !isUnsent && (
-                              <div className="relative message-action-menu-container opacity-0 group-hover:opacity-100 transition-opacity">
+                            {isMe && !isUnsent && !isFailed && !isPending && (
+                              <div className="relative message-action-menu-container opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -781,6 +1296,7 @@ export const MessagesPage = () => {
                                   }}
                                   className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
                                   title="Message actions"
+                                  aria-label="Message actions"
                                 >
                                   <MoreVertical className="w-3.5 h-3.5" />
                                 </button>
@@ -850,57 +1366,110 @@ export const MessagesPage = () => {
                             )}
 
                             {/* Message Bubble */}
-                            <div
-                              className={`max-w-[80%] sm:max-w-md p-3 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-2xs ${
-                                isUnsent
-                                  ? 'bg-[var(--bg-secondary)]/60 text-[var(--text-muted)] italic border border-[var(--border-line)]'
-                                  : isMe
-                                  ? 'bg-[var(--brand-primary)] text-white rounded-br-none'
-                                  : 'bg-[var(--bg-secondary)] text-[var(--text-main)] rounded-bl-none border border-[var(--border-line)]'
-                              }`}
-                            >
-                              <p className={isUnsent ? 'italic' : ''}>
-                                {m.content || m.messageText}
-                              </p>
-
-                              {/* Timestamps & Checkmarks */}
+                            <div className="max-w-[80%] sm:max-w-md space-y-1">
                               <div
-                                className={`flex items-center justify-end gap-1 text-[9px] mt-1 ${
-                                  isMe ? 'text-white/85' : 'text-[var(--text-muted)]'
+                                className={`p-3 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-2xs ${
+                                  isUnsent
+                                    ? 'bg-[var(--bg-secondary)]/60 text-[var(--text-muted)] italic border border-[var(--border-line)]'
+                                    : isFailed
+                                    ? 'bg-rose-500/15 text-[var(--text-main)] border border-rose-500/40 rounded-br-none'
+                                    : isMe
+                                    ? 'bg-[var(--brand-primary)] text-white rounded-br-none'
+                                    : 'bg-[var(--bg-secondary)] text-[var(--text-main)] rounded-bl-none border border-[var(--border-line)]'
                                 }`}
                               >
-                                <span>
-                                  {m.createdAt
-                                    ? new Date(m.createdAt).toLocaleTimeString([], {
-                                        hour: '2-digit',
-                                        minute: '2-digit',
-                                      })
-                                    : 'Sending...'}
-                                </span>
-
-                                {/* Status indicators for sender */}
-                                {isMe && !isUnsent && (
-                                  <span className="inline-flex items-center ml-0.5">
-                                    {isPending ? (
-                                      <Clock className="w-3 h-3 text-white/70 animate-pulse" />
-                                    ) : isRead ? (
-                                      /* Read / Seen: Double check in WYNKIE Orange */
-                                      <CheckCheck className="w-3.5 h-3.5 text-[#FFC83D] drop-shadow-xs font-bold" />
-                                    ) : isDelivered ? (
-                                      /* Delivered: Double check in light neutral */
-                                      <CheckCheck className="w-3.5 h-3.5 text-white/90" />
-                                    ) : (
-                                      /* Sent: Single check */
-                                      <Check className="w-3 h-3 text-white/80" />
-                                    )}
-                                  </span>
+                                {quotedMsg && (
+                                  <div
+                                    className={`mb-2 px-2.5 py-1.5 rounded-xl text-[11px] border-l-2 truncate ${
+                                      isMe
+                                        ? 'bg-black/15 border-white/60 text-white/90'
+                                        : 'bg-[var(--bg-card)] border-[var(--brand-primary)] text-[var(--text-muted)]'
+                                    }`}
+                                  >
+                                    {quotedMsg.content || quotedMsg.messageText}
+                                  </div>
                                 )}
+
+                                {mediaSrc && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewLightboxUrl(mediaSrc)}
+                                    className="block mb-2 rounded-xl overflow-hidden border border-black/10 max-w-[240px]"
+                                  >
+                                    <SafeImage
+                                      src={mediaSrc}
+                                      alt="Shared image attachment"
+                                      className="w-full max-h-56 object-cover"
+                                    />
+                                  </button>
+                                )}
+
+                                <p className={isUnsent ? 'italic' : ''}>
+                                  {m.content || m.messageText}
+                                </p>
+
+                                <div
+                                  className={`flex items-center justify-end gap-1 text-[9px] mt-1 ${
+                                    isFailed
+                                      ? 'text-rose-500'
+                                      : isMe && !isUnsent
+                                      ? 'text-white/85'
+                                      : 'text-[var(--text-muted)]'
+                                  }`}
+                                >
+                                  <span>
+                                    {isFailed
+                                      ? 'Not sent'
+                                      : m.createdAt
+                                      ? new Date(m.createdAt).toLocaleTimeString([], {
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                        })
+                                      : 'Sending...'}
+                                  </span>
+
+                                  {isMe && !isUnsent && !isFailed && (
+                                    <span className="inline-flex items-center ml-0.5">
+                                      {isPending ? (
+                                        <Clock className="w-3 h-3 text-white/70 animate-pulse" />
+                                      ) : isRead ? (
+                                        <CheckCheck className="w-3.5 h-3.5 text-[#FFC83D] drop-shadow-xs font-bold" />
+                                      ) : isDelivered ? (
+                                        <CheckCheck className="w-3.5 h-3.5 text-white/90" />
+                                      ) : (
+                                        <Check className="w-3 h-3 text-white/80" />
+                                      )}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
+
+                              {isFailed && (
+                                <div className="flex items-center justify-end gap-2 text-[11px] px-1">
+                                  <span className="text-rose-500 truncate max-w-[220px]">
+                                    {m.sendError || 'Delivery failed'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRetryMessage(m)}
+                                    className="font-bold text-[var(--brand-primary)] hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    Retry
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDiscardFailedMessage(m.clientMessageId)}
+                                    className="text-[var(--text-muted)] hover:text-rose-500"
+                                  >
+                                    Discard
+                                  </button>
+                                </div>
+                              )}
                             </div>
 
-                            {/* Inbound Action Menu Trigger */}
                             {!isMe && !isUnsent && (
-                              <div className="relative message-action-menu-container opacity-0 group-hover:opacity-100 transition-opacity">
+                              <div className="relative message-action-menu-container opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -909,6 +1478,7 @@ export const MessagesPage = () => {
                                   }}
                                   className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
                                   title="Message actions"
+                                  aria-label="Message actions"
                                 >
                                   <MoreVertical className="w-3.5 h-3.5" />
                                 </button>
@@ -962,7 +1532,6 @@ export const MessagesPage = () => {
 
                   {/* Message Composer */}
                   <div className="p-3 border-t border-[var(--border-line)] bg-[var(--bg-card)] space-y-2">
-                    {/* Reply Preview Banner */}
                     {replyingTo && (
                       <div className="flex items-center justify-between p-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs">
                         <div className="flex items-center gap-2 min-w-0">
@@ -985,7 +1554,6 @@ export const MessagesPage = () => {
                       </div>
                     )}
 
-                    {/* Image Attachment Preview */}
                     {imagePreviewUrl && (
                       <div className="relative inline-block">
                         <img
@@ -995,8 +1563,9 @@ export const MessagesPage = () => {
                         />
                         <button
                           type="button"
-                          onClick={handleRemoveAttachedImage}
+                          onClick={() => handleRemoveAttachedImage({ revoke: true })}
                           className="absolute -top-1.5 -right-1.5 p-1 rounded-full bg-black/75 text-white"
+                          aria-label="Remove attachment"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -1025,7 +1594,11 @@ export const MessagesPage = () => {
                         type="text"
                         value={newMessageText}
                         onChange={(e) => setNewMessageText(e.target.value)}
-                        placeholder="Message store..."
+                        placeholder={
+                          activeConversation?.viewerRole === 'VENDOR_STAFF'
+                            ? 'Reply to customer...'
+                            : 'Message store...'
+                        }
                         className="flex-1 bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs sm:text-sm text-[var(--text-main)] rounded-full px-4 py-2.5 focus:outline-none focus:border-[var(--brand-primary)]"
                       />
                       <button
@@ -1034,13 +1607,16 @@ export const MessagesPage = () => {
                         className="p-2.5 rounded-full bg-[var(--brand-primary)] text-white hover:opacity-90 shadow-sm disabled:opacity-40 transition-opacity"
                         aria-label="Send message"
                       >
-                        <Send className="w-4 h-4" />
+                        {isSending ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
                       </button>
                     </form>
                   </div>
                 </>
               ) : (
-                /* Intentional Empty State when no conversation is selected (Desktop right panel) */
                 <div className="m-auto text-center max-w-sm p-8 space-y-4">
                   <div className="w-20 h-20 rounded-full bg-[var(--brand-glow)] text-[var(--brand-primary)] flex items-center justify-center mx-auto border border-[var(--brand-primary)]/20 shadow-inner">
                     <MessageSquare className="w-9 h-9" />

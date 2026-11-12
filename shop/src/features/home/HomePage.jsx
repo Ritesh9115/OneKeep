@@ -12,18 +12,21 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   MapPin,
-  Sparkles,
   Loader2,
   CheckCircle,
   Navigation,
   X,
   Compass,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useProfileModal } from '../../context/ProfileModalContext';
 import { socialService } from '../../services/api/socialService';
-import { DEMO_POSTS } from '../../config/demoData';
+import { notificationService } from '../../services/api/notificationService';
+import { messagingService } from '../../services/api/messagingService';
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { OverlayPortal } from '../../components/ui/OverlayPortal';
 
 import { HomeStoriesRow } from './components/HomeStoriesRow';
 import { MobileTopBar } from '../../components/navigation/MobileTopBar';
@@ -51,18 +54,23 @@ export const HomePage = () => {
   const [selectedVendorId, setSelectedVendorId] = useState(null);
   const [selectedVendorName, setSelectedVendorName] = useState('Local Store');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
 
   // Location Selector Modal
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [deliveryLocation, setDeliveryLocation] = useState(() => {
     try {
-      return localStorage.getItem('wynkie_user_location') || 'Noida Sector 62 (Demo)';
+      return localStorage.getItem('wynkie_user_location') || 'Sector 62, Noida';
     } catch {
-      return 'Noida Sector 62 (Demo)';
+      return 'Sector 62, Noida';
     }
   });
   const [isLocating, setIsLocating] = useState(false);
   const [locationError, setLocationError] = useState('');
+  const { zIndex: locationModalZIndex } = useBodyScrollLock(
+    isLocationModalOpen,
+    () => setIsLocationModalOpen(false)
+  );
 
   // Feed State: Priority 1 (Following) -> Priority 2 (Discovery Fallback)
   const [posts, setPosts] = useState([]);
@@ -72,11 +80,19 @@ export const HomePage = () => {
   const [nextCursor, setNextCursor] = useState(null);
   const [hasMore, setHasMore] = useState(true);
   const seenPostIdsRef = useRef(new Set());
+  const feedRequestIdRef = useRef(0);
 
   // 1. Initial Feed Fetch
   const loadInitialFeed = useCallback(async () => {
+    const requestId = ++feedRequestIdRef.current;
     setIsLoadingFeed(true);
-    seenPostIdsRef.current.clear();
+
+    const dedupeInto = (list, targetSet) =>
+      list.filter((p) => {
+        if (!p?.id || targetSet.has(p.id)) return false;
+        targetSet.add(p.id);
+        return true;
+      });
 
     try {
       if (isAuthenticated) {
@@ -86,16 +102,15 @@ export const HomePage = () => {
             feedType: 'FOLLOWING',
             limit: 10,
           });
+          if (requestId !== feedRequestIdRef.current) return;
 
           const followingPosts = followingRes?.posts || [];
 
           if (followingPosts.length > 0) {
-            const uniqueFollowing = followingPosts.filter((p) => {
-              if (seenPostIdsRef.current.has(p.id)) return false;
-              seenPostIdsRef.current.add(p.id);
-              return true;
-            });
+            const localSeen = new Set();
+            const uniqueFollowing = dedupeInto(followingPosts, localSeen);
 
+            seenPostIdsRef.current = localSeen;
             setPosts(uniqueFollowing);
             setFeedPhase('FOLLOWING');
             setNextCursor(followingRes.nextCursor || null);
@@ -108,43 +123,79 @@ export const HomePage = () => {
         }
       }
 
-      // If guest or following posts exhausted, load Discovery/Trending feed
+      if (requestId !== feedRequestIdRef.current) return;
+
+      // If guest or following posts empty, load Discovery/Trending feed
       const discoveryRes = await socialService.getFeed({
         feedType: 'TRENDING',
         limit: 12,
       });
+      if (requestId !== feedRequestIdRef.current) return;
 
-      const discoveryPosts = (discoveryRes?.posts && discoveryRes.posts.length > 0)
-        ? discoveryRes.posts
-        : DEMO_POSTS;
+      const localSeen = new Set();
+      const discoveryPosts = discoveryRes?.posts || [];
+      const uniqueDiscovery = dedupeInto(discoveryPosts, localSeen);
 
-      let uniqueDiscovery = discoveryPosts.filter((p) => {
-        if (seenPostIdsRef.current.has(p.id)) return false;
-        seenPostIdsRef.current.add(p.id);
-        return true;
-      });
-
-      if (uniqueDiscovery.length === 0) {
-        uniqueDiscovery = DEMO_POSTS;
-      }
-
+      seenPostIdsRef.current = localSeen;
       setPosts(uniqueDiscovery);
       setFeedPhase('DISCOVERY_FALLBACK');
       setNextCursor(discoveryRes?.nextCursor || null);
       setHasMore(Boolean(discoveryRes?.nextCursor));
-    } catch (err) {
-      console.warn('[HomePage] Feed load fallback to demo posts:', err.message);
-      setPosts(DEMO_POSTS);
+    } catch {
+      if (requestId !== feedRequestIdRef.current) return;
+      seenPostIdsRef.current = new Set();
+      setPosts([]);
       setFeedPhase('DISCOVERY_FALLBACK');
       setHasMore(false);
     } finally {
-      setIsLoadingFeed(false);
+      if (requestId === feedRequestIdRef.current) {
+        setIsLoadingFeed(false);
+      }
     }
   }, [isAuthenticated]);
 
   useEffect(() => {
     loadInitialFeed();
   }, [loadInitialFeed]);
+
+  // Reload feed when posts are created/updated/deleted globally
+  useEffect(() => {
+    const handlePostsUpdated = () => {
+      loadInitialFeed();
+    };
+    window.addEventListener('wynkie:posts-updated', handlePostsUpdated);
+    return () => window.removeEventListener('wynkie:posts-updated', handlePostsUpdated);
+  }, [loadInitialFeed]);
+
+  // Live unread notifications badge + SSE stream
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setUnreadNotificationsCount(0);
+      return;
+    }
+    let mounted = true;
+    const refreshNotifs = () => {
+      notificationService
+        .getUnreadCount?.()
+        ?.then?.((count) => {
+          if (mounted) setUnreadNotificationsCount(Number(count || 0));
+        })
+        ?.catch?.(() => {});
+    };
+    refreshNotifs();
+    window.addEventListener('wynkie:notifications-updated', refreshNotifs);
+    let unsubscribeStream = null;
+    if (typeof messagingService.subscribeToUserStream === 'function') {
+      unsubscribeStream = messagingService.subscribeToUserStream({
+        onNotification: () => refreshNotifs(),
+      });
+    }
+    return () => {
+      mounted = false;
+      window.removeEventListener('wynkie:notifications-updated', refreshNotifs);
+      unsubscribeStream?.();
+    };
+  }, [isAuthenticated]);
 
   // 2. Seamless Infinite Scroll / Pagination
   const loadMorePosts = async () => {
@@ -264,7 +315,7 @@ export const HomePage = () => {
       <MobileTopBar
         onOpenCreate={() => setIsCreateModalOpen(true)}
         onOpenNotifications={() => setIsNotificationOpen(true)}
-        unreadNotificationsCount={2}
+        unreadNotificationsCount={unreadNotificationsCount}
       />
 
       <div className="w-full max-w-[630px] mx-auto px-3 sm:px-4 pt-2 sm:pt-4 space-y-4 sm:space-y-5">
@@ -362,6 +413,14 @@ export const HomePage = () => {
                   onSelectVendor={(vendorId, vendorName) => {
                     openProfile(vendorId, 'VENDOR');
                   }}
+                  onPostUpdated={(updatedPost) => {
+                    setPosts((prev) =>
+                      prev.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p))
+                    );
+                  }}
+                  onPostRemoved={(removedId) => {
+                    setPosts((prev) => prev.filter((p) => p.id !== removedId));
+                  }}
                 />
               ))}
 
@@ -427,7 +486,7 @@ export const HomePage = () => {
       {/* 3. Product Quick Detail Modal */}
       {selectedProduct && (
         <ProductDetailModal
-          product={selectedProduct}
+          item={selectedProduct}
           isOpen={Boolean(selectedProduct)}
           onClose={() => setSelectedProduct(null)}
           onAddToCart={() => openCart()}
@@ -447,14 +506,20 @@ export const HomePage = () => {
 
       {/* 5. Hyperlocal Delivery Location Modal */}
       {isLocationModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200"
-          onClick={() => setIsLocationModalOpen(false)}
-        >
+        <OverlayPortal>
           <div
-            className="w-full sm:max-w-md bg-[var(--bg-card)] border border-[var(--border-line)] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200 overflow-hidden"
+            style={{ zIndex: locationModalZIndex }}
+            onClick={() => setIsLocationModalOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select delivery location"
+            data-lenis-prevent
           >
+            <div
+              className="w-full sm:max-w-md bg-[var(--bg-card)] border border-[var(--border-line)] rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 max-h-[85dvh] overflow-y-auto overscroll-contain"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-center justify-between pb-2 border-b border-[var(--border-line)]">
               <div className="flex items-center gap-2">
                 <MapPin className="w-5 h-5 text-[var(--brand-primary)]" />
@@ -502,7 +567,7 @@ export const HomePage = () => {
                 Select Neighborhood
               </span>
               {[
-                'Noida Sector 62 (Demo Hub)',
+                'Sector 62, Noida',
                 'Indirapuram, Ghaziabad',
                 'Noida Sector 18 (Atta Market)',
                 'Vaishali Sector 4',
@@ -526,12 +591,14 @@ export const HomePage = () => {
             </div>
           </div>
         </div>
+        </OverlayPortal>
       )}
       {/* 6. Post / Story Creator Modal */}
       <CreateModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         onPostCreated={loadInitialFeed}
+        onStoryCreated={() => window.dispatchEvent(new CustomEvent('wynkie:stories-updated'))}
       />
     </div>
   );

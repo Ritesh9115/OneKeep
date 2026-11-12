@@ -372,7 +372,7 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
   });
 
   // 8. SocialPostCard Header, Follow Action, Options Menu & Expandable Caption
-  it('renders SocialPostCard with creator header, follow action, options modal, and expandable caption', () => {
+  it('renders SocialPostCard with creator header, follow action, options modal, and expandable caption', async () => {
     const postData = {
       id: 'test-post-complete',
       author: {
@@ -400,12 +400,21 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     expect(screen.getByText('@artisan_bakery')).toBeInTheDocument();
     expect(screen.getByText('SHOP')).toBeInTheDocument();
 
+    // Wait for AuthProvider session bootstrap before testing authenticated follow toggle
+    await waitFor(() => {
+      const btn = screen.getByRole('button', { name: /follow creator/i });
+      expect(btn).toBeInTheDocument();
+    });
+    // Flush microtasks for authService.getMe resolution
+    await Promise.resolve();
+
     // Follow toggle action
     const followBtn = screen.getByRole('button', { name: /follow creator/i });
-    expect(followBtn).toBeInTheDocument();
     expect(followBtn).toHaveTextContent('Follow');
     fireEvent.click(followBtn);
-    expect(followBtn).toHaveTextContent('Following');
+    await waitFor(() => {
+      expect(followBtn).toHaveTextContent('Following');
+    });
 
     // Options menu button
     const optionsBtn = screen.getByLabelText(/post options/i);

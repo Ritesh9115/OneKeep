@@ -1,22 +1,33 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-const ThemeContext = createContext(undefined);
+export const ThemeContext = createContext(undefined);
 
 export const THEME_STORAGE_KEY = 'wynkie-theme';
 export const SHAKE_THEME_STORAGE_KEY = 'wynkie-shake-theme-enabled';
 
+function getSystemTheme() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return 'light';
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
 export function ThemeProvider({ children }) {
-  const [theme, setThemeState] = useState(() => {
+  const [themePreference, setThemePreferenceState] = useState(() => {
     try {
       const stored = localStorage.getItem(THEME_STORAGE_KEY);
-      if (stored === 'light' || stored === 'dark') {
+      if (stored === 'light' || stored === 'dark' || stored === 'system') {
         return stored;
       }
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      return 'system';
     } catch {
       return 'light';
     }
   });
+
+  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
+
+  const theme = themePreference === 'system' ? systemTheme : themePreference;
 
   const [shakeToSwitchTheme, setShakeToSwitchThemeState] = useState(() => {
     try {
@@ -34,6 +45,7 @@ export function ThemeProvider({ children }) {
   };
 
   const applyTheme = (newTheme) => {
+    if (typeof document === 'undefined') return;
     const root = document.documentElement;
     root.setAttribute('data-theme', newTheme);
     if (newTheme === 'dark') {
@@ -43,18 +55,25 @@ export function ThemeProvider({ children }) {
     }
   };
 
-  const setTheme = (newTheme) => {
-    setThemeState(newTheme);
+  const setThemePreference = (pref) => {
+    const validPref = pref === 'dark' || pref === 'light' || pref === 'system' ? pref : 'system';
+    setThemePreferenceState(validPref);
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, newTheme);
+      localStorage.setItem(THEME_STORAGE_KEY, validPref);
     } catch {
       // ignore storage quota issues
     }
-    applyTheme(newTheme);
+    const resolved = validPref === 'system' ? getSystemTheme() : validPref;
+    setSystemTheme(getSystemTheme());
+    applyTheme(resolved);
+  };
+
+  const setTheme = (newTheme) => {
+    setThemePreference(newTheme);
   };
 
   const toggleTheme = () => {
-    setTheme(theme === 'light' ? 'dark' : 'light');
+    setThemePreference(theme === 'light' ? 'dark' : 'light');
   };
 
   // Optional Shake-to-Switch Theme (Phase 5.1)
@@ -66,7 +85,7 @@ export function ThemeProvider({ children }) {
     let lastZ = null;
     let lastUpdate = 0;
     let lastShakeTime = 0;
-    const SHAKE_THRESHOLD = 15; // acceleration threshold in m/s^2
+    const SHAKE_THRESHOLD = 15;
     const COOLDOWN_MS = 1500;
 
     const handleMotion = (event) => {
@@ -74,7 +93,7 @@ export function ThemeProvider({ children }) {
       if (!current) return;
 
       const now = Date.now();
-      if (now - lastUpdate < 100) return; // Sample at ~10Hz
+      if (now - lastUpdate < 100) return;
 
       const diffTime = now - lastUpdate;
       lastUpdate = now;
@@ -103,28 +122,29 @@ export function ThemeProvider({ children }) {
   useEffect(() => {
     applyTheme(theme);
 
-    // Listen to OS system theme changes if user hasn't explicitly stored an override
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleSystemChange = (e) => {
-      const stored = localStorage.getItem(THEME_STORAGE_KEY);
-      if (!stored) {
-        const sysTheme = e.matches ? 'dark' : 'light';
-        setThemeState(sysTheme);
+      const sysTheme = e.matches ? 'dark' : 'light';
+      setSystemTheme(sysTheme);
+      if (themePreference === 'system') {
         applyTheme(sysTheme);
       }
     };
 
     mediaQuery.addEventListener('change', handleSystemChange);
     return () => mediaQuery.removeEventListener('change', handleSystemChange);
-  }, [theme]);
+  }, [theme, themePreference]);
 
   return (
     <ThemeContext.Provider
       value={{
         theme,
+        themePreference,
         isDark: theme === 'dark',
         toggleTheme,
         setTheme,
+        setThemePreference,
         shakeToSwitchTheme,
         setShakeToSwitchTheme,
       }}
@@ -142,3 +162,6 @@ export function useTheme() {
   return context;
 }
 
+export function useOptionalTheme() {
+  return useContext(ThemeContext);
+}

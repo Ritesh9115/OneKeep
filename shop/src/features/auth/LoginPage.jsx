@@ -6,12 +6,18 @@ import { authService } from '../../services/api/authService';
 import { Logo } from '../../components/common/Logo';
 
 export const LoginPage = () => {
-  const { isAuthenticated, login, loginWithOtp } = useAuth();
+  const { isAuthenticated, loginWithOtp, loginWithPassword } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Redirect target
-  const from = location.state?.from || '/';
+  // Redirect target (preserve pathname + query string + hash)
+  const rawFrom = location.state?.from;
+  const from =
+    typeof rawFrom === 'string' && rawFrom.startsWith('/')
+      ? rawFrom
+      : rawFrom?.pathname
+      ? `${rawFrom.pathname}${rawFrom.search || ''}${rawFrom.hash || ''}`
+      : '/';
 
   // If already authenticated, redirect immediately
   useEffect(() => {
@@ -21,7 +27,6 @@ export const LoginPage = () => {
   }, [isAuthenticated, navigate, from]);
 
   const [authMode, setAuthMode] = useState('PHONE'); // 'PHONE' | 'EMAIL'
-  const isProduction = Boolean(import.meta.env.PROD);
 
   // Phone State
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -61,26 +66,28 @@ export const LoginPage = () => {
     return () => clearInterval(interval);
   }, [emailResendTimer]);
 
-  // Google OAuth
-  const isGoogleAuthEnabled = Boolean(
-    import.meta.env.VITE_ENABLE_GOOGLE_AUTH === 'true' ||
-    import.meta.env.VITE_GOOGLE_CLIENT_ID
-  );
+  const [authProviders, setAuthProviders] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    authService.getAuthProviders().then((info) => {
+      if (active && info) setAuthProviders(info);
+    });
+    return () => { active = false; };
+  }, []);
+
+  // Google OAuth (strictly gated by live provider readiness + configured Supabase URL)
+  const googleConfig = authService.resolveGoogleAuthorizeConfig(authProviders);
+  const isGoogleAuthEnabled = googleConfig.enabled;
 
   const handleGoogleLogin = () => {
-    if (!isGoogleAuthEnabled) {
-      setErrorMessage('Google OAuth is currently being enabled for this environment. Please sign in via Phone OTP or Email.');
+    if (!googleConfig.enabled || !googleConfig.authorizeUrlBase) {
+      setErrorMessage('Google Sign-In is not enabled in the authentication provider yet. Please sign in via Mobile OTP or Email.');
       return;
     }
     setIsLoading(true);
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    if (!supabaseUrl) {
-      setErrorMessage('Google OAuth provider is not configured. Please use Phone OTP or Email.');
-      setIsLoading(false);
-      return;
-    }
     const redirectUrl = `${window.location.origin}/auth/callback?returnTo=${encodeURIComponent(from)}`;
-    window.location.href = `${supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectUrl)}`;
+    window.location.href = `${googleConfig.authorizeUrlBase}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectUrl)}`;
   };
 
   // Phone OTP Flow
@@ -154,14 +161,11 @@ export const LoginPage = () => {
     setErrorMessage(null);
 
     try {
-      // Use OTP flow or session bootstrap for email login
-      const res = await authService.verifyOtp({
-        identifier: email.trim(),
-        type: 'EMAIL',
-        otp: password, // Supports password or OTP code verification
-        purpose: 'LOGIN',
+      await loginWithPassword({
+        email: email.trim(),
+        password,
+        deviceType: 'WEB',
       });
-      await login(res.token);
       navigate(from, { replace: true });
     } catch (err) {
       setErrorMessage(err.message || 'Invalid credentials. You can also sign in via Email OTP.');
@@ -214,21 +218,6 @@ export const LoginPage = () => {
       navigate(from, { replace: true });
     } catch (err) {
       setErrorMessage(err.message || 'Verification failed. Please check the code.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Dev Quick Login (Hidden in production)
-  const handleQuickDemoLogin = async (role) => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const demoToken = role === 'VENDOR' ? 'demo_vendor_sharma_electronics' : 'demo_customer_pooja_verma';
-      await login(demoToken);
-      navigate(from, { replace: true });
-    } catch (err) {
-      setErrorMessage(err.message || 'Demo session bootstrap failed');
     } finally {
       setIsLoading(false);
     }
@@ -570,37 +559,10 @@ export const LoginPage = () => {
         {/* Footer: Signup Link */}
         <div className="text-center text-xs text-[var(--text-muted)] dark:text-neutral-400">
           Don&apos;t have an account?{' '}
-          <Link to="/signup" className="text-[var(--brand-primary)] font-bold hover:underline">
+          <Link to="/signup" state={location.state} className="text-[var(--brand-primary)] font-bold hover:underline">
             Sign Up
           </Link>
         </div>
-
-        {/* DEV ONLY QUICK LOGIN (Hidden in production) */}
-        {!isProduction && (
-          <div className="pt-3 border-t border-[var(--border-line)] dark:border-neutral-800 space-y-2">
-            <span className="text-[10px] uppercase tracking-wider font-extrabold text-amber-500 block text-center">
-              Development Quick Sign-In
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('CUSTOMER')}
-                disabled={isLoading}
-                className="py-2 px-3 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-750 text-xs font-bold transition-all text-center"
-              >
-                Pooja (Customer)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('VENDOR')}
-                disabled={isLoading}
-                className="py-2 px-3 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-750 text-xs font-bold transition-all text-center"
-              >
-                Sharma Electronics (Vendor)
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

@@ -19,11 +19,13 @@ import { CreateModal } from './components/creation/CreateModal';
 // Route-Level Dynamic Code Splitting (React.lazy)
 const HomePage = React.lazy(() => import('./features/home/HomePage').then((m) => ({ default: m.HomePage || m.default })));
 const DiscoveryPage = React.lazy(() => import('./features/discovery/DiscoveryPage').then((m) => ({ default: m.DiscoveryPage || m.default })));
+const PostDetailPage = React.lazy(() => import('./features/discovery/PostDetailPage').then((m) => ({ default: m.PostDetailPage || m.default })));
 const SearchPage = React.lazy(() => import('./features/search/SearchPage').then((m) => ({ default: m.SearchPage || m.default })));
 const ReelsPage = React.lazy(() => import('./features/reels/ReelsPage').then((m) => ({ default: m.ReelsPage || m.default })));
 const CartPage = React.lazy(() => import('./features/cart/CartPage').then((m) => ({ default: m.CartPage || m.default })));
 const CheckoutPage = React.lazy(() => import('./features/checkout/CheckoutPage').then((m) => ({ default: m.CheckoutPage || m.default })));
 const OrdersPage = React.lazy(() => import('./features/orders/OrdersPage').then((m) => ({ default: m.OrdersPage || m.default })));
+const OrderDetailPage = React.lazy(() => import('./features/orders/OrderDetailPage').then((m) => ({ default: m.OrderDetailPage || m.default })));
 const MessagesPage = React.lazy(() => import('./features/messaging/MessagesPage').then((m) => ({ default: m.MessagesPage || m.default })));
 const ProfilePage = React.lazy(() => import('./features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage || m.default })));
 const ProductDetailPage = React.lazy(() => import('./features/products/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage || m.default })));
@@ -83,7 +85,7 @@ function AppLayout() {
           <React.Suspense
             fallback={
               <div className="min-safe-h flex items-center justify-center py-24">
-                <WynkieLoader size="sm" message="Loading experience..." />
+                <WynkieLoader size="md" message="Loading experience..." />
               </div>
             }
           >
@@ -125,6 +127,22 @@ function AppLayout() {
                 element={
                   <ProtectedRoute>
                     <DiscoveryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/post/:postId"
+                element={
+                  <ProtectedRoute>
+                    <PostDetailPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/posts/:postId"
+                element={
+                  <ProtectedRoute>
+                    <PostDetailPage />
                   </ProtectedRoute>
                 }
               />
@@ -231,6 +249,14 @@ function AppLayout() {
                 element={
                   <ProtectedRoute>
                     <OrdersPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/orders/:orderId"
+                element={
+                  <ProtectedRoute>
+                    <OrderDetailPage />
                   </ProtectedRoute>
                 }
               />
