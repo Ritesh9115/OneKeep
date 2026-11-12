@@ -77,6 +77,7 @@ class CommunityController {
    * GET /api/v1/community/posts (API-SOC-02)
    */
   async getFeed(req, res, next) {
+    const startedAtNs = process.hrtime.bigint();
     try {
       const parsed = feedQuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -84,6 +85,10 @@ class CommunityController {
       }
 
       const result = await this.socialService.getFeed(parsed.data, req.user || {});
+      const durMs = Number(process.hrtime.bigint() - startedAtNs) / 1e6;
+      if (typeof res.setHeader === 'function') {
+        res.setHeader('Server-Timing', `app;dur=${durMs.toFixed(1)}`);
+      }
       return res.status(200).json(formatSuccessResponse(result, 'Feed retrieved successfully', req.id));
     } catch (err) {
       next(err);

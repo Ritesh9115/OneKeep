@@ -13,17 +13,21 @@ export const socialService = {
       method: 'GET',
       params: {
         feedType: options.feedType || 'TRENDING',
+        postType: options.postType,
         authorUserId: options.authorUserId,
         authorVendorId: options.authorVendorId,
         hashtag: options.hashtag,
         cursor: options.cursor,
         limit: options.limit || 20,
+        fallbackToTrending: options.fallbackToTrending ? 'true' : undefined,
       },
       signal,
     });
     return {
       posts: res.data?.items || res.data?.posts || (Array.isArray(res.data) ? res.data : []),
-      nextCursor: res.data?.nextCursor || res.meta?.cursor,
+      nextCursor: res.data?.nextCursor || res.meta?.cursor || null,
+      hasMore: res.data?.hasMore ?? Boolean(res.data?.nextCursor || res.meta?.cursor),
+      feedPhase: res.data?.feedPhase || null,
     };
   },
 
@@ -351,7 +355,7 @@ export const socialService = {
   },
 
   /**
-   * Fetch reels / Wynks feed
+   * Fetch reels / Wynks feed (returns Array with non-enumerable _pageMeta for cursor pagination)
    */
   async getReels(options = {}, signal) {
     const res = await apiRequest('/community/posts', {
@@ -362,12 +366,34 @@ export const socialService = {
         authorUserId: options.authorUserId,
         authorVendorId: options.authorVendorId,
         cursor: options.cursor,
-        limit: options.limit || 20,
+        limit: options.limit || 8,
       },
       signal,
     });
     const list = res?.data?.items || res?.data?.posts || (Array.isArray(res?.data) ? res.data : []);
-    return Array.isArray(list) ? list : [];
+    const items = Array.isArray(list) ? list : [];
+    const nextCursor = res?.data?.nextCursor || res?.meta?.cursor || null;
+    Object.defineProperty(items, '_pageMeta', {
+      value: {
+        nextCursor,
+        hasMore: res?.data?.hasMore ?? Boolean(nextCursor),
+      },
+      enumerable: false,
+    });
+    return items;
+  },
+
+  /**
+   * Fetch cursor-paginated reels / Wynks page
+   */
+  async getReelsPage(options = {}, signal) {
+    const items = await this.getReels(options, signal);
+    const meta = items?._pageMeta || {};
+    return {
+      items,
+      nextCursor: meta.nextCursor || null,
+      hasMore: Boolean(meta.hasMore),
+    };
   },
 };
 

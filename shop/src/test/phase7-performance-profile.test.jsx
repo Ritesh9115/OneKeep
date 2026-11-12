@@ -16,6 +16,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
 
 import { ThemeProvider } from '../context/ThemeContext';
 import { LanguageProvider } from '../context/LanguageContext';
@@ -23,11 +24,14 @@ import { AuthProvider } from '../context/AuthContext';
 import { CartProvider } from '../context/CartContext';
 import { ProfileModalProvider } from '../context/ProfileModalContext';
 import { ReelsPage } from '../features/reels/ReelsPage';
+import { HomePage } from '../features/home/HomePage';
+import { SidebarNav } from '../components/navigation/SidebarNav';
 import { UnifiedProfileView } from '../features/profile/components/UnifiedProfileView';
 import { SafeImage } from '../components/ui/ProductPlaceholder';
 import {
   extractPostPosterUrl,
   optimizeImageUrl,
+  optimizeVideoUrl,
   buildImageSrcSet,
 } from '../utils/mediaTransform';
 import { appQueryClient, clearViewerQueryCache } from '../lib/queryClient';
@@ -83,25 +87,50 @@ vi.mock('../services/api/catalogService', () => ({
   },
 }));
 
+vi.mock('../services/api/storyService', () => ({
+  storyService: {
+    listStories: vi.fn().mockResolvedValue([]),
+  },
+}));
+
+vi.mock('../services/api/notificationService', () => ({
+  notificationService: {
+    getUnreadCount: vi.fn().mockResolvedValue(2),
+    listNotifications: vi.fn().mockResolvedValue({ items: [] }),
+    markAllRead: vi.fn().mockResolvedValue({}),
+  },
+}));
+
+vi.mock('../services/api/messagingService', () => ({
+  messagingService: {
+    getUnreadCount: vi.fn().mockResolvedValue(1),
+    subscribeToUserStream: vi.fn(() => () => {}),
+  },
+}));
+
 import { authService } from '../services/api/authService';
 import { cartService } from '../services/api/cartService';
 import { socialService } from '../services/api/socialService';
 import { userService } from '../services/api/userService';
 import { catalogService } from '../services/api/catalogService';
+import { notificationService } from '../services/api/notificationService';
+import { messagingService } from '../services/api/messagingService';
 
 function renderWithProviders(ui, initialEntries = ['/']) {
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
-      <ThemeProvider>
-        <LanguageProvider>
-          <AuthProvider>
-            <CartProvider>
-              <ProfileModalProvider>{ui}</ProfileModalProvider>
-            </CartProvider>
-          </AuthProvider>
-        </LanguageProvider>
-      </ThemeProvider>
-    </MemoryRouter>
+    <QueryClientProvider client={appQueryClient}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <ThemeProvider>
+          <LanguageProvider>
+            <AuthProvider>
+              <CartProvider>
+                <ProfileModalProvider>{ui}</ProfileModalProvider>
+              </CartProvider>
+            </AuthProvider>
+          </LanguageProvider>
+        </ThemeProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 }
 
@@ -366,5 +395,73 @@ describe('Phase 7 — Performance Optimization & Instagram-Inspired Profile Head
 
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent?.trim());
     expect(tabs).toEqual(['LISTINGS', 'POSTS', 'WYNKS']);
+  });
+
+  it('Phase 7.1: optimizeVideoUrl rewrites Cloudinary /video/upload URLs and preserves third-party origins', () => {
+    const cloudUrl = 'https://res.cloudinary.com/demo/video/upload/v170000/wynkie-reel.mp4';
+    expect(optimizeVideoUrl(cloudUrl, { width: 720, quality: 'auto:good' })).toBe(
+      'https://res.cloudinary.com/demo/video/upload/f_auto,q_auto:good,w_720,c_limit/v170000/wynkie-reel.mp4'
+    );
+    expect(optimizeVideoUrl('https://cdn.example.com/reel.mp4')).toBe(
+      'https://cdn.example.com/reel.mp4'
+    );
+  });
+
+  it('Phase 7.1: HomePage uses single-RTT fallbackToTrending=true, handles Load More phase transition, and shares unreadCount query with SidebarNav', async () => {
+    socialService.getFeed
+      .mockResolvedValueOnce({
+        posts: [
+          {
+            id: 'p-home-1',
+            caption: 'Single-RTT fallback post',
+            author: { id: 'u2', displayName: 'Baker Co', username: 'baker_co' },
+            mediaItems: [],
+          },
+        ],
+        feedPhase: 'DISCOVERY_FALLBACK',
+        nextCursor: 'cursor-2',
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        posts: [
+          {
+            id: 'p-home-2',
+            caption: 'Loaded page 2 discovery post',
+            author: { id: 'u3', displayName: 'Fresh Market', username: 'fresh_market' },
+            mediaItems: [],
+          },
+        ],
+        nextCursor: null,
+        hasMore: false,
+      });
+
+    renderWithProviders(
+      <>
+        <SidebarNav onOpenNotifications={vi.fn()} onOpenCreate={vi.fn()} />
+        <HomePage />
+      </>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Single-RTT fallback post')).toBeInTheDocument();
+    });
+
+    // Only 1 feed request fired despite FOLLOWING fallback, and notification unread-count deduplicated across HomePage + SidebarNav
+    expect(socialService.getFeed).toHaveBeenCalledTimes(1);
+    expect(socialService.getFeed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        feedType: 'FOLLOWING',
+        limit: 6,
+        fallbackToTrending: true,
+      }),
+      expect.anything()
+    );
+    expect(notificationService.getUnreadCount).toHaveBeenCalledTimes(1);
+    expect(messagingService.getUnreadCount).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Load More Neighborhood Finds/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Loaded page 2 discovery post')).toBeInTheDocument();
+    });
   });
 });

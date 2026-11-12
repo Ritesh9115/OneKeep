@@ -235,16 +235,42 @@ class SocialService {
       throw new AppError('Authentication required to view following feed', 401, ErrorCodes.UNAUTHORIZED);
     }
 
-    return this.socialRepo.getSocialFeed({
-      feedType,
+    const baseArgs = {
       postType,
       userId: userContext.id || null,
       authorUserId: query.authorUserId || null,
       authorVendorId: query.authorVendorId || null,
       hashtag: query.hashtag || null,
-      cursor: query.cursor || null,
       limit: query.limit || 20,
+    };
+
+    const primaryRes = await this.socialRepo.getSocialFeed({
+      ...baseArgs,
+      feedType,
+      cursor: query.cursor || null,
     });
+
+    if (
+      feedType === 'FOLLOWING' &&
+      query.fallbackToTrending &&
+      !query.cursor &&
+      (!primaryRes?.items || primaryRes.items.length === 0)
+    ) {
+      const fallbackRes = await this.socialRepo.getSocialFeed({
+        ...baseArgs,
+        feedType: 'TRENDING',
+        cursor: null,
+      });
+      return {
+        ...fallbackRes,
+        feedPhase: 'DISCOVERY_FALLBACK',
+      };
+    }
+
+    return {
+      ...primaryRes,
+      feedPhase: primaryRes?.feedPhase || (feedType === 'FOLLOWING' ? 'FOLLOWING' : 'DISCOVERY_FALLBACK'),
+    };
   }
 
   /**

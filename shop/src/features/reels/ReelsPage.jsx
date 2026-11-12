@@ -59,6 +59,7 @@ import {
   extractPostPosterUrl,
   isVideoMediaUrl,
   optimizeImageUrl,
+  optimizeVideoUrl,
   prefersReducedMotion,
   shouldConserveNetworkData,
 } from '../../utils/mediaTransform';
@@ -213,7 +214,7 @@ function normalizeReelPost(post, currentUser) {
     creatorAvatar,
     isVerified,
     isOwnPost,
-    videoUrl,
+    videoUrl: videoUrl ? optimizeVideoUrl(videoUrl, { width: 720, quality: 'auto:good' }) : null,
     posterUrl,
     caption: post.caption || post.title || '',
     likeCount: Number(post.likeCount ?? post.likes ?? 0),
@@ -244,6 +245,10 @@ export const ReelsPage = () => {
 
   const [reelsOverrideMap, setReelsOverrideMap] = useState({});
   const [removedReelIds, setRemovedReelIds] = useState(() => new Set());
+  const [extraReels, setExtraReels] = useState([]);
+  const [overrideNextCursor, setOverrideNextCursor] = useState(undefined);
+  const [overrideHasMore, setOverrideHasMore] = useState(undefined);
+  const [isLoadingMoreReels, setIsLoadingMoreReels] = useState(false);
   const [activeReelIndex, setActiveReelIndex] = useState(0);
   const [videoReadyMap, setVideoReadyMap] = useState({});
   const [videoErrorMap, setVideoErrorMap] = useState({});
@@ -306,9 +311,9 @@ export const ReelsPage = () => {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Fetch authoritative REEL_VIDEO feed via cached TanStack Query
+  // Fetch authoritative REEL_VIDEO feed via cached TanStack Query (page 1 = 8 reels)
   const {
-    data: fetchedReels = [],
+    data: initialReelsData,
     isLoading: isLoadingFeed,
     error: reelsQueryError,
     refetch: refetchReels,
@@ -316,10 +321,17 @@ export const ReelsPage = () => {
     queryKey: ['reelsFeed', userId || 'guest', targetReelId || 'all'],
     queryFn: async ({ signal }) => {
       const rawList = await socialService.getReels(
-        { feedType: 'TRENDING', postType: 'REEL_VIDEO', limit: 20 },
+        { feedType: 'TRENDING', postType: 'REEL_VIDEO', limit: 8 },
         signal
       );
-      let posts = Array.isArray(rawList) ? rawList : [];
+      let posts = Array.isArray(rawList)
+        ? rawList
+        : Array.isArray(rawList?.items)
+          ? rawList.items
+          : [];
+      const pageMeta = rawList?._pageMeta || (!Array.isArray(rawList) ? rawList : null) || {};
+      const nextCursor = pageMeta.nextCursor || null;
+      const hasMore = Boolean(pageMeta.hasMore && nextCursor);
 
       if (targetReelId && !posts.some((p) => p?.id === targetReelId)) {
         try {
@@ -332,20 +344,67 @@ export const ReelsPage = () => {
         }
       }
 
-      return posts.map((p) => normalizeReelPost(p, user)).filter(Boolean);
+      return {
+        items: posts.map((p) => normalizeReelPost(p, user)).filter(Boolean),
+        nextCursor,
+        hasMore,
+      };
     },
     staleTime: 1000 * 90,
   });
 
   const feedError = reelsQueryError ? reelsQueryError?.message || 'Unable to load Wynks right now.' : '';
 
-  const reels = useMemo(
-    () =>
-      fetchedReels
-        .filter((r) => r?.id && !removedReelIds.has(r.id))
-        .map((r) => (reelsOverrideMap[r.id] ? { ...r, ...reelsOverrideMap[r.id] } : r)),
-    [fetchedReels, removedReelIds, reelsOverrideMap]
-  );
+  const baseReels = initialReelsData?.items || [];
+  const nextCursor = overrideNextCursor !== undefined ? overrideNextCursor : (initialReelsData?.nextCursor || null);
+  const hasMoreReels = overrideHasMore !== undefined ? overrideHasMore : Boolean(initialReelsData?.hasMore);
+
+  const reels = useMemo(() => {
+    const seen = new Set();
+    const merged = [];
+    for (const r of [...baseReels, ...extraReels]) {
+      if (!r?.id || seen.has(r.id) || removedReelIds.has(r.id)) continue;
+      seen.add(r.id);
+      merged.push(reelsOverrideMap[r.id] ? { ...r, ...reelsOverrideMap[r.id] } : r);
+    }
+    return merged;
+  }, [baseReels, extraReels, removedReelIds, reelsOverrideMap]);
+
+  const loadMoreReels = useCallback(async () => {
+    if (isLoadingMoreReels || !hasMoreReels || !nextCursor) return;
+    setIsLoadingMoreReels(true);
+    try {
+      const rawList = await socialService.getReels({
+        feedType: 'TRENDING',
+        postType: 'REEL_VIDEO',
+        cursor: nextCursor,
+        limit: 8,
+      });
+      const incoming = Array.isArray(rawList)
+        ? rawList
+        : Array.isArray(rawList?.items)
+          ? rawList.items
+          : [];
+      const pageMeta = rawList?._pageMeta || (!Array.isArray(rawList) ? rawList : null) || {};
+      const normalized = incoming.map((p) => normalizeReelPost(p, user)).filter(Boolean);
+      setExtraReels((prev) => {
+        const existingIds = new Set([...baseReels, ...prev].map((r) => r?.id));
+        return [...prev, ...normalized.filter((r) => r?.id && !existingIds.has(r.id))];
+      });
+      setOverrideNextCursor(pageMeta.nextCursor || null);
+      setOverrideHasMore(Boolean(pageMeta.hasMore && pageMeta.nextCursor));
+    } catch {
+      setOverrideHasMore(false);
+    } finally {
+      setIsLoadingMoreReels(false);
+    }
+  }, [baseReels, hasMoreReels, isLoadingMoreReels, nextCursor, user]);
+
+  useEffect(() => {
+    if (hasMoreReels && reels.length > 0 && activeReelIndex >= reels.length - 2) {
+      loadMoreReels();
+    }
+  }, [activeReelIndex, hasMoreReels, loadMoreReels, reels.length]);
 
   const menuReel = useMemo(
     () => reels.find((r) => r.id === menuReelId) || null,
@@ -383,14 +442,19 @@ export const ReelsPage = () => {
     [reels]
   );
 
-  const loadReelsFeed = useCallback(() => refetchReels(), [refetchReels]);
+  const loadReelsFeed = useCallback(() => {
+    setExtraReels([]);
+    setOverrideNextCursor(undefined);
+    setOverrideHasMore(undefined);
+    return refetchReels();
+  }, [refetchReels]);
 
-  // Synchronize follow statuses & deep-linked target reel position when fetchedReels settle
+  // Synchronize follow statuses & deep-linked target reel position when baseReels settle
   useEffect(() => {
-    if (!fetchedReels || fetchedReels.length === 0) return;
+    if (!baseReels || baseReels.length === 0) return;
     setFollowStatusMap((prev) => {
       const next = { ...prev };
-      fetchedReels.forEach((r) => {
+      [...baseReels, ...extraReels].forEach((r) => {
         if (r.followKey && r.followStatus && !next[r.followKey]) {
           next[r.followKey] = r.followStatus;
         }
@@ -399,7 +463,7 @@ export const ReelsPage = () => {
     });
 
     if (targetReelId) {
-      const targetIdx = fetchedReels.findIndex((r) => r.id === targetReelId);
+      const targetIdx = baseReels.findIndex((r) => r.id === targetReelId);
       if (targetIdx >= 0) {
         setActiveReelIndex(targetIdx);
         requestAnimationFrame(() => {
@@ -411,8 +475,8 @@ export const ReelsPage = () => {
         return;
       }
     }
-    setActiveReelIndex((prev) => (prev < fetchedReels.length ? prev : 0));
-  }, [fetchedReels, targetReelId]);
+    setActiveReelIndex((prev) => (prev < reels.length ? prev : 0));
+  }, [baseReels, extraReels, reels.length, targetReelId]);
 
   // Pause & release far offscreen video decoders (>1 slide away) cleanly
   useEffect(() => {

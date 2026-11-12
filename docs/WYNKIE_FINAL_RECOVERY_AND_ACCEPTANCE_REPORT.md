@@ -64,3 +64,4 @@
 
 1. **Enable Google OAuth in Supabase Dashboard:** In the target Supabase project auth settings, configure Google Client ID & Secret so `/auth/v1/settings` returns `external.google: true`; once enabled, `GET /api/v1/auth/providers` and Shop Google OAuth buttons will activate automatically within the 60s cache TTL.
 2. **Do Not Merge or Deploy Yet:** Changes remain isolated on `chore/phase6-functional-stabilization` for PR review before merging into `main` or deploying to Render/Vercel.
+

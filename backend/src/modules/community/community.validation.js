@@ -47,6 +47,9 @@ const feedQuerySchema = z.object({
   hashtag: z.string().max(100).optional(),
   cursor: uuidSchema.optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  fallbackToTrending: z
+    .preprocess((val) => val === true || val === 'true' || val === '1', z.boolean())
+    .default(false),
 });
 
 const reactionSchema = z.object({

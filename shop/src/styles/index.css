@@ -334,3 +334,9 @@ html.lenis, html.lenis body {
   position: relative;
   z-index: 2;
 }
+
+/* Progressive offscreen feed card rendering (Phase 7.1) */
+.wynkie-feed-card-defer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 520px;
+}

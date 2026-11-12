@@ -41,7 +41,7 @@ import { VendorDetailModal } from '../discovery/components/VendorDetailModal';
 
 export const HomePage = () => {
   const navigate = useNavigate();
-  const { isAuthenticated, user, openAuthModal } = useAuth();
+  const { isAuthenticated, isLoading: isAuthLoading, user, openAuthModal } = useAuth();
   const { openCart } = useCart();
   const { openProfile } = useProfileModal();
 
@@ -76,17 +76,20 @@ export const HomePage = () => {
   const [hiddenPostIds, setHiddenPostIds] = useState(() => new Set());
   const [postOverrides, setPostOverrides] = useState({});
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [overrideFeedPhase, setOverrideFeedPhase] = useState(undefined);
   const [overrideNextCursor, setOverrideNextCursor] = useState(undefined);
   const [overrideHasMore, setOverrideHasMore] = useState(undefined);
   const seenPostIdsRef = useRef(new Set());
+  const loadMoreTriggerRef = useRef(null);
 
   const {
     data: initialFeedData,
-    isLoading: isLoadingFeed,
+    isLoading: isQueryLoadingFeed,
     refetch: refetchHomeFeed,
   } = useSafeQuery({
     queryKey: ['homeFeed', isAuthenticated ? user?.id || 'auth' : 'guest'],
-    queryFn: async () => {
+    enabled: !isAuthLoading,
+    queryFn: async ({ signal }) => {
       const dedupeList = (list) => {
         const seen = new Set();
         return list.filter((p) => {
@@ -98,15 +101,19 @@ export const HomePage = () => {
 
       if (isAuthenticated) {
         try {
-          const followingRes = await socialService.getFeed({
-            feedType: 'FOLLOWING',
-            limit: 10,
-          });
+          const followingRes = await socialService.getFeed(
+            {
+              feedType: 'FOLLOWING',
+              limit: 6,
+              fallbackToTrending: true,
+            },
+            signal
+          );
           const followingPosts = followingRes?.posts || [];
           if (followingPosts.length > 0) {
             return {
               posts: dedupeList(followingPosts),
-              feedPhase: 'FOLLOWING',
+              feedPhase: followingRes?.feedPhase || 'FOLLOWING',
               nextCursor: followingRes.nextCursor || null,
               hasMore: Boolean(followingRes.nextCursor),
             };
@@ -117,10 +124,13 @@ export const HomePage = () => {
       }
 
       try {
-        const discoveryRes = await socialService.getFeed({
-          feedType: 'TRENDING',
-          limit: 12,
-        });
+        const discoveryRes = await socialService.getFeed(
+          {
+            feedType: 'TRENDING',
+            limit: 6,
+          },
+          signal
+        );
         return {
           posts: dedupeList(discoveryRes?.posts || []),
           feedPhase: 'DISCOVERY_FALLBACK',
@@ -139,8 +149,10 @@ export const HomePage = () => {
     staleTime: 1000 * 90,
   });
 
+  const isLoadingFeed = isAuthLoading || isQueryLoadingFeed;
   const basePosts = initialFeedData?.posts || [];
-  const feedPhase = initialFeedData?.feedPhase || 'FOLLOWING';
+  const feedPhase = overrideFeedPhase !== undefined ? overrideFeedPhase : (initialFeedData?.feedPhase || 'FOLLOWING');
+  const setFeedPhase = setOverrideFeedPhase;
   const nextCursor = overrideNextCursor !== undefined ? overrideNextCursor : (initialFeedData?.nextCursor || null);
   const hasMore = overrideHasMore !== undefined ? overrideHasMore : Boolean(initialFeedData?.hasMore);
 
@@ -161,6 +173,7 @@ export const HomePage = () => {
       setExtraPosts([]);
       setHiddenPostIds(new Set());
       setPostOverrides({});
+      setOverrideFeedPhase(undefined);
       setOverrideNextCursor(undefined);
       setOverrideHasMore(undefined);
       refetchHomeFeed();
@@ -215,7 +228,7 @@ export const HomePage = () => {
   const setHasMore = setOverrideHasMore;
 
   // 2. Seamless Infinite Scroll / Pagination
-  const loadMorePosts = async () => {
+  const loadMorePosts = useCallback(async () => {
     if (isLoadingMore || !hasMore) return;
     setIsLoadingMore(true);
 
@@ -224,7 +237,7 @@ export const HomePage = () => {
         const res = await socialService.getFeed({
           feedType: 'FOLLOWING',
           cursor: nextCursor,
-          limit: 10,
+          limit: 6,
         });
 
         const newPosts = res?.posts || [];
@@ -235,7 +248,7 @@ export const HomePage = () => {
         });
 
         if (unique.length > 0) {
-          setPosts((prev) => [...prev, ...unique]);
+          setExtraPosts((prev) => [...prev, ...unique]);
           setNextCursor(res.nextCursor || null);
           setHasMore(Boolean(res.nextCursor));
         } else {
@@ -243,7 +256,7 @@ export const HomePage = () => {
           setFeedPhase('DISCOVERY_FALLBACK');
           const discRes = await socialService.getFeed({
             feedType: 'TRENDING',
-            limit: 10,
+            limit: 6,
           });
 
           const discPosts = discRes?.posts || [];
@@ -253,7 +266,7 @@ export const HomePage = () => {
             return true;
           });
 
-          setPosts((prev) => [...prev, ...uniqueDisc]);
+          setExtraPosts((prev) => [...prev, ...uniqueDisc]);
           setNextCursor(discRes?.nextCursor || null);
           setHasMore(Boolean(discRes?.nextCursor));
         }
@@ -262,7 +275,7 @@ export const HomePage = () => {
         const res = await socialService.getFeed({
           feedType: 'TRENDING',
           cursor: nextCursor,
-          limit: 10,
+          limit: 6,
         });
 
         const newPosts = res?.posts || [];
@@ -285,7 +298,24 @@ export const HomePage = () => {
     } finally {
       setIsLoadingMore(false);
     }
-  };
+  }, [feedPhase, hasMore, isLoadingMore, nextCursor]);
+
+  // Progressive infinite scroll trigger when user nears bottom of feed
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined' || !hasMore || isLoadingFeed) return undefined;
+    const target = loadMoreTriggerRef.current;
+    if (!target) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMorePosts();
+        }
+      },
+      { rootMargin: '420px 0px' }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, isLoadingFeed, loadMorePosts]);
 
   // 3. Search Submission Handler
   const handleSearch = ({ query, aiMode, imageFile }) => {
@@ -423,23 +453,27 @@ export const HomePage = () => {
             /* Social Posts List */
             <div className="space-y-4">
               {posts.map((post, postIdx) => (
-                <SocialPostCard
+                <div
                   key={post.id}
-                  post={post}
-                  isPriorityMedia={postIdx === 0}
-                  onSelectProduct={(product) => setSelectedProduct(product)}
-                  onSelectVendor={(vendorId, vendorName) => {
-                    openProfile(vendorId, 'VENDOR');
-                  }}
-                  onPostUpdated={(updatedPost) => {
-                    setPosts((prev) =>
-                      prev.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p))
-                    );
-                  }}
-                  onPostRemoved={(removedId) => {
-                    setPosts((prev) => prev.filter((p) => p.id !== removedId));
-                  }}
-                />
+                  className={postIdx > 1 ? 'wynkie-feed-card-defer' : undefined}
+                >
+                  <SocialPostCard
+                    post={post}
+                    isPriorityMedia={postIdx === 0}
+                    onSelectProduct={(product) => setSelectedProduct(product)}
+                    onSelectVendor={(vendorId, vendorName) => {
+                      openProfile(vendorId, 'VENDOR');
+                    }}
+                    onPostUpdated={(updatedPost) => {
+                      setPosts((prev) =>
+                        prev.map((p) => (p.id === updatedPost.id ? { ...p, ...updatedPost } : p))
+                      );
+                    }}
+                    onPostRemoved={(removedId) => {
+                      setPosts((prev) => prev.filter((p) => p.id !== removedId));
+                    }}
+                  />
+                </div>
               ))}
 
               {/* End of Following Notification Banner */}
@@ -456,7 +490,7 @@ export const HomePage = () => {
 
               {/* Load More Button or Infinite Scroll Trigger */}
               {hasMore && (
-                <div className="text-center pt-2 pb-4">
+                <div ref={loadMoreTriggerRef} className="text-center pt-2 pb-4">
                   <button
                     onClick={loadMorePosts}
                     disabled={isLoadingMore}

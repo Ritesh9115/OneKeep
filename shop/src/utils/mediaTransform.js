@@ -136,7 +136,39 @@ export function shouldConserveNetworkData() {
   return eff === 'slow-2g' || eff === '2g';
 }
 
+/**
+ * Optimizes trusted CDN video URLs (Cloudinary) with automatic format/codec (`f_auto`)
+ * and adaptive quality (`q_auto:good`), preserving all other origins untouched.
+ */
+export function optimizeVideoUrl(rawUrl, { width = 720, quality = 'auto:good' } = {}) {
+  if (typeof rawUrl !== 'string') return rawUrl;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+
+  if (/^https?:\/\/res\.cloudinary\.com\/.+\/video\/upload\//i.test(trimmed)) {
+    const marker = '/video/upload/';
+    const idx = trimmed.indexOf(marker);
+    if (idx !== -1) {
+      const prefix = trimmed.slice(0, idx + marker.length);
+      const rest = trimmed.slice(idx + marker.length);
+      if (!/(^|,|\/)(f_auto|q_|w_\d+)/.test(rest.split('/')[0] || '')) {
+        const transforms = ['f_auto', `q_${quality}`];
+        const parsedWidth = Number(width);
+        if (Number.isFinite(parsedWidth) && parsedWidth > 0) {
+          transforms.push(`w_${Math.round(parsedWidth)}`, 'c_limit');
+        }
+        return `${prefix}${transforms.join(',')}/${rest}`;
+      }
+    }
+  }
+
+  return trimmed;
+}
+
 export function prefersReducedMotion() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
+

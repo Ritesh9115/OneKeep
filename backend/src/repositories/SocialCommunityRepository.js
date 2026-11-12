@@ -17,7 +17,72 @@ class SocialCommunityRepository {
     this.prisma = prisma;
   }
 
-  _formatPost(post) {
+  _toCompactFeedListing(hydrated) {
+    if (!hydrated) return null;
+    const compactVariants = Array.isArray(hydrated.variants)
+      ? hydrated.variants.slice(0, 4).map((v) => ({
+          id: v.id,
+          listingId: v.listingId,
+          title: v.title || v.variantTitle || 'Standard',
+          variantTitle: v.variantTitle || v.title || 'Standard',
+          sellingPrice: v.sellingPrice ?? v.price ?? null,
+          price: v.price ?? v.sellingPrice ?? null,
+          mrp: v.mrp ?? null,
+          availableQty: v.availableQty ?? null,
+          branchId: v.branchId || null,
+          inStock: v.inStock !== false,
+        }))
+      : [];
+
+    const firstBranch = Array.isArray(hydrated.vendor?.branches) ? hydrated.vendor.branches[0] : null;
+    const compactVendor = hydrated.vendor
+      ? {
+          id: hydrated.vendor.id,
+          tradeName: hydrated.vendor.tradeName || hydrated.vendor.name || null,
+          name: hydrated.vendor.name || hydrated.vendor.tradeName || null,
+          slug: hydrated.vendor.slug || null,
+          isVerified: Boolean(hydrated.vendor.isVerified),
+          logoUrl: hydrated.vendor.logoUrl || null,
+          branches: firstBranch
+            ? [{ id: firstBranch.id, name: firstBranch.name, city: firstBranch.city, isActive: firstBranch.isActive !== false }]
+            : [],
+        }
+      : null;
+
+    return {
+      id: hydrated.id,
+      listingId: hydrated.listingId || hydrated.id,
+      title: hydrated.title || null,
+      slug: hydrated.slug || null,
+      listingStatus: hydrated.listingStatus || 'PUBLISHED',
+      vendorId: hydrated.vendorId || compactVendor?.id || null,
+      categoryId: hydrated.categoryId || hydrated.category?.id || null,
+      price: hydrated.price ?? null,
+      mrp: hydrated.mrp ?? null,
+      discountPercent: hydrated.discountPercent || 0,
+      primaryVariantId: hydrated.primaryVariantId || compactVariants[0]?.id || null,
+      branchId: hydrated.branchId || firstBranch?.id || null,
+      availableQty: hydrated.availableQty ?? null,
+      inStock: hydrated.inStock !== false,
+      thumbnailUrl: hydrated.thumbnailUrl || null,
+      imageUrl: hydrated.imageUrl || hydrated.thumbnailUrl || null,
+      images: Array.isArray(hydrated.images) ? hydrated.images.slice(0, 2) : [],
+      rating: hydrated.rating ?? null,
+      reviewCount: hydrated.reviewCount ?? 0,
+      category: hydrated.category
+        ? {
+            id: hydrated.category.id,
+            name: hydrated.category.name || null,
+            slug: hydrated.category.slug || null,
+            verticalType: hydrated.category.verticalType || null,
+          }
+        : null,
+      vendor: compactVendor,
+      variants: compactVariants,
+    };
+  }
+
+  _formatPost(post, { compact = false } = {}) {
     if (!post) return post;
     const authorUserMeta = post.authorUser?.userProfile?.metadata || {};
     const resolvedUserAvatar =
@@ -27,15 +92,25 @@ class SocialCommunityRepository {
       null;
 
     const authorUser = post.authorUser
-      ? {
-          ...post.authorUser,
-          firstName: post.authorUser.firstName || post.authorUser.displayName?.split(' ')[0] || post.authorUser.displayName || 'User',
-          lastName: post.authorUser.lastName || post.authorUser.displayName?.split(' ').slice(1).join(' ') || '',
-          fullName: post.authorUser.fullName || post.authorUser.displayName || 'User',
-          displayName: post.authorUser.displayName || post.authorUser.fullName || 'User',
-          username: post.authorUser.username || authorUserMeta.username || null,
-          avatarUrl: resolvedUserAvatar,
-        }
+      ? compact
+        ? {
+            id: post.authorUser.id,
+            firstName: post.authorUser.firstName || post.authorUser.displayName?.split(' ')[0] || post.authorUser.displayName || 'User',
+            lastName: post.authorUser.lastName || post.authorUser.displayName?.split(' ').slice(1).join(' ') || '',
+            fullName: post.authorUser.fullName || post.authorUser.displayName || 'User',
+            displayName: post.authorUser.displayName || post.authorUser.fullName || 'User',
+            username: post.authorUser.username || authorUserMeta.username || null,
+            avatarUrl: resolvedUserAvatar,
+          }
+        : {
+            ...post.authorUser,
+            firstName: post.authorUser.firstName || post.authorUser.displayName?.split(' ')[0] || post.authorUser.displayName || 'User',
+            lastName: post.authorUser.lastName || post.authorUser.displayName?.split(' ').slice(1).join(' ') || '',
+            fullName: post.authorUser.fullName || post.authorUser.displayName || 'User',
+            displayName: post.authorUser.displayName || post.authorUser.fullName || 'User',
+            username: post.authorUser.username || authorUserMeta.username || null,
+            avatarUrl: resolvedUserAvatar,
+          }
       : null;
 
     const resolvedVendorLogo =
@@ -45,11 +120,12 @@ class SocialCommunityRepository {
 
     const authorVendor = post.authorVendor
       ? {
-          ...post.authorVendor,
+          id: post.authorVendor.id,
           name: post.authorVendor.name || post.authorVendor.tradeName || post.authorVendor.legalName || 'Merchant',
           tradeName: post.authorVendor.tradeName || post.authorVendor.name || 'Merchant',
           legalName: post.authorVendor.legalName || post.authorVendor.name || 'Merchant',
           businessName: post.authorVendor.tradeName || post.authorVendor.legalName || post.authorVendor.name || 'Merchant',
+          slug: post.authorVendor.slug || null,
           isVerified: Boolean(
             post.authorVendor.isVerified ||
             post.authorVendor.verificationStatus === 'APPROVED' ||
@@ -66,12 +142,21 @@ class SocialCommunityRepository {
           return {
             ...item,
             mediaAsset: asset
-              ? {
-                  ...asset,
-                  fileSizeBytes: asset.fileSizeBytes != null ? Number(asset.fileSizeBytes) : 0,
-                  url: asset.url || url,
-                  thumbnailUrl: asset.thumbnailUrl || url,
-                }
+              ? compact
+                ? {
+                    id: asset.id,
+                    mimeType: asset.mimeType,
+                    width: asset.width ?? null,
+                    height: asset.height ?? null,
+                    url: asset.url || url,
+                    thumbnailUrl: asset.thumbnailUrl || url,
+                  }
+                : {
+                    ...asset,
+                    fileSizeBytes: asset.fileSizeBytes != null ? Number(asset.fileSizeBytes) : 0,
+                    url: asset.url || url,
+                    thumbnailUrl: asset.thumbnailUrl || url,
+                  }
               : null,
           };
         })
@@ -80,10 +165,13 @@ class SocialCommunityRepository {
     const firstMediaUrl = mediaItems[0]?.mediaAsset?.url || null;
 
     const listingTags = Array.isArray(post.listingTags)
-      ? post.listingTags.map((tag) => ({
-          ...tag,
-          listing: tag.listing ? hydrateListing(tag.listing) : null,
-        }))
+      ? post.listingTags.map((tag) => {
+          const hydrated = tag.listing ? hydrateListing(tag.listing) : null;
+          return {
+            ...tag,
+            listing: hydrated ? (compact ? this._toCompactFeedListing(hydrated) : hydrated) : null,
+          };
+        })
       : [];
 
     const taggedProducts = listingTags
@@ -190,58 +278,62 @@ class SocialCommunityRepository {
     const userFollowStatus = new Map();
     const vendorFollowStatus = new Map();
 
-    if (postIds.length > 0 && typeof this.prisma.postReaction?.findMany === 'function') {
-      try {
-        const reactions = await this.prisma.postReaction.findMany({
-          where: {
-            userId: viewerUserId,
-            postId: { in: postIds },
-            reactionType: 'LIKE',
-          },
-          select: { postId: true },
-        });
-        reactions.forEach((r) => likedSet.add(r.postId));
-      } catch {
-        // Ignore on partial test harness
-      }
-    }
+    const reactionsPromise =
+      postIds.length > 0 && typeof this.prisma.postReaction?.findMany === 'function'
+        ? this.prisma.postReaction
+            .findMany({
+              where: {
+                userId: viewerUserId,
+                postId: { in: postIds },
+                reactionType: 'LIKE',
+              },
+              select: { postId: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]);
 
-    if (!forceBookmarked && postIds.length > 0 && typeof this.prisma.postBookmark?.findMany === 'function') {
-      try {
-        const bookmarks = await this.prisma.postBookmark.findMany({
-          where: {
-            userId: viewerUserId,
-            postId: { in: postIds },
-          },
-          select: { postId: true },
-        });
-        bookmarks.forEach((b) => bookmarkedSet.add(b.postId));
-      } catch {
-        // Ignore on partial test harness
-      }
-    }
+    const bookmarksPromise =
+      !forceBookmarked && postIds.length > 0 && typeof this.prisma.postBookmark?.findMany === 'function'
+        ? this.prisma.postBookmark
+            .findMany({
+              where: {
+                userId: viewerUserId,
+                postId: { in: postIds },
+              },
+              select: { postId: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]);
 
+    let followsPromise = Promise.resolve([]);
     if ((authorUserIds.length > 0 || authorVendorIds.length > 0) && typeof this.prisma.userFollow?.findMany === 'function') {
-      try {
-        const followOr = [];
-        if (authorUserIds.length > 0) followOr.push({ followingUserId: { in: authorUserIds } });
-        if (authorVendorIds.length > 0) followOr.push({ followingVendorId: { in: authorVendorIds } });
-        const follows = await this.prisma.userFollow.findMany({
+      const followOr = [];
+      if (authorUserIds.length > 0) followOr.push({ followingUserId: { in: authorUserIds } });
+      if (authorVendorIds.length > 0) followOr.push({ followingVendorId: { in: authorVendorIds } });
+      followsPromise = this.prisma.userFollow
+        .findMany({
           where: {
             followerUserId: viewerUserId,
             OR: followOr,
           },
           select: { followingUserId: true, followingVendorId: true, status: true },
-        });
-        follows.forEach((f) => {
-          const st = !f.status || f.status === 'ACCEPTED' ? 'FOLLOWING' : f.status === 'PENDING' ? 'REQUESTED' : 'NOT_FOLLOWING';
-          if (f.followingUserId) userFollowStatus.set(f.followingUserId, st);
-          if (f.followingVendorId) vendorFollowStatus.set(f.followingVendorId, st);
-        });
-      } catch {
-        // Ignore on partial test harness
-      }
+        })
+        .catch(() => []);
     }
+
+    const [reactions, bookmarks, follows] = await Promise.all([
+      reactionsPromise,
+      bookmarksPromise,
+      followsPromise,
+    ]);
+
+    reactions.forEach((r) => likedSet.add(r.postId));
+    bookmarks.forEach((b) => bookmarkedSet.add(b.postId));
+    follows.forEach((f) => {
+      const st = !f.status || f.status === 'ACCEPTED' ? 'FOLLOWING' : f.status === 'PENDING' ? 'REQUESTED' : 'NOT_FOLLOWING';
+      if (f.followingUserId) userFollowStatus.set(f.followingUserId, st);
+      if (f.followingVendorId) vendorFollowStatus.set(f.followingVendorId, st);
+    });
 
     return formattedPosts.map((p) => {
       const isOwnPost = p.authorUserId === viewerUserId;
@@ -838,7 +930,20 @@ class SocialCommunityRepository {
     limit = 20,
   }) {
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
-    const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(userId);
+
+    if (feedType === 'FOLLOWING' && !userId) {
+      throw new Error('Authentication required for following feed');
+    }
+
+    const [{ blockedUserIds, blockedVendorIds }, follows] = await Promise.all([
+      this._getBlockedTargets(userId),
+      feedType === 'FOLLOWING'
+        ? this.prisma.userFollow.findMany({
+            where: { followerUserId: userId, status: 'ACCEPTED' },
+            select: { followingUserId: true, followingVendorId: true, status: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
     const where = {
       deletedAt: null,
@@ -867,15 +972,7 @@ class SocialCommunityRepository {
     }
 
     if (feedType === 'FOLLOWING') {
-      if (!userId) {
-        throw new Error('Authentication required for following feed');
-      }
-      const follows = await this.prisma.userFollow.findMany({
-        where: { followerUserId: userId, status: 'ACCEPTED' },
-        select: { followingUserId: true, followingVendorId: true, status: true },
-      });
-
-      const acceptedFollows = follows.filter((f) => !f.status || f.status === 'ACCEPTED');
+      const acceptedFollows = (follows || []).filter((f) => !f.status || f.status === 'ACCEPTED');
       const followingUserIds = acceptedFollows
         .map((f) => f.followingUserId)
         .filter((id) => Boolean(id) && !blockedUserIds.includes(id));
@@ -927,15 +1024,50 @@ class SocialCommunityRepository {
       orderBy,
       include: {
         mediaItems: {
-          include: { mediaAsset: true },
           orderBy: { displayOrder: 'asc' },
+          select: {
+            id: true,
+            postId: true,
+            mediaAssetId: true,
+            displayOrder: true,
+            mediaMetadata: true,
+            mediaAsset: {
+              select: {
+                id: true,
+                s3Bucket: true,
+                s3Key: true,
+                mimeType: true,
+                width: true,
+                height: true,
+              },
+            },
+          },
         },
         listingTags: {
           orderBy: { createdAt: 'asc' },
-          include: {
+          select: {
+            id: true,
+            postId: true,
+            listingId: true,
+            xCoordinate: true,
+            yCoordinate: true,
             listing: {
-              include: {
-                category: true,
+              select: {
+                id: true,
+                title: true,
+                slug: true,
+                listingStatus: true,
+                categoryId: true,
+                vendorId: true,
+                isAvailableOnline: true,
+                category: {
+                  select: {
+                    id: true,
+                    name: true,
+                    slug: true,
+                    verticalType: true,
+                  },
+                },
                 vendor: {
                   select: {
                     id: true,
@@ -943,21 +1075,61 @@ class SocialCommunityRepository {
                     slug: true,
                     isVerified: true,
                     verificationStatus: true,
-                    logoMedia: true,
-                    branches: { where: { isActive: true }, take: 1, orderBy: { createdAt: 'asc' } },
-                  },
-                },
-                variants: {
-                  where: { isActive: true },
-                  include: {
-                    inventoryBalances: {
-                      include: {
-                        branch: { select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true } },
+                    logoMedia: { select: { id: true, s3Bucket: true, s3Key: true } },
+                    branches: {
+                      where: { isActive: true },
+                      take: 1,
+                      orderBy: { createdAt: 'asc' },
+                      select: {
+                        id: true,
+                        vendorId: true,
+                        name: true,
+                        city: true,
+                        isActive: true,
+                        isTemporarilyClosed: true,
                       },
                     },
                   },
                 },
-                media: { include: { mediaAsset: true }, orderBy: { displayOrder: 'asc' } },
+                variants: {
+                  where: { isActive: true },
+                  take: 4,
+                  select: {
+                    id: true,
+                    listingId: true,
+                    variantTitle: true,
+                    vendorSku: true,
+                    sellingPrice: true,
+                    mrp: true,
+                    isActive: true,
+                    inventoryBalances: {
+                      take: 2,
+                      select: {
+                        branchId: true,
+                        onHandQty: true,
+                        reservedQty: true,
+                        branch: {
+                          select: {
+                            id: true,
+                            name: true,
+                            city: true,
+                            isActive: true,
+                            isTemporarilyClosed: true,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+                media: {
+                  take: 2,
+                  orderBy: { displayOrder: 'asc' },
+                  select: {
+                    isPrimary: true,
+                    displayOrder: true,
+                    mediaAsset: { select: { id: true, s3Bucket: true, s3Key: true, mimeType: true } },
+                  },
+                },
               },
             },
           },
@@ -967,7 +1139,7 @@ class SocialCommunityRepository {
             id: true,
             displayName: true,
             avatarMediaId: true,
-            avatarMedia: true,
+            avatarMedia: { select: { id: true, s3Bucket: true, s3Key: true } },
             userProfile: { select: { metadata: true } },
           },
         },
@@ -980,7 +1152,7 @@ class SocialCommunityRepository {
             isVerified: true,
             verificationStatus: true,
             logoMediaId: true,
-            logoMedia: true,
+            logoMedia: { select: { id: true, s3Bucket: true, s3Key: true } },
           },
         },
       },
@@ -994,7 +1166,7 @@ class SocialCommunityRepository {
       items = posts.slice(0, take);
     }
 
-    const formatted = items.map((p) => this._formatPost(p));
+    const formatted = items.map((p) => this._formatPost(p, { compact: true }));
     const hydrated = await this._hydratePostsForViewer(formatted, userId);
 
     return {

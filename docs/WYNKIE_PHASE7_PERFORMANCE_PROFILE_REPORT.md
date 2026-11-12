@@ -73,3 +73,4 @@ Tested in Chrome DevTools across Personal `/profile` and Vendor `/shops/theobrom
 - `npm --prefix shop run test`: **18 passed (18 files) / 99 passed (99 tests)** — includes new [phase7-performance-profile.test.jsx](file:///Users/riteshsharma/Coding/onekeep%20local/shop/src/test/phase7-performance-profile.test.jsx) (6 tests covering `mediaTransform`, `SafeImage` loading/priority, `ReelsPage` windowed preloading & error recovery overlay, `clearViewerQueryCache` isolation, and Personal & Vendor Instagram header layouts).
 - `npm --prefix shop run build`: **Succeeded (`0` errors, built in `2.04s`)**.
 - `npm test` (monorepo sequential run across `backend`, `marketing`, `shop`, `vendor`, `admin`, `delivery`): **Exit code `0` (all suites passed: `shop` 18/18 files 99/99 tests, `marketing` 5/5, `vendor` 5/5, `admin` 5/5, `delivery` 11/11, `backend` 37 platform test files exited 0)**.
+

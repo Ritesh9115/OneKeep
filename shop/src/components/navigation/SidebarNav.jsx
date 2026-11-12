@@ -23,6 +23,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { messagingService } from '../../services/api/messagingService';
 import { notificationService } from '../../services/api/notificationService';
+import { useSafeQuery } from '../../lib/queryClient';
 
 export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
   const navigate = useNavigate();
@@ -30,34 +31,37 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
   const { isAuthenticated, user, openAuthModal } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [isHovered, setIsHovered] = useState(false);
-  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
-  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+
+  const viewerKey = user?.id || 'guest';
+  const {
+    data: unreadMessagesCount = 0,
+    refetch: refetchUnreadMessages,
+  } = useSafeQuery({
+    queryKey: ['messages', 'unreadCount', viewerKey],
+    queryFn: async () => Number((await messagingService.getUnreadCount?.()) || 0),
+    enabled: Boolean(isAuthenticated),
+    staleTime: 1000 * 30,
+  });
+
+  const {
+    data: unreadNotificationsCount = 0,
+    refetch: refetchUnreadNotifications,
+  } = useSafeQuery({
+    queryKey: ['notifications', 'unreadCount', viewerKey],
+    queryFn: async () => Number((await notificationService.getUnreadCount?.()) || 0),
+    enabled: Boolean(isAuthenticated),
+    staleTime: 1000 * 30,
+  });
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      setUnreadMessagesCount(0);
-      setUnreadNotificationsCount(0);
-      return;
-    }
-    let mounted = true;
+    if (!isAuthenticated) return undefined;
+
     const refreshMessagesCount = () => {
-      messagingService
-        .getUnreadCount?.()
-        ?.then?.((count) => {
-          if (mounted) setUnreadMessagesCount(Number(count || 0));
-        })
-        ?.catch?.(() => {});
+      refetchUnreadMessages();
     };
     const refreshNotificationsCount = () => {
-      notificationService
-        .getUnreadCount?.()
-        ?.then?.((count) => {
-          if (mounted) setUnreadNotificationsCount(Number(count || 0));
-        })
-        ?.catch?.(() => {});
+      refetchUnreadNotifications();
     };
-    refreshMessagesCount();
-    refreshNotificationsCount();
     window.addEventListener('wynkie:messages-updated', refreshMessagesCount);
     window.addEventListener('wynkie:notifications-updated', refreshNotificationsCount);
 
@@ -73,12 +77,11 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
     }
 
     return () => {
-      mounted = false;
       window.removeEventListener('wynkie:messages-updated', refreshMessagesCount);
       window.removeEventListener('wynkie:notifications-updated', refreshNotificationsCount);
       unsubscribeStream?.();
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, refetchUnreadMessages, refetchUnreadNotifications]);
 
   const handleAuthGuardedClick = (e) => {
     if (!isAuthenticated) {

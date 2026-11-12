@@ -47,3 +47,4 @@ export function useSafeQuery(options) {
     existingClient || fallbackClient
   );
 }
+

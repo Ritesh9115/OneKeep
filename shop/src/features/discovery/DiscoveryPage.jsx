@@ -24,11 +24,14 @@ import { VendorDetailModal } from './components/VendorDetailModal';
 import { searchService } from '../../services/api/searchService';
 import { socialService } from '../../services/api/socialService';
 import { useCart } from '../../context/CartContext';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useSafeQuery } from '../../lib/queryClient';
 import { WynkieLoader } from '../../components/ui';
 
 export const DiscoveryPage = () => {
   const { cart, openCart } = useCart();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Search state
@@ -60,9 +63,62 @@ export const DiscoveryPage = () => {
   const [searchError, setSearchError] = useState(null);
   const [hasSearched, setHasSearched] = useState(Boolean(queryParam));
 
-  // Social Feed state
-  const [posts, setPosts] = useState([]);
-  const [isLoadingPosts, setIsLoadingPosts] = useState(true);
+  // Social Feed state (cached & deduplicated by active tab + viewer)
+  const [postOverrides, setPostOverrides] = useState({});
+  const [hiddenPostIds, setHiddenPostIds] = useState(() => new Set());
+  const activeFeedType = activeTab === 'FOLLOWING' ? 'FOLLOWING' : 'TRENDING';
+
+  const {
+    data: discoveryFeedData,
+    isLoading: isLoadingPosts,
+  } = useSafeQuery({
+    queryKey: ['discoveryFeed', activeFeedType, user?.id || 'guest'],
+    queryFn: async ({ signal }) => {
+      try {
+        const feed = await socialService.getFeed(
+          { feedType: activeFeedType, limit: 8 },
+          signal
+        );
+        return feed?.posts || [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 1000 * 90,
+  });
+
+  const posts = useMemo(
+    () =>
+      (discoveryFeedData || [])
+        .filter((p) => p?.id && !hiddenPostIds.has(p.id))
+        .map((p) => (postOverrides[p.id] ? { ...p, ...postOverrides[p.id] } : p)),
+    [discoveryFeedData, hiddenPostIds, postOverrides]
+  );
+
+  const setPosts = useCallback(
+    (updater) => {
+      if (typeof updater !== 'function') return;
+      const updated = updater(posts);
+      const updatedMap = {};
+      const remainingIds = new Set();
+      updated.forEach((p) => {
+        if (p?.id) {
+          updatedMap[p.id] = p;
+          remainingIds.add(p.id);
+        }
+      });
+      const removed = posts.filter((p) => p?.id && !remainingIds.has(p.id)).map((p) => p.id);
+      if (removed.length > 0) {
+        setHiddenPostIds((prev) => {
+          const next = new Set(prev);
+          removed.forEach((id) => next.add(id));
+          return next;
+        });
+      }
+      setPostOverrides((prev) => ({ ...prev, ...updatedMap }));
+    },
+    [posts]
+  );
 
   // Active filter count
   const activeFilterCount = useMemo(() => {
@@ -157,23 +213,6 @@ export const DiscoveryPage = () => {
 
     return items;
   }, [searchResults, minPrice, maxPrice, minRating, inStockOnly, sortBy]);
-
-  // Fetch initial social feed
-  const loadSocialFeed = useCallback(async (feedType) => {
-    setIsLoadingPosts(true);
-    try {
-      const feed = await socialService.getFeed({ feedType, limit: 10 });
-      setPosts(feed.posts);
-    } catch {
-      // Keep empty if none
-    } finally {
-      setIsLoadingPosts(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadSocialFeed(activeTab === 'FOLLOWING' ? 'FOLLOWING' : 'TRENDING');
-  }, [activeTab, loadSocialFeed]);
 
   // Synchronize when URL search parameters change
   useEffect(() => {

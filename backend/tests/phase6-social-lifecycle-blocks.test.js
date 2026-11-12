@@ -819,4 +819,76 @@ describe('Phase 6 Priority 4: Social Lifecycle, Blocks, Hydration & Notification
     assert.equal(jsonPayload.data.items[0].id, reelPost.id);
     assert.notEqual(jsonPayload.data.items[0].id, standardPost.id);
   });
+
+  it('Phase 7.1: supports single-request FOLLOWING->TRENDING fallback, compact listing payload, and Server-Timing header', async () => {
+    const trendingPost = await socialService.createPost(
+      { postType: 'STANDARD', caption: 'Neighborhood trending discovery post' },
+      { id: aliceId }
+    );
+    const sampleListing = {
+      id: 'listing-1',
+      title: 'Artisan Croissant',
+      slug: 'artisan-croissant',
+      description: 'Long description omitted in compact feed',
+      price: 120,
+      mrp: 150,
+      inStock: true,
+      availableQty: 3,
+      vendorId,
+      vendor: { id: vendorId, tradeName: 'Artisan Bakery', slug: 'artisan-bakery', city: 'Noida', verificationStatus: 'VERIFIED' },
+      variants: [{ id: 'var-1', sellingPrice: 120, mrp: 150, availableQty: 3, inStock: true, inventoryBalances: [{ onHandQty: 4, reservedQty: 1 }] }],
+      media: [{ isPrimary: true, mediaAsset: { url: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?w=800' } }],
+      images: ['https://images.unsplash.com/photo-1555507036-ab1f4038808a?w=800'],
+    };
+    state.postListingTags.set('tag-1', {
+      id: 'tag-1',
+      postId: trendingPost.id,
+      listingId: sampleListing.id,
+      isPrimary: true,
+      listing: sampleListing,
+    });
+
+    const compactListing = socialRepo._toCompactFeedListing(sampleListing);
+    assert.equal(compactListing.id, 'listing-1');
+    assert.equal(compactListing.price, 120);
+    assert.equal(compactListing.inStock, true);
+    assert.equal(compactListing.description, undefined);
+    assert.equal(compactListing.variants.length, 1);
+    assert.equal(compactListing.variants[0].inventoryBalances, undefined);
+    assert.equal(compactListing.media, undefined);
+
+    const headers = {};
+    const jsonPayload = {};
+    const req = {
+      query: { feedType: 'FOLLOWING', fallbackToTrending: 'true', limit: '6' },
+      user: { id: charlieId }, // charlie follows nobody in this fresh test
+      id: 'req-phase7-1-fallback',
+    };
+    const res = {
+      setHeader(name, val) {
+        headers[name] = val;
+      },
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(body) {
+        Object.assign(jsonPayload, body);
+        return body;
+      },
+    };
+
+    await controller.getFeed(req, res, (err) => {
+      throw err;
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.match(headers['Server-Timing'], /^app;dur=\d+\.\d$/);
+    assert.equal(jsonPayload.data.feedPhase, 'DISCOVERY_FALLBACK');
+    assert.equal(jsonPayload.data.items.length, 1);
+    assert.equal(jsonPayload.data.items[0].id, trendingPost.id);
+    assert.equal(jsonPayload.data.items[0].taggedProduct.id, 'listing-1');
+    assert.equal(jsonPayload.data.items[0].taggedProduct.variants.length, 1);
+    assert.equal(jsonPayload.data.items[0].taggedProduct.variants[0].inventoryBalances, undefined);
+  });
 });
