@@ -10,13 +10,13 @@ import { storyService } from '../../../services/api/storyService';
 import { useAuth } from '../../../context/AuthContext';
 import { groupStoriesByCreator } from '../../stories/StoryViewerModal';
 import { SafeImage } from '../../../components/ui/ProductPlaceholder';
+import { useSafeQuery } from '../../../lib/queryClient';
 
 export const HomeStoriesRow = ({
   onSelectStory,
   onOpenCreateStory,
 }) => {
   const { user, isAuthenticated, openAuthModal } = useAuth();
-  const [stories, setStories] = useState([]);
   const [viewedStoryIds, setViewedStoryIds] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('wynkie_viewed_stories') || '[]');
@@ -25,28 +25,24 @@ export const HomeStoriesRow = ({
     }
   });
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchStories = () => {
-      storyService
-        .listStories()
-        .then((data) => {
-          if (mounted && Array.isArray(data)) {
-            setStories(data);
-          }
-        })
-        .catch(() => {
-          if (mounted) setStories([]);
-        });
-    };
-    fetchStories();
-    window.addEventListener('wynkie:stories-updated', fetchStories);
+  const { data: stories = [], refetch: refetchStories } = useSafeQuery({
+    queryKey: ['stories', user?.id || 'guest'],
+    queryFn: async () => {
+      const data = await storyService.listStories();
+      return Array.isArray(data) ? data : [];
+    },
+    staleTime: 1000 * 60,
+  });
 
-    return () => {
-      mounted = false;
-      window.removeEventListener('wynkie:stories-updated', fetchStories);
+  useEffect(() => {
+    const handleUpdated = () => {
+      refetchStories();
     };
-  }, []);
+    window.addEventListener('wynkie:stories-updated', handleUpdated);
+    return () => {
+      window.removeEventListener('wynkie:stories-updated', handleUpdated);
+    };
+  }, [refetchStories]);
 
   // Group individual story records by creator account
   const creatorGroups = useMemo(() => groupStoriesByCreator(stories), [stories]);
@@ -177,7 +173,8 @@ export const HomeStoriesRow = ({
                       placeholderType="avatar"
                       className="w-full h-full object-cover aspect-square"
                       iconClassName="w-5 h-5"
-                      loading="lazy"
+                      targetWidth={128}
+                      loading={index < 5 ? 'eager' : 'lazy'}
                     />
                   </div>
                 </div>

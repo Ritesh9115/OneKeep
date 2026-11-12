@@ -65,7 +65,10 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
     if (typeof messagingService.subscribeToUserStream === 'function') {
       unsubscribeStream = messagingService.subscribeToUserStream({
         onInboxUpdated: () => refreshMessagesCount(),
-        onNotification: () => refreshNotificationsCount(),
+        onNotification: () => {
+          refreshNotificationsCount();
+          window.dispatchEvent(new CustomEvent('wynkie:notifications-updated'));
+        },
       });
     }
 

@@ -341,6 +341,10 @@ export const ProductDetailModal = ({
                   placeholderType="product"
                   className="w-full h-full object-cover transition-all duration-200"
                   iconClassName="w-12 h-12"
+                  priority
+                  targetWidth={720}
+                  widths={[480, 720, 1080]}
+                  sizes="(max-width: 640px) 100vw, 360px"
                 />
                 {discount > 0 && (
                   <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-lg bg-[var(--brand-primary)] text-white text-[11px] font-extrabold shadow-sm">
@@ -367,6 +371,7 @@ export const ProductDetailModal = ({
                         placeholderType="product"
                         className="w-full h-full object-cover"
                         iconClassName="w-4 h-4"
+                        targetWidth={128}
                       />
                     </button>
                   ))}

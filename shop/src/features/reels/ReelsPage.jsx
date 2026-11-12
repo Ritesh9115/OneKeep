@@ -54,11 +54,14 @@ import { SafeImage } from '../../components/ui/ProductPlaceholder';
 import { OverlayPortal } from '../../components/ui/OverlayPortal';
 import { WynkieLoader } from '../../components/ui/WynkieLoader';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
-
-function isVideoMediaUrl(url) {
-  if (!url || typeof url !== 'string') return false;
-  return /\.(mp4|webm|mov|m4v|m3u8)(\?|#|$)/i.test(url) || url.startsWith('data:video/');
-}
+import { useSafeQuery } from '../../lib/queryClient';
+import {
+  extractPostPosterUrl,
+  isVideoMediaUrl,
+  optimizeImageUrl,
+  prefersReducedMotion,
+  shouldConserveNetworkData,
+} from '../../utils/mediaTransform';
 
 function normalizeListingItem(rawListing, isPrimary = false) {
   if (!rawListing) return null;
@@ -165,31 +168,21 @@ function normalizeReelPost(post, currentUser) {
 
   const mediaItems = Array.isArray(post.mediaItems) ? post.mediaItems : [];
   let videoUrl = post.videoUrl || null;
-  let posterUrl = null;
+  const rawPosterUrl = extractPostPosterUrl(post);
+  let posterUrl = rawPosterUrl
+    ? optimizeImageUrl(rawPosterUrl, { width: 720, quality: 76 })
+    : null;
 
   for (const item of mediaItems) {
     const asset = item?.mediaAsset || item;
     const url = asset?.url || null;
-    const thumb = asset?.thumbnailUrl || null;
     const mime = String(asset?.mimeType || '');
     if (!videoUrl && url && (mime.startsWith('video/') || isVideoMediaUrl(url))) {
       videoUrl = url;
     }
-    if (!posterUrl && thumb && !isVideoMediaUrl(thumb)) {
-      posterUrl = thumb;
-    }
-    if (!posterUrl && url && (mime.startsWith('image/') || !isVideoMediaUrl(url))) {
-      posterUrl = url;
-    }
   }
   if (!videoUrl && post.mediaUrl && isVideoMediaUrl(post.mediaUrl)) {
     videoUrl = post.mediaUrl;
-  }
-  if (!posterUrl) {
-    const fallbackThumb = post.thumbnail || post.image || null;
-    if (fallbackThumb && !isVideoMediaUrl(fallbackThumb)) {
-      posterUrl = fallbackThumb;
-    }
   }
 
   let taggedProducts = [];
@@ -249,10 +242,14 @@ export const ReelsPage = () => {
   const { openProfile } = useProfileModal();
   const userId = user?.id || null;
 
-  const [reels, setReels] = useState([]);
-  const [isLoadingFeed, setIsLoadingFeed] = useState(true);
-  const [feedError, setFeedError] = useState('');
+  const [reelsOverrideMap, setReelsOverrideMap] = useState({});
+  const [removedReelIds, setRemovedReelIds] = useState(() => new Set());
   const [activeReelIndex, setActiveReelIndex] = useState(0);
+  const [videoReadyMap, setVideoReadyMap] = useState({});
+  const [videoErrorMap, setVideoErrorMap] = useState({});
+  const [videoRetryMap, setVideoRetryMap] = useState({});
+  const conserveData = useMemo(() => shouldConserveNetworkData(), []);
+  const reduceMotion = useMemo(() => prefersReducedMotion(), []);
 
   const [isMuted, setIsMuted] = useState(true);
   const [showSoundIndicator, setShowSoundIndicator] = useState(false);
@@ -302,6 +299,54 @@ export const ReelsPage = () => {
 
   const hideProductSuggestions = Boolean(user?.hideWynksProductSuggestions);
 
+  // Auto-clear toast
+  useEffect(() => {
+    if (!toastMessage) return undefined;
+    const timer = setTimeout(() => setToastMessage(''), 2800);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  // Fetch authoritative REEL_VIDEO feed via cached TanStack Query
+  const {
+    data: fetchedReels = [],
+    isLoading: isLoadingFeed,
+    error: reelsQueryError,
+    refetch: refetchReels,
+  } = useSafeQuery({
+    queryKey: ['reelsFeed', userId || 'guest', targetReelId || 'all'],
+    queryFn: async ({ signal }) => {
+      const rawList = await socialService.getReels(
+        { feedType: 'TRENDING', postType: 'REEL_VIDEO', limit: 20 },
+        signal
+      );
+      let posts = Array.isArray(rawList) ? rawList : [];
+
+      if (targetReelId && !posts.some((p) => p?.id === targetReelId)) {
+        try {
+          const directPost = await socialService.getPostById(targetReelId, signal);
+          if (directPost && directPost.id) {
+            posts = [directPost, ...posts];
+          }
+        } catch {
+          // Post might be removed/private/inaccessible; feed continues honestly
+        }
+      }
+
+      return posts.map((p) => normalizeReelPost(p, user)).filter(Boolean);
+    },
+    staleTime: 1000 * 90,
+  });
+
+  const feedError = reelsQueryError ? reelsQueryError?.message || 'Unable to load Wynks right now.' : '';
+
+  const reels = useMemo(
+    () =>
+      fetchedReels
+        .filter((r) => r?.id && !removedReelIds.has(r.id))
+        .map((r) => (reelsOverrideMap[r.id] ? { ...r, ...reelsOverrideMap[r.id] } : r)),
+    [fetchedReels, removedReelIds, reelsOverrideMap]
+  );
+
   const menuReel = useMemo(
     () => reels.find((r) => r.id === menuReelId) || null,
     [reels, menuReelId]
@@ -316,85 +361,72 @@ export const ReelsPage = () => {
     setIsCommentOpen(false)
   );
 
-  // Auto-clear toast
-  useEffect(() => {
-    if (!toastMessage) return undefined;
-    const timer = setTimeout(() => setToastMessage(''), 2800);
-    return () => clearTimeout(timer);
-  }, [toastMessage]);
-
-  // Fetch authoritative REEL_VIDEO feed from backend
-  const loadReelsFeed = useCallback(
-    async (signal) => {
-      setIsLoadingFeed(true);
-      setFeedError('');
-      try {
-        const rawList = await socialService.getReels(
-          { feedType: 'TRENDING', postType: 'REEL_VIDEO', limit: 20 },
-          signal
-        );
-        let posts = Array.isArray(rawList) ? rawList : [];
-
-        // If a specific Wynk URL was opened cleanly and isn't in top 20, fetch it directly
-        if (targetReelId && !posts.some((p) => p?.id === targetReelId)) {
-          try {
-            const directPost = await socialService.getPostById(targetReelId, signal);
-            if (directPost && directPost.id) {
-              posts = [directPost, ...posts];
-            }
-          } catch {
-            // Post might be removed/private/inaccessible; feed continues honestly
-          }
-        }
-
-        const normalized = posts
-          .map((p) => normalizeReelPost(p, user))
-          .filter(Boolean);
-
-        setReels(normalized);
-
-        const initialFollows = {};
-        normalized.forEach((r) => {
-          if (r.followKey && r.followStatus) {
-            initialFollows[r.followKey] = r.followStatus;
-          }
+  const setReels = useCallback(
+    (updater) => {
+      if (typeof updater !== 'function') return;
+      const nextList = updater(reels);
+      const nextIds = new Set(nextList.map((r) => r?.id).filter(Boolean));
+      const newlyRemoved = reels.filter((r) => r?.id && !nextIds.has(r.id)).map((r) => r.id);
+      if (newlyRemoved.length > 0) {
+        setRemovedReelIds((prev) => {
+          const next = new Set(prev);
+          newlyRemoved.forEach((id) => next.add(id));
+          return next;
         });
-        setFollowStatusMap(initialFollows);
-
-        if (targetReelId) {
-          const targetIdx = normalized.findIndex((r) => r.id === targetReelId);
-          if (targetIdx >= 0) {
-            setActiveReelIndex(targetIdx);
-            requestAnimationFrame(() => {
-              const targetEl = containerRef.current?.querySelector(
-                `[data-reel-index="${targetIdx}"]`
-              );
-              targetEl?.scrollIntoView({ behavior: 'auto' });
-            });
-          } else {
-            setActiveReelIndex(0);
-          }
-        } else {
-          setActiveReelIndex(0);
-        }
-      } catch (err) {
-        if (err?.name === 'AbortError' || signal?.aborted) return;
-        setFeedError(err?.message || 'Unable to load Wynks right now.');
-        setReels([]);
-      } finally {
-        if (!signal?.aborted) {
-          setIsLoadingFeed(false);
-        }
       }
+      const nextOverrides = {};
+      nextList.forEach((r) => {
+        if (r?.id) nextOverrides[r.id] = r;
+      });
+      setReelsOverrideMap((prev) => ({ ...prev, ...nextOverrides }));
     },
-    [targetReelId, userId]
+    [reels]
   );
 
+  const loadReelsFeed = useCallback(() => refetchReels(), [refetchReels]);
+
+  // Synchronize follow statuses & deep-linked target reel position when fetchedReels settle
   useEffect(() => {
-    const controller = new AbortController();
-    loadReelsFeed(controller.signal);
-    return () => controller.abort();
-  }, [loadReelsFeed]);
+    if (!fetchedReels || fetchedReels.length === 0) return;
+    setFollowStatusMap((prev) => {
+      const next = { ...prev };
+      fetchedReels.forEach((r) => {
+        if (r.followKey && r.followStatus && !next[r.followKey]) {
+          next[r.followKey] = r.followStatus;
+        }
+      });
+      return next;
+    });
+
+    if (targetReelId) {
+      const targetIdx = fetchedReels.findIndex((r) => r.id === targetReelId);
+      if (targetIdx >= 0) {
+        setActiveReelIndex(targetIdx);
+        requestAnimationFrame(() => {
+          const targetEl = containerRef.current?.querySelector(
+            `[data-reel-index="${targetIdx}"]`
+          );
+          targetEl?.scrollIntoView({ behavior: 'auto' });
+        });
+        return;
+      }
+    }
+    setActiveReelIndex((prev) => (prev < fetchedReels.length ? prev : 0));
+  }, [fetchedReels, targetReelId]);
+
+  // Pause & release far offscreen video decoders (>1 slide away) cleanly
+  useEffect(() => {
+    videoRefs.current.forEach((vid, idx) => {
+      if (!vid) return;
+      if (Math.abs(idx - activeReelIndex) > 1) {
+        vid.pause?.();
+        if (vid.hasAttribute?.('src')) {
+          vid.removeAttribute('src');
+          vid.load?.();
+        }
+      }
+    });
+  }, [activeReelIndex, reels.length]);
 
   // Keep DOM video muted attribute synchronized cleanly across browsers
   useEffect(() => {
@@ -1020,8 +1052,22 @@ export const ReelsPage = () => {
             const isFollowing = followStatus === 'FOLLOWING';
             const isRequested = followStatus === 'REQUESTED';
 
+            const distanceFromActive = Math.abs(index - activeReelIndex);
+            const isActiveSlide = distanceFromActive === 0;
+            const isAdjacentSlide = distanceFromActive === 1;
+            const shouldAttachVideoSrc = Boolean(
+              reel.videoUrl && (isActiveSlide || (isAdjacentSlide && !conserveData))
+            );
+            const videoPreloadMode = isActiveSlide
+              ? 'auto'
+              : isAdjacentSlide && !conserveData
+                ? 'metadata'
+                : 'none';
+            const hasVideoFailed = Boolean(videoErrorMap[reel.id]);
+            const isVideoReady = Boolean(videoReadyMap[reel.id]);
+
             const isManuallyPaused = Boolean(isPausedMap[reel.id]);
-            const isVideoPaused = isManuallyPaused || isHoldingToPause;
+            const isVideoPaused = isManuallyPaused || isHoldingToPause || (reduceMotion && isPausedMap[reel.id] !== false);
             const isDescExpanded = expandedDescReelId === reel.id;
             const isBundleExpanded = expandedBundleReelId === reel.id;
 
@@ -1043,17 +1089,46 @@ export const ReelsPage = () => {
                 data-reel-id={reel.id}
                 className="reel-snap-item relative w-full h-[100dvh] snap-start snap-always shrink-0 flex flex-col justify-between overflow-hidden bg-black select-none"
               >
-                {/* Media Layer (Video or Fallback Poster Image) */}
-                {reel.videoUrl ? (
+                {/* Poster / Instant Thumbnail Layer (visible while buffering or on video error) */}
+                {reel.posterUrl && (!isVideoReady || hasVideoFailed || !shouldAttachVideoSrc) && (
+                  <div className="absolute inset-0 w-full h-full pointer-events-none">
+                    <SafeImage
+                      src={reel.posterUrl}
+                      alt={reel.caption || reel.creatorName}
+                      placeholderType="reel"
+                      className="w-full h-full object-cover"
+                      iconClassName="w-12 h-12"
+                      priority={isActiveSlide}
+                      targetWidth={720}
+                      widths={[480, 720]}
+                      sizes="(max-width: 640px) 100vw, 430px"
+                    />
+                  </div>
+                )}
+
+                {/* Media Layer (Controlled Windowed Video or Fallback Poster Image) */}
+                {reel.videoUrl && !hasVideoFailed ? (
                   <video
+                    key={`${reel.id}-${videoRetryMap[reel.id] || 0}`}
                     ref={(el) => {
                       videoRefs.current[index] = el;
                     }}
-                    src={reel.videoUrl}
+                    src={shouldAttachVideoSrc ? reel.videoUrl : undefined}
                     poster={reel.posterUrl || undefined}
+                    preload={videoPreloadMode}
                     loop
                     playsInline
                     muted={isMuted}
+                    onLoadedData={() => {
+                      setVideoReadyMap((prev) => ({ ...prev, [reel.id]: true }));
+                      if (isActiveSlide && !isVideoPaused) {
+                        const vid = videoRefs.current[index];
+                        vid?.play?.()?.catch?.(() => {});
+                      }
+                    }}
+                    onError={() => {
+                      setVideoErrorMap((prev) => ({ ...prev, [reel.id]: true }));
+                    }}
                     className="absolute inset-0 w-full h-full object-cover cursor-pointer select-none"
                     onContextMenu={(e) => e.preventDefault()}
                     onClick={() => {
@@ -1113,7 +1188,35 @@ export const ReelsPage = () => {
                       placeholderType="reel"
                       className="w-full h-full object-cover"
                       iconClassName="w-12 h-12"
+                      priority={isActiveSlide}
+                      targetWidth={720}
+                      widths={[480, 720]}
+                      sizes="(max-width: 640px) 100vw, 430px"
                     />
+                  </div>
+                )}
+
+                {/* Actionable Video Error Retry Control (keeps commerce & actions intact) */}
+                {reel.videoUrl && hasVideoFailed && (
+                  <div
+                    className="absolute top-16 left-1/2 -translate-x-1/2 z-20"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVideoErrorMap((prev) => ({ ...prev, [reel.id]: false }));
+                        setVideoReadyMap((prev) => ({ ...prev, [reel.id]: false }));
+                        setVideoRetryMap((prev) => ({
+                          ...prev,
+                          [reel.id]: (prev[reel.id] || 0) + 1,
+                        }));
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black/90 text-white border border-white/25 backdrop-blur-md text-[11px] font-semibold shadow-lg transition-colors"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Video unavailable · Tap to retry</span>
+                    </button>
                   </div>
                 )}
 
@@ -1169,6 +1272,7 @@ export const ReelsPage = () => {
                           placeholderType={reel.isVendorPost ? 'store' : 'avatar'}
                           className="w-full h-full object-cover"
                           iconClassName="w-3.5 h-3.5"
+                          targetWidth={96}
                         />
                       </div>
                       <div className="min-w-0 leading-tight max-w-[100px] sm:max-w-[140px]">
@@ -1350,6 +1454,7 @@ export const ReelsPage = () => {
                                           placeholderType="product"
                                           className="w-full h-full object-cover"
                                           iconClassName="w-4 h-4"
+                                          targetWidth={128}
                                         />
                                       </button>
 
@@ -1454,6 +1559,7 @@ export const ReelsPage = () => {
                                       placeholderType="product"
                                       className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                                       iconClassName="w-5 h-5"
+                                      targetWidth={160}
                                     />
                                     <div className="absolute right-1 bottom-1 w-5 h-5 rounded-full bg-black/75 backdrop-blur-sm border border-white/40 flex items-center justify-center text-white shadow-md">
                                       <ShoppingBag className="w-3 h-3 text-[var(--brand-primary)]" />

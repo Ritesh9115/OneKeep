@@ -94,6 +94,9 @@ export const ListingCard = ({
           placeholderType="product"
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           iconClassName="w-8 h-8"
+          targetWidth={480}
+          widths={[320, 480, 720]}
+          sizes="(max-width: 640px) 50vw, 300px"
           loading="lazy"
         />
 

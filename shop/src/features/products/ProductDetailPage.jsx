@@ -22,15 +22,13 @@ import { useCart } from '../../context/CartContext';
 import { catalogService } from '../../services/api/catalogService';
 import { SafeImage } from '../../components/ui/ProductPlaceholder';
 import { WynkieLoader } from '../../components/ui/WynkieLoader';
+import { useSafeQuery } from '../../lib/queryClient';
 
 export const ProductDetailPage = () => {
   const { slug } = useParams();
   const navigate = useNavigate();
   const { addItem, openCart, isLoading: isCartLoading } = useCart();
 
-  const [product, setProduct] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState('');
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
   const [selectedBranchId, setSelectedBranchId] = useState(null);
   const [quantity, setQuantity] = useState(1);
@@ -40,44 +38,30 @@ export const ProductDetailPage = () => {
   const [addError, setAddError] = useState('');
 
   useEffect(() => {
-    if (!slug) {
-      setError('Invalid product identifier.');
-      setIsLoading(false);
-      return;
-    }
-
-    let mounted = true;
-    const controller = new AbortController();
-    setIsLoading(true);
-    setError('');
     setSelectedVariantIndex(0);
     setSelectedBranchId(null);
     setSelectedImageIndex(0);
     setQuantity(1);
-
-    catalogService
-      .getListingById(slug, controller.signal)
-      .then((data) => {
-        if (!mounted) return;
-        if (!data) {
-          setError('Product not found.');
-        } else {
-          setProduct(data);
-        }
-      })
-      .catch((err) => {
-        if (!mounted || err?.name === 'AbortError') return;
-        setError(err?.message || 'Unable to load product details.');
-      })
-      .finally(() => {
-        if (mounted) setIsLoading(false);
-      });
-
-    return () => {
-      mounted = false;
-      controller.abort();
-    };
   }, [slug]);
+
+  const {
+    data: product = null,
+    isLoading,
+    error: queryError,
+  } = useSafeQuery({
+    queryKey: ['listingDetail', slug],
+    queryFn: ({ signal }) => catalogService.getListingById(slug, signal),
+    enabled: Boolean(slug),
+    staleTime: 0, // Always validate live pricing & inventory balances
+  });
+
+  const error = !slug
+    ? 'Invalid product identifier.'
+    : queryError
+      ? queryError?.message || 'Unable to load product details.'
+      : !isLoading && !product
+        ? 'Product not found.'
+        : '';
 
   const images = useMemo(() => {
     if (!product) return [];
@@ -248,6 +232,10 @@ export const ProductDetailPage = () => {
                 placeholderType="product"
                 className="w-full h-full object-cover"
                 iconClassName="w-12 h-12"
+                priority
+                targetWidth={720}
+                widths={[480, 720, 1080]}
+                sizes="(max-width: 768px) 100vw, 520px"
               />
             </div>
 
@@ -263,7 +251,13 @@ export const ProductDetailPage = () => {
                         : 'border-[var(--border-line)] opacity-70'
                     }`}
                   >
-                    <SafeImage src={img} alt="" placeholderType="product" className="w-full h-full object-cover" />
+                    <SafeImage
+                      src={img}
+                      alt=""
+                      placeholderType="product"
+                      className="w-full h-full object-cover"
+                      targetWidth={128}
+                    />
                   </button>
                 ))}
               </div>

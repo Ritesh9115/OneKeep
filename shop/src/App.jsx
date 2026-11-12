@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { appQueryClient as queryClient } from './lib/queryClient';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
@@ -43,15 +44,6 @@ const AuthCallbackPage = React.lazy(() => import('./features/auth/AuthCallbackPa
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { WynkieLoader } from './components/ui';
 import { useLenis } from './hooks/useLenis';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 2, // 2 minutes
-      retry: 1,
-    },
-  },
-});
 
 function AppLayout() {
   const location = useLocation();

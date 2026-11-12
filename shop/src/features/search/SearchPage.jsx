@@ -501,6 +501,7 @@ export const SearchPage = () => {
                             placeholderType="store"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                             iconClassName="w-5 h-5"
+                            targetWidth={128}
                           />
                         </div>
                         <div className="flex-1 min-w-0">

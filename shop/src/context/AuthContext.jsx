@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { authService } from '../services/api/authService';
+import { clearViewerQueryCache } from '../lib/queryClient';
 
 export const AuthContext = createContext(undefined);
 
@@ -55,6 +56,7 @@ export function AuthProvider({ children }) {
   const loginWithToken = async (token) => {
     setIsLoading(true);
     try {
+      clearViewerQueryCache();
       const bootstrapped = await authService.bootstrapSession(token);
       let fullProfile = bootstrapped?.user || bootstrapped;
       try {
@@ -74,6 +76,7 @@ export function AuthProvider({ children }) {
   const loginWithOtp = async (params) => {
     setIsLoading(true);
     try {
+      clearViewerQueryCache();
       const result = await authService.verifyOtp(params);
       setUser(result.user);
       setIsAuthModalOpen(false);
@@ -86,6 +89,7 @@ export function AuthProvider({ children }) {
   const loginWithPassword = async (params) => {
     setIsLoading(true);
     try {
+      clearViewerQueryCache();
       const result = await authService.loginWithPassword(params);
       setUser(result.user);
       setIsAuthModalOpen(false);
@@ -98,6 +102,7 @@ export function AuthProvider({ children }) {
   const signupWithPassword = async (params) => {
     setIsLoading(true);
     try {
+      clearViewerQueryCache();
       const result = await authService.signupWithPassword(params);
       if (result?.user && result?.token) {
         setUser(result.user);
@@ -113,6 +118,7 @@ export function AuthProvider({ children }) {
     setIsLoading(true);
     try {
       await authService.logout();
+      clearViewerQueryCache();
       setUser(null);
       try {
         localStorage.removeItem('wynkie_liked_reels');
@@ -128,6 +134,7 @@ export function AuthProvider({ children }) {
     setIsLoading(true);
     try {
       await authService.logoutAll();
+      clearViewerQueryCache();
       setUser(null);
       try {
         localStorage.removeItem('wynkie_liked_reels');

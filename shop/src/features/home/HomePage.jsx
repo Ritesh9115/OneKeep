@@ -24,9 +24,9 @@ import { useCart } from '../../context/CartContext';
 import { useProfileModal } from '../../context/ProfileModalContext';
 import { socialService } from '../../services/api/socialService';
 import { notificationService } from '../../services/api/notificationService';
-import { messagingService } from '../../services/api/messagingService';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { OverlayPortal } from '../../components/ui/OverlayPortal';
+import { useSafeQuery } from '../../lib/queryClient';
 
 import { HomeStoriesRow } from './components/HomeStoriesRow';
 import { MobileTopBar } from '../../components/navigation/MobileTopBar';
@@ -54,7 +54,6 @@ export const HomePage = () => {
   const [selectedVendorId, setSelectedVendorId] = useState(null);
   const [selectedVendorName, setSelectedVendorName] = useState('Local Store');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
 
   // Location Selector Modal
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
@@ -73,129 +72,147 @@ export const HomePage = () => {
   );
 
   // Feed State: Priority 1 (Following) -> Priority 2 (Discovery Fallback)
-  const [posts, setPosts] = useState([]);
-  const [isLoadingFeed, setIsLoadingFeed] = useState(true);
+  const [extraPosts, setExtraPosts] = useState([]);
+  const [hiddenPostIds, setHiddenPostIds] = useState(() => new Set());
+  const [postOverrides, setPostOverrides] = useState({});
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [feedPhase, setFeedPhase] = useState('FOLLOWING'); // 'FOLLOWING' or 'DISCOVERY_FALLBACK'
-  const [nextCursor, setNextCursor] = useState(null);
-  const [hasMore, setHasMore] = useState(true);
+  const [overrideNextCursor, setOverrideNextCursor] = useState(undefined);
+  const [overrideHasMore, setOverrideHasMore] = useState(undefined);
   const seenPostIdsRef = useRef(new Set());
-  const feedRequestIdRef = useRef(0);
 
-  // 1. Initial Feed Fetch
-  const loadInitialFeed = useCallback(async () => {
-    const requestId = ++feedRequestIdRef.current;
-    setIsLoadingFeed(true);
+  const {
+    data: initialFeedData,
+    isLoading: isLoadingFeed,
+    refetch: refetchHomeFeed,
+  } = useSafeQuery({
+    queryKey: ['homeFeed', isAuthenticated ? user?.id || 'auth' : 'guest'],
+    queryFn: async () => {
+      const dedupeList = (list) => {
+        const seen = new Set();
+        return list.filter((p) => {
+          if (!p?.id || seen.has(p.id)) return false;
+          seen.add(p.id);
+          return true;
+        });
+      };
 
-    const dedupeInto = (list, targetSet) =>
-      list.filter((p) => {
-        if (!p?.id || targetSet.has(p.id)) return false;
-        targetSet.add(p.id);
-        return true;
-      });
-
-    try {
       if (isAuthenticated) {
-        // Fetch Following Feed first
         try {
           const followingRes = await socialService.getFeed({
             feedType: 'FOLLOWING',
             limit: 10,
           });
-          if (requestId !== feedRequestIdRef.current) return;
-
           const followingPosts = followingRes?.posts || [];
-
           if (followingPosts.length > 0) {
-            const localSeen = new Set();
-            const uniqueFollowing = dedupeInto(followingPosts, localSeen);
-
-            seenPostIdsRef.current = localSeen;
-            setPosts(uniqueFollowing);
-            setFeedPhase('FOLLOWING');
-            setNextCursor(followingRes.nextCursor || null);
-            setHasMore(Boolean(followingRes.nextCursor));
-            setIsLoadingFeed(false);
-            return;
+            return {
+              posts: dedupeList(followingPosts),
+              feedPhase: 'FOLLOWING',
+              nextCursor: followingRes.nextCursor || null,
+              hasMore: Boolean(followingRes.nextCursor),
+            };
           }
         } catch {
           // Following feed failed or empty; fall through cleanly to trending discovery
         }
       }
 
-      if (requestId !== feedRequestIdRef.current) return;
-
-      // If guest or following posts empty, load Discovery/Trending feed
-      const discoveryRes = await socialService.getFeed({
-        feedType: 'TRENDING',
-        limit: 12,
-      });
-      if (requestId !== feedRequestIdRef.current) return;
-
-      const localSeen = new Set();
-      const discoveryPosts = discoveryRes?.posts || [];
-      const uniqueDiscovery = dedupeInto(discoveryPosts, localSeen);
-
-      seenPostIdsRef.current = localSeen;
-      setPosts(uniqueDiscovery);
-      setFeedPhase('DISCOVERY_FALLBACK');
-      setNextCursor(discoveryRes?.nextCursor || null);
-      setHasMore(Boolean(discoveryRes?.nextCursor));
-    } catch {
-      if (requestId !== feedRequestIdRef.current) return;
-      seenPostIdsRef.current = new Set();
-      setPosts([]);
-      setFeedPhase('DISCOVERY_FALLBACK');
-      setHasMore(false);
-    } finally {
-      if (requestId === feedRequestIdRef.current) {
-        setIsLoadingFeed(false);
+      try {
+        const discoveryRes = await socialService.getFeed({
+          feedType: 'TRENDING',
+          limit: 12,
+        });
+        return {
+          posts: dedupeList(discoveryRes?.posts || []),
+          feedPhase: 'DISCOVERY_FALLBACK',
+          nextCursor: discoveryRes?.nextCursor || null,
+          hasMore: Boolean(discoveryRes?.nextCursor),
+        };
+      } catch {
+        return {
+          posts: [],
+          feedPhase: 'DISCOVERY_FALLBACK',
+          nextCursor: null,
+          hasMore: false,
+        };
       }
-    }
-  }, [isAuthenticated]);
+    },
+    staleTime: 1000 * 90,
+  });
+
+  const basePosts = initialFeedData?.posts || [];
+  const feedPhase = initialFeedData?.feedPhase || 'FOLLOWING';
+  const nextCursor = overrideNextCursor !== undefined ? overrideNextCursor : (initialFeedData?.nextCursor || null);
+  const hasMore = overrideHasMore !== undefined ? overrideHasMore : Boolean(initialFeedData?.hasMore);
+
+  const posts = [...basePosts, ...extraPosts]
+    .filter((p) => p?.id && !hiddenPostIds.has(p.id))
+    .map((p) => (postOverrides[p.id] ? { ...p, ...postOverrides[p.id] } : p));
 
   useEffect(() => {
-    loadInitialFeed();
-  }, [loadInitialFeed]);
+    const ids = new Set();
+    basePosts.forEach((p) => p?.id && ids.add(p.id));
+    extraPosts.forEach((p) => p?.id && ids.add(p.id));
+    seenPostIdsRef.current = ids;
+  }, [basePosts, extraPosts]);
 
   // Reload feed when posts are created/updated/deleted globally
   useEffect(() => {
     const handlePostsUpdated = () => {
-      loadInitialFeed();
+      setExtraPosts([]);
+      setHiddenPostIds(new Set());
+      setPostOverrides({});
+      setOverrideNextCursor(undefined);
+      setOverrideHasMore(undefined);
+      refetchHomeFeed();
     };
     window.addEventListener('wynkie:posts-updated', handlePostsUpdated);
     return () => window.removeEventListener('wynkie:posts-updated', handlePostsUpdated);
-  }, [loadInitialFeed]);
+  }, [refetchHomeFeed]);
 
-  // Live unread notifications badge + SSE stream
+  // Live unread notifications badge via cached query + SSE bridge event from SidebarNav
+  const {
+    data: unreadNotificationsCount = 0,
+    refetch: refetchUnreadNotifs,
+  } = useSafeQuery({
+    queryKey: ['notifications', 'unreadCount', user?.id || 'guest'],
+    queryFn: async () => Number((await notificationService.getUnreadCount?.()) || 0),
+    enabled: Boolean(isAuthenticated),
+    staleTime: 1000 * 30,
+  });
+
   useEffect(() => {
-    if (!isAuthenticated) {
-      setUnreadNotificationsCount(0);
-      return;
-    }
-    let mounted = true;
-    const refreshNotifs = () => {
-      notificationService
-        .getUnreadCount?.()
-        ?.then?.((count) => {
-          if (mounted) setUnreadNotificationsCount(Number(count || 0));
-        })
-        ?.catch?.(() => {});
+    if (!isAuthenticated) return undefined;
+    const handleNotifsUpdated = () => {
+      refetchUnreadNotifs();
     };
-    refreshNotifs();
-    window.addEventListener('wynkie:notifications-updated', refreshNotifs);
-    let unsubscribeStream = null;
-    if (typeof messagingService.subscribeToUserStream === 'function') {
-      unsubscribeStream = messagingService.subscribeToUserStream({
-        onNotification: () => refreshNotifs(),
+    window.addEventListener('wynkie:notifications-updated', handleNotifsUpdated);
+    return () => window.removeEventListener('wynkie:notifications-updated', handleNotifsUpdated);
+  }, [isAuthenticated, refetchUnreadNotifs]);
+
+  const setPosts = useCallback((updater) => {
+    // Allow inline optimistic updates from SocialPostCard callbacks cleanly
+    if (typeof updater !== 'function') return;
+    const updated = updater(posts);
+    const updatedMap = {};
+    const remainingIds = new Set();
+    updated.forEach((p) => {
+      if (p?.id) {
+        updatedMap[p.id] = p;
+        remainingIds.add(p.id);
+      }
+    });
+    const removed = posts.filter((p) => p?.id && !remainingIds.has(p.id)).map((p) => p.id);
+    if (removed.length > 0) {
+      setHiddenPostIds((prev) => {
+        const next = new Set(prev);
+        removed.forEach((id) => next.add(id));
+        return next;
       });
     }
-    return () => {
-      mounted = false;
-      window.removeEventListener('wynkie:notifications-updated', refreshNotifs);
-      unsubscribeStream?.();
-    };
-  }, [isAuthenticated]);
+    setPostOverrides((prev) => ({ ...prev, ...updatedMap }));
+  }, [posts]);
+  const setNextCursor = setOverrideNextCursor;
+  const setHasMore = setOverrideHasMore;
 
   // 2. Seamless Infinite Scroll / Pagination
   const loadMorePosts = async () => {
@@ -256,7 +273,7 @@ export const HomePage = () => {
         });
 
         if (unique.length > 0) {
-          setPosts((prev) => [...prev, ...unique]);
+          setExtraPosts((prev) => [...prev, ...unique]);
           setNextCursor(res.nextCursor || null);
           setHasMore(Boolean(res.nextCursor));
         } else {
@@ -405,10 +422,11 @@ export const HomePage = () => {
           ) : (
             /* Social Posts List */
             <div className="space-y-4">
-              {posts.map((post) => (
+              {posts.map((post, postIdx) => (
                 <SocialPostCard
                   key={post.id}
                   post={post}
+                  isPriorityMedia={postIdx === 0}
                   onSelectProduct={(product) => setSelectedProduct(product)}
                   onSelectVendor={(vendorId, vendorName) => {
                     openProfile(vendorId, 'VENDOR');
@@ -597,7 +615,7 @@ export const HomePage = () => {
       <CreateModal
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        onPostCreated={loadInitialFeed}
+        onPostCreated={() => window.dispatchEvent(new CustomEvent('wynkie:posts-updated'))}
         onStoryCreated={() => window.dispatchEvent(new CustomEvent('wynkie:stories-updated'))}
       />
     </div>

@@ -5,7 +5,7 @@
 // interactive comments (reply/like/pin/delete), and discrete product pill.
 // =========================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Heart,
   MessageCircle,
@@ -29,6 +29,8 @@ import {
   Users,
   Lock,
   Loader2,
+  RefreshCw,
+  Film,
 } from 'lucide-react';
 import { socialService } from '../../../services/api/socialService';
 import { useAuth } from '../../../context/AuthContext';
@@ -39,6 +41,12 @@ import { ReportContentModal } from '../../../components/social/ReportContentModa
 import { OverlayPortal } from '../../../components/ui/OverlayPortal';
 import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
 import { formatRelativeTime } from '../../../utils/formatRelativeTime';
+import {
+  extractPostPosterUrl,
+  isVideoMediaUrl,
+  optimizeImageUrl,
+  shouldConserveNetworkData,
+} from '../../../utils/mediaTransform';
 
 const VISIBILITY_OPTIONS = [
   { value: 'PUBLIC', label: 'Public', icon: Globe },
@@ -48,6 +56,7 @@ const VISIBILITY_OPTIONS = [
 
 export const SocialPostCard = ({
   post,
+  isPriorityMedia = false,
   onSelectProduct,
   onSelectVendor,
   onPostUpdated,
@@ -165,8 +174,43 @@ export const SocialPostCard = ({
   const isVideo = Boolean(
     post.postType === 'REEL_VIDEO' ||
       firstMediaAsset?.mimeType?.startsWith('video/') ||
-      (typeof mediaUrl === 'string' && mediaUrl.includes('.mp4'))
+      isVideoMediaUrl(mediaUrl)
   );
+  const rawPosterUrl = extractPostPosterUrl(post);
+  const posterUrl = rawPosterUrl
+    ? optimizeImageUrl(rawPosterUrl, { width: 720, quality: 76 })
+    : null;
+
+  const mediaContainerRef = useRef(null);
+  const [isMediaNearViewport, setIsMediaNearViewport] = useState(
+    () => typeof IntersectionObserver === 'undefined' || isPriorityMedia
+  );
+  const [videoLoadFailed, setVideoLoadFailed] = useState(false);
+  const [videoRetryNonce, setVideoRetryNonce] = useState(0);
+
+  useEffect(() => {
+    setVideoLoadFailed(false);
+  }, [mediaUrl]);
+
+  useEffect(() => {
+    if (!isVideo || isMediaNearViewport) return undefined;
+    const node = mediaContainerRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setIsMediaNearViewport(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsMediaNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '240px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [isVideo, isMediaNearViewport]);
 
   const captionText = captionState;
   const shouldTruncate = captionText.length > 120 && !isCaptionExpanded;
@@ -571,6 +615,8 @@ export const SocialPostCard = ({
               placeholderType={isMerchant ? 'store' : 'avatar'}
               className="w-full h-full object-cover"
               iconClassName="w-4 h-4"
+              targetWidth={96}
+              loading={isPriorityMedia ? 'eager' : 'lazy'}
             />
           </div>
           <div className="min-w-0">
@@ -637,14 +683,77 @@ export const SocialPostCard = ({
 
       {/* 2. MEDIA PRESENTATION */}
       {mediaUrl && (
-        <div className="relative aspect-square sm:aspect-[4/5] bg-[var(--bg-secondary)] overflow-hidden">
+        <div
+          ref={mediaContainerRef}
+          className="relative aspect-square sm:aspect-[4/5] bg-[var(--bg-secondary)] overflow-hidden"
+        >
           {isVideo ? (
-            <video
-              src={mediaUrl}
-              controls
-              playsInline
-              className="w-full h-full object-cover"
-            />
+            videoLoadFailed ? (
+              <div className="relative w-full h-full">
+                {posterUrl ? (
+                  <SafeImage
+                    src={posterUrl}
+                    alt={captionText || authorName}
+                    placeholderType="reel"
+                    className="w-full h-full object-cover"
+                    targetWidth={720}
+                    loading={isPriorityMedia ? 'eager' : 'lazy'}
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center bg-neutral-900 text-white/60">
+                    <Film className="w-10 h-10" />
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-black/45 flex flex-col items-center justify-center gap-2 p-4 text-center">
+                  <p className="text-xs font-semibold text-white">Video preview unavailable</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoLoadFailed(false);
+                      setVideoRetryNonce((n) => n + 1);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 backdrop-blur-sm transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry video</span>
+                  </button>
+                </div>
+              </div>
+            ) : !isMediaNearViewport ? (
+              <div className="relative w-full h-full bg-neutral-900">
+                {posterUrl ? (
+                  <SafeImage
+                    src={posterUrl}
+                    alt={captionText || authorName}
+                    placeholderType="reel"
+                    className="w-full h-full object-cover select-none"
+                    iconClassName="w-10 h-10"
+                    priority={isPriorityMedia}
+                    targetWidth={720}
+                    widths={[480, 720]}
+                    sizes="(max-width: 640px) 100vw, 600px"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-white/50">
+                    <Film className="w-10 h-10" />
+                  </div>
+                )}
+                <div className="absolute top-3 right-3 p-1.5 rounded-full bg-black/60 text-white backdrop-blur-xs">
+                  <Film className="w-3.5 h-3.5" />
+                </div>
+              </div>
+            ) : (
+              <video
+                key={`${mediaUrl}-${videoRetryNonce}`}
+                src={mediaUrl}
+                poster={posterUrl || undefined}
+                preload={shouldConserveNetworkData() ? 'none' : 'metadata'}
+                controls
+                playsInline
+                onError={() => setVideoLoadFailed(true)}
+                className="w-full h-full object-cover"
+              />
+            )
           ) : (
             <SafeImage
               src={mediaUrl}
@@ -652,7 +761,10 @@ export const SocialPostCard = ({
               placeholderType="product"
               className="w-full h-full object-cover select-none"
               iconClassName="w-10 h-10"
-              loading="lazy"
+              priority={isPriorityMedia}
+              targetWidth={720}
+              widths={[480, 720, 1080]}
+              sizes="(max-width: 640px) 100vw, 600px"
             />
           )}
         </div>
@@ -748,11 +860,12 @@ export const SocialPostCard = ({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-line)] shrink-0">
                     <SafeImage
-                      src={product.thumbnailUrl || product.image || mediaUrl || null}
+                      src={product.thumbnailUrl || product.image || posterUrl || (!isVideo ? mediaUrl : null) || null}
                       alt={product.title || 'Tagged product'}
                       placeholderType="product"
                       className="w-full h-full object-cover"
                       iconClassName="w-4 h-4"
+                      targetWidth={96}
                     />
                   </div>
                   <div className="min-w-0">

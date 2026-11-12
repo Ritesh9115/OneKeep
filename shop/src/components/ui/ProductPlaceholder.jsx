@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Package, Store, Film } from 'lucide-react';
 import { BRAND_CONFIG, getLogoAsset } from '../../config/branding';
 import { useOptionalTheme } from '../../context/ThemeContext';
+import { buildImageSrcSet, optimizeImageUrl } from '../../utils/mediaTransform';
 
 /**
  * Branded theme-aware fallback visual when product/store/reel/avatar imagery
@@ -99,7 +100,14 @@ export function SafeImage({
   placeholderType = 'product',
   placeholderClassName,
   iconClassName = 'w-6 h-6',
-  loading = 'lazy',
+  loading,
+  decoding,
+  fetchPriority,
+  priority = false,
+  targetWidth,
+  widths,
+  sizes,
+  quality = 78,
   ...imgProps
 }) {
   const [hasError, setHasError] = useState(false);
@@ -108,9 +116,9 @@ export function SafeImage({
     setHasError(false);
   }, [src]);
 
-  const cleanSrc = typeof src === 'string' ? src.trim() : '';
+  const rawSrc = typeof src === 'string' ? src.trim() : '';
 
-  if (!cleanSrc || hasError) {
+  if (!rawSrc || hasError) {
     return (
       <ProductPlaceholder
         type={placeholderType}
@@ -121,11 +129,27 @@ export function SafeImage({
     );
   }
 
+  const optimizedSrc = targetWidth
+    ? optimizeImageUrl(rawSrc, { width: targetWidth, quality })
+    : rawSrc;
+  const computedSrcSet =
+    Array.isArray(widths) && widths.length > 0
+      ? buildImageSrcSet(rawSrc, widths, quality)
+      : undefined;
+
+  const resolvedLoading = priority ? 'eager' : loading || 'lazy';
+  const resolvedDecoding = priority ? decoding || 'sync' : decoding || 'async';
+  const resolvedPriority = priority ? 'high' : fetchPriority;
+
   return (
     <img
-      src={cleanSrc}
+      src={optimizedSrc}
+      srcSet={computedSrcSet}
+      sizes={computedSrcSet ? sizes : undefined}
       alt={alt}
-      loading={loading}
+      loading={resolvedLoading}
+      decoding={resolvedDecoding}
+      {...(resolvedPriority ? { fetchPriority: resolvedPriority } : {})}
       onError={() => setHasError(true)}
       className={className}
       {...imgProps}
