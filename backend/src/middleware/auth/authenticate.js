@@ -90,14 +90,14 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
 
       // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
       if (!userContext && tokenPayload) {
-        await userRepo.bootstrapUserFromAuth({
+        const bootstrappedUser = await userRepo.bootstrapUserFromAuth({
           authId,
           email: tokenPayload.email,
           phoneNumber: tokenPayload.phoneNumber,
           displayName: tokenPayload.userMetadata?.display_name || tokenPayload.userMetadata?.full_name,
           provider: tokenPayload.appMetadata?.provider || 'email',
         });
-        userContext = await userRepo.findUserWithRolesAndPermissions(authId);
+        userContext = await userRepo.findUserWithRolesAndPermissions(bootstrappedUser?.id || authId);
       }
 
       if (!userContext) {
@@ -131,7 +131,7 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
         });
       } else if (clientSessionId) {
         session = await sessionService.validateSession(clientSessionId);
-        if (session.userId !== authId) {
+        if (session.userId !== userContext.user.id && session.userId !== authId) {
           throw new AppError('Session does not belong to authenticated user', 401, ErrorCodes.TOKEN_INVALID);
         }
       }

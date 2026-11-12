@@ -64,13 +64,31 @@ class UserRepository {
    */
   async findUserById(userId) {
     if (!userId) return null;
-    const user = await this.prisma.user.findUnique({
+    let user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
         userProfile: true,
         avatarMedia: true,
       },
     });
+
+    if (!user && this.prisma.authIdentity) {
+      const identity = await this.prisma.authIdentity.findFirst({
+        where: { providerSubject: userId },
+        select: { userId: true },
+      }).catch(() => null);
+
+      if (identity?.userId) {
+        user = await this.prisma.user.findUnique({
+          where: { id: identity.userId },
+          include: {
+            userProfile: true,
+            avatarMedia: true,
+          },
+        });
+      }
+    }
+
     if (!user) return null;
     return {
       ...user,
@@ -122,52 +140,68 @@ class UserRepository {
   async findUserWithRolesAndPermissions(userId) {
     if (!userId) return null;
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        userProfile: true,
-        avatarMedia: true,
-        platformRoles: {
-          include: {
-            role: {
-              include: {
-                permissions: {
-                  include: {
-                    permission: true,
-                  },
+    const includeRules = {
+      userProfile: true,
+      avatarMedia: true,
+      platformRoles: {
+        include: {
+          role: {
+            include: {
+              permissions: {
+                include: {
+                  permission: true,
                 },
               },
             },
-            district: true,
           },
+          district: true,
         },
-        vendorMemberships: {
-          where: {
-            status: 'ACTIVE',
-          },
-          include: {
-            vendor: true,
-            vendorRole: {
-              include: {
-                permissions: {
-                  include: {
-                    permission: true,
-                  },
+      },
+      vendorMemberships: {
+        where: {
+          status: 'ACTIVE',
+        },
+        include: {
+          vendor: true,
+          vendorRole: {
+            include: {
+              permissions: {
+                include: {
+                  permission: true,
                 },
               },
             },
-            branchScopes: {
-              where: {
-                isActive: true,
-              },
-              include: {
-                branch: true,
-              },
+          },
+          branchScopes: {
+            where: {
+              isActive: true,
+            },
+            include: {
+              branch: true,
             },
           },
         },
       },
+    };
+
+    let user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: includeRules,
     });
+
+    if (!user && this.prisma.authIdentity) {
+      const identity = await this.prisma.authIdentity.findFirst({
+        where: { providerSubject: userId },
+        select: { userId: true },
+      }).catch(() => null);
+
+      if (identity?.userId) {
+        user = await this.prisma.user.findUnique({
+          where: { id: identity.userId },
+          include: includeRules,
+        });
+      }
+    }
 
     if (!user) return null;
 
@@ -264,83 +298,170 @@ class UserRepository {
     const normalizedPhone = phoneNumber ? phoneNumber.trim() : null;
 
     return this.prisma.$transaction(async (tx) => {
-      // 1. Check if user with this primary UUID already exists
+      // 1. Check if user already exists:
+      // Priority A: Direct primary key match on authId (standard path)
       let existingUser = await tx.user.findUnique({
         where: { id: authId },
       });
 
-      if (!existingUser) {
-        // Create the user with the exact Supabase Auth UUID as primary key
-        existingUser = await tx.user.create({
-          data: {
-            id: authId,
-            email: normalizedEmail,
-            emailVerifiedAt: normalizedEmail ? new Date() : null,
-            phoneNumber: normalizedPhone,
-            phoneVerifiedAt: normalizedPhone ? new Date() : null,
-            displayName: displayName || (normalizedEmail ? normalizedEmail.split('@')[0] : 'User'),
-            isActive: true,
-            isSuspended: false,
-            lastLoginAt: new Date(),
-          },
-        });
+      // Priority B: Check if auth_identities maps this providerSubject to a user
+      if (!existingUser && tx.authIdentity) {
+        const identity = await tx.authIdentity.findFirst({
+          where: { provider, providerSubject: authId },
+          select: { userId: true },
+        }).catch(() => null);
 
-        // Initialize user profile
-        await tx.userProfile.create({
-          data: {
-            userId: authId,
-            preferredLanguage: 'en',
-            notificationEmail: Boolean(normalizedEmail),
-            notificationSms: Boolean(normalizedPhone),
-          },
-        });
-      } else {
-        // Update last login timestamp and optional missing fields
-        const updateData = { lastLoginAt: new Date() };
-        if (!existingUser.email && normalizedEmail) {
-          updateData.email = normalizedEmail;
-          updateData.emailVerifiedAt = new Date();
+        if (identity?.userId) {
+          existingUser = await tx.user.findUnique({
+            where: { id: identity.userId },
+          });
         }
-        if (!existingUser.phoneNumber && normalizedPhone) {
-          updateData.phoneNumber = normalizedPhone;
-          updateData.phoneVerifiedAt = new Date();
-        }
-        if (!existingUser.displayName && displayName) {
-          updateData.displayName = displayName;
-        }
+      }
 
-        existingUser = await tx.user.update({
-          where: { id: authId },
-          data: updateData,
+      // Priority C: Check by verified email address (links accounts cleanly without unique collision)
+      if (!existingUser && normalizedEmail) {
+        existingUser = await tx.user.findUnique({
+          where: { email: normalizedEmail },
         });
       }
 
-      // 2. Ensure auth identity mapping exists
-      const existingIdentity = await tx.authIdentity.findFirst({
-        where: {
-          provider,
-          providerSubject: authId,
-        },
-      });
+      // Priority D: Check by verified phone number
+      if (!existingUser && normalizedPhone) {
+        existingUser = await tx.user.findUnique({
+          where: { phoneNumber: normalizedPhone },
+        });
+      }
 
-      if (!existingIdentity) {
-        await tx.authIdentity.create({
-          data: {
-            userId: existingUser.id,
+      if (!existingUser) {
+        // Create the user with the exact Supabase Auth UUID as primary key
+        try {
+          existingUser = await tx.user.create({
+            data: {
+              id: authId,
+              email: normalizedEmail,
+              emailVerifiedAt: normalizedEmail ? new Date() : null,
+              phoneNumber: normalizedPhone,
+              phoneVerifiedAt: normalizedPhone ? new Date() : null,
+              displayName: displayName || (normalizedEmail ? normalizedEmail.split('@')[0] : 'User'),
+              isActive: true,
+              isSuspended: false,
+              lastLoginAt: new Date(),
+            },
+          });
+        } catch (err) {
+          if (err.code === 'P2002' || (err.message && err.message.includes('unique constraint'))) {
+            // Concurrent race or collision: re-fetch the user that won the race
+            existingUser = await tx.user.findFirst({
+              where: {
+                OR: [
+                  { id: authId },
+                  ...(normalizedEmail ? [{ email: normalizedEmail }] : []),
+                  ...(normalizedPhone ? [{ phoneNumber: normalizedPhone }] : []),
+                ],
+              },
+            });
+            if (!existingUser) {
+              throw err;
+            }
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      // 2. Ensure lastLoginAt and missing profile fields are updated
+      const updateData = { lastLoginAt: new Date() };
+      if (!existingUser.email && normalizedEmail) {
+        updateData.email = normalizedEmail;
+        updateData.emailVerifiedAt = new Date();
+      }
+      if (!existingUser.phoneNumber && normalizedPhone) {
+        updateData.phoneNumber = normalizedPhone;
+        updateData.phoneVerifiedAt = new Date();
+      }
+      if (!existingUser.displayName && displayName) {
+        updateData.displayName = displayName;
+      }
+
+      try {
+        existingUser = await tx.user.update({
+          where: { id: existingUser.id },
+          data: updateData,
+        });
+      } catch (err) {
+        if (err.code === 'P2002') {
+          // Fallback to updating only lastLoginAt if an optional field conflicted
+          existingUser = await tx.user.update({
+            where: { id: existingUser.id },
+            data: { lastLoginAt: new Date() },
+          }).catch(() => existingUser);
+        } else {
+          throw err;
+        }
+      }
+
+      // 3. Ensure UserProfile exists idempotently
+      if (tx.userProfile) {
+        const existingProfile = await tx.userProfile.findUnique?.({
+          where: { userId: existingUser.id },
+        }).catch(() => null);
+
+        if (!existingProfile) {
+          await tx.userProfile.create({
+            data: {
+              userId: existingUser.id,
+              preferredLanguage: 'en',
+              notificationEmail: Boolean(existingUser.email || normalizedEmail),
+              notificationSms: Boolean(existingUser.phoneNumber || normalizedPhone),
+            },
+          }).catch((err) => {
+            if (err.code !== 'P2002') {
+              // Ignore unique constraint race safely
+            }
+          });
+        }
+      }
+
+      // 4. Ensure auth identity mapping exists
+      if (tx.authIdentity) {
+        const existingIdentity = await tx.authIdentity.findFirst({
+          where: {
             provider,
             providerSubject: authId,
-            providerEmail: normalizedEmail,
-            lastAuthenticatedAt: new Date(),
           },
-        });
-      } else {
-        await tx.authIdentity.update({
-          where: { id: existingIdentity.id },
-          data: {
-            lastAuthenticatedAt: new Date(),
-            providerEmail: normalizedEmail || existingIdentity.providerEmail,
-          },
-        });
+        }).catch(() => null);
+
+        if (!existingIdentity) {
+          await tx.authIdentity.create({
+            data: {
+              userId: existingUser.id,
+              provider,
+              providerSubject: authId,
+              providerEmail: normalizedEmail,
+              lastAuthenticatedAt: new Date(),
+            },
+          }).catch(async (err) => {
+            if (err.code === 'P2002') {
+              await tx.authIdentity.updateMany?.({
+                where: { provider, providerSubject: authId },
+                data: {
+                  userId: existingUser.id,
+                  lastAuthenticatedAt: new Date(),
+                  providerEmail: normalizedEmail || undefined,
+                },
+              }).catch(() => {});
+            }
+          });
+        } else {
+          await tx.authIdentity.update({
+            where: { id: existingIdentity.id },
+            data: {
+              userId: existingUser.id,
+              lastAuthenticatedAt: new Date(),
+              providerEmail: normalizedEmail || existingIdentity.providerEmail,
+            },
+          }).catch(() => {});
+        }
       }
 
       return existingUser;

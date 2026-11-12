@@ -75,6 +75,21 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
             vendorMemberships: [],
           };
         },
+        findFirst: async ({ where }) => {
+          if (where?.OR) {
+            for (const cond of where.OR) {
+              for (const u of users.values()) {
+                if (cond.id && u.id === cond.id) return u;
+                if (cond.email && u.email === cond.email) return u;
+                if (cond.phoneNumber && u.phoneNumber === cond.phoneNumber) return u;
+              }
+            }
+          }
+          return null;
+        },
+      },
+      authIdentity: {
+        findFirst: async () => null,
       },
       authSession: {
         findUnique: async ({ where }) => sessions.get(where.id) || null,
@@ -87,6 +102,16 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
           return null;
         },
         create: async ({ data }) => {
+          if (data.supabaseSessionId) {
+            for (const s of sessions.values()) {
+              if (s.supabaseSessionId === data.supabaseSessionId) {
+                const err = new Error('Unique constraint failed on field: supabase_session_id');
+                err.code = 'P2002';
+                err.meta = { target: ['supabase_session_id'] };
+                throw err;
+              }
+            }
+          }
           const id = crypto.randomUUID();
           const record = { id, createdAt: new Date(), ...data };
           sessions.set(id, record);
@@ -110,7 +135,29 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
               if (where.phoneNumber) return Array.from(users.values()).find((x) => x.phoneNumber === where.phoneNumber) || null;
               return null;
             },
+            findFirst: async ({ where }) => {
+              if (where?.OR) {
+                for (const cond of where.OR) {
+                  for (const u of users.values()) {
+                    if (cond.id && u.id === cond.id) return u;
+                    if (cond.email && u.email === cond.email) return u;
+                    if (cond.phoneNumber && u.phoneNumber === cond.phoneNumber) return u;
+                  }
+                }
+              }
+              return null;
+            },
             create: async ({ data }) => {
+              if (data.email) {
+                for (const u of users.values()) {
+                  if (u.email === data.email) {
+                    const err = new Error('Unique constraint failed on field: email');
+                    err.code = 'P2002';
+                    err.meta = { target: ['email'] };
+                    throw err;
+                  }
+                }
+              }
               const u = {
                 id: data.id || crypto.randomUUID(),
                 phoneNumber: data.phoneNumber || null,
@@ -134,11 +181,14 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
             },
           },
           userProfile: {
+            findUnique: async () => null,
             create: async ({ data }) => data,
           },
           authIdentity: {
             findFirst: async () => null,
             create: async ({ data }) => data,
+            update: async ({ data }) => data,
+            updateMany: async () => ({ count: 1 }),
           },
           userPlatformRole: {
             create: async ({ data }) => data,
@@ -528,5 +578,50 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
     assert.equal(verifyStandardWebhookSignature(body, headers, whsecSecret), true);
     assert.equal(verifyStandardWebhookSignature(body, headers, v1Secret), true);
     assert.equal(verifyStandardWebhookSignature(body, headers, wrongSecret), false);
+  });
+
+  it('handles Google OAuth session bootstrap linking to existing email without unique identifier error (P2002)', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
+    const email = 'google.user@wynkie.in';
+
+    // 1. Create existing user with email in DB
+    users.set(existingUserId, {
+      id: existingUserId,
+      email,
+      displayName: 'Existing Wynkie Member',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // 2. Google OAuth signs in: Supabase returns tokenPayload with new authId and the same email
+    const tokenPayload = {
+      userId: googleAuthId,
+      email,
+      sessionId,
+      userMetadata: { full_name: 'Google User' },
+      appMetadata: { provider: 'google' },
+    };
+
+    // 3. Bootstrap session through AuthService
+    const result = await authService.bootstrapSession({
+      tokenPayload,
+      deviceType: 'WEB',
+    });
+
+    assert.ok(result);
+    assert.equal(result.user.id, existingUserId, 'Bootstrapped user ID must resolve to the canonical existing user');
+    assert.equal(users.size, 1, 'Must not create a duplicate user record');
+    assert.ok(result.session.sessionId, 'Application session must be returned');
+
+    // 4. Repeated bootstrap call with identical sessionId returns same session without P2002
+    const repeated = await authService.bootstrapSession({
+      tokenPayload,
+      deviceType: 'WEB',
+    });
+    assert.equal(repeated.session.sessionId, result.session.sessionId);
+    assert.equal(repeated.user.id, existingUserId);
   });
 });

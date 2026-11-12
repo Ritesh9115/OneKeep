@@ -188,20 +188,45 @@ class SessionService {
           where: { supabaseSessionId: providerSessionId },
         });
         if (existing) {
-          if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
-            existing.deviceType = deviceType;
-            await this.prisma.authSession.update({
-              where: { id: existing.id },
-              data: { deviceType },
-            }).catch(() => {});
-          }
-          return {
-            sessionId: existing.id,
-            sessionToken: existing.supabaseSessionId,
-            expiresAt: existing.expiresAt,
-            deviceType: existing.deviceType,
-            deviceLabel: existing.deviceLabel,
+          const updates = {
+            lastActivityAt: now,
+            isRevoked: false,
+            revokedAt: null,
+            revocationReason: null,
           };
+          if (existing.userId !== userId) {
+            updates.userId = userId;
+          }
+          if (existing.expiresAt <= now) {
+            updates.expiresAt = expiresAt;
+          }
+          if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
+            updates.deviceType = deviceType;
+          }
+          const updated = await this.prisma.authSession.update({
+            where: { id: existing.id },
+            data: updates,
+          }).catch(() => existing);
+
+          return {
+            sessionId: updated.id,
+            sessionToken: updated.supabaseSessionId,
+            expiresAt: updated.expiresAt,
+            deviceType: updated.deviceType,
+            deviceLabel: updated.deviceLabel,
+          };
+        }
+
+        if (!existing && !supabaseSessionId) {
+          return this.createSession({
+            userId,
+            supabaseSessionId: crypto.randomUUID(),
+            userAgent,
+            ipAddress,
+            deviceType,
+            deviceLabel,
+            ttlHours,
+          });
         }
       }
       throw err;

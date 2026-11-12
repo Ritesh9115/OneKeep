@@ -130,7 +130,41 @@ function createMockPrisma() {
         }
         return null;
       },
+      findFirst: async ({ where }) => {
+        if (where?.OR) {
+          for (const cond of where.OR) {
+            for (const u of users.values()) {
+              if (cond.id && u.id === cond.id) return u;
+              if (cond.email && u.email === cond.email) return u;
+              if (cond.phoneNumber && u.phoneNumber === cond.phoneNumber) return u;
+            }
+          }
+        }
+        for (const u of users.values()) {
+          if (where.id && u.id !== where.id) continue;
+          if (where.email && u.email !== where.email) continue;
+          if (where.phoneNumber && u.phoneNumber !== where.phoneNumber) continue;
+          return u;
+        }
+        return null;
+      },
       create: async ({ data }) => {
+        if (data.id && users.has(data.id)) {
+          const err = new Error('Unique constraint failed on field: id');
+          err.code = 'P2002';
+          err.meta = { target: ['id'] };
+          throw err;
+        }
+        if (data.email) {
+          for (const u of users.values()) {
+            if (u.email === data.email) {
+              const err = new Error('Unique constraint failed on field: email');
+              err.code = 'P2002';
+              err.meta = { target: ['email'] };
+              throw err;
+            }
+          }
+        }
         const row = {
           ...data,
           id: data.id || crypto.randomUUID(),
@@ -151,7 +185,13 @@ function createMockPrisma() {
       },
     },
     userProfile: {
+      findUnique: async ({ where }) => userProfiles.get(where.userId) || null,
       create: async ({ data }) => {
+        if (userProfiles.has(data.userId)) {
+          const err = new Error('Unique constraint failed on field: user_id');
+          err.code = 'P2002';
+          throw err;
+        }
         const row = { id: crypto.randomUUID(), ...data };
         userProfiles.set(data.userId, row);
         return row;
@@ -160,13 +200,20 @@ function createMockPrisma() {
     authIdentity: {
       findFirst: async ({ where }) => {
         for (const ai of authIdentities.values()) {
-          if (ai.provider === where.provider && ai.providerSubject === where.providerSubject) {
-            return ai;
-          }
+          if (where.provider && ai.provider !== where.provider) continue;
+          if (where.providerSubject && ai.providerSubject !== where.providerSubject) continue;
+          return ai;
         }
         return null;
       },
       create: async ({ data }) => {
+        for (const ai of authIdentities.values()) {
+          if (ai.provider === data.provider && ai.providerSubject === data.providerSubject) {
+            const err = new Error('Unique constraint failed on field: provider_subject');
+            err.code = 'P2002';
+            throw err;
+          }
+        }
         const row = { id: crypto.randomUUID(), ...data };
         authIdentities.set(row.id, row);
         return row;
@@ -176,6 +223,16 @@ function createMockPrisma() {
         const updated = { ...existing, ...data };
         authIdentities.set(where.id, updated);
         return updated;
+      },
+      updateMany: async ({ where, data }) => {
+        let count = 0;
+        for (const [id, ai] of authIdentities.entries()) {
+          if (where.provider && ai.provider !== where.provider) continue;
+          if (where.providerSubject && ai.providerSubject !== where.providerSubject) continue;
+          authIdentities.set(id, { ...ai, ...data });
+          count++;
+        }
+        return { count };
       },
     },
     authSession: {
@@ -703,6 +760,62 @@ describe('ONE KEEP — Part 2: Authentication, Sessions & Security', () => {
 
       assert.equal(user2.id, authId, 'Second login must reuse exact same canonical user ID');
       assert.equal(mockPrisma._stores.users.size, 1, 'Only exactly 1 user record must exist');
+    });
+
+    test('links to existing user by email when Google OAuth returns a new Supabase auth UUID without duplicate identifier error (P2002 prevention)', async () => {
+      const mockPrisma = createMockPrisma();
+      const userRepo = new UserRepository(mockPrisma);
+      const existingUserId = crypto.randomUUID();
+      const googleAuthId = crypto.randomUUID();
+
+      // Seed an existing user with an email address (e.g. from password signup, invite, or seed)
+      await mockPrisma.user.create({
+        data: {
+          id: existingUserId,
+          email: 'founder@wynkie.in',
+          displayName: 'Founder User',
+        },
+      });
+
+      // User now logs in via Google OAuth with the same email, but Supabase assigns a different auth UUID
+      const linkedUser = await userRepo.bootstrapUserFromAuth({
+        authId: googleAuthId,
+        email: 'founder@wynkie.in',
+        displayName: 'Google Founder',
+        provider: 'google',
+      });
+
+      // Must link to existing user ID, not create a new conflicting row
+      assert.equal(linkedUser.id, existingUserId, 'Must link to canonical existing user ID');
+      assert.equal(mockPrisma._stores.users.size, 1, 'No duplicate user rows created');
+
+      // Auth identity mapping must be created pointing to existing user
+      const identity = await mockPrisma.authIdentity.findFirst({
+        where: { provider: 'google', providerSubject: googleAuthId },
+      });
+      assert.ok(identity, 'Auth identity record must exist');
+      assert.equal(identity.userId, existingUserId, 'Auth identity must point to canonical user ID');
+
+      // Resolving user with Google Auth UUID resolves canonical user context
+      const context = await userRepo.findUserWithRolesAndPermissions(googleAuthId);
+      assert.ok(context, 'Context must be found via auth identity');
+      assert.equal(context.user.id, existingUserId, 'User context must match canonical user ID');
+    });
+
+    test('handles concurrent bootstrap calls for the same user idempotently without failing on unique constraint', async () => {
+      const mockPrisma = createMockPrisma();
+      const userRepo = new UserRepository(mockPrisma);
+      const authId = crypto.randomUUID();
+      const email = 'concurrent@wynkie.in';
+
+      // Simulate simultaneous requests
+      const [u1, u2] = await Promise.all([
+        userRepo.bootstrapUserFromAuth({ authId, email, provider: 'google' }),
+        userRepo.bootstrapUserFromAuth({ authId, email, provider: 'google' }),
+      ]);
+
+      assert.equal(u1.id, u2.id);
+      assert.equal(mockPrisma._stores.users.size, 1);
     });
 
     test('enforces account suspension: suspended user is blocked', async () => {
