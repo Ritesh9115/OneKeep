@@ -91,17 +91,28 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
       // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
       if (!userContext && tokenPayload) {
         const rawPayload = tokenPayload.rawPayload || {};
-        const hasConfirmedAt = Boolean(
+
+        // 1. Check server-authoritative timestamp on rawPayload
+        let hasConfirmedAt = Boolean(
           (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
           rawPayload.email_confirmed_at instanceof Date ||
           (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
         );
-        const isGoogleOAuth = Boolean(
-          tokenPayload.appMetadata?.provider === 'google' ||
-          (Array.isArray(tokenPayload.appMetadata?.providers) && tokenPayload.appMetadata.providers.includes('google'))
-        );
-        // Security Invariant: Only trust server-authoritative verification data; client-supplied user_metadata is strictly ignored
-        const isEmailVerified = Boolean(hasConfirmedAt || isGoogleOAuth);
+
+        // 2. Check trusted identity data from GoTrue (e.g. Google OIDC identity_data.email_verified)
+        let isIdentityEmailVerified = false;
+        if (Array.isArray(rawPayload.identities)) {
+          const matchingIdentity = rawPayload.identities.find(
+            (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
+          );
+          if (matchingIdentity) {
+            isIdentityEmailVerified = true;
+          }
+        }
+
+        // Security Invariant: Only trust server-authoritative verification data.
+        // Provider shortcuts (e.g. provider === 'google' without verified email) and client-supplied user_metadata are strictly rejected.
+        const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
         const isPhoneVerified = Boolean(
           (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
           rawPayload.phone_confirmed_at instanceof Date

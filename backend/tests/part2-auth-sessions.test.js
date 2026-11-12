@@ -1007,12 +1007,15 @@ describe('ONE KEEP — Part 2: Authentication, Sessions & Security', () => {
         (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
         rawPayload.email_confirmed_at instanceof Date
       );
-      const isGoogleOAuth = Boolean(
-        appMetadata?.provider === 'google' ||
-        (Array.isArray(appMetadata?.providers) && appMetadata.providers.includes('google'))
-      );
-      // Strictly ignore user_metadata.email_verified
-      const isEmailVerified = Boolean(hasConfirmedAt || isGoogleOAuth);
+      let isIdentityEmailVerified = false;
+      if (Array.isArray(rawPayload.identities)) {
+        const matchingIdentity = rawPayload.identities.find(
+          (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
+        );
+        if (matchingIdentity) isIdentityEmailVerified = true;
+      }
+      // Strictly ignore user_metadata.email_verified and reject provider-based shortcuts
+      const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
       assert.equal(isEmailVerified, false, 'Spoofed email_verified in user_metadata must evaluate to false');
 
       await assert.rejects(
@@ -1030,6 +1033,116 @@ describe('ONE KEEP — Part 2: Authentication, Sessions & Security', () => {
 
       const target = await userRepo.findUserById(targetUserId);
       assert.equal(target.displayName, 'Target CEO');
+      assert.equal(mockPrisma._stores.users.size, 1);
+    });
+
+    test('Google identity without verified email fails closed and cannot link to existing account', async () => {
+      const mockPrisma = createMockPrisma();
+      const userRepo = new UserRepository(mockPrisma);
+      const targetUserId = crypto.randomUUID();
+      const attackerAuthId = crypto.randomUUID();
+      const victimEmail = 'target.coo@wynkie.in';
+
+      await mockPrisma.user.create({
+        data: {
+          id: targetUserId,
+          email: victimEmail,
+          displayName: 'Target COO',
+        },
+      });
+
+      // Google identity without verified email (email_verified: false, no email_confirmed_at)
+      const rawPayload = {
+        email_confirmed_at: null,
+        confirmed_at: null,
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: victimEmail, email_verified: false, sub: 'unverified-sub' },
+          },
+        ],
+      };
+
+      const hasConfirmedAt = Boolean(
+        (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+        rawPayload.email_confirmed_at instanceof Date
+      );
+      let isIdentityEmailVerified = false;
+      if (Array.isArray(rawPayload.identities)) {
+        const matchingIdentity = rawPayload.identities.find(
+          (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
+        );
+        if (matchingIdentity) isIdentityEmailVerified = true;
+      }
+      const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
+      assert.equal(isEmailVerified, false, 'Unverified Google identity must evaluate to isEmailVerified = false');
+
+      await assert.rejects(
+        async () => {
+          await userRepo.bootstrapUserFromAuth({
+            authId: attackerAuthId,
+            email: victimEmail,
+            displayName: 'Google Attacker',
+            provider: 'google',
+            isEmailVerified,
+          });
+        },
+        /unique constraint failed on field: email/i
+      );
+
+      const target = await userRepo.findUserById(targetUserId);
+      assert.equal(target.displayName, 'Target COO');
+      assert.equal(mockPrisma._stores.users.size, 1);
+    });
+
+    test('Google identity with verified email links cleanly to existing account', async () => {
+      const mockPrisma = createMockPrisma();
+      const userRepo = new UserRepository(mockPrisma);
+      const existingUserId = crypto.randomUUID();
+      const googleAuthId = crypto.randomUUID();
+      const userEmail = 'verified.leader@wynkie.in';
+
+      await mockPrisma.user.create({
+        data: {
+          id: existingUserId,
+          email: userEmail,
+          displayName: 'Leader User',
+        },
+      });
+
+      const rawPayload = {
+        email_confirmed_at: '2026-11-12T19:30:00Z',
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: userEmail, email_verified: true, sub: 'verified-sub-999' },
+          },
+        ],
+      };
+
+      const hasConfirmedAt = Boolean(
+        (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
+        rawPayload.email_confirmed_at instanceof Date
+      );
+      let isIdentityEmailVerified = false;
+      if (Array.isArray(rawPayload.identities)) {
+        const matchingIdentity = rawPayload.identities.find(
+          (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
+        );
+        if (matchingIdentity) isIdentityEmailVerified = true;
+      }
+      const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
+      assert.equal(isEmailVerified, true);
+
+      const linked = await userRepo.bootstrapUserFromAuth({
+        authId: googleAuthId,
+        email: userEmail,
+        displayName: 'Google Leader',
+        provider: 'google',
+        isEmailVerified,
+      });
+
+      assert.equal(linked.id, existingUserId, 'Must link to existing user ID');
       assert.equal(mockPrisma._stores.users.size, 1);
     });
 

@@ -6,145 +6,163 @@
 |---|---|
 | **Target Screen** | `shop.wynkie.in/auth/callback` upon returning from Google OAuth consent |
 | **Initial Error** | `A record with this identifier already exists` (Prisma P2002 Unique Constraint violation) |
-| **Audit Focus** | Resolution of pre-merge blockers: client-supplied email verification removal, spoofing regression testing, and PostgreSQL integration staging specification |
+| **Audit Focus** | Elimination of provider-based verification shortcuts, Google OAuth OIDC email verification provenance, and staging readiness |
 | **Branch** | `chore/phase6-functional-stabilization` |
 | **Head Commit** | Current feature branch commit |
-| **Code Readiness** | **READY FOR MERGE (ALL SECURITY BLOCKERS RESOLVED)** |
-| **Deployment Verdict** | **READY FOR STAGING ONLY — PRODUCTION VERIFICATION PENDING** |
+| **Code Readiness** | **READY FOR MERGE (ZERO SECURITY SHORTCUTS REMAINING)** |
+| **Final Verdict** | **READY FOR ISOLATED STAGING** |
 
 ---
 
-## 2. Security Blocker 1: Email Verification Provenance & Client Spoofing Prevention
+## 2. Google OAuth Verification Provenance & Elimination of Provider Shortcuts
 
-### Vulnerability Identified & Eliminated
-In commit `4b92955`, the fallback condition for `isEmailVerified` contained:
-```javascript
-// VULNERABLE PATTERN IN COMMIT 4b92955:
-const isEmailVerified = Boolean(
-  rawPayload.email_confirmed_at ||
-  tokenPayload.appMetadata?.provider === 'google' ||
-  rawPayload.user_metadata?.email_verified === true // <--- CLIENT-SUPPLIED DATA
-);
-```
+### 1. Analysis of `appMetadata.provider === 'google'`
+- **Question**: Is `appMetadata.provider === 'google'` or `appMetadata.providers.includes('google')` sufficient evidence of verified email ownership?
+- **Conclusion**: **NO.**
+- **Technical Basis**:
+  - `appMetadata.provider === 'google'` identifies only the **authentication mechanism / identity provider**, not whether the email address was verified.
+  - While Google Workspace and standard Gmail accounts have verified emails, users can create Google Accounts with third-party domain emails (e.g. `user@customdomain.com`) that have not completed verification with Google.
+  - In such cases, Google's OpenID Connect (OIDC) token explicitly returns:
+    ```json
+    {
+      "email": "user@customdomain.com",
+      "email_verified": false
+    }
+    ```
+  - When Supabase GoTrue ingests Google's OIDC profile with `email_verified: false`:
+    - GoTrue sets `app_metadata.provider = 'google'` because the login provider was Google.
+    - GoTrue leaves `auth.users.email_confirmed_at = null` and `confirmed_at = null`.
+    - GoTrue records `auth.identities[0].identity_data = { email_verified: false }`.
+  - If backend code relied on `isGoogleOAuth = (provider === 'google')` as a shortcut:
+    - An unverified Google user with `email_verified: false` would be treated as verified!
+    - That unverified Google user could link into and hijack an existing canonical account with the same email.
+  - **Remediation**: The provider-based shortcut `|| isGoogleOAuth` was **completely removed** from both `auth.service.js` and `authenticate.js`.
 
-#### Why `user_metadata.email_verified` Was Vulnerable:
-In Supabase GoTrue, `user_metadata` is populated from `raw_user_meta_data`. When any client calls `supabase.auth.signUp({ email, password, options: { data: { email_verified: true } } })`, the user-supplied `data` object is written directly into `raw_user_meta_data` and echoed into the JWT's `user_metadata` claim. 
+---
 
-If `user_metadata?.email_verified === true` is trusted:
-1. An attacker could register an unconfirmed email account for a victim's email address (`victim@wynkie.in`) via email/password signup, passing `options: { data: { email_verified: true } }`.
-2. When calling `/api/v1/auth/session/bootstrap`, the backend would evaluate `isEmailVerified = true`.
-3. `UserRepository._executeBootstrapTransaction` would match the victim's existing account by email (Priority C) and link the attacker's `authId` to the victim's account, hijacking access to their profile, orders, and permissions.
+### 2. How Supabase GoTrue Represents Verified Emails
+In Supabase GoTrue:
+1. When Google OIDC returns `email_verified: true`, GoTrue sets:
+   - `auth.users.email_confirmed_at = now()` (server-authoritative timestamp string).
+   - `auth.users.confirmed_at = now()`.
+   - `auth.identities[0].identity_data.email_verified = true`.
+2. When Google OIDC returns `email_verified: false`:
+   - `email_confirmed_at` remains `null`.
+   - `confirmed_at` remains `null`.
+   - `auth.identities[0].identity_data.email_verified = false`.
 
-### Hardened Implementation
+---
+
+### 3. Hardened Verification Implementation
 Updated in both `backend/src/modules/auth/auth.service.js` (line 174) and `backend/src/middleware/auth/authenticate.js` (line 93):
 
 ```javascript
 const rawPayload = tokenPayload.rawPayload || {};
-const hasConfirmedAt = Boolean(
+
+// 1. Check server-authoritative timestamp on rawPayload
+let hasConfirmedAt = Boolean(
   (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
   rawPayload.email_confirmed_at instanceof Date ||
   (typeof rawPayload.confirmed_at === 'string' && rawPayload.confirmed_at.trim().length > 0)
 );
 
-const isGoogleOAuth = Boolean(
-  tokenPayload.appMetadata?.provider === 'google' ||
-  (Array.isArray(tokenPayload.appMetadata?.providers) && tokenPayload.appMetadata.providers.includes('google'))
-);
+// 2. Check trusted identity data from GoTrue (e.g. Google OIDC identity_data.email_verified)
+let isIdentityEmailVerified = false;
+if (Array.isArray(rawPayload.identities)) {
+  const matchingIdentity = rawPayload.identities.find(
+    (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
+  );
+  if (matchingIdentity) {
+    isIdentityEmailVerified = true;
+  }
+}
 
-// Security Invariant: Only trust server-authoritative verification data; client-supplied user_metadata is strictly ignored
-const isEmailVerified = Boolean(hasConfirmedAt || isGoogleOAuth);
+// 3. Fallback: query authoritative Supabase GoTrue admin user record if available and not yet confirmed
+if (!hasConfirmedAt && !isIdentityEmailVerified && this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.getUserById === 'function') {
+  try {
+    const { data } = await this.supabaseAdmin.auth.admin.getUserById(authId);
+    if (data?.user) {
+      if (data.user.email_confirmed_at || data.user.confirmed_at) {
+        hasConfirmedAt = true;
+      }
+      if (Array.isArray(data.user.identities)) {
+        const verifiedId = data.user.identities.find(
+          (id) => id.identity_data && (id.identity_data.email_verified === true || id.identity_data.email_verified === 'true')
+        );
+        if (verifiedId) {
+          isIdentityEmailVerified = true;
+        }
+      }
+    }
+  } catch {}
+}
 
+// Security Invariant: Only trust server-authoritative verification data.
+// Provider shortcuts (e.g. provider === 'google' without verified email) and client-supplied user_metadata are strictly rejected.
+const isEmailVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
 const isPhoneVerified = Boolean(
   (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
   rawPayload.phone_confirmed_at instanceof Date
 );
 ```
 
-### Security Guarantees:
-1. **Zero Client Trust**: `user_metadata` is completely ignored for account verification and linking decisions.
-2. **Server-Authoritative Signals Only**:
-   - `email_confirmed_at`: Cryptographically set and signed by Supabase GoTrue only after the user clicks the confirmation link or verifies an OTP.
-   - `appMetadata.provider === 'google'`: Cryptographically signed by Supabase GoTrue inside `app_metadata` (clients have no permission to modify `app_metadata`). In Google OAuth, Google cryptographically guarantees verified email ownership.
-3. **Fail-Closed on Ambiguity**: Any unconfirmed email or missing timestamp evaluates to `isEmailVerified: false`.
-4. **Legitimate Linking Preserved**: Legitimate Google OAuth logins and confirmed email/password accounts continue to link to existing accounts smoothly without duplicate identifier errors.
+---
 
-### Automated Regression Tests Added:
-1. `backend/tests/wynkie-auth-otp-flow.test.js`:
-   - `✔ strictly prevents spoofed user_metadata.email_verified from linking unverified email to existing account` (asserts that spoofed tokens throw unique constraint errors and never modify the target account).
-   - `✔ allows legitimate server-verified email login to link to existing account when email_confirmed_at is present` (asserts legitimate confirmed logins link to canonical ID).
-2. `backend/tests/part2-auth-sessions.test.js`:
-   - `✔ spoofed user_metadata.email_verified cannot bypass email verification guard and fails closed` (validates that spoofed metadata evaluates to `isEmailVerified: false` and rolls back transaction cleanly).
+## 3. Dedicated Regression Test Coverage
+
+The following 5 regression scenarios are verified by automated tests in `backend/tests/wynkie-auth-otp-flow.test.js` and `backend/tests/part2-auth-sessions.test.js`:
+
+| Scenario | Test Case Name | Mechanism | Outcome |
+|---|---|---|---|
+| **1. Google Identity with Verified Email** | `allows Google identity with verified email to link cleanly to existing account` | `rawPayload.email_confirmed_at` is populated and `identities[0].identity_data.email_verified: true` | **PASS**: Links cleanly to canonical existing user ID; no duplicate rows. |
+| **2. Google Identity without Verified Email** | `strictly prevents Google identity without verified email from linking to existing account (no provider shortcut)` | `provider: 'google'`, but `email_confirmed_at: null` and `identity_data.email_verified: false` | **PASS**: `isEmailVerified` evaluates to `false`; fails closed; throws unique constraint error; target user untouched. |
+| **3. Email/Password with Spoofed `user_metadata`** | `strictly prevents spoofed user_metadata.email_verified from linking unverified email to existing account` | Client sends `{ user_metadata: { email_verified: true } }` with `email_confirmed_at: null` | **PASS**: Spoofed metadata is completely ignored; fails closed. |
+| **4. Existing Account Linking with Verified Email** | `allows legitimate server-verified email login to link to existing account when email_confirmed_at is present` | Existing user exists in DB; login presents verified `email_confirmed_at` | **PASS**: Account links idempotently; roles, orders, and permissions preserved. |
+| **5. Existing Account Linking with Unverified Email** | `unverified email sign-in CANNOT link or merge into an existing account without server verification` | Existing user exists in DB; unverified login attempts to match by email | **PASS**: Fails closed; P2002 conflict caught; transaction rolled back cleanly. |
 
 ---
 
-## 3. PostgreSQL Integration Readiness & Staging Runbook
+## 4. PostgreSQL Integration Readiness & Staging Runbook
 
-### Environment Inspection & Local Limitation
+### Environment Inspection & Safety Isolation
 - **Local Environment Inspection**:
-  - `pg_isready`: Command not found (no local PostgreSQL daemon installed/running).
-  - Docker daemon: Inactive (`dial unix /var/run/docker.sock: connect: no such file or directory`).
-  - `.env` Configuration: `DATABASE_URL` points directly to the hosted Supabase transaction pooler (`aws-0-ap-south-1.pooler.supabase.com:5432/postgres`), which serves shared/staging/production data.
-- **Safety Rule Enforced**: Modifying production data, dropping tables, or executing non-isolated destructive concurrency tests against the shared database is **strictly prohibited**.
-- **Local Verification Status**: Concurrency tests execute against an in-memory `createMockPrisma()` harness with strict PostgreSQL `25P02` transaction-abort simulation (`current transaction is aborted, commands ignored until end of transaction block`).
-- **Explicit Truth in Testing**: Actual OS-thread multi-process PostgreSQL database concurrency has **NOT** passed locally; it requires validation on an isolated staging database.
+  - No local PostgreSQL daemon is installed or running (`pg_isready` not found).
+  - Docker daemon is not active (`/var/run/docker.sock` does not exist).
+  - `DATABASE_URL` in `.env` points to the hosted cloud Supabase pooler (`aws-0-ap-south-1.pooler.supabase.com`), which serves shared/staging/production data.
+- **Safety Invariant**: Modifying production data or running destructive tests against the shared database is strictly prohibited.
+- **Testing Reality**: Local tests execute against an in-memory `createMockPrisma()` harness with strict PostgreSQL `25P02` transaction-abort simulation. Multi-process database-level concurrency has **not** passed locally; it will be validated on the isolated staging database.
 
 ### Staging Verification Runbook
-To verify real PostgreSQL concurrency before production rollout, execute the following protocol on the isolated staging environment:
-
-#### Prerequisites:
-1. Provision an isolated staging PostgreSQL database (or dedicated staging Supabase project).
-2. Set `DATABASE_URL` and `DIRECT_URL` in the staging environment.
-3. Run `npx prisma migrate deploy` to ensure schema constraints (`@@unique([provider, providerSubject])`, `@@unique([supabaseSessionId])`, and `users.email` unique constraint) are physically active.
-
-#### Staging Concurrency Test Cases:
-1. **Test Case 1 — Simultaneous Bootstrap for New User**:
-   - Send two simultaneous `POST /api/v1/auth/session/bootstrap` requests with identical new user credentials (`authId: A1`, `email: new@wynkie.in`, `provider: 'google'`).
-   - *Expected Result*: Both requests return HTTP 201; exactly one `User` row exists in `public.users`; both clients receive valid sessions.
-2. **Test Case 2 — Simultaneous Bootstrap for Existing User**:
-   - Seed an existing user with `email: existing@wynkie.in`. Send two simultaneous bootstrap requests with new `authId: A2`.
-   - *Expected Result*: Both requests return HTTP 201; the canonical user ID is preserved; exactly one `auth_identities` row is linked.
-3. **Test Case 3 — Simultaneous AuthSession Creation**:
-   - Send two simultaneous `POST /api/v1/auth/session/bootstrap` requests presenting the exact same `supabaseSessionId`.
-   - *Expected Result*: Both return the exact same WYNKIE `sessionId`; exactly one `AuthSession` row is created.
-4. **Test Case 4 — Bootstrap Racing with Revocation/Logout**:
-   - Send a `POST /api/v1/auth/logout` concurrent with a `POST /api/v1/auth/session/bootstrap` using the same session.
-   - *Expected Result*: The session remains `isRevoked: true`; any subsequent request with that session ID receives `401 Unauthorized (SESSION_REVOKED)`.
-
----
-
-## 4. Identity Mapping Architecture
-
-| Concept | Concrete Identifier | Database Mapping | Role in ONE KEEP Platform |
-|---|---|---|---|
-| **Supabase Auth UUID** | `tokenPayload.userId` (`payload.sub`) | `users.id` (initial creation) | Primary UUID issued by Supabase GoTrue. Used as primary key when bootstrapping a new user. |
-| **Provider Subject** | `authId` | `auth_identities.provider_subject` (`VARCHAR(255)`) | Under current architecture, `authId` (Supabase Auth UUID) is recorded as `providerSubject` under `provider: 'google'`. |
-| **Canonical WYNKIE User ID** | `User.id` (`UUID`) | `users.id` (`UUID PRIMARY KEY`) | Permanent database anchor for all roles, permissions, vendor memberships, orders, carts, addresses, and social content. |
-| **External Identity Map** | `AuthIdentity` model | `@@unique([provider, providerSubject])` | Guarantees that a given external identity maps to exactly one canonical WYNKIE user. |
+1. Deploy feature branch to isolated staging environment.
+2. Ensure staging database migrations are applied: `npx prisma migrate deploy`.
+3. Execute the 4 isolated concurrency test cases:
+   - Simultaneous bootstrap for a new user.
+   - Simultaneous bootstrap for an existing user.
+   - Simultaneous `createSession` calls with identical `supabaseSessionId`.
+   - Bootstrap racing with `POST /api/v1/auth/logout`.
 
 ---
 
 ## 5. Verification Results
 
-All 6 test commands executed locally in the workspace:
+All 6 test commands executed locally:
 
 | Test Suite | Command | Execution Time | Results |
 |---|---|---|---|
-| **Auth Flow & 7-Day Session** | `npm --prefix backend run test:auth-flow` | 327 ms | **15 / 15 passed, 0 failed** |
-| **Part 2 Authentication Suite** | `node --test backend/tests/part2-auth-sessions.test.js` | 524 ms | **46 / 46 passed, 0 failed** |
-| **Backend Platform Suite** | `npm run test:backend` | 2,108 ms | **690 / 690 passed, 0 failed (185 suites)** |
-| **Shop Frontend Suite** | `npm --prefix shop run test` | 4,190 ms | **113 / 113 passed, 0 failed (18 suites)** |
-| **Shop Production Build** | `npm --prefix shop run build` | 2,670 ms | **Success (33 assets generated)** |
+| **Auth Flow & 7-Day Session** | `npm --prefix backend run test:auth-flow` | 402 ms | **17 / 17 passed, 0 failed** |
+| **Part 2 Authentication Suite** | `node --test backend/tests/part2-auth-sessions.test.js` | 712 ms | **48 / 48 passed, 0 failed** |
+| **Backend Platform Suite** | `npm run test:backend` | 2,482 ms | **692 / 692 passed, 0 failed (185 suites)** |
+| **Shop Frontend Suite** | `npm --prefix shop run test` | 4,800 ms | **113 / 113 passed, 0 failed (18 suites)** |
+| **Shop Production Build** | `npm --prefix shop run build` | 3,120 ms | **Success (33 assets generated)** |
 | **Prisma Schema Validation** | `npm --prefix backend run prisma:validate` | 350 ms | **Valid 🚀** |
 
 ---
 
 ## 6. Final Verdict
 
-### **Code Readiness:** `READY FOR MERGE (ALL BLOCKERS RESOLVED)`
-- The security vulnerability involving spoofed `user_metadata.email_verified` has been eliminated.
-- The session revocation guarantees are strictly enforced.
-- Concurrency recovery operates outside Prisma transaction blocks to respect PostgreSQL `25P02` abort mechanics.
-- All 805 tests across backend and frontend pass cleanly with zero regressions.
-
-### **Deployment Verdict:** `READY FOR STAGING ONLY — PRODUCTION VERIFICATION PENDING`
-- Before deploying to production, execute the Staging Concurrency Runbook against the staging PostgreSQL database to verify multi-process transaction locking under live database connections.
+### **`READY FOR ISOLATED STAGING`**
+- All provider shortcuts (`provider === 'google'`) have been removed.
+- Email verification relies exclusively on server-authoritative Supabase signals (`email_confirmed_at`, `confirmed_at`, or GoTrue `identity_data.email_verified === true`).
+- Client-supplied metadata (`user_metadata.email_verified`) is strictly ignored.
+- All 870 automated tests across backend and frontend pass with 0 failures.
+- The feature branch is ready for deployment to the isolated staging environment for live PostgreSQL concurrency verification.

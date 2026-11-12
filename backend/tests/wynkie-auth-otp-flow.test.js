@@ -596,13 +596,22 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
       createdAt: new Date(),
     });
 
-    // 2. Google OAuth signs in: Supabase returns tokenPayload with new authId and the same email
+    // 2. Google OAuth signs in: Supabase returns tokenPayload with verified email provenance
     const tokenPayload = {
       userId: googleAuthId,
       email,
       sessionId,
       userMetadata: { full_name: 'Google User' },
       appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T18:00:00.000Z',
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email, email_verified: true, sub: 'google-sub-123' },
+          },
+        ],
+      },
     };
 
     // 3. Bootstrap session through AuthService
@@ -668,6 +677,15 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
       sessionId: crypto.randomUUID(),
       userMetadata: { full_name: 'Existing Member Google' },
       appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T18:00:00.000Z',
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email, email_verified: true, sub: 'google-sub-456' },
+          },
+        ],
+      },
     };
 
     const [b1, b2] = await Promise.all([
@@ -843,5 +861,97 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
     assert.ok(result);
     assert.equal(result.user.id, existingUserId, 'Must link to canonical existing user ID');
     assert.equal(users.size, 1, 'Must not duplicate user rows');
+  });
+
+  it('strictly prevents Google identity without verified email from linking to existing account (no provider shortcut)', async () => {
+    const existingUserId = crypto.randomUUID();
+    const attackerAuthId = crypto.randomUUID();
+    const targetEmail = 'target.unverified@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: targetEmail,
+      displayName: 'Legitimate Target User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Google identity where email_verified is explicitly false (or email_confirmed_at is null)
+    const unverifiedGooglePayload = {
+      userId: attackerAuthId,
+      email: targetEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Unverified Google User' },
+      appMetadata: { provider: 'google' }, // Provider is Google, but email is NOT verified!
+      rawPayload: {
+        email_confirmed_at: null,
+        confirmed_at: null,
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: targetEmail, email_verified: false, sub: 'unverified-google-id' },
+          },
+        ],
+      },
+    };
+
+    // Must fail closed because email is not verified, even though provider is 'google'
+    await assert.rejects(
+      async () => {
+        await authService.bootstrapSession({
+          tokenPayload: unverifiedGooglePayload,
+          deviceType: 'WEB',
+        });
+      },
+      /unique constraint/i
+    );
+
+    // Target user must not be modified
+    const target = users.get(existingUserId);
+    assert.equal(target.displayName, 'Legitimate Target User');
+    assert.equal(users.size, 1);
+  });
+
+  it('allows Google identity with verified email to link cleanly to existing account', async () => {
+    const existingUserId = crypto.randomUUID();
+    const googleAuthId = crypto.randomUUID();
+    const targetEmail = 'target.googleverified@wynkie.in';
+
+    users.set(existingUserId, {
+      id: existingUserId,
+      email: targetEmail,
+      displayName: 'Legitimate Target User',
+      isActive: true,
+      isSuspended: false,
+      createdAt: new Date(),
+    });
+
+    // Google identity with server-authoritative verified email
+    const verifiedGooglePayload = {
+      userId: googleAuthId,
+      email: targetEmail,
+      sessionId: crypto.randomUUID(),
+      userMetadata: { full_name: 'Verified Google User' },
+      appMetadata: { provider: 'google' },
+      rawPayload: {
+        email_confirmed_at: '2026-11-12T19:00:00.000Z',
+        identities: [
+          {
+            provider: 'google',
+            identity_data: { email: targetEmail, email_verified: true, sub: 'google-sub-789' },
+          },
+        ],
+      },
+    };
+
+    const result = await authService.bootstrapSession({
+      tokenPayload: verifiedGooglePayload,
+      deviceType: 'WEB',
+    });
+
+    assert.ok(result);
+    assert.equal(result.user.id, existingUserId, 'Must link to canonical existing user');
+    assert.equal(users.size, 1, 'Must not duplicate rows');
   });
 });
