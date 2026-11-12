@@ -31,6 +31,10 @@ function setPrismaClient(client) {
  * @returns {PrismaClient}
  */
 function getPrismaClient(options = {}) {
+  if (config.env === 'staging') {
+    config.validateEnv();
+  }
+
   if (!prismaInstance || options.forceNew) {
     const opts = {
       log: config.isDevelopment ? ['warn', 'error'] : ['error'],

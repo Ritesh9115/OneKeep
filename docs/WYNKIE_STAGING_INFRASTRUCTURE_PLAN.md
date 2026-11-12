@@ -1,9 +1,9 @@
 # WYNKIE — Dedicated Staging Infrastructure Provisioning Plan
 
 **Branch:** `chore/phase6-functional-stabilization`  
-**Verified Commit:** `7e6ccc645479606d2aee0c9a41b5ceb8c4c3b7ae`  
+**Current Verified Commit:** `7e6ccc645479606d2aee0c9a41b5ceb8c4c3b7ae`  
 **Target Environments:** `staging.shop.wynkie.in` & `staging-api.wynkie.in`  
-**Document Purpose:** Complete, implementation-ready staging infrastructure specification guaranteeing 100% physical and logical isolation from production.
+**Document Purpose:** Complete, production-grade staging infrastructure specification guaranteeing 100% physical and logical isolation from production.
 
 ---
 
@@ -21,8 +21,8 @@ flowchart TD
 
     subgraph Staging_Backend ["Staging Backend (Render)"]
         ApiStaging["staging-api.wynkie.in\n(Render Web Service: wynkie-api-staging)"]
-        OutboxStaging["wynkie-outbox-worker-staging\n(Render Worker)"]
-        ReaperStaging["wynkie-reaper-worker-staging\n(Render Worker)"]
+        OutboxStaging["wynkie-outbox-worker-staging\n(Render Worker Daemon)"]
+        ReaperStaging["wynkie-reaper-worker-staging\n(Render Worker Daemon)"]
     end
 
     subgraph Staging_Data ["Staging Data & Identity (Isolated)"]
@@ -39,21 +39,47 @@ flowchart TD
     ApiStaging -->|Prisma Pool: max 5| DbStaging
     ApiStaging -->|Rate Limits & Cache| RedisStaging
     ApiStaging -->|Signed Media Uploads| CloudinaryStaging
-    OutboxStaging -->|Transactional Outbox Events| DbStaging
-    ReaperStaging -->|5-min Stock Reservation Expiry| DbStaging
+    OutboxStaging -->|Transactional Outbox Events (FOR UPDATE SKIP LOCKED)| DbStaging
+    ReaperStaging -->|5-min Stock Reservation Expiry Sweeps| DbStaging
 ```
 
 ---
 
-## 2. Supabase Staging Project Provisioning
+## 2. Programmatic Startup Isolation Guards
 
-### 2.1 Project Identification
+Before any network listener opens or database connection pool is created, the backend executes synchronous environment guards defined in `backend/src/config/stagingGuards.js` (see [WYNKIE_STAGING_ENVIRONMENT_GUARDS.md](file:///Users/riteshsharma/Coding/onekeep%20local/docs/WYNKIE_STAGING_ENVIRONMENT_GUARDS.md)).
+
+When `NODE_ENV === 'staging'`, the process strictly asserts:
+1. **Production Database Identity Denylist**:
+   `DATABASE_URL` and `DIRECT_URL` must NEVER contain:
+   - `wvsytgquphupjitscwoe` (Legacy dev / shared pooler host ref)
+   - `urzdpqitwtliccgjrufh` (Live production Supabase project ref)
+2. **Production Supabase Identity Denylist**:
+   `SUPABASE_URL` and `SUPABASE_ISSUER` must NEVER contain `urzdpqitwtliccgjrufh` or `wvsytgquphupjitscwoe`.
+3. **Expected Staging Project Match**:
+   When `EXPECTED_STAGING_SUPABASE_REF` is supplied, both `SUPABASE_URL` and `DATABASE_URL` must match this exact identifier.
+4. **Redis Namespace Guard**:
+   `REDIS_KEY_PREFIX` must explicitly start with `wynkie:staging:` or `staging:` (strictly rejects `wynkie:prod:` or empty prefix).
+5. **Storage Sandbox Guard**:
+   `CLOUDINARY_UPLOAD_FOLDER` must be `wynkie-staging` (strictly rejects `wynkie-prod` or root).
+6. **Payment Gateway Sandbox Guard**:
+   `CASHFREE_ENV` must be `sandbox` or `test` (strictly rejects `production`).
+7. **Frontend Origin Guard**:
+   `CORS_ALLOWED_ORIGINS` must include `https://staging.shop.wynkie.in` (rejects production-only origins).
+8. **Fail-Fast Enforcement**:
+   Any missing mandatory variable or denylist match throws `StagingIsolationError` and aborts process startup immediately (`process.exit(1)`).
+
+---
+
+## 3. Supabase Staging Project Provisioning
+
+### 3.1 Project Identification
 - **Project Name**: `wynkie-staging`
 - **Region**: `ap-south-1` (Mumbai) or `ap-southeast-1` (Singapore, co-located with Render backend)
 - **Database Password**: High-entropy 32+ character random secret (stored in staging password manager).
-- **Pricing Tier**: Free Tier (disposable) or Pro ($25/mo).
+- **Pricing Tier**: Free Tier ($0/mo, 500MB DB, 50k MAU) or Pro ($25/mo).
 
-### 2.2 PostgreSQL Extensions Setup
+### 3.2 PostgreSQL Extensions Setup
 Execute in Supabase Staging SQL Editor prior to running migrations:
 ```sql
 -- Core Identity & Cryptography
@@ -72,7 +98,7 @@ CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 CREATE EXTENSION IF NOT EXISTS "unaccent";
 ```
 
-### 2.3 Supabase Auth & Google OAuth Configuration
+### 3.3 Supabase Auth & Google OAuth Configuration
 1. **Google Cloud Console (OAuth Credentials)**:
    - Create a dedicated OAuth 2.0 Client ID: `WYNKIE Staging Client`.
    - **Authorized JavaScript Origins**:
@@ -95,9 +121,9 @@ CREATE EXTENSION IF NOT EXISTS "unaccent";
 
 ---
 
-## 3. Hosting & Infrastructure Services
+## 4. Hosting & Infrastructure Services
 
-### 3.1 Vercel Frontend Configuration (`staging.shop.wynkie.in`)
+### 4.1 Vercel Frontend Configuration (`staging.shop.wynkie.in`)
 - **Project**: Connect existing `wynkie-shop` repository on Vercel.
 - **Environment**: Link Git branch `chore/phase6-functional-stabilization` as a dedicated Preview or Custom Environment.
 - **Assigned Custom Domain**: `staging.shop.wynkie.in`
@@ -117,8 +143,15 @@ CREATE EXTENSION IF NOT EXISTS "unaccent";
 
 ---
 
-### 3.2 Render Staging Services (`render.staging.yaml`)
-To preserve production Render services without modification, create a standalone staging blueprint:
+### 4.2 Render Staging Services (`render.staging.yaml`)
+
+> [!IMPORTANT]
+> **Worker Topology Decision**: Background workers MUST run in separate containers (`wynkie-outbox-worker-staging` and `wynkie-reaper-worker-staging`) and NOT be consolidated into the API container.
+> 
+> *Rationale*:
+> 1. **Event Loop Latency**: Long-running email dispatch, PDF invoice generation, and batch outbox serialization block the Node.js event loop, degrading storefront HTTP p99 responsiveness.
+> 2. **Process Isolation**: An unhandled exception or worker crash will not sever active customer checkout sessions.
+> 3. **Production Parity**: Production runs discrete worker containers; staging must mirror production topology.
 
 ```yaml
 # =========================================================================
@@ -148,10 +181,14 @@ services:
         value: api
       - key: TRUST_PROXY
         value: "1"
+      - key: EXPECTED_STAGING_SUPABASE_REF
+        value: "<staging-ref>"
       - key: CORS_ALLOWED_ORIGINS
         value: https://staging.shop.wynkie.in,http://localhost:5173
       - key: DATABASE_URL
         sync: false # Set to STAGING_DATABASE_URL
+      - key: DIRECT_URL
+        sync: false # Set to STAGING_DIRECT_URL
       - key: DATABASE_SSL_MODE
         value: require
       - key: DATABASE_SSL_REJECT_UNAUTHORIZED
@@ -181,7 +218,7 @@ services:
       - key: CASHFREE_EASY_SPLIT_ENABLED
         value: "false"
       - key: RESEND_API_KEY
-        sync: false # Dedicated Staging Resend Key or shared key with sandbox domain
+        sync: false # Dedicated Staging Resend Key
       - key: RESEND_OTP_FROM_EMAIL
         value: "Wynkie Staging <no-reply@wynkie.in>"
       - key: RESEND_WELCOME_FROM_EMAIL
@@ -234,6 +271,8 @@ services:
         value: staging
       - key: APP_ROLE
         value: worker
+      - key: EXPECTED_STAGING_SUPABASE_REF
+        value: "<staging-ref>"
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_SSL_MODE
@@ -264,6 +303,8 @@ services:
         value: staging
       - key: APP_ROLE
         value: worker
+      - key: EXPECTED_STAGING_SUPABASE_REF
+        value: "<staging-ref>"
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_SSL_MODE
@@ -280,7 +321,36 @@ services:
 
 ---
 
-## 4. Redis & Storage Isolation
+## 5. Worker Lifecycle, Concurrency & Shutdown
+
+### 5.1 Outbox Worker Lifecycle
+- **Concurrency & Duplicate Execution**:
+  Batches of pending outbox events are locked using `SELECT ... FOR UPDATE SKIP LOCKED`. If multiple worker instances run concurrently, no event is ever claimed or processed twice.
+- **Stale Claim Recovery**:
+  Every 60 seconds (`staleCheckIntervalMs`), the worker queries for events in `CLAIMED` status whose claim timestamp exceeds 5 minutes (`NOW() - INTERVAL '5 minutes'`). Stale events from crashed workers are automatically returned to `PENDING` status.
+- **Retries & Backoff**:
+  Transient failures (e.g. email provider network timeouts) trigger exponential backoff. Events are scheduled for retry with `retry_count` incremented up to a maximum limit before dead-letter marking.
+- **Graceful Shutdown**:
+  Listens for `SIGINT` and `SIGTERM`. In-flight batches are drained within a 5-second window before database disconnect and process exit.
+
+### 5.2 Reservation Reaper Lifecycle
+- **Scheduling**:
+  Runs every 60 seconds (`REAPER_INTERVAL_MS=60000`) with a maximum batch limit of 50 (`REAPER_BATCH_LIMIT=50`).
+- **Atomic Stock Release**:
+  Executes an atomic conditional SQL update:
+  ```sql
+  UPDATE stock_reservations
+  SET status = 'EXPIRED', updated_at = NOW()
+  WHERE status = 'PENDING' AND expires_at < NOW()
+  RETURNING id, listing_variant_id, quantity;
+  ```
+  Incrementing inventory balances occurs in the same transaction, preventing double-release races.
+- **Graceful Shutdown**:
+  Listens for `SIGINT` and `SIGTERM`. Clears `setInterval` timer, finishes any active sweep, disconnects Prisma, and exits with code `0`.
+
+---
+
+## 6. Redis & Storage Isolation
 
 | Component | Production Configuration | Staging Configuration | Isolation Guarantee |
 |---|---|---|---|
@@ -292,7 +362,7 @@ services:
 
 ---
 
-## 5. Domain & DNS Configuration
+## 7. Domain & DNS Configuration
 
 | Subdomain | Type | Target Host / CNAME | Routing Purpose |
 |---|---|---|---|
@@ -304,10 +374,10 @@ services:
 
 ---
 
-## 6. Database Migration & Seed Runbook
+## 8. Database Migration & Seed Runbook
 
-### 6.1 Full Migration Sequence (34 Migrations)
-The staging database will apply all migrations sequentially via Prisma forward-only replay:
+### 8.1 Full Migration Sequence (32 Migrations in Exact Chronological Order)
+The Prisma migration directory (`backend/prisma/migrations/`) contains exactly **32 migration directories**. All 32 will be applied sequentially forward against the clean staging database:
 
 ```
 1.  0_init
@@ -340,78 +410,113 @@ The staging database will apply all migrations sequentially via Prisma forward-o
 28. 20261111020000_add_delivered_at_to_conversation_messages
 29. 20261111120000_add_user_follow_status_and_privacy
 30. 20261111200000_add_pinned_and_likes_to_post_comments
-31. 20261111220000_phase6_blocks_archive_coupons_applications  <-- Phase 6 pending
-32. 20261111223000_phase6_order_status_constraints            <-- Phase 6 pending
+31. 20261111220000_phase6_blocks_archive_coupons_applications
+32. 20261111223000_phase6_order_status_constraints
 ```
 
-### 6.2 Execution Runbook
+*(Note: Prior draft references to "34 migrations" counted 2 auxiliary execution scripts in `backend/scripts/`; the canonical Prisma migration ledger contains exactly 32 migrations above).*
+
+### 8.2 Database Seed File & Idempotency
+- **File**: `backend/prisma/seed.js`
+- **Package Script**: `npm run seed` (or `node backend/prisma/seed.js`)
+- **Idempotency Guarantee**: All seed operations use Prisma `upsert` or `findFirst` checks.
+  - 18 Reference permissions (`permissionKey`)
+  - 4 Platform system roles (`roleCode`)
+  - Platform role permission mappings
+  - 4 Global vendor role templates (`OWNER`, `STORE_MANAGER`, `INVENTORY_STAFF`, `CASHIER_POS`)
+  - Vendor role template permissions
+  - 6 Foundational root categories (`slug`)
+- Re-running `node backend/prisma/seed.js` multiple times produces zero duplicate rows and zero constraint errors.
+
+### 8.3 Clean-Database Migration & Seed Acceptance Runbook
 ```bash
-# Step 1: Export staging database connection strings
+# Step 1: Pre-install extensions in Supabase SQL editor (see Section 3.2)
+
+# Step 2: Export isolated staging database connection strings
 export DATABASE_URL="postgresql://postgres.<staging-ref>:<password>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres"
 export DIRECT_URL="postgresql://postgres:<password>@db.<staging-ref>.supabase.co:5432/postgres"
+export EXPECTED_STAGING_SUPABASE_REF="<staging-ref>"
 
-# Step 2: Validate migration files integrity
+# Step 3: Validate schema integrity locally
 npm --prefix backend run prisma:validate
 
-# Step 3: Deploy all migrations forward cleanly
+# Step 4: Apply all 32 migrations cleanly to the staging database
 npx --prefix backend prisma migrate deploy
 
-# Step 4: Run foundational seed (Reference Permissions, System Roles, Root Categories)
-node backend/prisma/seed.js
+# Step 5: Verify migration status
+npx --prefix backend prisma migrate status
+
+# Step 6: Execute idempotent foundational seed (Run 1)
+npm --prefix backend run seed
+
+# Step 7: Execute idempotent foundational seed (Run 2 - Idempotency Acceptance)
+npm --prefix backend run seed
+# Output must show:
+# ✓ Seeded 18 reference permissions
+# ✓ Seeded 4 platform roles
+# ✓ Bound platform role permissions
+# ✓ Seeded 4 global vendor role templates
+# ✓ Bound vendor role template permissions
+# ✓ Seeded 6 foundational root categories
+# ✅ Foundational database seed completed successfully!
 ```
 
 ---
 
-## 7. Estimated Infrastructure Cost
+## 9. Verified Infrastructure Costs & Tier Limits
 
-| Provider | Service | Tier / Plan | Monthly Cost (USD) | Notes |
-|---|---|---|---|---|
-| **Supabase** | Staging Database & Auth | Free Tier | **$0.00** | 500MB DB, 50,000 monthly active users. (Optional Pro: $25.00/mo) |
-| **Render** | `wynkie-api-staging` | Starter | **$7.00** | 512MB RAM, 0.5 CPU, continuous uptime |
-| **Render** | `wynkie-outbox-worker-staging` | Starter | **$7.00** | 512MB RAM, 0.5 CPU |
-| **Render** | `wynkie-reaper-worker-staging` | Starter | **$7.00** | 512MB RAM, 0.5 CPU |
-| **Vercel** | `staging.shop.wynkie.in` | Hobby / Preview | **$0.00** | Free preview environments included with Vercel |
-| **Upstash** | Staging Redis Cache | Serverless Free | **$0.00** | 10,000 commands/day free limit |
-| **Cloudinary** | Media Storage (`wynkie-staging`) | Free Tier | **$0.00** | 25 credits/month shared across folders |
-| **Resend** | Email Delivery | Free Tier | **$0.00** | 3,000 emails/month free |
-| **Total** | — | — | **$21.00 / mo** | Minimal baseline ($21/mo total for 3 Render containers; $0 for all others). |
+Pricing and resource limits verified against official platform documentation:
 
-*Cost Optimization Alternative*: If combining outbox and reaper daemons into background cron jobs within the single staging API container, the total Render cost drops to **$7.00 / month**.
+| Provider | Service | Tier / Plan | Monthly Cost (USD) | Status | Confirmed Official Limits & Caveats |
+|---|---|---|---|---|---|
+| **Render** | `wynkie-api-staging` | Starter | **$7.00** | **Confirmed** | 512MB RAM, 0.5 vCPU, continuous uptime, custom domains with free managed TLS. |
+| **Render** | `wynkie-outbox-worker-staging` | Starter | **$7.00** | **Confirmed** | 512MB RAM, 0.5 vCPU, continuous uptime. Render Free tier does NOT support background workers. |
+| **Render** | `wynkie-reaper-worker-staging` | Starter | **$7.00** | **Confirmed** | 512MB RAM, 0.5 vCPU, continuous uptime. |
+| **Vercel** | `staging.shop.wynkie.in` | Hobby / Preview | **$0.00** | **Confirmed** | Included with Vercel account. 100GB bandwidth, automated SSL, unlimited preview deployments. |
+| **Supabase** | `wynkie-staging` Database & Auth | Free Tier | **$0.00** | **Confirmed** | 500MB DB storage, 50,000 monthly active users, shared CPU. *Limitation*: Pauses after 1 week of inactivity (preventable via daily uptime pings). Optional Pro tier: $25.00/mo. |
+| **Upstash** | Staging Redis Cache | Serverless Free | **$0.00** | **Confirmed** | 10,000 commands/day, 256MB storage, 1 database, max 100 concurrent connections, TLS enabled. |
+| **Cloudinary** | Media Storage (`wynkie-staging`) | Free Tier | **$0.00** | **Confirmed** | 25 monthly credits shared across folders. Sandboxed under `wynkie-staging/*`. |
+| **Cashfree** | Payment Gateway | Sandbox | **$0.00** | **Confirmed** | Zero fees for test/sandbox transactions. |
+| **Resend** | Email Delivery | Free Tier | **$0.00** | **Confirmed** | 3,000 emails/month, 100 emails/day, verified domain. |
+| **Total Staging Cost** | — | — | **$21.00 / month** | **Confirmed Baseline** | Covers 3 dedicated Render Starter containers ($7 x 3); $0 for all other services. |
 
 ---
 
-## 8. Security & Isolation Checklist
+## 10. Security & Isolation Checklist
 
-Before any test requests are initiated on staging, verify every checkbox:
+Before initiating any HTTP requests or test executions against staging, confirm every item:
 
-- [ ] `DATABASE_URL` matches `<staging-ref>` and is verified distinct from `wvsytgquphupjitscwoe`.
-- [ ] `SUPABASE_URL` matches `<staging-ref>` and is verified distinct from `urzdpqitwtliccgjrufh`.
+- [ ] Programmatic startup guards implemented and tested (`backend/src/config/stagingGuards.js`).
+- [ ] `DATABASE_URL` matches `<staging-ref>` and is verified distinct from `wvsytgquphupjitscwoe` and `urzdpqitwtliccgjrufh`.
+- [ ] `SUPABASE_URL` matches `<staging-ref>` and is verified distinct from `urzdpqitwtliccgjrufh` and `wvsytgquphupjitscwoe`.
 - [ ] `REDIS_KEY_PREFIX` is set to `wynkie:staging:`.
 - [ ] `CLOUDINARY_UPLOAD_FOLDER` is set to `wynkie-staging`.
-- [ ] `CORS_ALLOWED_ORIGINS` includes only `https://staging.shop.wynkie.in` and `http://localhost:5173`.
-- [ ] Google OAuth Client ID in staging Supabase is created exclusively for staging domains.
-- [ ] Staging database does NOT contain production customer addresses, payments, or passwords.
+- [ ] `CASHFREE_ENV` is set to `sandbox`.
+- [ ] `CORS_ALLOWED_ORIGINS` includes `https://staging.shop.wynkie.in` and `http://localhost:5173`.
+- [ ] Google OAuth Client ID in staging Supabase is created exclusively for staging redirect URIs.
+- [ ] Clean staging database contains zero production customer records, addresses, or payment tokens.
 - [ ] Production branch `main` remains untouched.
 
 ---
 
-## 9. Staging Deployment & Acceptance Sequence
+## 11. Staging Acceptance & Promotion Sequence
 
-Once staging infrastructure is provisioned, execute the live acceptance sequence:
+Once staging infrastructure is provisioned:
 
-1. **Deploy Code**: Trigger build of branch `chore/phase6-functional-stabilization` at commit `7e6ccc6` on Vercel and Render.
-2. **Execute Migrations**: Run `npx prisma migrate deploy` targeting `STAGING_DATABASE_URL`.
-3. **Execute Seed**: Run `node backend/prisma/seed.js` against staging.
-4. **Live Concurrency Test Suite**:
-   - Send two concurrent `POST /api/v1/auth/session/bootstrap` requests for a new user. Verify `users.length === 1`.
-   - Send two concurrent `POST /api/v1/auth/session/bootstrap` requests for an existing user. Verify `users.length === 1` and `auth_identities.length === 1`.
+1. **Deploy Staging Services**:
+   Deploy branch `chore/phase6-functional-stabilization` at verified commit `7e6ccc6` on Vercel and Render.
+2. **Execute Database Setup**:
+   Run `npx prisma migrate deploy` followed by `npm run seed` against the isolated staging database.
+3. **Live Concurrency Test Suite**:
+   - Send two simultaneous `POST /api/v1/auth/session/bootstrap` requests for a new user. Verify `users.length === 1`.
+   - Send two simultaneous `POST /api/v1/auth/session/bootstrap` requests for an existing user. Verify `users.length === 1` and `auth_identities.length === 1`.
    - Send two concurrent session creations with identical `supabaseSessionId`. Verify identical session ID returned.
    - Send concurrent logout and bootstrap. Verify session remains revoked (`401 SESSION_REVOKED`).
-5. **Live Google OAuth Verification**:
-   - Navigate to `staging.shop.wynkie.in/login`.
-   - Complete Google OAuth consent.
-   - Verify callback redirect to `staging.shop.wynkie.in/auth/callback`.
+4. **Live Google OAuth Verification**:
+   - Complete Google OAuth consent at `staging.shop.wynkie.in/login`.
+   - Verify redirect to `staging.shop.wynkie.in/auth/callback`.
    - Verify session bootstrap and 7-day persistent session cookie creation.
    - Refresh browser page: verify session remains authenticated.
    - Click Logout: verify session revoked and protected `/settings` redirects to login.
-6. **Promotion to Production**: Only upon passing all 5 live steps above, authorize merge of `chore/phase6-functional-stabilization` into `main`.
+5. **Promotion to Production**:
+   Only upon 100% success of the above steps, authorize merge of `chore/phase6-functional-stabilization` into `main`.
