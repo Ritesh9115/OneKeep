@@ -24,12 +24,29 @@ class ListingController {
 
   async getListings(req, res, next) {
     try {
-      const { vendorId, categoryId, status, search, limit, offset } = req.query;
-      const result = await this.listingService.getListings({
+      const {
         vendorId,
         categoryId,
         status,
         search,
+        minPrice,
+        maxPrice,
+        minRating,
+        inStockOnly,
+        sortBy,
+        limit,
+        offset,
+      } = req.query;
+      const result = await this.listingService.getListings({
+        vendorId,
+        categoryId,
+        status: status || 'PUBLISHED',
+        search,
+        minPrice,
+        maxPrice,
+        minRating,
+        inStockOnly,
+        sortBy,
         limit,
         offset,
       });

@@ -199,7 +199,7 @@ html.lenis, html.lenis body {
   outline-offset: 2px;
 }
 
-/* WYNKIE Brand Loader Animations */
+/* WYNKIE Brand Loader Animations (#27 / Gate G) */
 @keyframes wynkie-pulse {
   0%, 100% {
     transform: scale(1);
@@ -209,6 +209,59 @@ html.lenis, html.lenis body {
     transform: scale(1.08);
     filter: drop-shadow(0 8px 24px rgba(255, 106, 40, 0.42));
   }
+}
+
+@keyframes wynkie-sprite-run {
+  from {
+    transform: translate3d(0%, 0, 0);
+  }
+  to {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes wynkie-trail-dash {
+  0% {
+    transform: translateX(18px) scaleX(0.6);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(-48px) scaleX(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes wynkie-runner-exit {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  28% {
+    transform: translate3d(-10px, 2px, 0) scale(0.98);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(115vw, -6px, 0) scale(0.94);
+    opacity: 0;
+  }
+}
+
+.wynkie-mascot-strip {
+  animation-name: wynkie-sprite-run;
+  animation-timing-function: steps(14, end);
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.wynkie-trail-streak {
+  animation: wynkie-trail-dash var(--trail-duration, 0.65s) linear infinite;
+}
+
+.wynkie-runner-stage-exit {
+  animation: wynkie-runner-exit 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Reels Floating Square Product Cards (Matches demo .fc / .floats) */
@@ -227,6 +280,9 @@ html.lenis, html.lenis body {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-\[wynkie-pulse_2s_ease-in-out_infinite\],
+  .wynkie-mascot-strip,
+  .wynkie-trail-streak,
+  .wynkie-runner-stage-exit,
   .wynkie-bob-card,
   .ai-active-ring::before {
     animation: none !important;
@@ -277,4 +333,10 @@ html.lenis, html.lenis body {
 .ai-active-ring > * {
   position: relative;
   z-index: 2;
+}
+
+/* Progressive offscreen feed card rendering (Phase 7.1) */
+.wynkie-feed-card-defer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 520px;
 }

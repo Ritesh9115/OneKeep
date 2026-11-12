@@ -39,6 +39,7 @@ export const Logo = ({
         src={logoSrc}
         alt={BRAND_CONFIG.logo.altText}
         className={`${sizeClasses[size] || sizeClasses.md} object-contain transition-transform duration-300 group-hover:scale-105`}
+        style={{ aspectRatio: BRAND_CONFIG.logo.aspectRatio }}
         loading="eager"
       />
       {showText && (

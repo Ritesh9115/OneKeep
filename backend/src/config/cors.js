@@ -40,12 +40,13 @@ const corsOptions = {
     'X-Request-ID',
     'X-Tenant-Vendor-ID',
     'X-Branch-ID',
+    'X-Guest-Cart-Token',
     'Idempotency-Key',
     'X-Internal-System-Key',
     'X-Monitoring-Secret',
     'X-Internal-Monitoring',
   ],
-  exposedHeaders: ['X-Request-ID', 'Content-Disposition'],
+  exposedHeaders: ['X-Request-ID', 'Content-Disposition', 'Server-Timing'],
   credentials: true,
   maxAge: 86400, // 24 hours
 };

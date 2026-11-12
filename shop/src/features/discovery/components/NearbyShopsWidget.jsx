@@ -1,46 +1,39 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Store, Star, MapPin } from 'lucide-react';
-
-const NEARBY_SHOPS = [
-  {
-    id: 'shop-1',
-    name: 'Sharma Kirana Store',
-    category: 'Groceries & Dairy',
-    rating: 4.8,
-    distance: '0.4 km',
-    isOpen: true,
-    avatar: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'shop-2',
-    name: 'FixIt Mobile Clinic',
-    category: 'Repairs & Accessories',
-    rating: 4.7,
-    distance: '0.6 km',
-    isOpen: true,
-    avatar: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=100&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'shop-3',
-    name: 'Cake Corner',
-    category: 'Fresh Bakery & Desserts',
-    rating: 4.9,
-    distance: '0.8 km',
-    isOpen: true,
-    avatar: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=100&auto=format&fit=crop&q=80',
-  },
-  {
-    id: 'shop-4',
-    name: 'LensRent Camera Hub',
-    category: 'Camera & Gear Rentals',
-    rating: 4.6,
-    distance: '1.2 km',
-    isOpen: false,
-    avatar: 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=100&auto=format&fit=crop&q=80',
-  },
-];
+import { useNavigate } from 'react-router-dom';
+import { userService } from '../../../services/api/userService';
+import { SafeImage } from '../../../components/ui/ProductPlaceholder';
 
 export const NearbyShopsWidget = ({ onSelectVendor }) => {
+  const navigate = useNavigate();
+  const [shops, setShops] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    const controller = new AbortController();
+    setIsLoading(true);
+
+    userService
+      .listPublicVendors({ limit: 5 }, controller.signal)
+      .then((res) => {
+        if (!mounted) return;
+        setShops(res?.vendors || []);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setShops([]);
+      })
+      .finally(() => {
+        if (mounted) setIsLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+      controller.abort();
+    };
+  }, []);
+
   return (
     <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl p-4 space-y-4 shadow-sm">
       <div className="flex items-center justify-between pb-2 border-b border-[var(--border-line)]">
@@ -48,55 +41,94 @@ export const NearbyShopsWidget = ({ onSelectVendor }) => {
           <Store className="w-4 h-4 text-[var(--brand-primary)]" />
           <span>Nearby Shops</span>
         </h3>
-        <span className="text-[11px] font-semibold text-[var(--brand-primary)] cursor-pointer hover:underline">
+        <button
+          type="button"
+          onClick={() => navigate('/search')}
+          className="text-[11px] font-semibold text-[var(--brand-primary)] cursor-pointer hover:underline"
+        >
           View all
-        </span>
+        </button>
       </div>
 
-      <div className="space-y-3">
-        {NEARBY_SHOPS.map((shop) => (
-          <div
-            key={shop.id}
-            onClick={() => onSelectVendor?.(shop.id, shop.name)}
-            className="flex items-center justify-between p-2 rounded-xl hover:bg-[var(--bg-secondary)] transition-colors group cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5">
-              <img
-                src={shop.avatar}
-                alt={shop.name}
-                className="w-9 h-9 rounded-xl object-cover bg-[var(--bg-secondary)]"
-              />
-              <div>
-                <h4 className="font-semibold text-xs text-[var(--text-main)] group-hover:text-[var(--brand-primary)] transition-colors line-clamp-1">
-                  {shop.name}
-                </h4>
-                <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-                  <span>{shop.category}</span>
-                  <span>·</span>
-                  <span className="flex items-center gap-0.5">
-                    <MapPin className="w-2.5 h-2.5" />
-                    {shop.distance}
+      {isLoading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((idx) => (
+            <div key={idx} className="flex items-center gap-2.5 p-2 animate-pulse">
+              <div className="w-9 h-9 rounded-xl bg-[var(--bg-secondary)] shrink-0" />
+              <div className="flex-1 space-y-1.5">
+                <div className="h-3 bg-[var(--bg-secondary)] rounded w-2/3" />
+                <div className="h-2.5 bg-[var(--bg-secondary)] rounded w-1/2" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : shops.length === 0 ? (
+        <p className="text-xs text-[var(--text-muted)] text-center py-4">
+          No local stores found in your area yet.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {shops.map((shop) => {
+            const hasOpenBranch =
+              Array.isArray(shop.branches) && shop.branches.some((b) => b.isActive && !b.isTemporarilyClosed);
+            const ratingVal =
+              shop.rating != null && Number(shop.rating) > 0 ? Number(shop.rating) : null;
+
+            return (
+              <div
+                key={shop.id}
+                onClick={() => onSelectVendor?.(shop.id, shop.tradeName)}
+                className="flex items-center justify-between p-2 rounded-xl hover:bg-[var(--bg-secondary)] transition-colors group cursor-pointer gap-2"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl overflow-hidden bg-[var(--bg-secondary)] shrink-0">
+                    <SafeImage
+                      src={shop.logoUrl || null}
+                      alt={shop.tradeName}
+                      placeholderType="store"
+                      className="w-full h-full object-cover"
+                      iconClassName="w-4 h-4"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-semibold text-xs text-[var(--text-main)] group-hover:text-[var(--brand-primary)] transition-colors line-clamp-1">
+                      {shop.tradeName}
+                    </h4>
+                    <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] truncate">
+                      <span className="truncate">{shop.businessType || 'Local Store'}</span>
+                      {shop.city && (
+                        <>
+                          <span>·</span>
+                          <span className="flex items-center gap-0.5 shrink-0">
+                            <MapPin className="w-2.5 h-2.5" />
+                            {shop.city}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  {ratingVal !== null && (
+                    <div className="flex items-center justify-end gap-1 text-[11px] font-semibold text-[var(--text-main)]">
+                      <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
+                      <span>{ratingVal.toFixed(1)}</span>
+                    </div>
+                  )}
+                  <span
+                    className={`text-[9px] font-semibold block ${
+                      hasOpenBranch ? 'text-emerald-600' : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {hasOpenBranch ? 'Open' : `${shop.listingsCount ?? 0} items`}
                   </span>
                 </div>
               </div>
-            </div>
-
-            <div className="text-right shrink-0">
-              <div className="flex items-center justify-end gap-1 text-[11px] font-semibold text-[var(--text-main)]">
-                <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
-                <span>{shop.rating}</span>
-              </div>
-              <span
-                className={`text-[9px] font-semibold block ${
-                  shop.isOpen ? 'text-emerald-600' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {shop.isOpen ? 'Open' : 'Closed'}
-              </span>
-            </div>
-          </div>
-        ))}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

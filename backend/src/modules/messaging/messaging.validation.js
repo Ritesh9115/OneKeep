@@ -9,16 +9,23 @@ const uuidSchema = z.string().uuid({ message: 'Invalid UUID format' });
 const createConversationSchema = z.object({
   vendorId: uuidSchema,
   branchId: uuidSchema.optional().nullable(),
-  contextType: z.enum(['GENERAL_INQUIRY', 'ORDER_INQUIRY', 'SERVICE_INQUIRY', 'RENTAL_INQUIRY']).default('ORDER_INQUIRY'),
+  contextType: z.enum(['GENERAL_INQUIRY', 'ORDER_INQUIRY', 'SERVICE_INQUIRY', 'RENTAL_INQUIRY']).optional(),
   contextOrderId: uuidSchema.optional().nullable(),
   contextBookingId: uuidSchema.optional().nullable(),
   contextRentalBookingId: uuidSchema.optional().nullable(),
   contextListingId: uuidSchema.optional().nullable(),
+  subject: z.string().max(200).optional().nullable(),
 });
 
 const listConversationsQuerySchema = z.object({
   cursor: uuidSchema.optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  vendorId: uuidSchema.optional(),
+  asCustomer: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1'),
+  scope: z.enum(['customer', 'vendor', 'all']).optional(),
 });
 
 const getMessagesQuerySchema = z.object({

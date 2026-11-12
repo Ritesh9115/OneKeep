@@ -35,6 +35,7 @@ const CartRepository = require('./CartRepository');
 const ShipmentRepository = require('./ShipmentRepository');
 const DeliveryTaskRepository = require('./DeliveryTaskRepository');
 const DeliveryFeeRuleRepository = require('./DeliveryFeeRuleRepository');
+const CouponRepository = require('./CouponRepository');
 
 module.exports = {
   SpatialRepository,
@@ -70,4 +71,5 @@ module.exports = {
   ShipmentRepository,
   DeliveryTaskRepository,
   DeliveryFeeRuleRepository,
+  CouponRepository,
 };

@@ -20,6 +20,12 @@ const NOTIFICATION_CATEGORIES = {
   ACCOUNT: 'ACCOUNT',
 };
 
+const EXTENDED_NOTIFICATION_CATEGORIES = {
+  ...NOTIFICATION_CATEGORIES,
+  MESSAGES: 'MESSAGES',
+  SOCIAL: 'SOCIAL',
+};
+
 /**
  * Statutory and critical security events that CANNOT be disabled by ordinary preferences.
  * Mandated by architectural invariant in Section 7.5.
@@ -91,6 +97,7 @@ function getEventCategory(eventType) {
 module.exports = {
   NOTIFICATION_CHANNELS,
   NOTIFICATION_CATEGORIES,
+  EXTENDED_NOTIFICATION_CATEGORIES,
   CRITICAL_EVENT_TYPES,
   EVENT_REGISTRY,
   isCriticalEvent,

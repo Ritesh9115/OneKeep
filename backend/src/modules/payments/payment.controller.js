@@ -5,7 +5,11 @@
 
 const PaymentService = require('./payment.service');
 const DisputeService = require('../../services/DisputeService');
-const { initiatePaymentSchema, webhookEventSchema } = require('./payment.validation');
+const {
+  initiatePaymentSchema,
+  webhookEventSchema,
+  verifyPaymentSchema,
+} = require('./payment.validation');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
@@ -18,6 +22,7 @@ class PaymentController {
     this.disputeService = new DisputeService();
 
     this.initiatePayment = this.initiatePayment.bind(this);
+    this.verifyPayment = this.verifyPayment.bind(this);
     this.handleWebhook = this.handleWebhook.bind(this);
     this.getOrderPaymentStatus = this.getOrderPaymentStatus.bind(this);
     this.onboardVendorForEasySplit = this.onboardVendorForEasySplit.bind(this);
@@ -51,6 +56,39 @@ class PaymentController {
         paymentMethodType: parsed.data.paymentMethodType,
         gatewayProvider: parsed.data.gatewayProvider,
         idempotencyKey: parsed.data.idempotencyKey,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/payments/verify
+   * Verifies prepaid Cashfree payment status directly with gateway and settles order idempotently.
+   */
+  async verifyPayment(req, res, next) {
+    try {
+      const parsed = verifyPaymentSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 422, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const userId = req.auth?.userId;
+      if (!userId) {
+        throw new AppError('Authentication required to verify payment', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+
+      const result = await this.service.verifyPrepaidPayment({
+        userId,
+        paymentIntentId: parsed.data.paymentIntentId,
+        customerOrderId: parsed.data.customerOrderId,
+        orderId: parsed.data.orderId,
+        cfOrderId: parsed.data.cfOrderId,
       });
 
       return res.status(200).json({
@@ -288,4 +326,3 @@ class PaymentController {
 }
 
 module.exports = PaymentController;
-

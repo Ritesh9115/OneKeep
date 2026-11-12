@@ -42,6 +42,20 @@ class VendorService {
   }
 
   /**
+   * List vendor applications & verification status belonging to caller
+   */
+  async listMyVendorApplications(userId) {
+    return this.vendorRepo.listUserVendorApplications(userId);
+  }
+
+  /**
+   * List active public customer-facing storefronts
+   */
+  async listPublicVendors(options = {}) {
+    return this.vendorRepo.listPublicVendors(options);
+  }
+
+  /**
    * Get public customer-facing storefront
    */
   async getPublicStorefront(vendorIdOrSlug, currentUserId = null) {

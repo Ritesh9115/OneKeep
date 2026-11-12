@@ -8,6 +8,9 @@ const { Prisma } = require('@prisma/client');
 const crypto = require('crypto');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const { resolveListingThumbnail } = require('../shared/utils/mediaUrl');
+
+const SELLABLE_LISTING_STATUSES = ['ACTIVE', 'PUBLISHED'];
 
 const GUEST_CART_INACTIVITY_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const GUEST_CART_ABSOLUTE_MS = 30 * 24 * 60 * 60 * 1000;  // 30 days
@@ -202,6 +205,42 @@ class CartRepository {
                     categoryId: true,
                     listingStatus: true,
                     vendor: { select: { id: true, tradeName: true, legalName: true, status: true } },
+                    media: {
+                      orderBy: { displayOrder: 'asc' },
+                      take: 3,
+                      include: {
+                        mediaAsset: {
+                          select: {
+                            id: true,
+                            s3Key: true,
+                            mimeType: true,
+                            derivatives: { select: { variantType: true, s3Key: true, mimeType: true } },
+                          },
+                        },
+                      },
+                    },
+                    catalogProduct: {
+                      select: {
+                        id: true,
+                        primaryMedia: {
+                          select: {
+                            id: true,
+                            s3Key: true,
+                            mimeType: true,
+                            derivatives: { select: { variantType: true, s3Key: true, mimeType: true } },
+                          },
+                        },
+                        productMedia: {
+                          orderBy: { displayOrder: 'asc' },
+                          take: 1,
+                          include: {
+                            mediaAsset: {
+                              select: { id: true, s3Key: true, mimeType: true },
+                            },
+                          },
+                        },
+                      },
+                    },
                   },
                 },
               },
@@ -241,7 +280,7 @@ class CartRepository {
       const isPriceChanged = !currentPrice.equals(item.addedPrice);
       if (isPriceChanged) hasPriceChanges = true;
 
-      const isListingActive = variant?.isActive && listing?.listingStatus === 'ACTIVE';
+      const isListingActive = variant?.isActive && SELLABLE_LISTING_STATUSES.includes(listing?.listingStatus);
       const isBranchActive = item.branch ? (item.branch.isActive && !item.branch.isTemporarilyClosed) : true;
       let isAvailable = Boolean(isListingActive && isBranchActive);
       let sellableStock = null;
@@ -290,7 +329,7 @@ class CartRepository {
           vendorId,
           vendorName: listing?.vendor?.tradeName || listing?.vendor?.legalName || listing?.vendor?.businessName || 'Merchant',
           branchId,
-          branchName: item.branch?.branchName || 'Primary Branch',
+          branchName: item.branch?.name || item.branch?.branchName || 'Primary Branch',
           items: [],
           subtotal: new Prisma.Decimal(0),
         });
@@ -299,22 +338,27 @@ class CartRepository {
       group.items.push(item.id);
       group.subtotal = group.subtotal.add(itemTotal);
 
+      const thumbnailUrl = resolveListingThumbnail(listing);
+
       lineItems.push({
         id: item.id,
         listingVariantId: item.listingVariantId,
         listingId: listing?.id,
+        categoryId: listing?.categoryId || null,
         listingTitle: listing?.title,
         variantTitle: variant?.variantTitle,
         vendorSku: variant?.vendorSku,
         vendorId,
         vendorName: listing?.vendor?.tradeName || listing?.vendor?.legalName || listing?.vendor?.businessName || 'Merchant',
         branchId,
-        branchName: item.branch?.branchName || 'Primary Branch',
+        branchName: item.branch?.name || item.branch?.branchName || 'Primary Branch',
+        thumbnailUrl,
         quantity: Number(item.quantity.toString()),
         unitOfMeasure: variant?.quantityUnit || 'UNIT',
         isWeighted: Boolean(variant?.isWeighted),
         addedPrice: Number(item.addedPrice.toString()),
         currentPrice: Number(currentPrice.toString()),
+        mrp: variant?.mrp !== undefined && variant?.mrp !== null ? Number(variant.mrp.toString()) : null,
         currency: item.currency,
         totalPrice: Number(itemTotal.toFixed(2)),
         isPriceChanged,
@@ -331,6 +375,9 @@ class CartRepository {
       id: cart.id,
       userId: cart.userId,
       status: cart.status,
+      cartType: cart.cartType || 'PERSONAL',
+      appliedCouponCode: cart.appliedCouponCode || null,
+      appliedCouponCampaignId: cart.appliedCouponCampaignId || null,
       lastActivityAt: cart.lastActivityAt,
       expiresAt: cart.expiresAt,
       totalItemsCount: lineItems.reduce((acc, it) => acc + (it.isWeighted ? 1 : Math.ceil(it.quantity)), 0),
@@ -382,7 +429,7 @@ class CartRepository {
       },
     });
 
-    if (!variant || !variant.isActive || variant.listing.listingStatus !== 'ACTIVE') {
+    if (!variant || !variant.isActive || !SELLABLE_LISTING_STATUSES.includes(variant.listing?.listingStatus)) {
       throw new AppError('The requested product variant is unavailable or inactive', 400, ErrorCodes.BAD_REQUEST);
     }
 
@@ -610,10 +657,42 @@ class CartRepository {
 
     await this.prisma.cart.update({
       where: { id: cartId },
-      data: { lastActivityAt: new Date() },
+      data: {
+        appliedCouponCode: null,
+        appliedCouponCampaignId: null,
+        lastActivityAt: new Date(),
+      },
     });
 
     return { success: true, cleared: true };
+  }
+
+  /**
+   * Persist validated coupon selection onto an active cart.
+   */
+  async applyCoupon({ cartId, couponCode, campaignId = null }) {
+    return this.prisma.cart.update({
+      where: { id: cartId },
+      data: {
+        appliedCouponCode: couponCode ? String(couponCode).trim().toUpperCase() : null,
+        appliedCouponCampaignId: campaignId || null,
+        lastActivityAt: new Date(),
+      },
+    });
+  }
+
+  /**
+   * Remove coupon selection from an active cart.
+   */
+  async clearCoupon(cartId) {
+    return this.prisma.cart.update({
+      where: { id: cartId },
+      data: {
+        appliedCouponCode: null,
+        appliedCouponCampaignId: null,
+        lastActivityAt: new Date(),
+      },
+    });
   }
 
   /**
@@ -682,7 +761,7 @@ class CartRepository {
           listingVariantId: gItem.listingVariantId,
           title: variant?.variantTitle || variant?.listing?.title,
           vendorName: variant?.listing?.vendor?.tradeName || variant?.listing?.vendor?.legalName || variant?.listing?.vendor?.businessName,
-          branchName: gItem.branch?.branchName,
+          branchName: gItem.branch?.name || gItem.branch?.branchName,
           status: 'CONFLICT',
           guestQuantity: Number(gItem.quantity.toString()),
           existingUserQuantity: Number(existing.quantity.toString()),
@@ -695,7 +774,7 @@ class CartRepository {
           listingVariantId: gItem.listingVariantId,
           title: variant?.variantTitle || variant?.listing?.title,
           vendorName: variant?.listing?.vendor?.tradeName || variant?.listing?.vendor?.legalName || variant?.listing?.vendor?.businessName,
-          branchName: gItem.branch?.branchName,
+          branchName: gItem.branch?.name || gItem.branch?.branchName,
           status: 'NEW_FROM_GUEST',
           guestQuantity: Number(gItem.quantity.toString()),
           existingUserQuantity: 0,

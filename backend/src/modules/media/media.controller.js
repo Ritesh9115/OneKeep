@@ -45,6 +45,23 @@ class MediaController {
     }
   }
 
+  async directUpload(req, res, next) {
+    try {
+      const vendorId = req.vendorId || req.body?.vendorId || null;
+      const asset = await this.mediaService.directUpload({
+        ...(req.body || {}),
+        vendorId,
+        uploadedByUserId: req.auth ? req.auth.userId : (req.user?.id || null),
+      });
+      return res.status(201).json({
+        status: 'success',
+        data: asset,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async getAsset(req, res, next) {
     try {
       const { assetId } = req.params;

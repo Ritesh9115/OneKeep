@@ -11,6 +11,7 @@ const { ErrorCodes } = require('../shared/errors/constants');
 const {
   NOTIFICATION_CHANNELS,
   NOTIFICATION_CATEGORIES,
+  EXTENDED_NOTIFICATION_CATEGORIES,
 } = require('../shared/constants/notificationEvents');
 
 class NotificationService {
@@ -130,7 +131,7 @@ class NotificationService {
   /**
    * Retrieve notification preferences across all channels and categories (API-NOT-06).
    */
-  async getPreferences(userContext = {}) {
+  async getPreferences(userContext = {}, options = {}) {
     if (!userContext.id) {
       throw new AppError('Authentication required to access preferences', 401, ErrorCodes.UNAUTHORIZED);
     }
@@ -142,8 +143,12 @@ class NotificationService {
     }
 
     // Default matrix across all valid channels and categories
+    const includeExtended = Boolean(options?.includeExtended);
     const channels = Object.values(NOTIFICATION_CHANNELS);
-    const categories = Object.values(NOTIFICATION_CATEGORIES);
+    const categoryPool = includeExtended
+      ? (EXTENDED_NOTIFICATION_CATEGORIES || NOTIFICATION_CATEGORIES)
+      : NOTIFICATION_CATEGORIES;
+    const categories = Object.values(categoryPool);
 
     const preferences = [];
     for (const channel of channels) {

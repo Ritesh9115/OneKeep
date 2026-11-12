@@ -1,39 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, Sparkles, Users } from 'lucide-react';
+import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight, AlertCircle, Tag } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { checkoutService } from '../../services/api/checkoutService';
 import { useAuth } from '../../context/AuthContext';
+import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
+import { OverlayPortal } from '../ui/OverlayPortal';
+import { SafeImage } from '../ui/ProductPlaceholder';
 
 export const CartDrawer = () => {
   const navigate = useNavigate();
-  const { cart, isOpen, closeCart, updateQuantity, removeItem, clearCart, isLoading } = useCart();
+  const { cart, isOpen, closeCart, updateQuantity, removeItem, clearCart, isLoading, error, clearError } = useCart();
   const { t } = useLanguage();
   const { isAuthenticated, openAuthModal } = useAuth();
 
-  const [isQuoting, setIsQuoting] = useState(false);
-  const [quote, setQuote] = useState(null);
-  const [checkoutStep, setCheckoutStep] = useState('cart');
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const orig = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') closeCart();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.body.style.overflow = orig;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, closeCart]);
+  const { zIndex } = useBodyScrollLock(isOpen, closeCart);
 
   if (!isOpen) return null;
 
   const handleProceedToCheckout = () => {
     if (!isAuthenticated) {
+      closeCart();
       openAuthModal();
       return;
     }
@@ -42,16 +29,24 @@ export const CartDrawer = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" aria-labelledby="cart-drawer-title" role="dialog" aria-modal="true">
-      {/* Backdrop */}
+    <OverlayPortal>
       <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
-        onClick={closeCart}
-        aria-hidden="true"
-      />
+        className="fixed inset-0 overflow-hidden"
+        style={{ zIndex }}
+        data-lenis-prevent
+        aria-labelledby="cart-drawer-title"
+        role="dialog"
+        aria-modal="true"
+      >
+        {/* Backdrop */}
+        <div
+          className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
+          onClick={closeCart}
+          aria-hidden="true"
+        />
 
-      <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-md bg-surface-card border-l border-surface-line shadow-2xl flex flex-col">
+        <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
+          <div className="w-screen max-w-md bg-surface-card border-l border-surface-line shadow-2xl flex flex-col">
           {/* Header */}
           <div className="p-5 border-b border-surface-line flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -59,7 +54,7 @@ export const CartDrawer = () => {
                 <ShoppingBag className="h-4 w-4" />
               </div>
               <h2 id="cart-drawer-title" className="font-display font-bold text-lg text-surface-ink">
-                {checkoutStep === 'cart' ? t.cart.title : 'Checkout Review'}
+                {t.cart.title}
               </h2>
               <span className="px-2 py-0.5 rounded-full bg-surface-bg2 text-surface-muted text-xs font-semibold">
                 {cart.itemCount}
@@ -75,7 +70,19 @@ export const CartDrawer = () => {
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
+            {error && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 dark:text-red-400 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+                <button onClick={clearError} className="text-[11px] font-bold underline">
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             {cart.items.length === 0 ? (
               <div className="py-16 text-center space-y-4">
                 <div className="w-16 h-16 mx-auto rounded-full bg-surface-bg2 flex items-center justify-center text-surface-muted">
@@ -89,20 +96,8 @@ export const CartDrawer = () => {
                   Explore Neighbourhood Shops
                 </button>
               </div>
-            ) : checkoutStep === 'cart' ? (
+            ) : (
               <>
-                {/* Group Shopping Badge */}
-                <div className="p-3 rounded-2xl bg-surface-bg2 border border-surface-line flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 text-surface-ink font-medium">
-                    <Users className="h-4 w-4 text-brand-orange" />
-                    <span>Shopping for an event or party?</span>
-                  </div>
-                  <span className="text-[11px] font-semibold text-brand-orange hover:underline cursor-pointer">
-                    Group Cart
-                  </span>
-                </div>
-
-                {/* Items List */}
                 <div className="space-y-3">
                   {cart.items.map((item) => {
                     const title = item.title || item.variant?.listing?.title || item.variant?.title || 'Product';
@@ -110,24 +105,21 @@ export const CartDrawer = () => {
                     const thumb =
                       item.thumbnailUrl ||
                       item.variant?.listing?.media?.[0]?.mediaAsset?.thumbnailUrl ||
-                      item.variant?.listing?.media?.[0]?.mediaAsset?.url;
+                      item.variant?.listing?.media?.[0]?.mediaAsset?.url ||
+                      null;
 
                     return (
                       <div
                         key={item.id}
                         className="p-3.5 rounded-2xl border border-surface-line bg-surface-bg/50 flex gap-3.5 items-center group transition-colors hover:border-surface-ink/30"
                       >
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt=""
-                            className="w-16 h-16 rounded-xl object-cover border border-surface-line flex-none"
-                          />
-                        ) : (
-                          <div className="w-16 h-16 rounded-xl bg-surface-bg2 flex-none flex items-center justify-center font-display font-bold text-surface-muted">
-                            {title.charAt(0)}
-                          </div>
-                        )}
+                        <SafeImage
+                          src={thumb}
+                          alt={title}
+                          placeholderType="product"
+                          className="w-16 h-16 rounded-xl object-cover border border-surface-line flex-none"
+                          placeholderClassName="w-16 h-16 rounded-xl flex-none"
+                        />
 
                         <div className="flex-1 min-w-0">
                           <p className="text-xs font-semibold text-surface-ink truncate">{title}</p>
@@ -138,7 +130,7 @@ export const CartDrawer = () => {
                         {/* Quantity Controls */}
                         <div className="flex items-center gap-1.5 bg-surface-card border border-surface-line rounded-full px-2 py-1">
                           <button
-                            onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                            onClick={() => updateQuantity(item.id, item.quantity - 1).catch(() => {})}
                             disabled={isLoading}
                             className="w-5 h-5 flex items-center justify-center text-surface-muted hover:text-surface-ink disabled:opacity-40"
                             aria-label="Decrease quantity"
@@ -149,7 +141,7 @@ export const CartDrawer = () => {
                             {item.quantity}
                           </span>
                           <button
-                            onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                            onClick={() => updateQuantity(item.id, item.quantity + 1).catch(() => {})}
                             disabled={isLoading}
                             className="w-5 h-5 flex items-center justify-center text-surface-muted hover:text-surface-ink disabled:opacity-40"
                             aria-label="Increase quantity"
@@ -159,8 +151,9 @@ export const CartDrawer = () => {
                         </div>
 
                         <button
-                          onClick={() => removeItem(item.id)}
-                          className="text-surface-muted hover:text-red-500 p-1 transition-colors"
+                          onClick={() => removeItem(item.id).catch(() => {})}
+                          disabled={isLoading}
+                          className="text-surface-muted hover:text-red-500 p-1 transition-colors disabled:opacity-40"
                           aria-label="Remove item"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -171,77 +164,65 @@ export const CartDrawer = () => {
                 </div>
 
                 <div className="pt-2 flex justify-between items-center text-xs text-surface-muted">
-                  <button onClick={clearCart} className="hover:text-red-500 underline transition-colors">
+                  <button
+                    onClick={() => clearCart().catch(() => {})}
+                    className="hover:text-red-500 underline transition-colors"
+                  >
                     Clear cart
                   </button>
                   <span>Prices verified against live stock</span>
                 </div>
               </>
-            ) : (
-              /* Checkout Review Step */
-              <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-surface-bg2 border border-surface-line space-y-3">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-surface-muted">Subtotal</span>
-                    <span className="font-semibold text-surface-ink">₹{quote?.subtotal || cart.subtotal}</span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-surface-muted">Estimated Delivery</span>
-                    <span className="font-semibold text-surface-ink">₹{quote?.deliveryFee ?? 30}</span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="text-surface-muted">Taxes & Packaging</span>
-                    <span className="font-semibold text-surface-ink">₹{quote?.tax ?? 0}</span>
-                  </div>
-                  <div className="border-t border-surface-line pt-2 flex justify-between text-sm font-bold text-surface-ink">
-                    <span>Total Amount</span>
-                    <span className="text-brand-orange">
-                      ₹{quote?.total ?? (quote ? quote.subtotal + 30 : cart.subtotal + 30)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-2xl border border-brand-orange/30 bg-brand-orange/5 text-xs space-y-1">
-                  <p className="font-semibold text-brand-orange flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    5-Minute Stock Reservation Active
-                  </p>
-                  <p className="text-surface-muted">
-                    Prices and delivery fees are calculated authoritatively by WYNKIE's backend.
-                  </p>
-                </div>
-
-                <button
-                  onClick={() => setCheckoutStep('cart')}
-                  className="text-xs font-semibold text-surface-muted hover:text-surface-ink underline"
-                >
-                  ← Edit cart items
-                </button>
-              </div>
             )}
           </div>
 
           {/* Footer */}
           {cart.items.length > 0 && (
             <div className="p-5 border-t border-surface-line bg-surface-card space-y-3">
+              {cart.appliedCouponCode && (
+                <div className="flex justify-between items-center text-xs text-emerald-600 dark:text-emerald-400">
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>Promo ({cart.appliedCouponCode})</span>
+                  </span>
+                  <span className="font-bold">
+                    {Number(cart.discountAmount || 0) > 0
+                      ? `-₹${Number(cart.discountAmount).toLocaleString('en-IN')}`
+                      : 'Applied'}
+                  </span>
+                </div>
+              )}
+
               <div className="flex justify-between items-baseline">
                 <span className="text-sm font-medium text-surface-muted">{t.cart.subtotal}</span>
                 <span className="font-display font-bold text-xl text-surface-ink">₹{cart.subtotal}</span>
               </div>
 
-              <button
-                onClick={handleProceedToCheckout}
-                disabled={isLoading}
-                className="w-full h-12 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white font-semibold text-sm shadow-md transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
-              >
-                <span>{t.cart.checkout}</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeCart();
+                    navigate('/cart');
+                  }}
+                  className="px-4 h-12 rounded-full border border-surface-line bg-surface-bg text-surface-ink font-semibold text-xs hover:border-surface-ink/40 transition-colors shrink-0"
+                >
+                  View Cart &amp; Coupons
+                </button>
+                <button
+                  onClick={handleProceedToCheckout}
+                  disabled={isLoading || cart.hasAvailabilityIssues}
+                  className="flex-1 h-12 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white font-semibold text-sm shadow-md transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+                >
+                  <span>{t.cart.checkout}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
+          </div>
         </div>
       </div>
-    </div>
+    </OverlayPortal>
   );
 };
-

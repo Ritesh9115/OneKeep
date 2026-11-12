@@ -5,6 +5,12 @@
 
 const { Prisma } = require('@prisma/client');
 const crypto = require('crypto');
+const {
+  toPaise,
+  fromPaise,
+  allocateEqualPaise,
+  allocateProportionalPaise,
+} = require('../shared/utils/money');
 
 class OrderRepository {
   /**
@@ -73,12 +79,74 @@ class OrderRepository {
       vendorBranchGroups.get(groupKey).items.push(item);
     }
 
-    // Apportion delivery fee across vendor orders using integer minor units (paise)
-    // Guarantees sum of child orders strictly equals master total without rounding leakage (Audit Priority 2.9)
-    const vendorCount = vendorBranchGroups.size;
-    const totalDeliveryPaise = Math.round(Number(session.deliveryFeeAmount) * 100);
-    const basePaisePerVendor = Math.floor(totalDeliveryPaise / vendorCount);
-    let remainderPaise = totalDeliveryPaise % vendorCount;
+    // Apportion delivery fee, packaging fees, and coupon discounts across vendor orders using integer minor units (paise)
+    // Guarantees sum of child orders strictly equals master total without rounding leakage (Audit Priority 2.9 & Appendix D)
+    const groupList = Array.from(vendorBranchGroups.values());
+    const vendorCount = groupList.length;
+
+    const deliveryPaiseSplits = allocateEqualPaise(toPaise(session.deliveryFeeAmount), vendorCount);
+    const groupSubtotalsPaise = groupList.map((group) =>
+      group.items.reduce((sum, item) => sum + toPaise(item.subtotalAmount), 0)
+    );
+
+    const sessionPackagingFee = new Prisma.Decimal(session.packagingFeeAmount || 0);
+    const sessionPlatformFee = new Prisma.Decimal(session.platformFeeAmount || 0);
+    const sessionVendorDiscount = new Prisma.Decimal(session.vendorDiscountAmount || 0);
+    const sessionPlatformDiscount = new Prisma.Decimal(session.platformCouponDiscount || 0);
+    const sessionDiscount = new Prisma.Decimal(session.discountAmount || 0);
+
+    const packagingTotalPaise = toPaise(sessionPackagingFee);
+    const vendorDiscountTotalPaise = toPaise(sessionVendorDiscount);
+    const effectivePlatformDiscount =
+      sessionPlatformDiscount.gt(0)
+        ? sessionPlatformDiscount
+        : sessionVendorDiscount.eq(0) && sessionDiscount.gt(0)
+        ? sessionDiscount
+        : new Prisma.Decimal(0);
+    const platformDiscountTotalPaise = toPaise(effectivePlatformDiscount);
+
+    // Check whether checkout pricingBreakdownJson recorded exact per-vendor-branch breakdowns
+    const breakdownQuotes = Array.isArray(session.pricingBreakdownJson?.vendorQuotes)
+      ? session.pricingBreakdownJson.vendorQuotes
+      : null;
+
+    let packagingPaiseSplits = null;
+    let vendorDiscountPaiseSplits = null;
+    let platformDiscountPaiseSplits = null;
+
+    if (breakdownQuotes && breakdownQuotes.length > 0) {
+      const matchedQuotes = groupList.map(
+        (g) => breakdownQuotes.find((q) => q.vendorId === g.vendorId && q.branchId === g.branchId) || null
+      );
+      if (matchedQuotes.every(Boolean)) {
+        const pkgCandidates = matchedQuotes.map((q) =>
+          toPaise(q.packagingFeeAmount ?? q.packagingFee ?? 0)
+        );
+        if (pkgCandidates.reduce((a, b) => a + b, 0) === packagingTotalPaise) {
+          packagingPaiseSplits = pkgCandidates;
+        }
+
+        const vDiscCandidates = matchedQuotes.map((q) => toPaise(q.vendorDiscountAmount || 0));
+        if (vDiscCandidates.reduce((a, b) => a + b, 0) === vendorDiscountTotalPaise) {
+          vendorDiscountPaiseSplits = vDiscCandidates;
+        }
+
+        const pDiscCandidates = matchedQuotes.map((q) => toPaise(q.platformCouponDiscount || 0));
+        if (pDiscCandidates.reduce((a, b) => a + b, 0) === platformDiscountTotalPaise) {
+          platformDiscountPaiseSplits = pDiscCandidates;
+        }
+      }
+    }
+
+    if (!packagingPaiseSplits) {
+      packagingPaiseSplits = allocateProportionalPaise(packagingTotalPaise, groupSubtotalsPaise);
+    }
+    if (!vendorDiscountPaiseSplits) {
+      vendorDiscountPaiseSplits = allocateProportionalPaise(vendorDiscountTotalPaise, groupSubtotalsPaise);
+    }
+    if (!platformDiscountPaiseSplits) {
+      platformDiscountPaiseSplits = allocateProportionalPaise(platformDiscountTotalPaise, groupSubtotalsPaise);
+    }
 
     // 4. Create Master Customer Order
     const customerOrder = await client.customerOrder.create({
@@ -92,10 +160,17 @@ class OrderRepository {
         billingAddressSnapshot: session.billingAddress ? JSON.parse(JSON.stringify(session.billingAddress)) : null,
         subtotalAmount: session.subtotalAmount,
         deliveryFeeAmount: session.deliveryFeeAmount,
+        packagingFeeAmount: sessionPackagingFee,
+        platformFeeAmount: sessionPlatformFee,
         taxAmount: session.taxAmount,
-        discountAmount: session.discountAmount,
+        vendorDiscountAmount: sessionVendorDiscount,
+        platformCouponDiscount: sessionPlatformDiscount,
+        discountAmount: sessionDiscount,
         totalAmount: session.totalAmount,
         currency: session.currency,
+        appliedCouponCampaignId: session.appliedCouponCampaignId || null,
+        appliedCouponGrantId: session.appliedCouponGrantId || null,
+        couponCodeSnapshot: session.appliedCouponCode || null,
         paymentStatus: 'PENDING',
         orderStatus: 'PLACED',
       },
@@ -103,7 +178,8 @@ class OrderRepository {
 
     // 5. Create Child Vendor Orders for each Vendor/Branch
     let subOrderIndex = 1;
-    for (const [, group] of vendorBranchGroups) {
+    for (let groupIdx = 0; groupIdx < groupList.length; groupIdx++) {
+      const group = groupList[groupIdx];
       // Validate cross-tenant branch integrity in application code (Audit Priority 3.11)
       if (client.vendorBranch) {
         const branch = await client.vendorBranch.findUnique({
@@ -118,10 +194,11 @@ class OrderRepository {
 
       const vendorOrderNumber = `${orderNumber}-V${subOrderIndex++}`;
 
-      // Allocate integer minor units (paise) with remainder distribution
-      const vendorDeliveryPaise = basePaisePerVendor + (remainderPaise > 0 ? 1 : 0);
-      if (remainderPaise > 0) remainderPaise--;
-      const splitDeliveryFee = new Prisma.Decimal((vendorDeliveryPaise / 100).toFixed(2));
+      const splitDeliveryFee = fromPaise(deliveryPaiseSplits[groupIdx]);
+      const vendorPackagingFee = fromPaise(packagingPaiseSplits[groupIdx]);
+      const vendorVendorDiscount = fromPaise(vendorDiscountPaiseSplits[groupIdx]);
+      const vendorPlatformDiscount = fromPaise(platformDiscountPaiseSplits[groupIdx]);
+      const vendorTotalDiscount = vendorVendorDiscount.add(vendorPlatformDiscount);
 
       let vendorSubtotal = new Prisma.Decimal(0);
       let vendorTax = new Prisma.Decimal(0);
@@ -147,12 +224,32 @@ class OrderRepository {
         });
       }
 
-      // Standard platform commission: 10% on item subtotal
+      // Standard platform commission: 10% on net merchant merchandise base (Appendix D)
+      // - Vendor-funded discounts reduce vendor payout / commissionable base
+      // - Platform-funded promotional coupons do NOT penalize vendor payout
       const commissionRate = new Prisma.Decimal(0.1000);
-      const commissionAmount = vendorSubtotal.mul(commissionRate);
-      const vendorTotal = vendorSubtotal.add(splitDeliveryFee).add(vendorTax);
-      // Net vendor payout = subtotal - platform commission + tax (delivery fee belongs to 3PL delivery liability)
-      const vendorPayoutAmount = vendorSubtotal.sub(commissionAmount).add(vendorTax);
+      let commissionAmount;
+      let vendorTotal;
+      let vendorPayoutAmount;
+
+      if (vendorPackagingFee.eq(0) && vendorVendorDiscount.eq(0) && vendorPlatformDiscount.eq(0)) {
+        commissionAmount = vendorSubtotal.mul(commissionRate);
+        vendorTotal = vendorSubtotal.add(splitDeliveryFee).add(vendorTax);
+        vendorPayoutAmount = vendorSubtotal.sub(commissionAmount).add(vendorTax);
+      } else {
+        const rawBase = vendorSubtotal.sub(vendorVendorDiscount);
+        const commissionBase = rawBase.lt(0) ? new Prisma.Decimal(0) : rawBase;
+        commissionAmount = fromPaise(Math.round(toPaise(commissionBase.mul(commissionRate))));
+        vendorPayoutAmount = commissionBase.sub(commissionAmount).add(vendorTax).add(vendorPackagingFee);
+        if (vendorPayoutAmount.lt(0)) vendorPayoutAmount = new Prisma.Decimal(0);
+
+        vendorTotal = vendorSubtotal
+          .add(splitDeliveryFee)
+          .add(vendorPackagingFee)
+          .add(vendorTax)
+          .sub(vendorTotalDiscount);
+        if (vendorTotal.lt(0)) vendorTotal = new Prisma.Decimal(0);
+      }
 
       const vendorOrder = await client.vendorOrder.create({
         data: {
@@ -162,8 +259,11 @@ class OrderRepository {
           branchId: group.branchId,
           subtotalAmount: vendorSubtotal,
           deliveryFeeAmount: splitDeliveryFee,
+          packagingFeeAmount: vendorPackagingFee,
           taxAmount: vendorTax,
-          discountAmount: new Prisma.Decimal(0),
+          vendorDiscountAmount: vendorVendorDiscount,
+          platformCouponDiscount: vendorPlatformDiscount,
+          discountAmount: vendorTotalDiscount,
           totalAmount: vendorTotal,
           commissionRate,
           commissionAmount,
@@ -413,7 +513,10 @@ class OrderRepository {
       fulfillmentStatus: vendorOrder.fulfillmentStatus,
       subtotalAmount: vendorOrder.subtotalAmount,
       deliveryFeeAmount: vendorOrder.deliveryFeeAmount,
+      packagingFeeAmount: vendorOrder.packagingFeeAmount ?? new Prisma.Decimal(0),
       taxAmount: vendorOrder.taxAmount,
+      vendorDiscountAmount: vendorOrder.vendorDiscountAmount ?? new Prisma.Decimal(0),
+      platformCouponDiscount: vendorOrder.platformCouponDiscount ?? new Prisma.Decimal(0),
       discountAmount: vendorOrder.discountAmount,
       totalAmount: vendorOrder.totalAmount,
       commissionRate: vendorOrder.commissionRate,

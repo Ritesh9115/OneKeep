@@ -11,7 +11,7 @@ import { PlusSquare, Bell } from 'lucide-react';
 export const MobileTopBar = ({
   onOpenCreate,
   onOpenNotifications,
-  unreadNotificationsCount = 2,
+  unreadNotificationsCount = 0,
 }) => {
   const navigate = useNavigate();
 

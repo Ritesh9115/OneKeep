@@ -202,7 +202,12 @@ class SSEManager {
       }
 
       for (const msg of missed) {
-        this.sendEventToClient(res, 'message.created', msg, msg.id);
+        const formatted = {
+          ...msg,
+          isUnsent: Boolean(msg.deletedAt),
+          content: msg.deletedAt ? 'This message was unsent' : msg.messageText,
+        };
+        this.sendEventToClient(res, 'message.created', formatted, msg.id);
       }
     } catch (_) {
       this.sendEventToClient(res, 'stream.resync_required', {
@@ -213,21 +218,34 @@ class SSEManager {
   }
 
   /**
+   * Unregister an SSE client from a tracked client map by key and clientId
+   */
+  _unregisterClientFromMap(clientMap, targetKey, clientId) {
+    const clients = clientMap.get(targetKey);
+    if (!clients) return;
+    for (const client of clients) {
+      if (client.id === clientId) {
+        clients.delete(client);
+        break;
+      }
+    }
+    if (clients.size === 0) {
+      clientMap.delete(targetKey);
+    }
+  }
+
+  /**
    * Unregister an SSE client from a conversation
    */
   unregisterConversationClient(conversationId, clientId) {
-    const clients = this.conversationClients.get(conversationId);
-    if (clients) {
-      for (const client of clients) {
-        if (client.id === clientId) {
-          clients.delete(client);
-          break;
-        }
-      }
-      if (clients.size === 0) {
-        this.conversationClients.delete(conversationId);
-      }
-    }
+    this._unregisterClientFromMap(this.conversationClients, conversationId, clientId);
+  }
+
+  /**
+   * Unregister a user-level SSE client (inbox / notifications)
+   */
+  unregisterUserClient(userId, clientId) {
+    this._unregisterClientFromMap(this.userClients, userId, clientId);
   }
 
   /**
@@ -286,7 +304,7 @@ class SSEManager {
         where: { id: lastEventId },
       });
 
-      if (!lastNotif || lastNotif.userId !== userId) {
+      if (!lastNotif || lastNotif.recipientUserId !== userId) {
         this.sendEventToClient(res, 'stream.resync_required', {
           reason: 'CURSOR_EXPIRED_OR_UNKNOWN',
           lastEventId,
@@ -297,7 +315,7 @@ class SSEManager {
 
       const missed = await db.userNotification.findMany({
         where: {
-          userId,
+          recipientUserId: userId,
           createdAt: { gt: lastNotif.createdAt },
         },
         orderBy: { createdAt: 'asc' },

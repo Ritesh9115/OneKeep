@@ -1,165 +1,261 @@
 // =========================================================================
 // WYNKIE — Authentication & Session API Service
-// Manages OTP authentication, Supabase token exchange, session bootstrap,
-// and profile inspection.
+// Manages Google OAuth (Supabase PKCE), Email/Password sign-in & signup,
+// password recovery, 7+ day persistent rotating session refresh, and SSO.
 // =========================================================================
 
-import { apiRequest, setAuthToken, getAuthToken, ApiError } from './apiClient';
+import {
+  apiRequest,
+  setAuthToken,
+  ApiError,
+  runSerializedSessionRefresh,
+  broadcastAuthSync,
+} from './apiClient';
+import {
+  getSupabaseClient,
+  isSupabaseConfigured,
+  getSupabasePublicUrl,
+  clearSupabaseEphemeralStorage,
+} from '../../lib/supabaseClient';
 
-export function resolveDemoUser(token) {
-  if (token.includes('vendor')) {
-    return {
-      id: 'usr_demo_vendor_1',
-      fullName: 'Rajesh Sharma',
-      name: 'Rajesh Sharma',
-      email: 'rajesh@sharmaelectronics.in',
-      role: 'VENDOR',
-      roles: ['VENDOR'],
-      vendorId: 'vnd_demo_sharma',
-      vendorName: 'Sharma Electronics & Mobile Hub',
-      branchScope: 'Indirapuram Branch (Shop 14, Main Market)',
-      phone: '+91 98765 00001',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&auto=format&fit=crop&q=80',
-    };
+const OAUTH_RETURN_TO_STORAGE_KEY = 'wynkie_oauth_return_to';
+const AUTH_LOOP_PREFIXES = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/callback'];
+
+export function sanitizeReturnTo(raw, fallback = '/') {
+  let candidate = '';
+  if (typeof raw === 'string') {
+    candidate = raw.trim();
+  } else if (raw && typeof raw === 'object' && typeof raw.pathname === 'string') {
+    candidate = `${raw.pathname}${raw.search || ''}${raw.hash || ''}`.trim();
   }
-  if (token.includes('district_admin') || token.includes('district')) {
-    return {
-      id: 'usr_demo_district_admin_1',
-      fullName: 'Amit Singhal',
-      name: 'Amit Singhal',
-      email: 'amit.singhal@wynkie.in',
-      role: 'DISTRICT_ADMIN',
-      roles: ['DISTRICT_ADMIN'],
-      district: 'Noida & Ghaziabad Sector East',
-      branchScope: 'District Zone 102 - Gautam Buddha Nagar',
-      phone: '+91 98765 00003',
-      avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=200&auto=format&fit=crop&q=80',
-    };
+
+  if (!candidate || !candidate.startsWith('/') || candidate.startsWith('//') || candidate.startsWith('/\\')) {
+    return fallback;
   }
-  if (token.includes('core_admin') || token.includes('core')) {
-    return {
-      id: 'usr_demo_core_admin_1',
-      fullName: 'Neha Kapoor',
-      name: 'Neha Kapoor',
-      email: 'neha.kapoor@wynkie.in',
-      role: 'CORE_ADMIN',
-      roles: ['CORE_ADMIN'],
-      branchScope: 'Global Platform Control (Root Tier)',
-      clearance: 'Tier-1 Superadmin',
-      phone: '+91 98765 00004',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-    };
+
+  try {
+    const parsed = new URL(candidate, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') {
+      return fallback;
+    }
+    const normalizedPath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (AUTH_LOOP_PREFIXES.some((prefix) => parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`))) {
+      return fallback;
+    }
+    return normalizedPath || fallback;
+  } catch {
+    return fallback;
   }
-  if (token.includes('customer_care') || token.includes('care') || token.includes('support')) {
-    return {
-      id: 'usr_demo_care_1',
-      fullName: 'Vikram Rathore',
-      name: 'Vikram Rathore',
-      email: 'care@wynkie.in',
-      role: 'CUSTOMER_CARE',
-      roles: ['CUSTOMER_CARE'],
-      branchScope: 'NCR Regional Escalations Desk',
-      phone: '+91 98765 00005',
-      avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=200&auto=format&fit=crop&q=80',
-    };
+}
+
+export function consumeOAuthReturnTo(queryReturnTo = null) {
+  let stored = null;
+  try {
+    stored = sessionStorage.getItem(OAUTH_RETURN_TO_STORAGE_KEY);
+    sessionStorage.removeItem(OAUTH_RETURN_TO_STORAGE_KEY);
+  } catch {
+    // ignore storage unavailability
   }
-  return {
-    id: 'usr_demo_customer_1',
-    fullName: 'Pooja Verma',
-    name: 'Pooja Verma',
-    email: 'pooja.verma@example.com',
-    role: 'CUSTOMER',
-    roles: ['CUSTOMER'],
-    vendorId: null,
-    vendorName: null,
-    branchScope: 'Sector 62, Noida Customer Hub',
-    phone: '+91 98765 43210',
-    avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=200&auto=format&fit=crop&q=80',
-  };
+  return sanitizeReturnTo(queryReturnTo || stored || '/', '/');
 }
 
 export const authService = {
-  /**
-   * Send OTP code to phone number or email address
-   */
-  async sendOtp(identifier, type = null, purpose = 'LOGIN') {
-    const res = await apiRequest('/auth/otp/send', {
-      method: 'POST',
-      body: JSON.stringify({ identifier, type, purpose }),
-    });
-    return res.data;
-  },
+  sanitizeReturnTo,
+  consumeOAuthReturnTo,
 
   /**
-   * Verify OTP and establish authenticated session
+   * Sign in with email and password via Supabase Auth backend verification
    */
-  async verifyOtp({ identifier, otp, purpose = 'LOGIN', displayName = null }) {
-    const res = await apiRequest('/auth/otp/verify', {
+  async loginWithPassword({ email, password, deviceType = 'WEB', deviceLabel = null }) {
+    const res = await apiRequest('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ identifier, otp, purpose, displayName }),
+      skipAuthRefresh: true,
+      body: JSON.stringify({ email, password, deviceType, deviceLabel }),
     });
+    clearSupabaseEphemeralStorage();
     if (res.data?.token) {
       setAuthToken(res.data.token);
+      broadcastAuthSync({
+        type: 'TOKEN_REFRESHED',
+        token: res.data.token,
+        user: res.data.user || null,
+      });
     }
     return res.data;
   },
 
   /**
-   * Request password reset code
+   * Register account with email and password via Supabase Auth backend
    */
-  async requestPasswordReset(email) {
-    const res = await apiRequest('/auth/password/reset-request', {
+  async signupWithPassword({ email, password, displayName = null, phoneNumber = null, deviceType = 'WEB' }) {
+    const res = await apiRequest('/auth/signup', {
       method: 'POST',
+      skipAuthRefresh: true,
+      body: JSON.stringify({ email, password, displayName, phoneNumber, deviceType }),
+    });
+    clearSupabaseEphemeralStorage();
+    if (res.data?.token) {
+      setAuthToken(res.data.token);
+      broadcastAuthSync({
+        type: 'TOKEN_REFRESHED',
+        token: res.data.token,
+        user: res.data.user || null,
+      });
+    }
+    return res.data;
+  },
+
+  /**
+   * Resend signup confirmation link for unverified email accounts
+   */
+  async resendVerificationEmail(email) {
+    const res = await apiRequest('/auth/resend-verification', {
+      method: 'POST',
+      skipAuthRefresh: true,
       body: JSON.stringify({ email }),
     });
     return res.data;
   },
 
   /**
-   * Confirm password reset
+   * Change password for authenticated user (verifies current password)
+   */
+  async changePassword({ currentPassword, newPassword, revokeOtherSessions = true }) {
+    const res = await apiRequest('/auth/password/change', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword, revokeOtherSessions }),
+    });
+    return res.data;
+  },
+
+  /**
+   * Request password reset instructions via email
+   */
+  async requestPasswordReset(email) {
+    const res = await apiRequest('/auth/password/reset-request', {
+      method: 'POST',
+      skipAuthRefresh: true,
+      body: JSON.stringify({ email }),
+    });
+    return res.data;
+  },
+
+  /**
+   * Confirm password reset using 6-digit email verification code
    */
   async confirmPasswordReset(email, otp, newPassword) {
     const res = await apiRequest('/auth/password/reset-confirm', {
       method: 'POST',
+      skipAuthRefresh: true,
       body: JSON.stringify({ email, otp, newPassword }),
     });
     return res.data;
   },
 
   /**
-   * Exchange Supabase access token for backend application session
+   * Complete password reset directly from an active Supabase recovery session
    */
-  async bootstrapSession(supabaseToken) {
+  async completeSupabasePasswordRecovery(newPassword) {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      throw new ApiError('Supabase client is not configured for link-based password recovery.', 'CONFIG_ERROR', 500);
+    }
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      throw new ApiError(error.message || 'Unable to update password', 'VALIDATION_ERROR', 400);
+    }
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch {}
+    clearSupabaseEphemeralStorage();
+    setAuthToken(null);
+    return {
+      success: true,
+      user: data?.user || null,
+      message: 'Password updated successfully. Please sign in with your new password.',
+    };
+  },
+
+  /**
+   * Exchange Supabase OAuth/recovery access token for backend application session &
+   * encrypted HttpOnly refresh cookie (`wynkie_rt`), then purge ephemeral browser Supabase state.
+   */
+  async bootstrapSession(supabaseToken, refreshToken = null) {
     setAuthToken(supabaseToken);
     try {
       const res = await apiRequest('/auth/session/bootstrap', {
         method: 'POST',
+        skipAuthRefresh: true,
         headers: {
           Authorization: `Bearer ${supabaseToken}`,
         },
+        body: JSON.stringify({
+          deviceType: 'WEB',
+          ...(refreshToken ? { refreshToken } : {}),
+        }),
+      });
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        try {
+          await supabase.auth.signOut({ scope: 'local' });
+        } catch {}
+      }
+      clearSupabaseEphemeralStorage();
+      broadcastAuthSync({
+        type: 'TOKEN_REFRESHED',
+        token: supabaseToken,
+        user: res.data?.user || null,
       });
       return res.data;
     } catch (err) {
-      if (typeof supabaseToken === 'string' && supabaseToken.startsWith('demo_')) {
-        return resolveDemoUser(supabaseToken);
-      }
       setAuthToken(null);
       throw err;
     }
   },
 
   /**
+   * Single authoritative session refresh endpoint (`POST /api/v1/auth/refresh`),
+   * backed exclusively by the HttpOnly encrypted cookie (`wynkie_rt`) and serialized
+   * across browser tabs via Web Locks + BroadcastChannel to prevent rotation races.
+   */
+  async refreshSession() {
+    const result = await runSerializedSessionRefresh(async () => {
+      const res = await apiRequest('/auth/refresh', {
+        method: 'POST',
+        skipAuthRefresh: true,
+      });
+      if (res.data?.token) {
+        setAuthToken(res.data.token);
+        broadcastAuthSync({
+          type: 'TOKEN_REFRESHED',
+          token: res.data.token,
+          user: res.data.user || null,
+        });
+      }
+      return res.data;
+    });
+
+    if (result?.adoptedFromPeerTab) {
+      const me = await this.getMe(undefined, { skipAuthRefresh: true });
+      return {
+        success: true,
+        token: result.token,
+        user: me,
+      };
+    }
+
+    return result;
+  },
+
+  /**
    * Fetch current authenticated user profile
    */
-  async getMe(signal) {
-    const token = getAuthToken();
-    if (typeof token === 'string' && token.startsWith('demo_')) {
-      return resolveDemoUser(token);
-    }
+  async getMe(signal, options = {}) {
     try {
       const res = await apiRequest('/auth/me', {
         method: 'GET',
         signal,
+        ...options,
       });
       return res.data;
     } catch (err) {
@@ -171,13 +267,192 @@ export const authService = {
   },
 
   /**
-   * Terminate current session
+   * List active device sessions for the authenticated user
+   */
+  async listSessions(signal) {
+    const res = await apiRequest('/auth/sessions', {
+      method: 'GET',
+      signal,
+    });
+    return res.data?.sessions || [];
+  },
+
+  /**
+   * Revoke an individual device session
+   */
+  async revokeSession(sessionId) {
+    const res = await apiRequest(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+    return res.data;
+  },
+
+  /**
+   * Revoke all other active device sessions except current
+   */
+  async revokeOtherSessions() {
+    const res = await apiRequest('/auth/sessions/revoke-others', {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  /**
+   * Terminate current session (backend + Supabase browser client)
    */
   async logout() {
     try {
-      await apiRequest('/auth/logout', { method: 'POST' });
+      await apiRequest('/auth/logout', { method: 'POST', skipAuthRefresh: true });
+    } catch {
+      // Proceed to clear local client session even if token already expired
     } finally {
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        try {
+          await supabase.auth.signOut({ scope: 'local' });
+        } catch {}
+      }
+      try {
+        sessionStorage.removeItem(OAUTH_RETURN_TO_STORAGE_KEY);
+      } catch {}
+      clearSupabaseEphemeralStorage();
       setAuthToken(null);
+      broadcastAuthSync({ type: 'LOGOUT' });
     }
   },
+
+  /**
+   * Terminate all device sessions including current
+   */
+  async logoutAll() {
+    try {
+      const res = await apiRequest('/auth/logout-all', { method: 'POST', skipAuthRefresh: true });
+      return res.data;
+    } finally {
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        try {
+          await supabase.auth.signOut({ scope: 'global' });
+        } catch {}
+      }
+      try {
+        sessionStorage.removeItem(OAUTH_RETURN_TO_STORAGE_KEY);
+      } catch {}
+      clearSupabaseEphemeralStorage();
+      setAuthToken(null);
+      broadcastAuthSync({ type: 'LOGOUT' });
+    }
+  },
+
+  /**
+   * Issue short-lived portal SSO handoff token & destination URL for verified
+   * vendor or approved delivery partner accounts.
+   */
+  async issuePortalSsoHandoff(targetPortal = 'VENDOR') {
+    const res = await apiRequest('/auth/sso-handoff', {
+      method: 'POST',
+      body: JSON.stringify({ targetPortal }),
+    });
+    return res.data;
+  },
+
+  /**
+   * Query backend for live public auth provider readiness (e.g. Google OAuth on Supabase)
+   * Fails closed safely so client never hardcodes secrets or navigates blindly.
+   */
+  async getAuthProviders() {
+    try {
+      const res = await apiRequest('/auth/providers', {
+        method: 'GET',
+        skipAuthRefresh: true,
+      });
+      return res.data || null;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Resolve Google OAuth readiness without relying on premature or misleading fallbacks.
+   */
+  resolveGoogleAuthorizeConfig(providerInfo = null) {
+    const backendEnabled = Boolean(
+      providerInfo?.google?.enabled && providerInfo?.google?.authorizeUrlBase
+    );
+    const supabaseUrl = getSupabasePublicUrl() || (import.meta.env.VITE_SUPABASE_URL || null);
+    const envEnabled = Boolean(
+      import.meta.env.VITE_ENABLE_GOOGLE_AUTH === 'true' &&
+      isSupabaseConfigured()
+    );
+
+    const baseUrl = providerInfo?.google?.authorizeUrlBase || (envEnabled ? supabaseUrl : null);
+    const enabled = backendEnabled || (providerInfo == null && envEnabled);
+    return {
+      enabled: Boolean(enabled && baseUrl),
+      authorizeUrlBase: baseUrl ? String(baseUrl).replace(/\/+$/, '') : null,
+      clientConfigured: isSupabaseConfigured(),
+      reason: providerInfo?.google?.reason || (!baseUrl ? 'GOOGLE_PROVIDER_NOT_CONFIGURED' : null),
+    };
+  },
+
+  /**
+   * Initiate real Google OAuth login using official @supabase/supabase-js PKCE flow.
+   */
+  async signInWithGoogle({ returnTo = '/', providerInfo = null } = {}) {
+    const info = providerInfo || (await this.getAuthProviders());
+    const config = this.resolveGoogleAuthorizeConfig(info);
+
+    if (!config.enabled) {
+      const reasonMsg =
+        config.reason === 'GOOGLE_PROVIDER_DISABLED_IN_SUPABASE'
+          ? 'Google Sign-In is not enabled in the Supabase authentication dashboard yet. Please continue with Email & Password.'
+          : config.reason === 'SUPABASE_SETTINGS_UNREACHABLE' || config.reason === 'SUPABASE_SETTINGS_UNAVAILABLE'
+          ? 'Unable to verify Google Sign-In readiness right now. Please try Email & Password or retry shortly.'
+          : 'Google Sign-In is not configured on this environment yet. Please continue with Email & Password.';
+      throw new ApiError(reasonMsg, config.reason || 'GOOGLE_DISABLED', 400);
+    }
+
+    const safeReturnTo = sanitizeReturnTo(returnTo, '/');
+    try {
+      sessionStorage.setItem(OAUTH_RETURN_TO_STORAGE_KEY, safeReturnTo);
+    } catch {}
+
+    const callbackUrl = `${window.location.origin}/auth/callback?returnTo=${encodeURIComponent(safeReturnTo)}`;
+    const supabase = getSupabaseClient();
+
+    if (supabase) {
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: callbackUrl,
+          queryParams: {
+            prompt: 'select_account',
+          },
+        },
+      });
+      if (error) {
+        throw new ApiError(error.message || 'Unable to start Google Sign-In.', 'OAUTH_ERROR', 400);
+      }
+      if (data?.url && typeof window !== 'undefined') {
+        window.location.assign(data.url);
+      }
+      return data;
+    }
+
+    // Standard authorize redirect only if browser client env vars weren't supplied at build time
+    if (config.authorizeUrlBase) {
+      window.location.assign(
+        `${config.authorizeUrlBase}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(callbackUrl)}`
+      );
+      return { url: config.authorizeUrlBase };
+    }
+
+    throw new ApiError(
+      'Google Sign-In requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY configuration.',
+      'SUPABASE_CLIENT_NOT_CONFIGURED',
+      500
+    );
+  },
 };
+
+export default authService;

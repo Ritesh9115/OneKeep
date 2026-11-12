@@ -121,7 +121,15 @@ class CheckoutRepository {
     billingAddressId = null,
     items,
     deliveryFeeAmount = 0,
+    packagingFeeAmount = 0,
+    platformFeeAmount = 0,
+    vendorDiscountAmount = 0,
+    platformCouponDiscount = 0,
     discountAmount = 0,
+    appliedCouponCampaignId = null,
+    appliedCouponGrantId = null,
+    appliedCouponCode = null,
+    pricingBreakdownJson = null,
     ttlMinutes = 15,
     tx = null,
   }) {
@@ -137,19 +145,34 @@ class CheckoutRepository {
     const effectiveTtl = Math.min(Math.max(1, ttlMinutes || 15), MAX_TTL_MINUTES);
     const expiresAt = new Date(Date.now() + effectiveTtl * 60 * 1000);
 
-    const deliveryFeeDecimal = new Prisma.Decimal(deliveryFeeAmount);
-    const discountDecimal = new Prisma.Decimal(discountAmount);
+    const deliveryFeeDecimal = new Prisma.Decimal(deliveryFeeAmount || 0);
+    const packagingFeeDecimal = new Prisma.Decimal(packagingFeeAmount || 0);
+    const platformFeeDecimal = new Prisma.Decimal(platformFeeAmount || 0);
+    const vendorDiscountDecimal = new Prisma.Decimal(vendorDiscountAmount || 0);
+    const platformCouponDecimal = new Prisma.Decimal(platformCouponDiscount || 0);
+    const discountDecimal = new Prisma.Decimal(discountAmount || 0);
 
-    if (deliveryFeeDecimal.lt(0) || discountDecimal.lt(0)) {
+    if (
+      deliveryFeeDecimal.lt(0) ||
+      packagingFeeDecimal.lt(0) ||
+      platformFeeDecimal.lt(0) ||
+      vendorDiscountDecimal.lt(0) ||
+      platformCouponDecimal.lt(0) ||
+      discountDecimal.lt(0)
+    ) {
       throw new Error('Delivery fee and discount amounts cannot be negative');
     }
 
+    const approvedCouponSum = vendorDiscountDecimal.add(platformCouponDecimal);
+
     // Do not accept arbitrary client discounts without an approved promotion/coupon (Audit Priority 2.9)
-    if (discountDecimal.gt(0)) {
+    if (discountDecimal.gt(0) && !appliedCouponCampaignId && approvedCouponSum.eq(0)) {
       throw new Error(
         'Unsupported discount: arbitrary client-provided discounts are not permitted without an approved promotion code'
       );
     }
+
+    const effectiveDiscountDecimal = approvedCouponSum.gt(0) ? approvedCouponSum : discountDecimal;
 
     // 1. Fetch live listing variants from database to guarantee server-side pricing
     let subtotalDecimal = new Prisma.Decimal(0);
@@ -165,7 +188,7 @@ class CheckoutRepository {
       const variant = await client.listingVariant.findUnique({
         where: { id: item.listingVariantId },
         include: {
-          listing: { select: { title: true, vendorId: true } },
+          listing: { select: { id: true, title: true, vendorId: true, listingStatus: true } },
         },
       });
 
@@ -173,11 +196,15 @@ class CheckoutRepository {
         throw new Error(`Variant ${item.listingVariantId} is inactive or not found`);
       }
 
+      if (variant.listing?.listingStatus && !['ACTIVE', 'PUBLISHED'].includes(variant.listing.listingStatus)) {
+        throw new Error(`Listing for variant ${item.listingVariantId} is not currently sellable`);
+      }
+
       let unitPrice = variant.sellingPrice;
       const selectedOptionsSnapshot = item.selectedOptions || null;
 
       // Check restaurant menu item availability & modifier additions (Part 9 / MOD-09)
-      if (client.restaurantMenuItem) {
+      if (client.restaurantMenuItem && variant.listing?.id) {
         const restaurantMenuItem = await client.restaurantMenuItem.findFirst({
           where: { listingId: variant.listing.id },
           include: {
@@ -254,8 +281,13 @@ class CheckoutRepository {
       });
     }
 
-    // Mathematical invariant: total = subtotal + delivery + tax - discount
-    let totalDecimal = subtotalDecimal.add(deliveryFeeDecimal).add(taxDecimal).sub(discountDecimal);
+    // Mathematical invariant: total = subtotal + delivery + packaging + platform + tax - discount
+    let totalDecimal = subtotalDecimal
+      .add(deliveryFeeDecimal)
+      .add(packagingFeeDecimal)
+      .add(platformFeeDecimal)
+      .add(taxDecimal)
+      .sub(effectiveDiscountDecimal);
     if (totalDecimal.lt(0)) totalDecimal = new Prisma.Decimal(0);
 
     // 2. Create the checkout session and child items
@@ -269,10 +301,18 @@ class CheckoutRepository {
         fulfillmentType: 'DELIVERY',
         subtotalAmount: subtotalDecimal,
         deliveryFeeAmount: deliveryFeeDecimal,
+        packagingFeeAmount: packagingFeeDecimal,
+        platformFeeAmount: platformFeeDecimal,
         taxAmount: taxDecimal,
-        discountAmount: discountDecimal,
+        vendorDiscountAmount: vendorDiscountDecimal,
+        platformCouponDiscount: platformCouponDecimal,
+        discountAmount: effectiveDiscountDecimal,
         totalAmount: totalDecimal,
         currency: 'INR',
+        appliedCouponCampaignId,
+        appliedCouponGrantId,
+        appliedCouponCode,
+        pricingBreakdownJson,
         status: 'PENDING',
         expiresAt,
         items: {

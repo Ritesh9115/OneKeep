@@ -24,11 +24,14 @@ import { VendorDetailModal } from './components/VendorDetailModal';
 import { searchService } from '../../services/api/searchService';
 import { socialService } from '../../services/api/socialService';
 import { useCart } from '../../context/CartContext';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useSafeQuery } from '../../lib/queryClient';
 import { WynkieLoader } from '../../components/ui';
 
 export const DiscoveryPage = () => {
   const { cart, openCart } = useCart();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Search state
@@ -60,9 +63,62 @@ export const DiscoveryPage = () => {
   const [searchError, setSearchError] = useState(null);
   const [hasSearched, setHasSearched] = useState(Boolean(queryParam));
 
-  // Social Feed state
-  const [posts, setPosts] = useState([]);
-  const [isLoadingPosts, setIsLoadingPosts] = useState(true);
+  // Social Feed state (cached & deduplicated by active tab + viewer)
+  const [postOverrides, setPostOverrides] = useState({});
+  const [hiddenPostIds, setHiddenPostIds] = useState(() => new Set());
+  const activeFeedType = activeTab === 'FOLLOWING' ? 'FOLLOWING' : 'TRENDING';
+
+  const {
+    data: discoveryFeedData,
+    isLoading: isLoadingPosts,
+  } = useSafeQuery({
+    queryKey: ['discoveryFeed', activeFeedType, user?.id || 'guest'],
+    queryFn: async ({ signal }) => {
+      try {
+        const feed = await socialService.getFeed(
+          { feedType: activeFeedType, limit: 8 },
+          signal
+        );
+        return feed?.posts || [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 1000 * 90,
+  });
+
+  const posts = useMemo(
+    () =>
+      (discoveryFeedData || [])
+        .filter((p) => p?.id && !hiddenPostIds.has(p.id))
+        .map((p) => (postOverrides[p.id] ? { ...p, ...postOverrides[p.id] } : p)),
+    [discoveryFeedData, hiddenPostIds, postOverrides]
+  );
+
+  const setPosts = useCallback(
+    (updater) => {
+      if (typeof updater !== 'function') return;
+      const updated = updater(posts);
+      const updatedMap = {};
+      const remainingIds = new Set();
+      updated.forEach((p) => {
+        if (p?.id) {
+          updatedMap[p.id] = p;
+          remainingIds.add(p.id);
+        }
+      });
+      const removed = posts.filter((p) => p?.id && !remainingIds.has(p.id)).map((p) => p.id);
+      if (removed.length > 0) {
+        setHiddenPostIds((prev) => {
+          const next = new Set(prev);
+          removed.forEach((id) => next.add(id));
+          return next;
+        });
+      }
+      setPostOverrides((prev) => ({ ...prev, ...updatedMap }));
+    },
+    [posts]
+  );
 
   // Active filter count
   const activeFilterCount = useMemo(() => {
@@ -101,6 +157,7 @@ export const DiscoveryPage = () => {
           radiusKm: radius,
           minPrice: minPrice ? parseFloat(minPrice) : undefined,
           maxPrice: maxPrice ? parseFloat(maxPrice) : undefined,
+          minRating: minRating > 0 ? minRating : undefined,
           sortBy,
           inStockOnly,
           limit: 30,
@@ -114,7 +171,7 @@ export const DiscoveryPage = () => {
         setIsSearching(false);
       }
     },
-    [minPrice, maxPrice, sortBy, inStockOnly]
+    [minPrice, maxPrice, minRating, sortBy, inStockOnly]
   );
 
   // Filtered & Sorted Search Results
@@ -125,47 +182,37 @@ export const DiscoveryPage = () => {
     if (minPrice) {
       const min = parseFloat(minPrice);
       if (!isNaN(min)) {
-        items = items.filter((item) => (item.price ?? 0) >= min);
+        items = items.filter((item) => Number(item.price ?? 0) >= min);
       }
     }
     if (maxPrice) {
       const max = parseFloat(maxPrice);
       if (!isNaN(max)) {
-        items = items.filter((item) => (item.price ?? 0) <= max);
+        items = items.filter((item) => Number(item.price ?? 0) <= max);
       }
     }
 
     // Filter by rating
     if (minRating > 0) {
-      items = items.filter(() => true); // Verified local items
+      items = items.filter((item) => Number(item.rating ?? 0) >= minRating);
+    }
+
+    // Filter by stock availability
+    if (inStockOnly) {
+      items = items.filter((item) => item.inStock !== false);
     }
 
     // Sort items
     if (sortBy === 'price_asc') {
-      items.sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
+      items.sort((a, b) => Number(a.price ?? 0) - Number(b.price ?? 0));
     } else if (sortBy === 'price_desc') {
-      items.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+      items.sort((a, b) => Number(b.price ?? 0) - Number(a.price ?? 0));
+    } else if (sortBy === 'rating') {
+      items.sort((a, b) => Number(b.rating ?? 0) - Number(a.rating ?? 0));
     }
 
     return items;
-  }, [searchResults, minPrice, maxPrice, minRating, sortBy]);
-
-  // Fetch initial social feed
-  const loadSocialFeed = useCallback(async (feedType) => {
-    setIsLoadingPosts(true);
-    try {
-      const feed = await socialService.getFeed({ feedType, limit: 10 });
-      setPosts(feed.posts);
-    } catch {
-      // Keep empty if none
-    } finally {
-      setIsLoadingPosts(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadSocialFeed(activeTab === 'FOLLOWING' ? 'FOLLOWING' : 'TRENDING');
-  }, [activeTab, loadSocialFeed]);
+  }, [searchResults, minPrice, maxPrice, minRating, inStockOnly, sortBy]);
 
   // Synchronize when URL search parameters change
   useEffect(() => {
@@ -567,7 +614,20 @@ export const DiscoveryPage = () => {
                 ) : (
                   <div className="space-y-5">
                     {posts.map((post) => (
-                      <SocialPostCard key={post.id} post={post} />
+                      <SocialPostCard
+                        key={post.id}
+                        post={post}
+                        onSelectProduct={(p) => setSelectedProduct(p)}
+                        onSelectVendor={handleOpenVendorModal}
+                        onPostUpdated={(updated) => {
+                          setPosts((prev) =>
+                            prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
+                          );
+                        }}
+                        onPostRemoved={(removedId) => {
+                          setPosts((prev) => prev.filter((p) => p.id !== removedId));
+                        }}
+                      />
                     ))}
                   </div>
                 )}

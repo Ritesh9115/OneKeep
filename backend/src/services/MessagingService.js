@@ -21,8 +21,67 @@ class MessagingService {
     this.sse = sse || sseManager;
   }
 
+  async _assertNotBlocked(customerUserId, vendorId) {
+    if (!this.prisma?.userBlock?.findFirst || !customerUserId || !vendorId) {
+      return;
+    }
+    try {
+      const vendorBlock = await this.prisma.userBlock.findFirst({
+        where: {
+          blockerUserId: customerUserId,
+          blockedVendorId: vendorId,
+        },
+      });
+      if (vendorBlock) {
+        throw new AppError(
+          'You have blocked this store. Unblock them in Privacy settings to send messages.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+    }
+  }
+
   /**
-   * Initiate or get an existing transaction-linked conversation (API-MSG-01).
+   * Resolve recipient user IDs for DM inbox SSE & notification delivery.
+   */
+  async _resolveRecipientUserIds(conv, senderType, senderUserId) {
+    try {
+      if (senderType === 'VENDOR_STAFF' || senderType === 'SYSTEM') {
+        return conv.customerUserId && conv.customerUserId !== senderUserId ? [conv.customerUserId] : [];
+      }
+      if (!this.prisma?.vendorMembership?.findMany || !conv?.vendorId) {
+        return [];
+      }
+      const memberships = await this.prisma.vendorMembership.findMany({
+        where: { vendorId: conv.vendorId, status: 'ACTIVE' },
+        select: {
+          userId: true,
+          isAllBranches: true,
+          branchScopes: {
+            where: { isActive: true },
+            select: { branchId: true },
+          },
+        },
+        take: 15,
+      });
+
+      return (memberships || [])
+        .filter((m) => {
+          if (!m.userId || m.userId === senderUserId) return false;
+          if (!conv.branchId || m.isAllBranches) return true;
+          return Array.isArray(m.branchScopes) && m.branchScopes.some((bs) => bs.branchId === conv.branchId);
+        })
+        .map((m) => m.userId);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Initiate or get an existing transaction-linked or general conversation (API-MSG-01).
    */
   async createConversation(data, userContext = {}) {
     if (!userContext.id) {
@@ -42,6 +101,8 @@ class MessagingService {
     if (!vendor) {
       throw new AppError(`Vendor ${vendorId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
+
+    await this._assertNotBlocked(customerUserId, vendorId);
 
     // Verify order ownership if contextOrderId is provided
     if (data.contextOrderId) {
@@ -79,7 +140,15 @@ class MessagingService {
 
     let resolvedListingId = data.contextListingId || null;
     let resolvedBranchId = data.branchId || null;
-    let resolvedContextType = data.contextType || 'ORDER_INQUIRY';
+    let resolvedContextType =
+      data.contextType ||
+      (data.contextOrderId
+        ? 'ORDER_INQUIRY'
+        : data.contextBookingId
+        ? 'SERVICE_INQUIRY'
+        : data.contextRentalBookingId
+        ? 'RENTAL_INQUIRY'
+        : 'GENERAL_INQUIRY');
 
     // Verify rental ownership if contextRentalBookingId is provided
     if (data.contextRentalBookingId) {
@@ -125,10 +194,12 @@ class MessagingService {
     }
 
     let resolvedVendorId = null;
-    if (query.vendorId) {
-      resolvedVendorId = query.vendorId;
-    } else if (query.asCustomer) {
+    const resolvedScope = query.scope || (query.asCustomer ? 'customer' : null);
+
+    if (resolvedScope === 'customer' || resolvedScope === 'all') {
       resolvedVendorId = null;
+    } else if (query.vendorId) {
+      resolvedVendorId = query.vendorId;
     } else if (userContext.vendorId) {
       resolvedVendorId = userContext.vendorId;
     }
@@ -136,6 +207,7 @@ class MessagingService {
     return this.messagingRepo.getUserConversations({
       userId: userContext.id,
       vendorId: resolvedVendorId,
+      scope: resolvedScope,
       userContext,
       cursor: query.cursor || null,
       limit: query.limit || 20,
@@ -150,7 +222,11 @@ class MessagingService {
       throw new AppError('Authentication required to view messages', 401, ErrorCodes.UNAUTHORIZED);
     }
 
-    const conv = await this.messagingRepo.getConversationById(conversationId);
+    const viewerContext = {
+      viewerUserId: userContext.id,
+      vendorScopes: userContext.vendorScopes || [],
+    };
+    const conv = await this.messagingRepo.getConversationById(conversationId, viewerContext);
     if (!conv) {
       throw new AppError(`Conversation ${conversationId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
@@ -213,11 +289,21 @@ class MessagingService {
       throw new AppError('Forbidden: You are not authorized to send messages in this conversation', 403, ErrorCodes.FORBIDDEN);
     }
 
-    // Determine sender type
+    await this._assertNotBlocked(conv.customerUserId, conv.vendorId);
+
+    // Determine sender type accurately across customer and multi-vendor staff memberships
+    const isConvVendorMember =
+      userContext.id !== conv.customerUserId &&
+      (
+        (userContext.vendorId && userContext.vendorId === conv.vendorId) ||
+        (Array.isArray(userContext.vendorScopes) &&
+          userContext.vendorScopes.some((vs) => vs.vendorId === conv.vendorId))
+      );
+
     let senderType = 'CUSTOMER';
-    if (userContext.vendorId && userContext.vendorId === conv.vendorId) {
+    if (isConvVendorMember) {
       senderType = 'VENDOR_STAFF';
-    } else if (isAdmin) {
+    } else if (isAdmin && userContext.id !== conv.customerUserId) {
       senderType = 'SYSTEM';
     }
 
@@ -235,14 +321,50 @@ class MessagingService {
         clientMessageId: data.clientMessageId || null,
       });
 
-      // Broadcast message.created via SSE if it's not a duplicate
-      if (this.sse && !result.isDuplicate) {
-        await this.sse.broadcastToConversation(
-          conversationId,
-          'message.created',
-          result.message,
-          { branchId: conv.branchId }
-        ).catch(() => {});
+      // Broadcast message.created + inbox updates + in-app notification if not a duplicate
+      if (!result.isDuplicate) {
+        if (this.sse) {
+          await this.sse.broadcastToConversation(
+            conversationId,
+            'message.created',
+            result.message,
+            { branchId: conv.branchId }
+          ).catch(() => {});
+        }
+
+        const recipients = await this._resolveRecipientUserIds(conv, senderType, userContext.id);
+        const senderLabel =
+          senderType === 'VENDOR_STAFF'
+            ? (conv.vendor?.tradeName || conv.vendor?.name || 'Merchant')
+            : (userContext.displayName || conv.customer?.displayName || 'Customer');
+        const snippet = (result.message?.content || data.messageText || '').slice(0, 140);
+
+        for (const recipientUserId of recipients) {
+          if (this.sse) {
+            await this.sse.broadcastToUser(recipientUserId, 'inbox.updated', {
+              conversationId,
+              lastMessage: result.message,
+            }).catch(() => {});
+          }
+          if (this.prisma?.userNotification?.create) {
+            const notif = await this.prisma.userNotification.create({
+              data: {
+                recipientUserId,
+                actorUserId: userContext.id,
+                vendorId: conv.vendorId || null,
+                notificationType: 'NEW_MESSAGE',
+                title: `New message from ${senderLabel}`,
+                body: snippet,
+                referenceType: 'CONVERSATION',
+                referenceId: conversationId,
+                actionUrl: `/messages/${conversationId}`,
+              },
+            }).catch(() => null);
+            if (notif && this.sse) {
+              await this.sse.broadcastToUser(recipientUserId, 'notification.received', notif).catch(() => {});
+            }
+          }
+        }
       }
 
       return result;
@@ -333,6 +455,11 @@ class MessagingService {
           recipientUserId: userContext.id,
         }
       ).catch(() => {});
+
+      await this.sse.broadcastToUser(userContext.id, 'inbox.updated', {
+        conversationId,
+        readAt: result.readAt.toISOString(),
+      }).catch(() => {});
     }
 
     return result;
@@ -372,6 +499,23 @@ class MessagingService {
             message: result,
           }
         ).catch(() => {});
+
+        if (typeof this.messagingRepo.getConversationById === 'function') {
+          const conv = await this.messagingRepo.getConversationById(conversationId).catch(() => null);
+          if (conv) {
+            const recipients = await this._resolveRecipientUserIds(
+              conv,
+              result?.senderType || 'CUSTOMER',
+              userContext.id
+            );
+            for (const recipientUserId of recipients) {
+              await this.sse.broadcastToUser(recipientUserId, 'inbox.updated', {
+                conversationId,
+                deletedMessageId: messageId,
+              }).catch(() => {});
+            }
+          }
+        }
       }
 
       return result;

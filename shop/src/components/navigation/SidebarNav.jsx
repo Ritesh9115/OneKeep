@@ -16,11 +16,14 @@ import {
   Bell,
   PlusSquare,
 } from 'lucide-react';
-import { getLogoAsset } from '../../config/branding';
+import { getLogoAsset, BRAND_CONFIG } from '../../config/branding';
+import { SafeImage } from '../ui/ProductPlaceholder';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { messagingService } from '../../services/api/messagingService';
+import { notificationService } from '../../services/api/notificationService';
+import { useSafeQuery } from '../../lib/queryClient';
 
 export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
   const navigate = useNavigate();
@@ -28,25 +31,57 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
   const { isAuthenticated, user, openAuthModal } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [isHovered, setIsHovered] = useState(false);
-  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+
+  const viewerKey = user?.id || 'guest';
+  const {
+    data: unreadMessagesCount = 0,
+    refetch: refetchUnreadMessages,
+  } = useSafeQuery({
+    queryKey: ['messages', 'unreadCount', viewerKey],
+    queryFn: async () => Number((await messagingService.getUnreadCount?.()) || 0),
+    enabled: Boolean(isAuthenticated),
+    staleTime: 1000 * 30,
+  });
+
+  const {
+    data: unreadNotificationsCount = 0,
+    refetch: refetchUnreadNotifications,
+  } = useSafeQuery({
+    queryKey: ['notifications', 'unreadCount', viewerKey],
+    queryFn: async () => Number((await notificationService.getUnreadCount?.()) || 0),
+    enabled: Boolean(isAuthenticated),
+    staleTime: 1000 * 30,
+  });
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      setUnreadMessagesCount(0);
-      return;
+    if (!isAuthenticated) return undefined;
+
+    const refreshMessagesCount = () => {
+      refetchUnreadMessages();
+    };
+    const refreshNotificationsCount = () => {
+      refetchUnreadNotifications();
+    };
+    window.addEventListener('wynkie:messages-updated', refreshMessagesCount);
+    window.addEventListener('wynkie:notifications-updated', refreshNotificationsCount);
+
+    let unsubscribeStream = null;
+    if (typeof messagingService.subscribeToUserStream === 'function') {
+      unsubscribeStream = messagingService.subscribeToUserStream({
+        onInboxUpdated: () => refreshMessagesCount(),
+        onNotification: () => {
+          refreshNotificationsCount();
+          window.dispatchEvent(new CustomEvent('wynkie:notifications-updated'));
+        },
+      });
     }
-    let mounted = true;
-    messagingService
-      .getUnreadCount()
-      .then((count) => {
-        if (mounted) setUnreadMessagesCount(count);
-      })
-      .catch(() => {});
 
     return () => {
-      mounted = false;
+      window.removeEventListener('wynkie:messages-updated', refreshMessagesCount);
+      window.removeEventListener('wynkie:notifications-updated', refreshNotificationsCount);
+      unsubscribeStream?.();
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, refetchUnreadMessages, refetchUnreadNotifications]);
 
   const handleAuthGuardedClick = (e) => {
     if (!isAuthenticated) {
@@ -103,7 +138,8 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
       to: '/profile',
       icon: User,
       guardAuth: true,
-      userAvatar: isAuthenticated ? user?.avatar : null,
+      isProfile: true,
+      userAvatar: isAuthenticated ? (user?.avatarUrl || user?.avatar || null) : null,
     },
   ];
 
@@ -131,9 +167,10 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
         >
           <div className="w-10 h-10 flex items-center justify-center shrink-0">
             <img
-              src={getLogoAsset()}
+              src={getLogoAsset(theme)}
               alt="WYNKIE"
               className="h-8 w-auto max-w-[36px] object-contain transition-transform duration-300 group-hover:scale-105"
+              style={{ aspectRatio: BRAND_CONFIG.logo.aspectRatio }}
             />
           </div>
           <span
@@ -204,16 +241,22 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
               {({ isActive }) => (
                 <>
                   <div className="relative w-6 h-6 flex items-center justify-center shrink-0">
-                    {item.userAvatar ? (
-                      <img
-                        src={item.userAvatar}
-                        alt={item.label}
-                        className={`w-6 h-6 rounded-full object-cover ring-1 ${
+                    {item.isProfile && isAuthenticated ? (
+                      <div
+                        className={`w-6 h-6 rounded-full overflow-hidden ring-1 ${
                           isActive
                             ? 'ring-2 ring-[var(--brand-primary)]'
                             : 'ring-[var(--border-line)]'
                         }`}
-                      />
+                      >
+                        <SafeImage
+                          src={item.userAvatar}
+                          alt={user?.fullName || user?.displayName || item.label}
+                          placeholderType="avatar"
+                          className="w-full h-full object-cover"
+                          loading="eager"
+                        />
+                      </div>
                     ) : (
                       <>
                         <IconComponent
@@ -266,7 +309,11 @@ export const SidebarNav = ({ onOpenNotifications, onOpenCreate }) => {
         >
           <div className="relative w-6 h-6 flex items-center justify-center shrink-0">
             <Bell className="w-5 h-5 transition-transform group-hover:scale-110" />
-            <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[var(--brand-primary)]" />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute -top-1.5 -right-2 bg-[var(--brand-primary)] text-white text-[9px] font-extrabold px-1 min-w-[16px] h-4 rounded-full flex items-center justify-center shadow-xs">
+                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+              </span>
+            )}
           </div>
 
           <span

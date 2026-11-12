@@ -12,10 +12,12 @@ const { sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rate
 const router = express.Router();
 const controller = new VendorController();
 
-// 0. Public Customer-Facing Storefront (Discoverable by any customer)
+// 0. Public Customer-Facing Storefront Directory & Details (Discoverable by any customer)
+router.get('/public', optionalAuth, controller.listPublicVendors);
 router.get('/:vendorId/public', optionalAuth, controller.getPublicStorefront);
 
-// 1. Progressive Onboarding: Register vendor draft
+// 1. Progressive Onboarding: Register vendor draft & view own application status
+router.get('/my-applications', authenticate, requireActiveUser, controller.listMyApplications);
 router.post('/onboard', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.onboard);
 
 // 2. Accept Staff Invitation (Any authenticated user with token)

@@ -30,6 +30,17 @@ router.post('/me/sensitive-change/verify', authenticate, requireActiveUser, sens
 // 5. Self-Initiated Account Deactivation
 router.delete('/me', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.deactivateAccount);
 
+// 5b. Current Authenticated User Saved Delivery / Billing Addresses
+router.get('/me/addresses', authenticate, requireActiveUser, controller.listAddresses);
+router.post('/me/addresses', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.createAddress);
+router.patch('/me/addresses/:addressId', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.updateAddress);
+router.delete('/me/addresses/:addressId', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.deleteAddress);
+
+// 5c. Current Authenticated User Blocked Accounts (Users & Vendors)
+router.get('/me/blocks', authenticate, requireActiveUser, controller.listBlocks);
+router.post('/me/blocks', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.blockTarget);
+router.delete('/me/blocks/:targetId', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.unblockTarget);
+
 // 6. Public Profile (Publicly accessible, sanitized, viewer-context aware)
 router.get('/:userId/public', optionalAuth, controller.getPublicProfile);
 

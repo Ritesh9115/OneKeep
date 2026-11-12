@@ -10,14 +10,15 @@ export const ProtectedRoute = ({ children }) => {
   if (isLoading) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center p-6">
-        <WynkieLoader size="sm" message="Verifying session..." />
+        <WynkieLoader size="md" message="Verifying session..." />
       </div>
     );
   }
 
   if (!isAuthenticated) {
-    // Redirect unauthenticated user directly to the full-screen Login page, preserving intended return path
-    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+    // Redirect unauthenticated user directly to the full-screen Login page, preserving full intended path + query
+    const fullTarget = `${location.pathname || '/'}${location.search || ''}${location.hash || ''}`;
+    return <Navigate to="/login" state={{ from: fullTarget }} replace />;
   }
 
   return children;

@@ -5,8 +5,8 @@
 // =========================================================================
 
 const { Prisma } = require('@prisma/client');
-
 const crypto = require('crypto');
+const CouponRepository = require('../repositories/CouponRepository');
 
 class PaymentService {
   /**
@@ -17,8 +17,18 @@ class PaymentService {
    * @param {import('../repositories/LedgerRepository')} params.ledgerRepo
    * @param {import('../repositories/OrderRepository')} params.orderRepo
    * @param {import('../repositories/FulfilmentRepository')} [params.fulfilmentRepo]
+   * @param {CouponRepository} [params.couponRepo]
    */
-  constructor({ prisma, paymentRepo, inventoryRepo, ledgerRepo, orderRepo, fulfilmentRepo = null, cashfreeAdapter = null }) {
+  constructor({
+    prisma,
+    paymentRepo,
+    inventoryRepo,
+    ledgerRepo,
+    orderRepo,
+    fulfilmentRepo = null,
+    cashfreeAdapter = null,
+    couponRepo = null,
+  }) {
     this.prisma = prisma;
     this.paymentRepo = paymentRepo;
     this.inventoryRepo = inventoryRepo;
@@ -26,6 +36,7 @@ class PaymentService {
     this.orderRepo = orderRepo;
     this.fulfilmentRepo = fulfilmentRepo;
     this.cashfreeAdapter = cashfreeAdapter;
+    this.couponRepo = couponRepo || new CouponRepository(prisma);
   }
 
   /**
@@ -223,6 +234,20 @@ class PaymentService {
             tx,
           });
 
+          // 6. Finalize coupon redemption ONLY when parent order reaches verified PAID status (Appendix D Invariant #7)
+          if (
+            suborderResult.parentPaymentStatus === 'PAID' &&
+            suborder.customerOrder?.appliedCouponCampaignId &&
+            this.couponRepo &&
+            tx.couponRedemption?.findUnique
+          ) {
+            await this.couponRepo.recordRedemptionOnPaymentSuccess({
+              customerOrder: suborder.customerOrder,
+              paymentIntentId: qrRecord.paymentIntentId,
+              tx,
+            });
+          }
+
           return {
             status: 'CAPTURED',
             vendorOrderId: suborder.id,
@@ -397,6 +422,22 @@ class PaymentService {
               }
             }
 
+            // Release any held coupon budget reservation on expired checkout
+            if (
+              intent.customerOrder?.appliedCouponGrantId &&
+              intent.customerOrder?.appliedCouponCampaignId &&
+              this.couponRepo &&
+              tx.couponGrant?.findUnique
+            ) {
+              await this.couponRepo.releaseGrantReservation({
+                grantId: intent.customerOrder.appliedCouponGrantId,
+                campaignId: intent.customerOrder.appliedCouponCampaignId,
+                customerOrderId: intent.customerOrderId,
+                reason: 'Stock reservation expired prior to capture - coupon reservation released',
+                tx,
+              });
+            }
+
             return {
               status: 'EXPIRED_RESERVATION_REFUND_QUEUED',
               customerOrderId: intent.customerOrderId,
@@ -421,6 +462,22 @@ class PaymentService {
             tx,
           });
 
+          // Mark originating active cart as CONVERTED cleanly (when tables exist)
+          if (tx.checkoutSession?.findUnique && tx.cart?.updateMany && intent.customerOrder?.checkoutSessionId) {
+            try {
+              const sessionRecord = await tx.checkoutSession.findUnique({
+                where: { id: intent.customerOrder.checkoutSessionId },
+                select: { cartId: true },
+              });
+              if (sessionRecord?.cartId) {
+                await tx.cart.updateMany({
+                  where: { id: sessionRecord.cartId, status: 'ACTIVE' },
+                  data: { status: 'CONVERTED', updatedAt: new Date() },
+                });
+              }
+            } catch (_) {}
+          }
+
           // Mark vendor suborders as PAID
           if (tx.vendorOrder?.update && intent.customerOrder?.vendorOrders) {
             for (const vo of intent.customerOrder.vendorOrders) {
@@ -435,6 +492,19 @@ class PaymentService {
           for (const vo of intent.customerOrder.vendorOrders) {
             await this.ledgerRepo.postOrderPaymentLedger({
               vendorOrder: vo,
+              tx,
+            });
+          }
+
+          // G2. Record coupon redemption & convert budget reservation ONLY on verified payment success (Appendix D §5)
+          if (
+            intent.customerOrder?.appliedCouponCampaignId &&
+            this.couponRepo &&
+            tx.couponRedemption?.findUnique
+          ) {
+            await this.couponRepo.recordRedemptionOnPaymentSuccess({
+              customerOrder: intent.customerOrder,
+              paymentIntentId: canonicalPaymentIntentId,
               tx,
             });
           }
@@ -527,10 +597,25 @@ class PaymentService {
               where: { id: intent.id },
               data: {
                 status: 'FAILED',
-                failureReason: payload.error || payload.data?.payment?.payment_message || 'Payment failed at gateway',
+                errorMessage: payload.error || payload.data?.payment?.payment_message || 'Payment failed at gateway',
                 updatedAt: new Date(),
               },
             });
+
+            if (
+              intent.customerOrder?.appliedCouponGrantId &&
+              intent.customerOrder?.appliedCouponCampaignId &&
+              this.couponRepo &&
+              tx.couponGrant?.findUnique
+            ) {
+              await this.couponRepo.releaseGrantReservation({
+                grantId: intent.customerOrder.appliedCouponGrantId,
+                campaignId: intent.customerOrder.appliedCouponCampaignId,
+                customerOrderId: intent.customerOrderId,
+                reason: 'Payment failed at gateway - coupon reservation released',
+                tx,
+              });
+            }
           }
 
           return { status: 'PAYMENT_FAILED' };

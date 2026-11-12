@@ -18,6 +18,9 @@ Active customer shopping carts. Supports both authenticated user carts and anony
 | `status` | `status` | `VARCHAR(20)` | No | `'ACTIVE'` | CHECK `status IN ('ACTIVE','MERGED','ABANDONED','CONVERTED')` | Index on `status` | State | Cart lifecycle status |
 | `last_activity_at` | `lastActivityAt` | `TIMESTAMPTZ` | Yes | None | None | Index on `last_activity_at` | Operational | Timestamp of customer's most recent interaction; enforces 7-day inactivity expiration window |
 | `expires_at` | `expiresAt` | `TIMESTAMPTZ` | No | None | None | Index on `expires_at` for cleanup | Operational | Cart TTL absolute expiration timestamp (30 days from creation) |
+| `cart_type` | `cartType` | `VARCHAR(20)` | No | `'PERSONAL'` | CHECK `cart_type IN ('PERSONAL', 'GROUP_CART')` | None | State | Distinguishes personal carts from verified backend group carts |
+| `applied_coupon_code` | `appliedCouponCode` | `VARCHAR(50)` | Yes | None | None | None | Promotions | Coupon code currently attached to cart |
+| `applied_coupon_campaign_id` | `appliedCouponCampaignId` | `UUID` | Yes | None | FK -> `coupon_campaigns(id)` ON DELETE SET NULL | Index `carts_applied_coupon_campaign_id_idx` | Promotions | Linked active coupon campaign |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Cart creation timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Cart update timestamp |
 
@@ -59,7 +62,15 @@ Time-locked checkout session locking prices, delivery fees, and inventory reserv
 | `subtotal_amount` | `subtotalAmount` | `DECIMAL(12, 2)`| No | None | CHECK `subtotal_amount >= 0` | None | Financial | Item subtotal sum before tax/fees |
 | `delivery_fee_amount`| `deliveryFeeAmount`| `DECIMAL(12, 2)`| No | `0.00` | CHECK `delivery_fee_amount >= 0` | None | Financial | Apportioned delivery charges |
 | `tax_amount` | `taxAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `tax_amount >= 0` | None | Financial | Total calculated tax |
+| `packaging_fee_amount` | `packagingFeeAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `packaging_fee_amount >= 0` | None | Financial | Packaging charges |
+| `platform_fee_amount` | `platformFeeAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `platform_fee_amount >= 0` | None | Financial | Platform convenience/service fee |
 | `discount_amount` | `discountAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `discount_amount >= 0` | None | Financial | Promotion discount deducted |
+| `vendor_discount_amount` | `vendorDiscountAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `vendor_discount_amount >= 0` | None | Financial | Vendor-funded discount total |
+| `platform_coupon_discount` | `platformCouponDiscount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `platform_coupon_discount >= 0` | None | Financial | ONE KEEP platform-funded coupon subsidy |
+| `applied_coupon_campaign_id` | `appliedCouponCampaignId` | `UUID` | Yes | None | FK -> `coupon_campaigns(id)` ON DELETE SET NULL | None | Promotions | Coupon campaign bound to checkout session |
+| `applied_coupon_grant_id` | `appliedCouponGrantId` | `UUID` | Yes | None | FK -> `coupon_grants(id)` ON DELETE SET NULL | None | Promotions | Single-use coupon grant bound to session |
+| `applied_coupon_code` | `appliedCouponCode` | `VARCHAR(50)` | Yes | None | None | None | Promotions | Coupon code snapshot on session |
+| `pricing_breakdown_json` | `pricingBreakdownJson` | `JSONB` | Yes | None | None | None | Financial | Authoritative line/vendor breakdown JSON |
 | `total_amount` | `totalAmount` | `DECIMAL(12, 2)`| No | None | CHECK `total_amount >= 0` | None | Financial | Total payable by customer |
 | `currency` | `currency` | `VARCHAR(3)` | No | `'INR'` | None | None | Financial | ISO currency code |
 | `status` | `status` | `VARCHAR(20)` | No | `'PENDING'` | CHECK `status IN ('PENDING','COMPLETED','EXPIRED','CANCELLED')` | Index on `status` | State | Session state |
@@ -110,11 +121,18 @@ Master customer order spanning one or multiple vendors.
 | `subtotal_amount` | `subtotalAmount` | `DECIMAL(12, 2)`| No | None | CHECK `subtotal_amount >= 0` | None | Financial | Master items subtotal |
 | `delivery_fee_amount`| `deliveryFeeAmount`| `DECIMAL(12, 2)`| No | `0.00` | CHECK `delivery_fee_amount >= 0` | None | Financial | Total delivery fees |
 | `tax_amount` | `taxAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `tax_amount >= 0` | None | Financial | Master order taxes |
+| `packaging_fee_amount` | `packagingFeeAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `packaging_fee_amount >= 0` | None | Financial | Total packaging fees |
+| `platform_fee_amount` | `platformFeeAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `platform_fee_amount >= 0` | None | Financial | Platform fee snapshot |
 | `discount_amount` | `discountAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `discount_amount >= 0` | None | Financial | Master order discounts |
+| `vendor_discount_amount` | `vendorDiscountAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `vendor_discount_amount >= 0` | None | Financial | Vendor-funded discount snapshot |
+| `platform_coupon_discount` | `platformCouponDiscount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `platform_coupon_discount >= 0` | None | Financial | Platform coupon subsidy snapshot |
+| `applied_coupon_campaign_id` | `appliedCouponCampaignId` | `UUID` | Yes | None | FK -> `coupon_campaigns(id)` ON DELETE SET NULL | None | Promotions | Redeemed coupon campaign |
+| `applied_coupon_grant_id` | `appliedCouponGrantId` | `UUID` | Yes | None | FK -> `coupon_grants(id)` ON DELETE SET NULL | None | Promotions | Redeemed single-use coupon grant |
+| `coupon_code_snapshot` | `couponCodeSnapshot` | `VARCHAR(50)` | Yes | None | None | None | Promotions | Coupon code used at purchase time |
 | `total_amount` | `totalAmount` | `DECIMAL(12, 2)`| No | None | CHECK `total_amount >= 0` | None | Financial | Grand total payable |
 | `currency` | `currency` | `VARCHAR(3)` | No | `'INR'` | None | None | Financial | Currency code |
-| `payment_status` | `paymentStatus` | `VARCHAR(30)` | No | `'PENDING'` | CHECK `payment_status IN ('PENDING','AUTHORIZED','PAID','PARTIALLY_REFUNDED','REFUNDED','FAILED')` | Index on `payment_status` | Financial State| High-level payment state |
-| `order_status` | `orderStatus` | `VARCHAR(30)` | No | `'PLACED'` | CHECK `order_status IN ('PLACED','PROCESSING','COMPLETED','CANCELLED')` | Index on `order_status` | Fulfillment | High-level master status |
+| `payment_status` | `paymentStatus` | `VARCHAR(30)` | No | `'PENDING'` | CHECK `payment_status IN ('PENDING','AUTHORIZED','PAID','PARTIALLY_PAID','COLLECTION_DUE','PARTIALLY_REFUNDED','REFUND_PENDING','REFUNDED','FAILED')` | Index on `payment_status` | Financial State| High-level payment state |
+| `order_status` | `orderStatus` | `VARCHAR(40)` | No | `'PLACED'` | CHECK `order_status IN ('PLACED','CONFIRMED','CONFIRMED_PENDING_POD_PAYMENT','PROCESSING','COMPLETED','CANCELLED','EXPIRED_RESERVATION_REFUND_PENDING')` | Index on `order_status` | Fulfillment | High-level master status |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | Index on `created_at` | Timeline | Order placement time |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification time |
 
@@ -134,7 +152,10 @@ Independent vendor sub-order decomposed by `(vendor_id, branch_id)` with separat
 | `subtotal_amount` | `subtotalAmount` | `DECIMAL(12, 2)`| No | None | CHECK `subtotal_amount >= 0` | None | Financial | Subtotal of vendor items |
 | `delivery_fee_amount`| `deliveryFeeAmount`| `DECIMAL(12, 2)`| No | `0.00` | CHECK `delivery_fee_amount >= 0` | None | Financial | Apportioned delivery fee |
 | `tax_amount` | `taxAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `tax_amount >= 0` | None | Financial | Vendor tax collected |
+| `packaging_fee_amount` | `packagingFeeAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `packaging_fee_amount >= 0` | None | Financial | Vendor packaging fee |
 | `discount_amount` | `discountAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `discount_amount >= 0` | None | Financial | Vendor discount deducted |
+| `vendor_discount_amount` | `vendorDiscountAmount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `vendor_discount_amount >= 0` | None | Financial | Vendor-funded coupon/offer portion (reduces commission base) |
+| `platform_coupon_discount` | `platformCouponDiscount` | `DECIMAL(12, 2)`| No | `0.00` | CHECK `platform_coupon_discount >= 0` | None | Financial | Platform-funded coupon portion (netted in settlement, never alters vendor commission base) |
 | `total_amount` | `totalAmount` | `DECIMAL(12, 2)`| No | None | CHECK `total_amount >= 0` | None | Financial | Total gross order value |
 | `commission_rate` | `commissionRate` | `DECIMAL(5, 4)` | No | `0.1000`| CHECK `commission_rate >= 0` | None | Financial | Platform commission % (e.g. 10%) |
 | `commission_amount`| `commissionAmount`| `DECIMAL(12, 2)`| No | `0.00` | CHECK `commission_amount >= 0` | None | Financial | Calculated platform fee |
@@ -638,3 +659,42 @@ Individual bank transfer and payout disbursement requests generated per vendor.
 | `processed_at` | `processedAt` | `TIMESTAMPTZ` | Yes | None | None | None | Banking | Confirmation timestamp |
 | `created_at` | `createdAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Immutable | Request timestamp |
 | `updated_at` | `updatedAt` | `TIMESTAMPTZ` | No | `now()` | None | None | Auditable | Modification timestamp |
+
+---
+
+# Domain 12B: Promotional Coupons & Budget Ledger (Appendix D)
+
+### 28. `coupon_campaigns`
+Promotional coupon campaign definitions with funding source isolation, discount calculation bounds, and budget caps.
+- **Physical Table**: `coupon_campaigns` | **Prisma Model**: `CouponCampaign`
+
+| Column Name | Prisma Field | Type & Precision | Nullable | Default | Keys & Constraints | Indexes & Justification | Audit / Sensitivity | Purpose & Example |
+|---|---|---|---|---|---|---|---|---|
+| `id` | `id` | `UUID` | No | `gen_random_uuid()` | Primary Key | PK index | Internal ID | Campaign UUID |
+| `code` | `code` | `VARCHAR(50)` | Yes | None | Unique constraint | Unique index | Promotions | Customer-facing coupon code |
+| `name` | `name` | `VARCHAR(150)` | No | None | None | None | Display | Internal campaign name |
+| `description` | `description` | `TEXT` | Yes | None | None | None | Display | Offer terms description |
+| `status` | `status` | `VARCHAR(30)` | No | `'DRAFT'` | CHECK `IN ('DRAFT','PENDING_APPROVAL','APPROVED','SCHEDULED','ACTIVE','PAUSED','ENDED','REJECTED','ARCHIVED')` | Index `(status, starts_at, ends_at)` | Lifecycle | Campaign workflow state |
+| `funding_source` | `fundingSource` | `VARCHAR(20)` | No | `'ONE_KEEP'` | CHECK `IN ('ONE_KEEP','VENDOR','MIXED')` | None | Accounting | Subsidy payer (`ONE_KEEP` vs `VENDOR`) |
+| `distribution_mode` | `distributionMode` | `VARCHAR(30)` | No | `'PROMO_CODE'` | CHECK `IN ('PROMO_CODE','AUTO_APPLY','CLAIM_TO_WALLET')` | None | Distribution | Code vs wallet vs auto-apply |
+| `discount_type` | `discountType` | `VARCHAR(20)` | No | None | CHECK `IN ('FIXED_AMOUNT','PERCENTAGE')` | None | Pricing | Flat paise or % bps discount |
+| `fixed_amount_paise` | `fixedAmountPaise` | `INTEGER` | Yes | None | CHECK `>= 0` | None | Financial | Flat discount in paise |
+| `percentage_basis_points` | `percentageBasisPoints` | `INTEGER` | Yes | None | CHECK `0..10000` | None | Financial | Percentage in bps (`1000` = 10%) |
+| `max_discount_paise` | `maxDiscountPaise` | `INTEGER` | No | None | CHECK `>= 0` | None | Financial | Maximum discount cap in paise |
+| `min_eligible_subtotal_paise` | `minEligibleSubtotalPaise` | `INTEGER` | No | `0` | CHECK `>= 0` | None | Eligibility | Minimum eligible basket subtotal |
+| `total_budget_paise` | `totalBudgetPaise` | `INTEGER` | Yes | None | CHECK `>= 0` | None | Accounting | Campaign hard spend limit |
+| `reserved_budget_paise` | `reservedBudgetPaise` | `INTEGER` | No | `0` | CHECK `>= 0` | None | Concurrency | Budget held by pending checkouts |
+| `spent_budget_paise` | `spentBudgetPaise` | `INTEGER` | No | `0` | CHECK `>= 0` | None | Accounting | Budget finalized on paid orders |
+| `max_redemptions` | `maxRedemptions` | `INTEGER` | Yes | None | CHECK `>= 1` | None | Cap | Total redemption cap |
+| `redemption_count` | `redemptionCount` | `INTEGER` | No | `0` | CHECK `>= 0` | None | Metric | Redeemed count |
+| `per_customer_limit` | `perCustomerLimit` | `INTEGER` | No | `1` | CHECK `>= 1` | None | Eligibility | Max redemptions per user |
+| `stack_with_vendor_discount` | `stackWithVendorDiscount` | `BOOLEAN` | No | `true` | None | None | Eligibility | Allows stacking with merchant markdowns |
+| `vendor_id` | `vendorId` | `UUID` | Yes | None | FK -> `vendors(id)` ON DELETE RESTRICT | Index `(vendor_id)` | Multi-Tenant | Sponsoring vendor if `VENDOR` funded |
+| `eligible_vendor_ids` | `eligibleVendorIds` | `JSONB` | No | `'[]'` | None | None | Eligibility | Allowed vendor UUID array |
+| `eligible_category_ids` | `eligibleCategoryIds` | `JSONB` | No | `'[]'` | None | None | Eligibility | Allowed category UUID array |
+| `eligible_listing_ids` | `eligibleListingIds` | `JSONB` | No | `'[]'` | None | None | Eligibility | Allowed listing UUID array |
+| `starts_at` | `startsAt` | `TIMESTAMPTZ` | No | None | None | Schedule index | Window | Campaign start time |
+| `ends_at` | `endsAt` | `TIMESTAMPTZ` | No | None | CHECK `ends_at > starts_at` | Schedule index | Window | Campaign end time |
+
+### 29. `coupon_grants`, 30. `coupon_redemptions`, 31. `campaign_budget_ledger`
+Per-customer snapshotted coupon grants (`coupon_grants`), unique verified-payment redemptions (`coupon_redemptions` with unique `grant_id` and `customer_order_id`), and immutable append-only reserve/spend/release ledger (`campaign_budget_ledger` protected by `trg_prevent_campaign_budget_ledger_mutation`).

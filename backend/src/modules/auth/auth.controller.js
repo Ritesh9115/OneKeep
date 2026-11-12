@@ -4,11 +4,36 @@
 // =========================================================================
 
 const AuthService = require('./auth.service');
+const config = require('../../config/env');
 const { sendSuccess } = require('../../shared/utils/response');
 const { verifyToken } = require('../../infrastructure/auth/supabaseAuth');
 const { extractBearerToken } = require('../../middleware/auth/authenticate');
+const {
+  setRefreshCookie,
+  readRefreshCookie,
+  clearRefreshCookie,
+} = require('./sessionCookie');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
+
+function resolveClientCallbackUrl(req) {
+  const origin = String(req?.headers?.origin || '').trim().replace(/\/+$/, '');
+  if (origin) {
+    const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    const isAllowed = config.allowedOrigins.includes(origin) || (!config.isProduction && isLocalOrigin);
+    if (isAllowed) {
+      return `${origin}/auth/callback`;
+    }
+  }
+  const shopBase = String(process.env.SHOP_PORTAL_URL || 'https://shop.wynkie.in').trim().replace(/\/+$/, '');
+  return `${shopBase}/auth/callback`;
+}
+
+function stripInternalAuthFields(result) {
+  if (!result || typeof result !== 'object') return result;
+  const { _refreshToken, ...publicData } = result;
+  return publicData;
+}
 
 class AuthController {
   /**
@@ -48,7 +73,7 @@ class AuthController {
         tokenPayload = await verifyToken(token);
       }
 
-      const { deviceType, deviceLabel } = req.body || {};
+      const { deviceType, deviceLabel, refreshToken } = req.body || {};
       const userAgent = req.headers['user-agent'] || null;
       const ipAddress = req.ip || req.headers['x-forwarded-for'] || null;
 
@@ -59,6 +84,15 @@ class AuthController {
         userAgent,
         ipAddress,
       });
+
+      if (refreshToken && result?.session?.sessionId && result?.user?.id) {
+        setRefreshCookie(req, res, {
+          sessionId: result.session.sessionId,
+          refreshToken,
+          userId: result.user.id,
+          expiresAt: result.session.expiresAt,
+        });
+      }
 
       return sendSuccess(res, result, 201, { message: 'Application session created successfully' });
     } catch (err) {
@@ -99,8 +133,29 @@ class AuthController {
    */
   logout = async (req, res, next) => {
     try {
-      const result = await this.authService.logout(req.auth.userId, req.auth.sessionId);
-      return sendSuccess(res, result, 200, { message: 'Logged out successfully' });
+      const accessToken = extractBearerToken(req);
+      const cookieData = readRefreshCookie(req);
+      clearRefreshCookie(req, res);
+
+      if (req.auth?.userId) {
+        const result = await this.authService.logout(
+          req.auth.userId,
+          req.auth.sessionId || cookieData?.sessionId || null,
+          accessToken
+        );
+        return sendSuccess(res, result, 200, { message: 'Logged out successfully' });
+      }
+
+      if (cookieData?.userId && cookieData?.sessionId) {
+        const result = await this.authService.logout(
+          cookieData.userId,
+          cookieData.sessionId,
+          accessToken
+        );
+        return sendSuccess(res, result, 200, { message: 'Logged out successfully' });
+      }
+
+      throw new AppError('Authentication required to logout', 401, ErrorCodes.AUTH_REQUIRED);
     } catch (err) {
       return next(err);
     }
@@ -112,7 +167,164 @@ class AuthController {
   logoutAll = async (req, res, next) => {
     try {
       const result = await this.authService.logoutAll(req.auth.userId);
+      clearRefreshCookie(req, res);
       return sendSuccess(res, result, 200, { message: 'All sessions revoked successfully' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/sessions/revoke-others
+   */
+  revokeOtherSessions = async (req, res, next) => {
+    try {
+      const result = await this.authService.revokeOtherSessions(req.auth.userId, req.auth.sessionId);
+      return sendSuccess(res, result, 200, { message: 'Other sessions revoked successfully' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/login
+   */
+  loginWithPassword = async (req, res, next) => {
+    try {
+      const { email, password, deviceType, deviceLabel } = req.body || {};
+      const result = await this.authService.loginWithPassword({
+        email,
+        password,
+        deviceType: deviceType || 'WEB',
+        deviceLabel: deviceLabel || null,
+        userAgent: req.headers['user-agent'] || null,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+      });
+      if (result?._refreshToken && result?.session?.id && result?.user?.id) {
+        setRefreshCookie(req, res, {
+          sessionId: result.session.id,
+          refreshToken: result._refreshToken,
+          userId: result.user.id,
+          expiresAt: result.session.expiresAt,
+        });
+      }
+      return sendSuccess(res, stripInternalAuthFields(result), 200, { message: 'Signed in successfully' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/signup
+   */
+  signupWithPassword = async (req, res, next) => {
+    try {
+      const { email, password, displayName, fullName, phoneNumber, deviceType, deviceLabel } = req.body || {};
+      const result = await this.authService.signupWithPassword({
+        email,
+        password,
+        displayName: displayName || fullName || null,
+        phoneNumber: phoneNumber || null,
+        redirectTo: resolveClientCallbackUrl(req),
+        deviceType: deviceType || 'WEB',
+        deviceLabel: deviceLabel || null,
+        userAgent: req.headers['user-agent'] || null,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+      });
+      if (result?._refreshToken && result?.session?.id && result?.user?.id) {
+        setRefreshCookie(req, res, {
+          sessionId: result.session.id,
+          refreshToken: result._refreshToken,
+          userId: result.user.id,
+          expiresAt: result.session.expiresAt,
+        });
+      }
+      return sendSuccess(res, stripInternalAuthFields(result), 201, {
+        message: result.message || 'Account created successfully',
+      });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/refresh
+   */
+  refreshSession = async (req, res, next) => {
+    try {
+      const cookieData = readRefreshCookie(req);
+      if (!cookieData) {
+        clearRefreshCookie(req, res);
+        throw new AppError('No active persistent session found. Please sign in.', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+      const result = await this.authService.refreshSession(cookieData);
+      if (result?._refreshToken && result?.session?.id && result?.user?.id) {
+        setRefreshCookie(req, res, {
+          sessionId: result.session.id,
+          refreshToken: result._refreshToken,
+          userId: result.user.id,
+          expiresAt: result.session.expiresAt,
+        });
+      }
+      return sendSuccess(res, stripInternalAuthFields(result), 200, { message: 'Session refreshed successfully' });
+    } catch (err) {
+      if (
+        err?.statusCode === 401 &&
+        [ErrorCodes.SESSION_REVOKED, ErrorCodes.SESSION_EXPIRED, ErrorCodes.TOKEN_INVALID, ErrorCodes.AUTH_REQUIRED].includes(err.errorCode)
+      ) {
+        clearRefreshCookie(req, res);
+      }
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/resend-verification
+   */
+  resendVerification = async (req, res, next) => {
+    try {
+      const { email } = req.body || {};
+      const result = await this.authService.resendVerificationEmail({
+        email,
+        redirectTo: resolveClientCallbackUrl(req),
+      });
+      return sendSuccess(res, result, 200, { message: result.message });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/password/change
+   */
+  changePassword = async (req, res, next) => {
+    try {
+      const { currentPassword, newPassword, revokeOtherSessions } = req.body || {};
+      const result = await this.authService.changePassword({
+        userId: req.auth.userId,
+        currentPassword,
+        newPassword,
+        revokeOtherSessions: revokeOtherSessions !== false,
+        currentSessionId: req.auth.sessionId,
+      });
+      return sendSuccess(res, result, 200, { message: result.message });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/sso-handoff
+   */
+  ssoHandoff = async (req, res, next) => {
+    try {
+      const { targetPortal } = req.body || {};
+      const result = await this.authService.issuePortalSsoHandoff({
+        userId: req.auth.userId,
+        targetPortal,
+        sessionId: req.auth.sessionId,
+      });
+      return sendSuccess(res, result, 200, { message: 'Portal SSO handoff authorized' });
     } catch (err) {
       return next(err);
     }
@@ -191,6 +403,18 @@ class AuthController {
         userAgent: req.headers['user-agent'] || null,
       });
       return sendSuccess(res, result, 200, { message: result.message });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * GET /api/v1/auth/providers
+   */
+  getProviders = async (req, res, next) => {
+    try {
+      const result = await this.authService.getAuthProviders();
+      return sendSuccess(res, result, 200);
     } catch (err) {
       return next(err);
     }

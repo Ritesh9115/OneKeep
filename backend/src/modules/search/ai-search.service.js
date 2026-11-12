@@ -8,6 +8,10 @@ const { QueryUnderstandingService } = require('./query-understanding.service');
 const HybridSearchRepository = require('../../repositories/HybridSearchRepository');
 const { searchDemoProducts, DEMO_PRODUCTS, DEMO_SHOPS } = require('../../infrastructure/demo/demoData');
 const { AppError, ERROR_CODES } = require('../../shared/errors/AppError');
+const {
+  hydrateListing,
+  fetchListingReviewStatsMap,
+} = require('../../shared/utils/listingHydrator');
 
 class AiSearchService {
   /**
@@ -54,8 +58,10 @@ class AiSearchService {
     sessionId = null,
     latitude = null,
     longitude = null,
+    radiusKm = null,
     minPrice = null,
     maxPrice = null,
+    minRating = null,
     sortBy = 'relevance',
     inStockOnly = false,
     limit = 20,
@@ -65,24 +71,15 @@ class AiSearchService {
     useHybrid = false,
   }) {
     const rawSearch = (query || '').trim();
-    const effectiveCategory = category && category !== 'all' ? category : null;
+    const effectiveCategory = category && category !== 'all' ? category.trim() : null;
+    const isAllBrowse = !rawSearch && (!effectiveCategory || category === 'all');
     const effectiveQuery = rawSearch || effectiveCategory || '';
 
-    if (!effectiveQuery && !effectiveCategory) {
-      return {
-        query: '',
-        parsedIntent: {},
-        results: [],
-        total: 0,
-        isVectorSearch: false,
-        isLiveEmbeddingProvider: this.embeddingProvider.isLiveProvider,
-      };
-    }
-
-    const trimmed = effectiveQuery;
-
     // 1. Natural Language Intent & Multi-lingual Constraint Extraction
-    const parsedIntent = await this.queryUnderstanding.parseQuery(trimmed, { useGenerative });
+    const trimmed = effectiveQuery;
+    const parsedIntent = trimmed
+      ? await this.queryUnderstanding.parseQuery(trimmed, { useGenerative })
+      : {};
     const keywords = parsedIntent.normalizedKeywords || trimmed;
 
     // Check if DEMO_MODE is explicitly requested (strictly disabled in production)
@@ -108,21 +105,43 @@ class AiSearchService {
 
       try {
         // 2. Search matched Categories and Brands
-        [matchingCategories, matchingBrands] = await Promise.all([
-          this.categoryRepo.prisma.category.findMany({
-            where: {
-              isEnabled: true,
-              name: { contains: keywords, mode: 'insensitive' },
-            },
-            take: 3,
-          }),
-          this.catalogRepo.prisma.brand.findMany({
-            where: {
-              name: { contains: keywords, mode: 'insensitive' },
-            },
-            take: 3,
-          }),
-        ]);
+        if (effectiveCategory) {
+          const catSlugOrName = effectiveCategory.toLowerCase();
+          [matchingCategories, matchingBrands] = await Promise.all([
+            this.categoryRepo.prisma.category.findMany({
+              where: {
+                isEnabled: true,
+                OR: [
+                  { slug: { contains: catSlugOrName, mode: 'insensitive' } },
+                  { name: { contains: effectiveCategory, mode: 'insensitive' } },
+                ],
+              },
+              take: 5,
+            }),
+            rawSearch
+              ? this.catalogRepo.prisma.brand.findMany({
+                  where: { name: { contains: keywords, mode: 'insensitive' } },
+                  take: 3,
+                })
+              : Promise.resolve([]),
+          ]);
+        } else if (keywords) {
+          [matchingCategories, matchingBrands] = await Promise.all([
+            this.categoryRepo.prisma.category.findMany({
+              where: {
+                isEnabled: true,
+                name: { contains: keywords, mode: 'insensitive' },
+              },
+              take: 3,
+            }),
+            this.catalogRepo.prisma.brand.findMany({
+              where: {
+                name: { contains: keywords, mode: 'insensitive' },
+              },
+              take: 3,
+            }),
+          ]);
+        }
 
         if (matchingCategories.length > 0 && !parsedIntent.detectedCategory) {
           parsedIntent.detectedCategory = matchingCategories[0].name;
@@ -131,8 +150,8 @@ class AiSearchService {
           parsedIntent.detectedBrand = matchingBrands[0].name;
         }
 
-        // 3. Vector Hybrid Search if enabled/requested
-        if (this.vectorSearchRepo) {
+        // 3. Vector Hybrid Search if enabled/requested (skip when empty browse query)
+        if (!isAllBrowse && keywords && this.vectorSearchRepo) {
           try {
             queryEmbeddingResult = await this.embeddingProvider.generateEmbedding(keywords, { taskType: 'RETRIEVAL_QUERY' });
             const hybrid = await this.vectorSearchRepo.hybridSearch({
@@ -148,6 +167,7 @@ class AiSearchService {
               minPrice: parsedIntent.minPrice ?? minPrice,
               latitude,
               longitude,
+              ...(radiusKm ? { radiusKm } : {}),
               limit,
               offset,
             });
@@ -160,7 +180,7 @@ class AiSearchService {
         }
 
         // 4. Multi-Layer Hybrid Retrieval & RRF Fusion (Exact + Lexical + Vector)
-        if (useHybrid && this.hybridSearchRepo) {
+        if (!isAllBrowse && useHybrid && this.hybridSearchRepo) {
           try {
             hybridPipelineResult = await this.hybridSearchRepo.executeHybridSearch({
               query: trimmed,
@@ -168,6 +188,7 @@ class AiSearchService {
               queryEmbeddingResult,
               latitude,
               longitude,
+              ...(radiusKm ? { radiusKm } : {}),
               limit,
               offset,
               vectorSearchRepo: this.vectorSearchRepo,
@@ -178,25 +199,38 @@ class AiSearchService {
         }
 
         // 5. Structured & Token Match fallback / baseline
-        const tokens = keywords.split(/\s+/).filter(Boolean);
-        const orClauses = [
-          { title: { contains: keywords, mode: 'insensitive' } },
-          { description: { contains: keywords, mode: 'insensitive' } },
-          ...tokens.map((token) => ({ title: { contains: token, mode: 'insensitive' } })),
-        ];
-        if (parsedIntent.synonyms && parsedIntent.synonyms.length > 0) {
-          for (const syn of parsedIntent.synonyms) {
-            orClauses.push({ title: { contains: syn, mode: 'insensitive' } });
-          }
-        }
-
         const listingWhere = {
           listingStatus: 'PUBLISHED',
-          OR: orClauses,
+          vendor: { status: 'ACTIVE' },
         };
 
-        if (matchingCategories.length > 0) {
-          listingWhere.OR.push({ categoryId: { in: matchingCategories.map((c) => c.id) } });
+        if (rawSearch) {
+          const tokens = keywords.split(/\s+/).filter(Boolean);
+          const orClauses = [
+            { title: { contains: keywords, mode: 'insensitive' } },
+            { description: { contains: keywords, mode: 'insensitive' } },
+            ...tokens.map((token) => ({ title: { contains: token, mode: 'insensitive' } })),
+          ];
+          if (parsedIntent.synonyms && parsedIntent.synonyms.length > 0) {
+            for (const syn of parsedIntent.synonyms) {
+              orClauses.push({ title: { contains: syn, mode: 'insensitive' } });
+            }
+          }
+          if (matchingCategories.length > 0 && !effectiveCategory) {
+            orClauses.push({ categoryId: { in: matchingCategories.map((c) => c.id) } });
+          }
+          listingWhere.OR = orClauses;
+        }
+
+        if (effectiveCategory && matchingCategories.length > 0) {
+          listingWhere.categoryId = matchingCategories.length === 1
+            ? matchingCategories[0].id
+            : { in: matchingCategories.map((c) => c.id) };
+        } else if (effectiveCategory && !rawSearch) {
+          listingWhere.OR = [
+            { title: { contains: effectiveCategory, mode: 'insensitive' } },
+            { description: { contains: effectiveCategory, mode: 'insensitive' } },
+          ];
         }
 
         const effectiveMinPrice = parsedIntent.minPrice ?? minPrice;
@@ -218,9 +252,34 @@ class AiSearchService {
             skip: parseInt(offset, 10),
             orderBy: { createdAt: 'desc' },
             include: {
-              vendor: { select: { id: true, tradeName: true, slug: true } },
-              category: { select: { id: true, name: true, slug: true } },
-              variants: { where: { isActive: true } },
+              vendor: {
+                select: {
+                  id: true,
+                  tradeName: true,
+                  slug: true,
+                  isVerified: true,
+                  verificationStatus: true,
+                  logoMedia: true,
+                  branches: {
+                    where: { isActive: true },
+                    take: 2,
+                    orderBy: { createdAt: 'asc' },
+                  },
+                },
+              },
+              category: { select: { id: true, name: true, slug: true, verticalType: true } },
+              variants: {
+                where: { isActive: true },
+                include: {
+                  inventoryBalances: {
+                    include: {
+                      branch: {
+                        select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true },
+                      },
+                    },
+                  },
+                },
+              },
               media: {
                 include: { mediaAsset: true },
                 orderBy: { displayOrder: 'asc' },
@@ -267,6 +326,93 @@ class AiSearchService {
       } else if (vectorResults && preferVector) {
         finalResults = vectorResults.results;
         finalTotal = vectorResults.total;
+      }
+
+      // Enrich sparse vector/hybrid results with full variant/media details if missing
+      const needsEnrichmentIds = finalResults
+        .filter((r) => !Array.isArray(r.variants) || !Array.isArray(r.media))
+        .map((r) => r.id || r.listingId)
+        .filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id));
+
+      if (needsEnrichmentIds.length > 0 && this.listingRepo?.prisma?.vendorListing?.findMany) {
+        try {
+          const fullRows = await this.listingRepo.prisma.vendorListing.findMany({
+            where: { id: { in: needsEnrichmentIds } },
+            include: {
+              vendor: {
+                select: {
+                  id: true,
+                  tradeName: true,
+                  slug: true,
+                  isVerified: true,
+                  verificationStatus: true,
+                  logoMedia: true,
+                  branches: {
+                    where: { isActive: true },
+                    take: 2,
+                    orderBy: { createdAt: 'asc' },
+                  },
+                },
+              },
+              category: { select: { id: true, name: true, slug: true, verticalType: true } },
+              variants: {
+                where: { isActive: true },
+                include: {
+                  inventoryBalances: {
+                    include: {
+                      branch: {
+                        select: { id: true, name: true, city: true, isActive: true, isTemporarilyClosed: true },
+                      },
+                    },
+                  },
+                },
+              },
+              media: {
+                include: { mediaAsset: true },
+                orderBy: { displayOrder: 'asc' },
+              },
+            },
+          });
+          const fullMap = new Map(fullRows.map((row) => [row.id, row]));
+          finalResults = finalResults.map((row) => {
+            const full = fullMap.get(row.id || row.listingId);
+            return full ? { ...full, ...row, variants: full.variants, media: full.media, vendor: full.vendor, category: full.category } : row;
+          });
+        } catch {
+          // Non-fatal in minimal test mocks
+        }
+      }
+
+      const reviewStatsMap = await fetchListingReviewStatsMap(
+        this.listingRepo?.prisma,
+        finalResults.map((r) => r.id || r.listingId)
+      );
+
+      finalResults = finalResults.map((r) =>
+        hydrateListing(r, {
+          reviewStats: reviewStatsMap.get(r.id || r.listingId) || null,
+        })
+      );
+
+      if (inStockOnly) {
+        finalResults = finalResults.filter((item) => item.inStock);
+        finalTotal = finalResults.length;
+      }
+
+      if (minRating != null && Number(minRating) > 0) {
+        const minR = Number(minRating);
+        finalResults = finalResults.filter((item) => item.rating != null && item.rating >= minR);
+        finalTotal = finalResults.length;
+      }
+
+      if (sortBy === 'price_asc') {
+        finalResults.sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
+      } else if (sortBy === 'price_desc') {
+        finalResults.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+      } else if (sortBy === 'rating') {
+        finalResults.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+      } else if (sortBy === 'newest') {
+        finalResults.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
       }
     }
 

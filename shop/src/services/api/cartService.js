@@ -1,18 +1,38 @@
 // =========================================================================
 // WYNKIE — Cart API Service
-// Manages personal cart, guest cart tokens, item quantities, and quote preparation
+// Server-authoritative cart management, guest token persistence, and coupon state
+// Zero localStorage demo item fallbacks or placeholder stock URLs.
 // =========================================================================
 
 import { apiRequest, setGuestCartToken } from './apiClient';
 
-function normalizeCartPayload(raw) {
+export function normalizeCartPayload(raw) {
   if (!raw) {
-    return { id: '', items: [], itemCount: 0, subtotal: 0, currency: 'INR' };
+    return {
+      id: '',
+      items: [],
+      itemCount: 0,
+      subtotal: 0,
+      currency: 'INR',
+      vendorBranchGroups: [],
+      cartType: 'PERSONAL',
+      appliedCouponCode: null,
+      appliedCouponCampaignId: null,
+      vendorDiscountAmount: 0,
+      platformCouponDiscount: 0,
+      otherDiscountAmount: 0,
+      discountAmount: 0,
+      couponEvaluation: null,
+      couponNotice: null,
+      hasPriceChanges: false,
+      hasAvailabilityIssues: false,
+    };
   }
 
   const rawCart = raw.cart || raw;
-  if (raw.guestToken) {
-    setGuestCartToken(raw.guestToken);
+  const incomingToken = raw.guestToken || raw.rawGuestToken || rawCart.guestToken;
+  if (incomingToken) {
+    setGuestCartToken(incomingToken);
   }
 
   const rawItems = Array.isArray(rawCart.items) ? rawCart.items : [];
@@ -21,54 +41,115 @@ function normalizeCartPayload(raw) {
 
   const items = rawItems.map((item) => {
     const qty = Number(item.quantity) || 1;
-    calculatedCount += qty;
+    calculatedCount += item.isWeighted ? 1 : Math.ceil(qty);
 
     const variant = item.listingVariant || item.variant;
     const unitPrice =
-      Number(item.priceSnapshot) ||
-      Number(variant?.sellingPrice) ||
-      Number(item.unitPrice) ||
-      0;
-    const lineTotal = Number(item.lineTotal) || unitPrice * qty;
+      item.currentPrice !== undefined && item.currentPrice !== null
+        ? Number(item.currentPrice)
+        : item.unitPrice !== undefined && item.unitPrice !== null
+        ? Number(item.unitPrice)
+        : item.addedPrice !== undefined && item.addedPrice !== null
+        ? Number(item.addedPrice)
+        : item.priceSnapshot !== undefined && item.priceSnapshot !== null
+        ? Number(item.priceSnapshot)
+        : variant?.sellingPrice !== undefined
+        ? Number(variant.sellingPrice)
+        : 0;
+
+    const lineTotal =
+      item.totalPrice !== undefined && item.totalPrice !== null
+        ? Number(item.totalPrice)
+        : item.lineTotal !== undefined && item.lineTotal !== null
+        ? Number(item.lineTotal)
+        : Number((unitPrice * qty).toFixed(2));
     calculatedSubtotal += lineTotal;
 
     const title =
+      item.listingTitle ||
       item.title ||
       variant?.listing?.title ||
+      variant?.variantTitle ||
       variant?.title ||
       'Product';
 
+    const variantTitle = item.variantTitle || variant?.variantTitle || '';
     const vendorName =
       item.vendorName ||
       variant?.listing?.vendor?.tradeName ||
+      variant?.listing?.vendor?.legalName ||
       'Local Vendor';
 
     const thumbnailUrl =
       item.thumbnailUrl ||
       variant?.listing?.media?.[0]?.mediaAsset?.thumbnailUrl ||
       variant?.listing?.media?.[0]?.mediaAsset?.url ||
-      undefined;
+      null;
 
     return {
-      id: item.id || `item-${Math.random()}`,
+      id: item.id,
       variantId: item.listingVariantId || item.variantId || variant?.id || '',
-      quantity: qty,
-      unitPrice,
-      totalPrice: lineTotal,
+      listingVariantId: item.listingVariantId || item.variantId || variant?.id || '',
+      listingId: item.listingId || variant?.listing?.id || null,
+      categoryId: item.categoryId || variant?.listing?.categoryId || null,
       title,
+      variantTitle,
+      vendorId: item.vendorId || variant?.listing?.vendorId || null,
       vendorName,
+      branchId: item.branchId || null,
+      branchName: item.branchName || null,
+      quantity: qty,
+      unitOfMeasure: item.unitOfMeasure || variant?.quantityUnit || 'UNIT',
+      isWeighted: Boolean(item.isWeighted),
+      unitPrice,
+      mrp: item.mrp !== undefined && item.mrp !== null ? Number(item.mrp) : null,
+      addedPrice: item.addedPrice !== undefined ? Number(item.addedPrice) : unitPrice,
+      totalPrice: lineTotal,
+      currency: item.currency || 'INR',
       thumbnailUrl,
+      isPriceChanged: Boolean(item.isPriceChanged),
+      isAvailable: item.isAvailable !== undefined ? Boolean(item.isAvailable) : true,
+      sellableStock: item.sellableStock ?? null,
+      selectedOptions: item.selectedOptions || {},
+      notes: item.notes || null,
       variant,
     };
   });
 
+  const subtotal =
+    rawCart.subtotalAmount !== undefined
+      ? Number(rawCart.subtotalAmount)
+      : rawCart.subtotal !== undefined
+      ? Number(rawCart.subtotal)
+      : Number(calculatedSubtotal.toFixed(2));
+
+  const itemCount =
+    rawCart.totalItemsCount !== undefined
+      ? Number(rawCart.totalItemsCount)
+      : rawCart.itemCount !== undefined
+      ? Number(rawCart.itemCount)
+      : calculatedCount;
+
   return {
     id: rawCart.id || '',
     items,
-    itemCount: calculatedCount,
-    subtotal: rawCart.subtotal !== undefined ? Number(rawCart.subtotal) : calculatedSubtotal,
+    itemCount,
+    subtotal,
     currency: rawCart.currency || 'INR',
-    guestToken: raw.guestToken || undefined,
+    cartType: rawCart.cartType || 'PERSONAL',
+    appliedCouponCode: rawCart.appliedCouponCode || null,
+    appliedCouponCampaignId: rawCart.appliedCouponCampaignId || null,
+    vendorDiscountAmount: Number(rawCart.vendorDiscountAmount ?? raw.couponEvaluation?.vendorDiscountAmount ?? 0),
+    platformCouponDiscount: Number(rawCart.platformCouponDiscount ?? raw.couponEvaluation?.platformCouponDiscount ?? 0),
+    otherDiscountAmount: Number(rawCart.otherDiscountAmount ?? 0),
+    discountAmount: Number(rawCart.discountAmount ?? raw.couponEvaluation?.discountAmount ?? 0),
+    couponEvaluation: rawCart.couponEvaluation || raw.couponEvaluation || null,
+    couponNotice: rawCart.couponNotice || null,
+    hasPriceChanges: Boolean(rawCart.hasPriceChanges),
+    hasAvailabilityIssues: Boolean(rawCart.hasAvailabilityIssues),
+    vendorBranchGroups: Array.isArray(rawCart.vendorBranchGroups) ? rawCart.vendorBranchGroups : [],
+    groupCart: rawCart.groupCart || null,
+    guestToken: incomingToken || undefined,
   };
 }
 
@@ -77,121 +158,127 @@ export const cartService = {
    * Retrieve active cart (authenticated or guest token)
    */
   async getCart(signal) {
-    try {
-      const res = await apiRequest('/cart', {
-        method: 'GET',
-        signal,
-      });
-      return normalizeCartPayload(res.data);
-    } catch {
-      let localItems = [];
-      try {
-        localItems = JSON.parse(localStorage.getItem('wynkie_local_cart') || '[]');
-      } catch {}
-      return normalizeCartPayload({ items: localItems });
-    }
+    const res = await apiRequest('/cart', {
+      method: 'GET',
+      signal,
+    });
+    return normalizeCartPayload(res.data);
   },
 
   /**
-   * Add variant to cart
+   * Add variant to cart on the backend server
    */
-  async addItem(variantId, quantity = 1, branchId) {
-    try {
-      const res = await apiRequest('/cart/items', {
-        method: 'POST',
-        body: JSON.stringify({
-          listingVariantId: variantId,
-          quantity,
-          ...(branchId ? { branchId } : {}),
-        }),
-      });
-      return normalizeCartPayload(res.data);
-    } catch {
-      let currentItems = [];
-      try {
-        currentItems = JSON.parse(localStorage.getItem('wynkie_local_cart') || '[]');
-      } catch {}
-      const existing = currentItems.find((i) => i.variantId === variantId);
-      if (existing) {
-        existing.quantity += quantity;
-        existing.totalPrice = existing.quantity * existing.unitPrice;
-      } else {
-        currentItems.push({
-          id: `item_${Date.now()}`,
-          variantId,
-          quantity,
-          unitPrice: 68,
-          totalPrice: 68 * quantity,
-          title: 'Full Cream Fresh Milk (1L)',
-          vendorName: 'Sharma Kirana Store',
-          thumbnailUrl: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?w=400&auto=format&fit=crop&q=80',
-        });
-      }
-      try {
-        localStorage.setItem('wynkie_local_cart', JSON.stringify(currentItems));
-      } catch {}
-      return normalizeCartPayload({ items: currentItems });
+  async addItem(variantId, quantity = 1, branchId, selectedOptions) {
+    if (!variantId) {
+      throw new Error('A valid product variant ID is required to add to cart');
     }
+    const payload = {
+      listingVariantId: variantId,
+      quantity: Number(quantity) || 1,
+      ...(branchId ? { branchId } : {}),
+      ...(selectedOptions ? { selectedOptions } : {}),
+    };
+    const res = await apiRequest('/cart/items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return normalizeCartPayload(res.data);
   },
 
   /**
    * Update quantity of an existing item in cart
    */
   async updateQuantity(itemId, quantity) {
-    try {
-      const res = await apiRequest(`/cart/items/${itemId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ quantity }),
-      });
-      return normalizeCartPayload(res.data);
-    } catch {
-      let currentItems = [];
-      try {
-        currentItems = JSON.parse(localStorage.getItem('wynkie_local_cart') || '[]');
-      } catch {}
-      const item = currentItems.find((i) => i.id === itemId);
-      if (item) {
-        item.quantity = quantity;
-        item.totalPrice = item.quantity * item.unitPrice;
-        localStorage.setItem('wynkie_local_cart', JSON.stringify(currentItems));
-      }
-      return normalizeCartPayload({ items: currentItems });
-    }
+    const res = await apiRequest(`/cart/items/${encodeURIComponent(itemId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ quantity: Number(quantity) }),
+    });
+    return normalizeCartPayload(res.data);
   },
 
   /**
    * Remove item from cart
    */
   async removeItem(itemId) {
-    try {
-      const res = await apiRequest(`/cart/items/${itemId}`, {
-        method: 'DELETE',
-      });
-      return normalizeCartPayload(res.data);
-    } catch {
-      let currentItems = [];
-      try {
-        currentItems = JSON.parse(localStorage.getItem('wynkie_local_cart') || '[]');
-      } catch {}
-      const filtered = currentItems.filter((i) => i.id !== itemId);
-      localStorage.setItem('wynkie_local_cart', JSON.stringify(filtered));
-      return normalizeCartPayload({ items: filtered });
-    }
+    const res = await apiRequest(`/cart/items/${encodeURIComponent(itemId)}`, {
+      method: 'DELETE',
+    });
+    return normalizeCartPayload(res.data);
   },
 
   /**
    * Clear all items from cart
    */
   async clearCart() {
-    try {
-      await apiRequest('/cart', {
-        method: 'DELETE',
-      });
-    } catch {}
-    try {
-      localStorage.removeItem('wynkie_local_cart');
-    } catch {}
+    await apiRequest('/cart', {
+      method: 'DELETE',
+    });
     return normalizeCartPayload({ items: [] });
   },
-};
 
+  /**
+   * Merge an anonymous guest cart into the newly authenticated user's cart
+   */
+  async mergeGuestCart(guestToken, strategy = 'COMBINE') {
+    const res = await apiRequest('/cart/merge', {
+      method: 'POST',
+      body: JSON.stringify({ guestToken, strategy }),
+    });
+    return normalizeCartPayload(res.data);
+  },
+
+  /**
+   * Apply a promo coupon code to the active cart (server-validated & persisted)
+   */
+  async applyCoupon(couponCode) {
+    const res = await apiRequest('/cart/coupon', {
+      method: 'POST',
+      body: JSON.stringify({ couponCode: String(couponCode || '').trim().toUpperCase() }),
+    });
+    return normalizeCartPayload(res.data);
+  },
+
+  /**
+   * Remove the applied coupon code from the active cart
+   */
+  async removeCoupon() {
+    const res = await apiRequest('/cart/coupon', {
+      method: 'DELETE',
+    });
+    return normalizeCartPayload(res.data);
+  },
+
+  /**
+   * Fetch active customer-visible coupons with live cart eligibility preview
+   */
+  async getAvailableCoupons(cartId, signal) {
+    const res = await apiRequest('/coupons/available', {
+      method: 'GET',
+      ...(cartId ? { params: { cartId } } : {}),
+      signal,
+    });
+    return Array.isArray(res.data?.coupons) ? res.data.coupons : [];
+  },
+
+  /**
+   * Validate a coupon code without mutating persisted cart state
+   */
+  async validateCoupon({ couponCode, cartId = null, items = undefined }) {
+    const res = await apiRequest('/coupons/validate', {
+      method: 'POST',
+      body: JSON.stringify({ couponCode, cartId, ...(items ? { items } : {}) }),
+    });
+    return res.data;
+  },
+
+  /**
+   * List authenticated customer's coupon wallet & history
+   */
+  async getMyCoupons(signal) {
+    const res = await apiRequest('/coupons/my', {
+      method: 'GET',
+      signal,
+    });
+    return res.data || { wallet: [], history: [] };
+  },
+};

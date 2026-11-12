@@ -42,6 +42,39 @@ vi.mock('../services/api/searchService', () => ({
   },
 }));
 
+vi.mock('../services/api/storyService', () => ({
+  storyService: {
+    listStories: vi.fn().mockResolvedValue([
+      {
+        id: 'story-party',
+        name: 'Party Palace',
+        avatar: null,
+        hasUnseen: true,
+        caption: 'Weekend celebration hampers ready!',
+      },
+    ]),
+    recordView: vi.fn().mockResolvedValue({ ok: true }),
+  },
+}));
+
+vi.mock('../services/api/userService', () => ({
+  userService: {
+    listPublicVendors: vi.fn().mockResolvedValue({
+      vendors: [
+        {
+          id: 'vnd-party',
+          tradeName: 'Party Palace',
+          businessType: 'Local Bakery',
+          city: 'Noida',
+          rating: 4.7,
+          branches: [{ id: 'br-1', isActive: true, isTemporarilyClosed: false }],
+        },
+      ],
+      total: 1,
+    }),
+  },
+}));
+
 vi.mock('../services/api/socialService', () => ({
   socialService: {
     getFeed: vi.fn().mockResolvedValue({
@@ -60,6 +93,15 @@ vi.mock('../services/api/socialService', () => ({
       ],
       nextCursor: undefined,
     }),
+    getReels: vi.fn().mockResolvedValue([
+      {
+        id: 'reel-1',
+        postType: 'REEL_VIDEO',
+        caption: 'Fresh bakes right out of the oven',
+        likeCount: 12,
+        authorVendor: { id: 'vnd-party', tradeName: 'Party Palace' },
+      },
+    ]),
     toggleReaction: vi.fn(),
     getComments: vi.fn().mockResolvedValue([]),
     addComment: vi.fn(),
@@ -92,7 +134,9 @@ describe('WYNKIE — Discovery Page Layout & Feed', () => {
     expect(screen.getByText('Following Vendors')).toBeInTheDocument();
 
     // Center stories and reels
-    expect(screen.getByText('Party Palace')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByText('Party Palace').length).toBeGreaterThanOrEqual(1);
+    });
     expect(screen.getByText('Local Reels')).toBeInTheDocument();
 
     // Right rail mini-cart & nearby shops

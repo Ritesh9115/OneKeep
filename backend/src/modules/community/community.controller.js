@@ -3,23 +3,35 @@
 // =========================================================================
 
 const SocialService = require('../../services/SocialService');
+const ModerationService = require('../../services/ModerationService');
+const { submitReportSchema } = require('../moderation/moderation.validation');
 const {
   uuidSchema,
   createPostSchema,
+  updatePostSchema,
   feedQuerySchema,
   reactionSchema,
   commentSchema,
   followSchema,
+  blockTargetSchema,
 } = require('./community.validation');
 const { formatSuccessResponse } = require('../../shared/utils/responseFormatter');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
 class CommunityController {
-  constructor(socialService = null) {
+  constructor(socialService = null, moderationService = null) {
     this.socialService = socialService || new SocialService();
+    this.moderationService = moderationService || new ModerationService();
 
     this.createPost = this.createPost.bind(this);
+    this.updatePost = this.updatePost.bind(this);
+    this.archivePost = this.archivePost.bind(this);
+    this.restorePost = this.restorePost.bind(this);
+    this.deletePost = this.deletePost.bind(this);
+    this.recoverPost = this.recoverPost.bind(this);
+    this.getArchivedPosts = this.getArchivedPosts.bind(this);
+    this.getDeletedPosts = this.getDeletedPosts.bind(this);
     this.getFeed = this.getFeed.bind(this);
     this.getPost = this.getPost.bind(this);
     this.toggleReaction = this.toggleReaction.bind(this);
@@ -27,6 +39,9 @@ class CommunityController {
     this.getBookmarks = this.getBookmarks.bind(this);
     this.addComment = this.addComment.bind(this);
     this.getComments = this.getComments.bind(this);
+    this.toggleCommentLike = this.toggleCommentLike.bind(this);
+    this.setCommentPinned = this.setCommentPinned.bind(this);
+    this.deleteComment = this.deleteComment.bind(this);
     this.toggleFollow = this.toggleFollow.bind(this);
     this.getFollowers = this.getFollowers.bind(this);
     this.getFollowing = this.getFollowing.bind(this);
@@ -35,6 +50,10 @@ class CommunityController {
     this.acceptFollowRequest = this.acceptFollowRequest.bind(this);
     this.rejectFollowRequest = this.rejectFollowRequest.bind(this);
     this.removeFollower = this.removeFollower.bind(this);
+    this.listBlocks = this.listBlocks.bind(this);
+    this.blockTarget = this.blockTarget.bind(this);
+    this.unblockTarget = this.unblockTarget.bind(this);
+    this.submitReport = this.submitReport.bind(this);
   }
 
   /**
@@ -58,6 +77,7 @@ class CommunityController {
    * GET /api/v1/community/posts (API-SOC-02)
    */
   async getFeed(req, res, next) {
+    const startedAtNs = process.hrtime.bigint();
     try {
       const parsed = feedQuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -65,6 +85,10 @@ class CommunityController {
       }
 
       const result = await this.socialService.getFeed(parsed.data, req.user || {});
+      const durMs = Number(process.hrtime.bigint() - startedAtNs) / 1e6;
+      if (typeof res.setHeader === 'function') {
+        res.setHeader('Server-Timing', `app;dur=${durMs.toFixed(1)}`);
+      }
       return res.status(200).json(formatSuccessResponse(result, 'Feed retrieved successfully', req.id));
     } catch (err) {
       next(err);
@@ -333,6 +357,197 @@ class CommunityController {
       const userId = req.user?.id || req.auth?.userId;
       const result = await this.socialService.removeFollower(req.params.followerId, userId);
       return res.status(200).json(formatSuccessResponse(result, 'Follower removed successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/posts/archived
+   */
+  async getArchivedPosts(req, res, next) {
+    try {
+      const result = await this.socialService.getArchivedPosts(req.query, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Archived posts retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/posts/deleted
+   */
+  async getDeletedPosts(req, res, next) {
+    try {
+      const result = await this.socialService.getDeletedPosts(req.query, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Recently deleted posts retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * PATCH /api/v1/community/posts/:id
+   */
+  async updatePost(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      if (req.body?.mediaAssetIds !== undefined || req.body?.mediaUrl !== undefined || req.body?.mediaUrls !== undefined) {
+        throw new AppError('Replacing published post media is not permitted', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const parsed = updatePostSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const result = await this.socialService.updatePost(req.params.id, parsed.data, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Post updated successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/posts/:id/archive
+   */
+  async archivePost(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.socialService.archivePost(req.params.id, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Post archived successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/posts/:id/restore
+   */
+  async restorePost(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.socialService.restorePost(req.params.id, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Post restored successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/community/posts/:id
+   */
+  async deletePost(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.socialService.deletePost(req.params.id, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Post moved to Recently Deleted', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/posts/:id/recover
+   */
+  async recoverPost(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid post ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.socialService.recoverPost(req.params.id, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Post recovered successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/community/comments/:id
+   */
+  async deleteComment(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.id);
+      if (!idParse.success) {
+        throw new AppError('Invalid comment ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.socialService.deleteComment(req.params.id, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Comment deleted successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/community/blocks
+   */
+  async listBlocks(req, res, next) {
+    try {
+      const result = await this.socialService.listBlocks(req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Blocked accounts retrieved successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/blocks
+   */
+  async blockTarget(req, res, next) {
+    try {
+      const parsed = blockTargetSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const result = await this.socialService.blockTarget(parsed.data, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Account blocked successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * DELETE /api/v1/community/blocks/:targetId
+   */
+  async unblockTarget(req, res, next) {
+    try {
+      const idParse = uuidSchema.safeParse(req.params.targetId);
+      if (!idParse.success) {
+        throw new AppError('Invalid target ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.socialService.unblockTarget(
+        req.params.targetId,
+        { targetType: req.query?.targetType || req.body?.targetType },
+        req.user || {}
+      );
+      return res.status(200).json(formatSuccessResponse(result, 'Account unblocked successfully', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/community/reports (convenience alias to ModerationService)
+   */
+  async submitReport(req, res, next) {
+    try {
+      const parsed = submitReportSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const result = await this.moderationService.submitReport(parsed.data, req.user || {});
+      return res.status(201).json(formatSuccessResponse(result, 'Report submitted successfully for review', req.id));
     } catch (err) {
       next(err);
     }

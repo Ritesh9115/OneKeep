@@ -14,12 +14,13 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { searchService } from '../../services/api/searchService';
+import { userService } from '../../services/api/userService';
 import { saveSearchContext, getSavedSearchContext } from '../../services/searchContext';
 import { ListingCard } from '../discovery/components/ListingCard';
 import { ProductDetailModal } from '../discovery/components/ProductDetailModal';
 import { VendorDetailModal } from '../discovery/components/VendorDetailModal';
 import { WynkieLoader } from '../../components/ui';
-import { DEMO_SHOPS } from '../../config/demoData';
+import { SafeImage } from '../../components/ui/ProductPlaceholder';
 import { useProfileModal } from '../../context/ProfileModalContext';
 
 const SEARCH_CATEGORIES = [
@@ -63,6 +64,7 @@ export const SearchPage = () => {
 
   // Results
   const [results, setResults] = useState(savedContext?.results || []);
+  const [matchedShops, setMatchedShops] = useState(savedContext?.matchedShops || []);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
   const [hasSearched, setHasSearched] = useState(
@@ -75,34 +77,51 @@ export const SearchPage = () => {
   const [selectedVendorName, setSelectedVendorName] = useState('Local Merchant');
 
   const executeSearch = useCallback(
-    async (q, cat, genMode, sort, minP, maxP, inStock) => {
+    async (q, cat, genMode, sort, minP, maxP, inStock, rating = minRating) => {
       const trimmed = (q || '').trim();
       const hasCat = cat && cat !== 'all';
 
-      if (!trimmed && !hasCat) {
-        setHasSearched(false);
-        setResults([]);
-        setSearchError(null);
-        return;
-      }
-
       setIsSearching(true);
       setSearchError(null);
-      setHasSearched(true);
 
       try {
+        const vendorPromise = userService
+          .listPublicVendors({
+            search: trimmed || undefined,
+            category: hasCat ? cat : undefined,
+            minRating: rating > 0 ? rating : undefined,
+            limit: 20,
+          })
+          .catch(() => ({ vendors: [] }));
+
+        if (!trimmed && !hasCat) {
+          setHasSearched(false);
+          setResults([]);
+          const vRes = await vendorPromise;
+          setMatchedShops(vRes?.vendors || []);
+          setSearchError(null);
+          return;
+        }
+
+        setHasSearched(true);
         const fullQuery = trimmed || (hasCat ? cat : '');
-        const data = await searchService.search({
-          q: fullQuery,
-          category: hasCat ? cat : undefined,
-          useGenerative: genMode,
-          minPrice: minP ? parseFloat(minP) : undefined,
-          maxPrice: maxP ? parseFloat(maxP) : undefined,
-          sortBy: sort,
-          inStockOnly: inStock,
-          limit: 40,
-        });
+        const [data, vRes] = await Promise.all([
+          searchService.search({
+            q: fullQuery,
+            category: hasCat ? cat : undefined,
+            useGenerative: genMode,
+            minPrice: minP ? parseFloat(minP) : undefined,
+            maxPrice: maxP ? parseFloat(maxP) : undefined,
+            minRating: rating > 0 ? rating : undefined,
+            sortBy: sort,
+            inStockOnly: inStock,
+            limit: 40,
+          }),
+          vendorPromise,
+        ]);
+
         setResults(data.results || []);
+        setMatchedShops(vRes?.vendors || []);
         setSearchError(null);
       } catch (err) {
         setSearchError(err.message || 'Search service temporarily unavailable');
@@ -111,7 +130,7 @@ export const SearchPage = () => {
         setIsSearching(false);
       }
     },
-    []
+    [minRating]
   );
 
   // Sync state to 10-minute discovery cache on update
@@ -127,11 +146,12 @@ export const SearchPage = () => {
       minRating,
       inStockOnly,
       results,
+      matchedShops,
     });
-  }, [query, selectedCategory, activeTab, useGenerative, sortBy, minPrice, maxPrice, minRating, inStockOnly, results]);
+  }, [query, selectedCategory, activeTab, useGenerative, sortBy, minPrice, maxPrice, minRating, inStockOnly, results, matchedShops]);
 
   useEffect(() => {
-    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly, minRating);
   }, [selectedCategory, sortBy, inStockOnly, executeSearch]);
 
   const handleSubmit = (e) => {
@@ -143,7 +163,7 @@ export const SearchPage = () => {
       else prev.delete('category');
       return prev;
     });
-    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly, minRating);
   };
 
   const handleSelectCategory = (catId) => {
@@ -155,34 +175,21 @@ export const SearchPage = () => {
     });
   };
 
-  // Filter matched shops
-  const matchedShops = useMemo(() => {
-    const qClean = (query || '').toLowerCase().trim();
-    const catClean = selectedCategory.toLowerCase();
-
-    return DEMO_SHOPS.filter((shop) => {
-      if (catClean !== 'all' && !shop.category.toLowerCase().includes(catClean) && shop.vertical.toLowerCase() !== catClean) {
-        return false;
-      }
-      if (qClean) {
-        return (
-          shop.name.toLowerCase().includes(qClean) ||
-          shop.category.toLowerCase().includes(qClean) ||
-          shop.address.toLowerCase().includes(qClean)
-        );
-      }
-      return true;
-    });
-  }, [query, selectedCategory]);
+  const filteredProducts = useMemo(() => {
+    let items = [...results];
+    if (minRating > 0) {
+      items = items.filter((item) => Number(item.rating ?? 0) >= minRating);
+    }
+    if (inStockOnly) {
+      items = items.filter((item) => item.inStock !== false);
+    }
+    return items;
+  }, [results, minRating, inStockOnly]);
 
   const displayedProducts = useMemo(() => {
     if (activeTab === 'SHOPS') return [];
-    let items = [...results];
-    if (minRating > 0) {
-      items = items.filter(() => true);
-    }
-    return items;
-  }, [results, activeTab, minRating]);
+    return filteredProducts;
+  }, [filteredProducts, activeTab]);
 
   return (
     <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] py-6">
@@ -285,7 +292,7 @@ export const SearchPage = () => {
                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
               }`}
             >
-              All Results ({results.length + matchedShops.length})
+              All Results ({filteredProducts.length + matchedShops.length})
             </button>
             <button
               onClick={() => setActiveTab('PRODUCTS')}
@@ -295,7 +302,7 @@ export const SearchPage = () => {
                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
               }`}
             >
-              Products ({results.length})
+              Products ({filteredProducts.length})
             </button>
             <button
               onClick={() => setActiveTab('SHOPS')}
@@ -368,7 +375,7 @@ export const SearchPage = () => {
                   setMaxPrice('');
                   setMinRating(0);
                   setInStockOnly(false);
-                  executeSearch(query, selectedCategory, useGenerative, sortBy, '', '', false);
+                  executeSearch(query, selectedCategory, useGenerative, sortBy, '', '', false, 0);
                 }}
                 className="text-[11px] font-bold text-[var(--brand-primary)] hover:underline"
               >
@@ -426,7 +433,7 @@ export const SearchPage = () => {
                   type="button"
                   onClick={() => {
                     setIsFilterOpen(false);
-                    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly);
+                    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly, minRating);
                   }}
                   className="w-full py-2 px-4 rounded-xl bg-[var(--brand-primary)] text-white font-bold hover:opacity-90 transition-opacity"
                 >
@@ -440,7 +447,7 @@ export const SearchPage = () => {
         {/* Content Region */}
         {isSearching ? (
           <div className="py-16 flex justify-center">
-            <WynkieLoader size="sm" message="Searching nearby stores and inventory..." />
+            <WynkieLoader size="md" message="Searching nearby stores and inventory..." />
           </div>
         ) : searchError ? (
           <div className="p-8 rounded-3xl bg-[var(--bg-card)] border border-red-500/20 text-center space-y-3">
@@ -474,37 +481,56 @@ export const SearchPage = () => {
                   <span>Nearby Shops ({matchedShops.length})</span>
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {matchedShops.map((shop) => (
-                    <div
-                      key={shop.id}
-                      onClick={() => {
-                        openProfile(shop.id || shop.slug, 'VENDOR');
-                      }}
-                      className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:border-[var(--brand-primary)] transition-all cursor-pointer flex items-center gap-3.5 group shadow-sm"
-                    >
-                      <img
-                        src={shop.avatar}
-                        alt={shop.name}
-                        className="w-12 h-12 rounded-xl object-cover border border-[var(--border-line)] group-hover:scale-105 transition-transform"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] truncate group-hover:text-[var(--brand-primary)] transition-colors">
-                          {shop.name}
-                        </h4>
-                        <p className="text-[11px] text-[var(--text-muted)] truncate">{shop.category}</p>
-                        <div className="flex items-center gap-2 pt-1 text-[10px] text-[var(--text-muted)]">
-                          <span className="flex items-center gap-0.5 text-amber-500 font-bold">
-                            <Star className="w-3 h-3 fill-amber-500" />
-                            {shop.rating}
-                          </span>
-                          <span>•</span>
-                          <span>{shop.distance}</span>
-                          <span>•</span>
-                          <span className="text-emerald-600 font-semibold">{shop.deliveryTime}</span>
+                  {matchedShops.map((shop) => {
+                    const shopName = shop.tradeName || shop.name || 'Local Store';
+                    const shopCategory = shop.primaryVertical || shop.category || shop.businessType || 'Neighborhood Store';
+                    const shopRating = shop.rating != null && Number(shop.rating) > 0 ? Number(shop.rating) : null;
+                    const shopLocation = shop.city || shop.address || null;
+                    return (
+                      <div
+                        key={shop.id}
+                        onClick={() => {
+                          openProfile(shop.id || shop.slug, 'VENDOR');
+                        }}
+                        className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:border-[var(--brand-primary)] transition-all cursor-pointer flex items-center gap-3.5 group shadow-sm"
+                      >
+                        <div className="w-12 h-12 rounded-xl overflow-hidden border border-[var(--border-line)] bg-[var(--bg-secondary)] shrink-0">
+                          <SafeImage
+                            src={shop.logoUrl || shop.avatar || shop.bannerUrl || null}
+                            alt={shopName}
+                            placeholderType="store"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            iconClassName="w-5 h-5"
+                            targetWidth={128}
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] truncate group-hover:text-[var(--brand-primary)] transition-colors">
+                            {shopName}
+                          </h4>
+                          <p className="text-[11px] text-[var(--text-muted)] truncate">{shopCategory}</p>
+                          {(shopRating !== null || shopLocation || shop.deliveryRadiusKm != null) && (
+                            <div className="flex items-center gap-2 pt-1 text-[10px] text-[var(--text-muted)] truncate">
+                              {shopRating !== null && (
+                                <span className="flex items-center gap-0.5 text-amber-500 font-bold shrink-0">
+                                  <Star className="w-3 h-3 fill-amber-500" />
+                                  {shopRating.toFixed(1)}
+                                </span>
+                              )}
+                              {shopRating !== null && (shopLocation || shop.deliveryRadiusKm != null) && <span>•</span>}
+                              {shopLocation && <span className="truncate">{shopLocation}</span>}
+                              {shopLocation && shop.deliveryRadiusKm != null && <span>•</span>}
+                              {shop.deliveryRadiusKm != null && (
+                                <span className="text-emerald-600 font-semibold shrink-0">
+                                  Within {Number(shop.deliveryRadiusKm)} km
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -537,8 +563,13 @@ export const SearchPage = () => {
       {/* Modals */}
       {selectedProduct && (
         <ProductDetailModal
-          product={selectedProduct}
+          item={selectedProduct}
+          isOpen={Boolean(selectedProduct)}
           onClose={() => setSelectedProduct(null)}
+          onOpenVendor={(vendorId) => {
+            setSelectedProduct(null);
+            openProfile(vendorId || selectedProduct.vendor?.id, 'VENDOR');
+          }}
         />
       )}
 

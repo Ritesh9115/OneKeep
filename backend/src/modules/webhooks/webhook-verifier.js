@@ -10,11 +10,26 @@ const { ErrorCodes } = require('../../shared/errors/constants');
 const TOLERANCE_SECONDS = 300; // 5 minutes
 
 /**
+ * Decodes Supabase / Standard Webhooks signing secrets.
+ * Supports `v1,whsec_<base64>`, `whsec_<base64>`, and raw UTF-8 strings.
+ */
+function decodeSigningSecret(secret) {
+  let normalized = String(secret || '').trim();
+  if (normalized.startsWith('v1,')) {
+    normalized = normalized.slice(3).trim();
+  }
+  if (normalized.startsWith('whsec_')) {
+    return Buffer.from(normalized.slice(6), 'base64');
+  }
+  return Buffer.from(normalized, 'utf-8');
+}
+
+/**
  * Verifies standard webhook headers against raw body buffer
  * 
  * @param {Buffer|string} rawBody - Raw unmodified request body
  * @param {Object} headers - Express req.headers
- * @param {string} secret - Webhook signing secret (e.g. whsec_...)
+ * @param {string} secret - Webhook signing secret (e.g. v1,whsec_... or whsec_...)
  * @returns {boolean}
  */
 function verifyStandardWebhookSignature(rawBody, headers, secret) {
@@ -42,12 +57,7 @@ function verifyStandardWebhookSignature(rawBody, headers, secret) {
   }
 
   // 2. Decode signing secret
-  let secretBytes;
-  if (secret.startsWith('whsec_')) {
-    secretBytes = Buffer.from(secret.slice(6), 'base64');
-  } else {
-    secretBytes = Buffer.from(secret, 'utf-8');
-  }
+  const secretBytes = decodeSigningSecret(secret);
 
   // 3. Format payload to sign: "${webhook_id}.${webhook_timestamp}.${body}"
   const bodyString = Buffer.isBuffer(rawBody) ? rawBody.toString('utf-8') : (rawBody || '');
@@ -90,12 +100,7 @@ function verifyStandardWebhookSignature(rawBody, headers, secret) {
  * @returns {string}
  */
 function generateTestWebhookSignature(msgId, timestamp, bodyString, secret) {
-  let secretBytes;
-  if (secret.startsWith('whsec_')) {
-    secretBytes = Buffer.from(secret.slice(6), 'base64');
-  } else {
-    secretBytes = Buffer.from(secret, 'utf-8');
-  }
+  const secretBytes = decodeSigningSecret(secret);
 
   const toSign = `${msgId}.${timestamp}.${bodyString}`;
   const sig = crypto.createHmac('sha256', secretBytes).update(toSign).digest('base64');
@@ -103,6 +108,7 @@ function generateTestWebhookSignature(msgId, timestamp, bodyString, secret) {
 }
 
 module.exports = {
+  decodeSigningSecret,
   verifyStandardWebhookSignature,
   generateTestWebhookSignature,
   TOLERANCE_SECONDS,

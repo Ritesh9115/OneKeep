@@ -1,23 +1,68 @@
 // =========================================================================
-// WYNKIE — Official Brand Mascot & Symbol Animated Loader (Phase 5.1)
-// Features running mascot animation, natural timing, speed trail,
-// transparent asset integration, and reduced-motion compliance
+// WYNKIE — Official Running Mascot & Theme-Aware Symbol Loader (Gate G)
+// Features transparent segmented mascot stride runner (no opaque boxes),
+// light/dark variants, progressive cadence, fast viewport sprint-exit on
+// readiness without artificial delays, and reduced-motion compliance.
 // =========================================================================
 
-import React, { useState, useEffect } from 'react';
-import { getLogoAsset, BRAND_CONFIG } from '../../config/branding';
+import React, { useState, useEffect, useRef } from 'react';
+import { getLogoAsset, getMascotAssets, BRAND_CONFIG } from '../../config/branding';
+import { useOptionalTheme } from '../../context/ThemeContext';
+
+const DEFAULT_MESSAGE = 'Finding your neighbourhood favourites…';
+const DEFAULT_SUBMESSAGE = 'Connecting with local stores and services';
+
+function resolveDocumentTheme() {
+  if (typeof document === 'undefined') return 'light';
+  const root = document.documentElement;
+  if (root.getAttribute('data-theme') === 'dark' || root.classList.contains('dark')) {
+    return 'dark';
+  }
+  return 'light';
+}
 
 export const WynkieLoader = ({
-  message = 'Finding your neighbourhood favourites…',
-  subMessage = 'Connecting with local stores and services',
+  message,
+  subMessage = DEFAULT_SUBMESSAGE,
   className = '',
   size = 'md', // 'xs' | 'sm' | 'md' | 'lg' | 'fullscreen'
   variant = 'mascot', // 'mascot' | 'symbol'
+  isReady = false,
+  onExited,
+  children = null,
 }) => {
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const themeCtx = useOptionalTheme();
+  const activeTheme = themeCtx?.theme || resolveDocumentTheme();
+  const isDark = activeTheme === 'dark';
 
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  // Track whether caller supplied explicit ready=true on mount (zero artificial delay)
+  const initiallyReadyRef = useRef(Boolean(isReady));
+  const [phase, setPhase] = useState(() => (initiallyReadyRef.current ? 'exited' : 'running'));
+  const [stridePace, setStridePace] = useState('normal'); // 'normal' | 'brisk' | 'sprint'
+  const [spriteError, setSpriteError] = useState(false);
+  const [staticError, setStaticError] = useState(false);
+
+  const onExitedRef = useRef(onExited);
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
+    onExitedRef.current = onExited;
+  }, [onExited]);
+
+  const exitNotifiedRef = useRef(false);
+  useEffect(() => {
+    if (phase === 'exited' && !exitNotifiedRef.current) {
+      exitNotifiedRef.current = true;
+      onExitedRef.current?.();
+    }
+  }, [phase]);
+
+  // Dynamically respect prefers-reduced-motion
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     setPrefersReducedMotion(mediaQuery.matches);
 
@@ -26,77 +71,237 @@ export const WynkieLoader = ({
     return () => mediaQuery.removeEventListener('change', handler);
   }, []);
 
-  const logoSrc = getLogoAsset();
-  const mascotSrc = '/assets/wynkie-mascot-transparent.png';
-  const mascotVideoSrc = '/assets/wynkie-mascot-loader-540p.mp4';
+  // Reset image error state when theme switches between light/dark assets
+  useEffect(() => {
+    setSpriteError(false);
+    setStaticError(false);
+  }, [activeTheme]);
 
-  const symbolSizes = {
+  // Progressive speed ramp while waiting for readiness
+  useEffect(() => {
+    if (isReady || phase === 'exited' || prefersReducedMotion) return undefined;
+
+    setStridePace('normal');
+    const briskTimer = window.setTimeout(() => {
+      setStridePace((prev) => (prev === 'sprint' ? prev : 'brisk'));
+    }, 450);
+    const fastTimer = window.setTimeout(() => {
+      setStridePace('sprint');
+    }, 1150);
+
+    return () => {
+      window.clearTimeout(briskTimer);
+      window.clearTimeout(fastTimer);
+    };
+  }, [isReady, phase, prefersReducedMotion]);
+
+  // Readiness exit sequence: accelerate -> sprint rapidly off viewport -> reveal content immediately
+  useEffect(() => {
+    if (!isReady) {
+      if (phase === 'exited' && !initiallyReadyRef.current) {
+        exitNotifiedRef.current = false;
+        setPhase('running');
+      }
+      return undefined;
+    }
+
+    if (phase === 'exited') {
+      return undefined;
+    }
+
+    if (prefersReducedMotion || variant === 'symbol' || size === 'xs') {
+      setPhase('exited');
+      return undefined;
+    }
+
+    setPhase('accelerating');
+    setStridePace('sprint');
+
+    const accelTimer = window.setTimeout(() => {
+      setPhase('exiting');
+    }, 120);
+
+    const doneTimer = window.setTimeout(() => {
+      setPhase('exited');
+    }, 360);
+
+    return () => {
+      window.clearTimeout(accelTimer);
+      window.clearTimeout(doneTimer);
+    };
+  }, [isReady, prefersReducedMotion, variant, size]);
+
+  // Already-ready or completed exit reveals wrapped content without blocking
+  if (phase === 'exited') {
+    return children || null;
+  }
+
+  const logoSrc = getLogoAsset(activeTheme);
+  const mascotAssets = getMascotAssets(activeTheme);
+
+  const stageSizes = {
     xs: 'w-6 h-6',
     sm: 'w-10 h-10',
-    md: 'w-20 h-20 sm:w-24 sm:h-24',
-    lg: 'w-32 h-32 sm:w-36 sm:h-36',
-    fullscreen: 'w-36 h-36 sm:w-40 sm:h-40',
+    md: 'w-28 h-24 sm:w-32 sm:h-28',
+    lg: 'w-36 h-32 sm:w-44 sm:h-36',
+    fullscreen: 'w-40 h-36 sm:w-48 sm:h-40',
   };
 
   const isInline = size === 'xs' || size === 'sm';
-  const useMascot = variant === 'mascot' && !isInline;
+  const useMascot = variant === 'mascot' && !isInline && !staticError;
+
+  const strideDurationMap = {
+    normal: '0.88s',
+    brisk: '0.58s',
+    sprint: '0.32s',
+  };
+  const trailDurationMap = {
+    normal: '0.75s',
+    brisk: '0.48s',
+    sprint: '0.26s',
+  };
+
+  const strideDuration = strideDurationMap[stridePace] || '0.88s';
+  const trailDuration = trailDurationMap[stridePace] || '0.75s';
+
+  const resolvedMessage = message !== undefined ? message : isInline ? '' : DEFAULT_MESSAGE;
+  const accessibleLabel = resolvedMessage || 'Loading WYNKIE';
+
+  const activeStaticSrc = spriteError ? mascotAssets.fallbackSrc : mascotAssets.staticSrc;
+  const shouldAnimateSprite = useMascot && !prefersReducedMotion && !spriteError;
 
   const loaderContent = (
     <div
-      className={`flex flex-col items-center justify-center text-center select-none ${
-        isInline ? 'p-1 space-y-1.5' : 'p-6 space-y-4'
+      className={`flex flex-col items-center justify-center text-center select-none bg-transparent ${
+        isInline ? 'p-1 space-y-1.5' : 'p-6 space-y-4 overflow-x-clip'
       } ${className}`}
     >
-      {/* 1. Animated Graphic Stage */}
-      <div className="relative flex items-center justify-center">
-        {/* Soft Radial Brand Ambient Glow */}
+      {/* 1. Transparent Graphic Stage (Zero rectangular box backdrops) */}
+      <div
+        className={`relative flex items-center justify-center bg-transparent ${
+          phase === 'exiting' ? 'wynkie-runner-stage-exit' : ''
+        }`}
+      >
+        {/* Subtle Theme-Complementary Ambient Glow */}
         {!isInline && (
           <div
-            className={`absolute -inset-4 rounded-full blur-2xl pointer-events-none transition-opacity ${
-              prefersReducedMotion ? 'opacity-20' : 'opacity-40 animate-pulse'
+            className={`absolute -inset-6 rounded-full blur-2xl pointer-events-none transition-opacity duration-300 ${
+              prefersReducedMotion
+                ? isDark
+                  ? 'opacity-25'
+                  : 'opacity-15'
+                : stridePace === 'sprint'
+                  ? isDark
+                    ? 'opacity-55'
+                    : 'opacity-35'
+                  : isDark
+                    ? 'opacity-35'
+                    : 'opacity-22'
             }`}
             style={{
-              background:
-                'radial-gradient(circle, rgba(255, 106, 40, 0.4) 0%, rgba(255, 196, 61, 0.15) 50%, transparent 75%)',
+              background: isDark
+                ? 'radial-gradient(circle, rgba(255, 106, 40, 0.36) 0%, rgba(255, 200, 61, 0.14) 55%, transparent 78%)'
+                : 'radial-gradient(circle, rgba(255, 106, 40, 0.24) 0%, rgba(255, 154, 31, 0.1) 55%, transparent 78%)',
             }}
           />
         )}
 
         {useMascot ? (
-          /* Running Mascot Graphic with Natural Animated Timing */
           <div
-            className={`relative ${symbolSizes[size] || symbolSizes.md} flex items-center justify-center bg-transparent overflow-hidden rounded-2xl`}
+            className={`relative ${stageSizes[size] || stageSizes.md} flex items-center justify-center bg-transparent`}
+            data-testid="wynkie-mascot-stage"
+            data-pace={stridePace}
           >
-            {/* Luminous speed trail effect */}
+            {/* Dynamic Progressive Speed Trail (Theme-adapted, disabled in reduced motion) */}
             {!prefersReducedMotion && (
               <div
-                className="absolute inset-0 pointer-events-none opacity-30 animate-pulse"
-                style={{
-                  background: 'linear-gradient(90deg, transparent 0%, rgba(255, 106, 40, 0.25) 50%, transparent 100%)',
-                }}
+                aria-hidden="true"
+                className="pointer-events-none absolute -left-8 inset-y-3 w-12 flex flex-col justify-around"
+                style={{ '--trail-duration': trailDuration }}
+              >
+                <span
+                  className={`wynkie-trail-streak block h-[2px] rounded-full ${
+                    stridePace === 'sprint' ? 'w-11' : stridePace === 'brisk' ? 'w-9' : 'w-6'
+                  }`}
+                  style={{
+                    background: isDark
+                      ? 'linear-gradient(90deg, transparent, rgba(255, 200, 61, 0.85))'
+                      : 'linear-gradient(90deg, transparent, rgba(255, 106, 40, 0.55))',
+                  }}
+                />
+                <span
+                  className={`wynkie-trail-streak block h-[2.5px] rounded-full ${
+                    stridePace === 'sprint' ? 'w-12' : stridePace === 'brisk' ? 'w-10' : 'w-8'
+                  }`}
+                  style={{
+                    animationDelay: '120ms',
+                    background: isDark
+                      ? 'linear-gradient(90deg, transparent, rgba(255, 154, 31, 0.92))'
+                      : 'linear-gradient(90deg, transparent, rgba(255, 106, 40, 0.7))',
+                  }}
+                />
+                <span
+                  className={`wynkie-trail-streak block h-[2px] rounded-full ${
+                    stridePace === 'sprint' ? 'w-10' : 'w-7'
+                  }`}
+                  style={{
+                    animationDelay: '240ms',
+                    background: isDark
+                      ? 'linear-gradient(90deg, transparent, rgba(255, 90, 31, 0.8))'
+                      : 'linear-gradient(90deg, transparent, rgba(255, 154, 31, 0.55))',
+                  }}
+                />
+              </div>
+            )}
+
+            {shouldAnimateSprite ? (
+              <div
+                className="w-full h-full overflow-hidden bg-transparent"
+                style={{ aspectRatio: mascotAssets.aspectRatio }}
+              >
+                <div
+                  className="h-full wynkie-mascot-strip bg-transparent"
+                  style={{
+                    width: `${mascotAssets.frames * 100}%`,
+                    animationDuration: strideDuration,
+                    animationTimingFunction: `steps(${mascotAssets.frames}, end)`,
+                  }}
+                >
+                  <img
+                    src={mascotAssets.spriteSrc}
+                    alt="WYNKIE Mascot Running"
+                    onError={() => setSpriteError(true)}
+                    className="w-full h-full block object-fill select-none pointer-events-none"
+                    loading="eager"
+                    draggable={false}
+                  />
+                </div>
+              </div>
+            ) : (
+              <img
+                src={activeStaticSrc}
+                alt={prefersReducedMotion ? 'WYNKIE Mascot (Reduced Motion)' : 'WYNKIE Mascot'}
+                onError={() => setStaticError(true)}
+                className="w-full h-full object-contain select-none pointer-events-none"
+                style={{ aspectRatio: mascotAssets.aspectRatio }}
+                loading="eager"
+                draggable={false}
               />
             )}
-            <img
-              src={mascotSrc}
-              alt="WYNKIE Mascot Running"
-              className={`w-full h-full object-contain drop-shadow-md select-none transition-transform duration-300 ${
-                prefersReducedMotion ? 'opacity-95' : 'animate-[wynkie-bob_1.5s_ease-in-out_infinite]'
-              }`}
-              loading="eager"
-              draggable={false}
-            />
           </div>
         ) : (
-          /* Clean Logo Symbol without rectangular background */
+          /* Clean Transparent Theme-Aware W Logo Fallback (Zero black/white rectangle) */
           <div
-            className={`relative ${symbolSizes[size] || symbolSizes.md} flex items-center justify-center bg-transparent`}
+            className={`relative ${stageSizes[size] || stageSizes.md} flex items-center justify-center bg-transparent`}
+            data-testid="wynkie-symbol-stage"
           >
             <img
               src={logoSrc}
               alt={BRAND_CONFIG.logo.altText || 'WYNKIE'}
-              className={`w-full h-full object-contain drop-shadow-md select-none transition-transform duration-300 ${
+              className={`w-full h-full object-contain select-none transition-transform duration-300 ${
                 prefersReducedMotion ? 'opacity-90' : 'animate-[wynkie-pulse_2s_ease-in-out_infinite]'
               }`}
+              style={{ aspectRatio: BRAND_CONFIG.logo.aspectRatio }}
               loading="eager"
               draggable={false}
             />
@@ -105,12 +310,16 @@ export const WynkieLoader = ({
       </div>
 
       {/* 2. Accessible Informational Message */}
-      {!isInline && message && (
-        <div className="space-y-1 max-w-xs animate-in fade-in duration-300">
-          <h4 className="font-display font-bold text-sm sm:text-base text-[var(--text-main)] tracking-tight">
-            {message}
+      {size !== 'xs' && resolvedMessage && (
+        <div className="space-y-1 max-w-xs">
+          <h4
+            className={`font-display font-bold tracking-tight text-[var(--text-main)] ${
+              size === 'sm' ? 'text-xs' : 'text-sm sm:text-base'
+            }`}
+          >
+            {resolvedMessage}
           </h4>
-          {subMessage && (
+          {!isInline && subMessage && (
             <p className="text-xs text-[var(--text-muted)] font-normal leading-relaxed">
               {subMessage}
             </p>
@@ -125,8 +334,13 @@ export const WynkieLoader = ({
       <div
         role="status"
         aria-live="polite"
-        aria-label={message}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-main)]/85 backdrop-blur-md transition-colors animate-in fade-in duration-200"
+        aria-label={accessibleLabel}
+        data-phase={phase}
+        data-theme={activeTheme}
+        data-reduced-motion={prefersReducedMotion ? 'true' : 'false'}
+        className={`fixed inset-0 z-50 flex items-center justify-center transition-colors duration-200 ${
+          isDark ? 'bg-[#121214]/92 backdrop-blur-md' : 'bg-[#FCF8F3]/92 backdrop-blur-md'
+        }`}
       >
         {loaderContent}
       </div>
@@ -134,7 +348,15 @@ export const WynkieLoader = ({
   }
 
   return (
-    <div role="status" aria-live="polite" aria-label={message} className="flex items-center justify-center">
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label={accessibleLabel}
+      data-phase={phase}
+      data-theme={activeTheme}
+      data-reduced-motion={prefersReducedMotion ? 'true' : 'false'}
+      className="flex items-center justify-center bg-transparent"
+    >
       {loaderContent}
     </div>
   );

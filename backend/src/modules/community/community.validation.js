@@ -35,11 +35,21 @@ const createPostSchema = z.object({
 
 const feedQuerySchema = z.object({
   feedType: z.enum(['TRENDING', 'FOLLOWING', 'RECENT']).default('TRENDING'),
+  postType: z.enum([
+    'STANDARD',
+    'REEL_VIDEO',
+    'ANNOUNCEMENT',
+    'PRODUCT_SHOWCASE',
+    'SHORT_VIDEO',
+  ]).optional(),
   authorUserId: uuidSchema.optional(),
   authorVendorId: uuidSchema.optional(),
   hashtag: z.string().max(100).optional(),
   cursor: uuidSchema.optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  fallbackToTrending: z
+    .preprocess((val) => val === true || val === 'true' || val === '1', z.boolean())
+    .default(false),
 });
 
 const reactionSchema = z.object({
@@ -55,12 +65,37 @@ const followSchema = z.object({
   entityType: z.enum(['USER', 'VENDOR']).default('USER'),
 });
 
+const updatePostSchema = z.object({
+  caption: z.string().max(2200, { message: 'Caption cannot exceed 2200 characters' }).optional().nullable(),
+  visibility: z.enum(['PUBLIC', 'FOLLOWERS_ONLY', 'RESTRICTED']).optional(),
+  listingTags: z.array(
+    z.object({
+      listingId: uuidSchema,
+      xCoordinate: z.number().min(0).max(100).optional().nullable(),
+      yCoordinate: z.number().min(0).max(100).optional().nullable(),
+    })
+  ).max(20, { message: 'Maximum 20 listing tags allowed per post' }).optional(),
+});
+
+const blockTargetSchema = z.object({
+  targetId: uuidSchema.optional(),
+  targetType: z.enum(['USER', 'VENDOR']).optional(),
+  blockedUserId: uuidSchema.optional().nullable(),
+  blockedVendorId: uuidSchema.optional().nullable(),
+  reason: z.string().max(500).optional().nullable(),
+}).refine(
+  (d) => Boolean(d.targetId || d.blockedUserId || d.blockedVendorId),
+  { message: 'Target user or vendor ID is required' }
+);
+
 module.exports = {
   uuidSchema,
   createPostSchema,
+  updatePostSchema,
   feedQuerySchema,
   reactionSchema,
   commentSchema,
   followSchema,
+  blockTargetSchema,
 };
 

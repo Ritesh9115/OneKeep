@@ -356,7 +356,7 @@ describe('ONE KEEP — MOD-12: SSE Real-Time Transport', () => {
       const anchorDate = new Date('2026-11-04T00:00:00Z');
       const missedNotif = {
         id: 'notif-missed-1',
-        userId: 'usr-999',
+        recipientUserId: 'usr-999',
         title: 'New Review',
         message: 'A review was posted',
         createdAt: new Date('2026-11-04T00:01:00Z'),
@@ -365,7 +365,7 @@ describe('ONE KEEP — MOD-12: SSE Real-Time Transport', () => {
       const mockPrisma = {
         userNotification: {
           findUnique: async ({ where }) => {
-            if (where.id === 'notif-anchor') return { id: 'notif-anchor', userId: 'usr-999', createdAt: anchorDate };
+            if (where.id === 'notif-anchor') return { id: 'notif-anchor', recipientUserId: 'usr-999', createdAt: anchorDate };
             return null;
           },
           findMany: async () => [missedNotif],

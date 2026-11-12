@@ -62,13 +62,19 @@ class ModerationService {
     // Verify target entity exists
     if (targetType === 'SOCIAL_POST') {
       const post = await this.prisma.socialPost.findUnique({ where: { id: targetId } });
-      if (!post) throw new AppError(`Social post ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
+      if (!post || post.deletedAt) throw new AppError(`Social post ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
     } else if (targetType === 'POST_COMMENT') {
       const comment = await this.prisma.postComment.findUnique({ where: { id: targetId } });
-      if (!comment) throw new AppError(`Comment ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
+      if (!comment || comment.deletedAt) throw new AppError(`Comment ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
     } else if (targetType === 'PRODUCT_REVIEW') {
       const review = await this.prisma.verifiedReview.findUnique({ where: { id: targetId } });
-      if (!review) throw new AppError(`Review ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
+      if (!review || review.deletedAt) throw new AppError(`Review ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
+    } else if (targetType === 'USER_PROFILE') {
+      const user = await this.prisma.user.findUnique({ where: { id: targetId } });
+      if (!user || user.isActive === false) throw new AppError(`User ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
+    } else if (targetType === 'VENDOR_PROFILE') {
+      const vendor = await this.prisma.vendor.findUnique({ where: { id: targetId } });
+      if (!vendor) throw new AppError(`Vendor ${targetId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
     return this.socialRepo.reportContent({

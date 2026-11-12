@@ -28,6 +28,13 @@ export const catalogService = {
       params: {
         categoryId: params.categoryId,
         vendorId: params.vendorId,
+        search: params.search,
+        status: params.status,
+        minPrice: params.minPrice,
+        maxPrice: params.maxPrice,
+        minRating: params.minRating,
+        inStockOnly: params.inStockOnly,
+        sortBy: params.sortBy,
         limit: params.limit ?? 20,
         offset: params.offset ?? 0,
       },

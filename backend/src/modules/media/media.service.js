@@ -18,6 +18,10 @@ class MediaService {
     return this.mediaRepo.confirmUpload(assetId, data);
   }
 
+  async directUpload(data) {
+    return this.mediaRepo.directUpload(data);
+  }
+
   async getMediaAsset(id, options = {}) {
     return this.mediaRepo.getMediaAssetById(id, options);
   }

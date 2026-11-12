@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { appQueryClient as queryClient } from './lib/queryClient';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
@@ -19,11 +20,13 @@ import { CreateModal } from './components/creation/CreateModal';
 // Route-Level Dynamic Code Splitting (React.lazy)
 const HomePage = React.lazy(() => import('./features/home/HomePage').then((m) => ({ default: m.HomePage || m.default })));
 const DiscoveryPage = React.lazy(() => import('./features/discovery/DiscoveryPage').then((m) => ({ default: m.DiscoveryPage || m.default })));
+const PostDetailPage = React.lazy(() => import('./features/discovery/PostDetailPage').then((m) => ({ default: m.PostDetailPage || m.default })));
 const SearchPage = React.lazy(() => import('./features/search/SearchPage').then((m) => ({ default: m.SearchPage || m.default })));
 const ReelsPage = React.lazy(() => import('./features/reels/ReelsPage').then((m) => ({ default: m.ReelsPage || m.default })));
 const CartPage = React.lazy(() => import('./features/cart/CartPage').then((m) => ({ default: m.CartPage || m.default })));
 const CheckoutPage = React.lazy(() => import('./features/checkout/CheckoutPage').then((m) => ({ default: m.CheckoutPage || m.default })));
 const OrdersPage = React.lazy(() => import('./features/orders/OrdersPage').then((m) => ({ default: m.OrdersPage || m.default })));
+const OrderDetailPage = React.lazy(() => import('./features/orders/OrderDetailPage').then((m) => ({ default: m.OrderDetailPage || m.default })));
 const MessagesPage = React.lazy(() => import('./features/messaging/MessagesPage').then((m) => ({ default: m.MessagesPage || m.default })));
 const ProfilePage = React.lazy(() => import('./features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage || m.default })));
 const ProductDetailPage = React.lazy(() => import('./features/products/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage || m.default })));
@@ -41,15 +44,6 @@ const AuthCallbackPage = React.lazy(() => import('./features/auth/AuthCallbackPa
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { WynkieLoader } from './components/ui';
 import { useLenis } from './hooks/useLenis';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 2, // 2 minutes
-      retry: 1,
-    },
-  },
-});
 
 function AppLayout() {
   const location = useLocation();
@@ -83,7 +77,7 @@ function AppLayout() {
           <React.Suspense
             fallback={
               <div className="min-safe-h flex items-center justify-center py-24">
-                <WynkieLoader size="sm" message="Loading experience..." />
+                <WynkieLoader size="md" message="Loading experience..." />
               </div>
             }
           >
@@ -125,6 +119,22 @@ function AppLayout() {
                 element={
                   <ProtectedRoute>
                     <DiscoveryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/post/:postId"
+                element={
+                  <ProtectedRoute>
+                    <PostDetailPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/posts/:postId"
+                element={
+                  <ProtectedRoute>
+                    <PostDetailPage />
                   </ProtectedRoute>
                 }
               />
@@ -235,6 +245,14 @@ function AppLayout() {
                 }
               />
               <Route
+                path="/orders/:orderId"
+                element={
+                  <ProtectedRoute>
+                    <OrderDetailPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/messages"
                 element={
                   <ProtectedRoute>
@@ -303,7 +321,7 @@ function AppLayout() {
       {/* Slide-over Cart Drawer */}
       {!isAuthView && <CartDrawer />}
 
-      {/* Phone OTP & Demo Auth Modal (For in-place popups when needed) */}
+      {/* Authentication Modal (Google OAuth & Email/Password) */}
       <AuthModal />
 
       {/* Mobile Floating Pill Bottom Navigation Bar */}

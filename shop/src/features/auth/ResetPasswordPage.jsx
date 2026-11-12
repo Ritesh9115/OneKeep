@@ -1,30 +1,54 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
-import { Lock, ArrowLeft, Loader2, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Loader2, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { authService } from '../../services/api/authService';
+import { getSupabaseClient } from '../../lib/supabaseClient';
 import { Logo } from '../../components/common/Logo';
 
 export const ResetPasswordPage = () => {
   const [searchParams] = useSearchParams();
   const initialEmail = searchParams.get('email') || '';
+  const initialMode = searchParams.get('mode') === 'recovery';
 
+  const [isLinkRecoveryMode, setIsLinkRecoveryMode] = useState(initialMode);
   const [email, setEmail] = useState(initialEmail);
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    let active = true;
+    const supabase = getSupabaseClient();
+    if (!supabase) return () => {};
+
+    const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+    const hasRecoveryType =
+      initialMode ||
+      searchParams.get('type') === 'recovery' ||
+      hashParams.get('type') === 'recovery';
+
+    if (hasRecoveryType) {
+      supabase.auth.getSession().then(({ data }) => {
+        if (active && data?.session) {
+          setIsLinkRecoveryMode(true);
+        }
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [initialMode, searchParams]);
+
   const handleConfirmReset = async (e) => {
     if (e) e.preventDefault();
-    if (!email || !otpCode || !newPassword) {
-      setErrorMessage('Please fill in all required fields');
-      return;
-    }
+
     if (newPassword.length < 8) {
       setErrorMessage('New password must be at least 8 characters long');
       return;
@@ -34,17 +58,25 @@ export const ResetPasswordPage = () => {
       return;
     }
 
+    if (!isLinkRecoveryMode && (!email || !otpCode)) {
+      setErrorMessage('Please enter your email address and 6-digit recovery code');
+      return;
+    }
+
     setIsLoading(true);
     setErrorMessage(null);
 
     try {
-      const res = await authService.confirmPasswordReset(email.trim(), otpCode.trim(), newPassword);
+      const res = isLinkRecoveryMode
+        ? await authService.completeSupabasePasswordRecovery(newPassword)
+        : await authService.confirmPasswordReset(email.trim(), otpCode.trim(), newPassword);
+
       setSuccessMessage(res.message || 'Password reset successfully! Redirecting to login...');
       setTimeout(() => {
         navigate('/login', { replace: true });
-      }, 2000);
+      }, 1500);
     } catch (err) {
-      setErrorMessage(err.message || 'Failed to reset password. Please check your recovery code.');
+      setErrorMessage(err.message || 'Failed to reset password. Please check your recovery details.');
     } finally {
       setIsLoading(false);
     }
@@ -67,7 +99,9 @@ export const ResetPasswordPage = () => {
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight mt-2">Create New Password</h1>
           <p className="text-sm text-[var(--text-muted)] dark:text-neutral-400">
-            Enter your recovery code and choose a secure new password
+            {isLinkRecoveryMode
+              ? 'Choose a strong new password for your WYNKIE account'
+              : 'Enter your recovery code and choose a secure new password'}
           </p>
         </div>
 
@@ -86,33 +120,37 @@ export const ResetPasswordPage = () => {
         )}
 
         <form onSubmit={handleConfirmReset} className="space-y-3.5">
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-[var(--text-main)] dark:text-neutral-300 block">
-              Email Address
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full h-12 px-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800 border border-[var(--border-line)] dark:border-neutral-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
-              required
-            />
-          </div>
+          {!isLinkRecoveryMode && (
+            <>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[var(--text-main)] dark:text-neutral-300 block">
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full h-12 px-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800 border border-[var(--border-line)] dark:border-neutral-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
+                  required
+                />
+              </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-[var(--text-main)] dark:text-neutral-300 block">
-              6-Digit Recovery Code
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. 123456"
-              value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              maxLength={6}
-              className="w-full h-12 px-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800 border border-[var(--border-line)] dark:border-neutral-700 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
-              required
-            />
-          </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[var(--text-main)] dark:text-neutral-300 block">
+                  6-Digit Recovery Code
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. 123456"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  maxLength={6}
+                  className="w-full h-12 px-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800 border border-[var(--border-line)] dark:border-neutral-700 text-center tracking-widest text-lg font-bold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
+                  required
+                />
+              </div>
+            </>
+          )}
 
           <div className="space-y-1">
             <label className="text-xs font-bold text-[var(--text-main)] dark:text-neutral-300 block">
@@ -130,7 +168,8 @@ export const ResetPasswordPage = () => {
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] dark:text-neutral-400 hover:text-white"
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] dark:text-neutral-400"
+                aria-label="Toggle new password visibility"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -141,14 +180,24 @@ export const ResetPasswordPage = () => {
             <label className="text-xs font-bold text-[var(--text-main)] dark:text-neutral-300 block">
               Confirm New Password
             </label>
-            <input
-              type={showPassword ? 'text' : 'password'}
-              placeholder="••••••••"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full h-12 px-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800 border border-[var(--border-line)] dark:border-neutral-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
-              required
-            />
+            <div className="relative">
+              <input
+                type={showConfirmPassword ? 'text' : 'password'}
+                placeholder="••••••••"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full h-12 px-4 pr-11 rounded-2xl bg-neutral-100 dark:bg-neutral-800 border border-[var(--border-line)] dark:border-neutral-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] dark:text-neutral-400"
+                aria-label="Toggle confirm password visibility"
+              >
+                {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <button
@@ -165,4 +214,3 @@ export const ResetPasswordPage = () => {
 };
 
 export default ResetPasswordPage;
-

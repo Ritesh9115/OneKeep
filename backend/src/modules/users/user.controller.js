@@ -20,6 +20,13 @@ class UserController {
     this.deactivateAccount = this.deactivateAccount.bind(this);
     this.suspendUser = this.suspendUser.bind(this);
     this.reactivateUser = this.reactivateUser.bind(this);
+    this.listAddresses = this.listAddresses.bind(this);
+    this.createAddress = this.createAddress.bind(this);
+    this.updateAddress = this.updateAddress.bind(this);
+    this.deleteAddress = this.deleteAddress.bind(this);
+    this.listBlocks = this.listBlocks.bind(this);
+    this.blockTarget = this.blockTarget.bind(this);
+    this.unblockTarget = this.unblockTarget.bind(this);
   }
 
   async getPublicProfile(req, res, next) {
@@ -118,6 +125,74 @@ class UserController {
         actorUserId: req.auth.userId,
       });
       return res.status(200).json({ status: 'success', data: user });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listAddresses(req, res, next) {
+    try {
+      const addresses = await this.service.listAddresses(req.auth.userId);
+      return res.status(200).json({ status: 'success', success: true, data: addresses });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async createAddress(req, res, next) {
+    try {
+      const created = await this.service.createAddress(req.auth.userId, req.body);
+      return res.status(201).json({ status: 'success', success: true, data: created });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateAddress(req, res, next) {
+    try {
+      const updated = await this.service.updateAddress(req.auth.userId, req.params.addressId, req.body);
+      return res.status(200).json({ status: 'success', success: true, data: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async deleteAddress(req, res, next) {
+    try {
+      const result = await this.service.deleteAddress(req.auth.userId, req.params.addressId);
+      return res.status(200).json({ status: 'success', success: true, data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listBlocks(req, res, next) {
+    try {
+      const userId = req.auth?.userId || req.user?.id;
+      const blocks = await this.service.listBlocks(userId);
+      return res.status(200).json({ status: 'success', success: true, data: blocks });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async blockTarget(req, res, next) {
+    try {
+      const userId = req.auth?.userId || req.user?.id;
+      const result = await this.service.blockTarget(userId, req.body || {});
+      return res.status(200).json({ status: 'success', success: true, data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async unblockTarget(req, res, next) {
+    try {
+      const userId = req.auth?.userId || req.user?.id;
+      const result = await this.service.unblockTarget(userId, req.params.targetId, {
+        targetType: req.query?.targetType || req.body?.targetType || null,
+      });
+      return res.status(200).json({ status: 'success', success: true, data: result });
     } catch (err) {
       return next(err);
     }

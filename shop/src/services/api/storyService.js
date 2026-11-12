@@ -4,33 +4,21 @@
 // =========================================================================
 
 import { apiRequest } from './apiClient';
-import { DEMO_STORIES } from '../../config/demoData';
 
 export const storyService = {
   /**
    * Fetch active, non-expired stories
    */
   async listStories(params = {}, signal) {
-    try {
-      const res = await apiRequest('/stories', {
-        method: 'GET',
-        params,
-        signal,
-      });
-      if (res && res.data && res.data.stories) {
-        return res.data.stories;
-      }
-    } catch (err) {
-      if (!import.meta.env.PROD && import.meta.env.VITE_DEMO_MODE === 'true') {
-        return DEMO_STORIES.map((s) => ({ ...s, isDemo: true }));
-      }
-      throw err;
+    const res = await apiRequest('/stories', {
+      method: 'GET',
+      params,
+      signal,
+    });
+    if (res && res.data && Array.isArray(res.data.stories)) {
+      return res.data.stories;
     }
-
-    if (!import.meta.env.PROD && import.meta.env.VITE_DEMO_MODE === 'true') {
-      return DEMO_STORIES.map((s) => ({ ...s, isDemo: true }));
-    }
-    return [];
+    return Array.isArray(res?.data) ? res.data : [];
   },
 
   /**

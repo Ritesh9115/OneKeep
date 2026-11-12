@@ -4,16 +4,19 @@
 
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { MessagesPage } from '../features/messaging/MessagesPage';
 import { ReelsPage } from '../features/reels/ReelsPage';
 import { ProfilePage } from '../features/profile/ProfilePage';
+import { ProtectedRoute } from '../components/auth/ProtectedRoute';
 import { AuthProvider } from '../context/AuthContext';
 import { CartProvider } from '../context/CartContext';
 import { ThemeProvider } from '../context/ThemeContext';
 import { LanguageProvider } from '../context/LanguageContext';
 import { messagingService } from '../services/api/messagingService';
+import { authService } from '../services/api/authService';
+import { socialService } from '../services/api/socialService';
 
 // Mock IntersectionObserver
 global.IntersectionObserver = class {
@@ -24,6 +27,49 @@ global.IntersectionObserver = class {
   unobserve() {}
   disconnect() {}
 };
+
+// Mock socialService for real Wynks loading in Reels tests
+vi.mock('../services/api/socialService', async () => {
+  const actual = await vi.importActual('../services/api/socialService');
+  return {
+    ...actual,
+    socialService: {
+      ...actual.socialService,
+      getReels: vi.fn().mockResolvedValue([
+        {
+          id: 'reel-test-1',
+          postType: 'REEL_VIDEO',
+          caption: 'Freshly brewed artisan pour-over coffee & baked pastries available locally!',
+          likeCount: 18,
+          commentCount: 2,
+          authorVendorId: 'vnd-test-1',
+          authorVendor: { id: 'vnd-test-1', tradeName: 'Roast & Crumb', slug: 'roast-crumb', isVerified: true },
+          mediaItems: [
+            { mediaAsset: { url: 'https://cdn.example.com/reel1.mp4', mimeType: 'video/mp4', thumbnailUrl: 'https://cdn.example.com/reel1.jpg' } },
+          ],
+          listingTags: [
+            {
+              listing: {
+                id: 'lst-1',
+                title: 'House Cold Brew',
+                price: 180,
+                primaryVariantId: 'var-1',
+                branchId: 'br-1',
+                inStock: true,
+                availableQty: 12,
+                images: ['https://cdn.example.com/coldbrew.jpg'],
+                variants: [{ id: 'var-1', sellingPrice: 180, branchId: 'br-1', inStock: true, availableQty: 12 }],
+              },
+            },
+          ],
+        },
+      ]),
+      getUserPosts: vi.fn().mockResolvedValue([]),
+      getBookmarks: vi.fn().mockResolvedValue([]),
+      getFollowRequests: vi.fn().mockResolvedValue([]),
+    },
+  };
+});
 
 // Mock authService
 vi.mock('../services/api/authService', () => ({
@@ -51,7 +97,10 @@ vi.mock('../services/api/messagingService', () => ({
     markDelivered: vi.fn(),
     markRead: vi.fn(),
     unsendMessage: vi.fn(),
+    createConversation: vi.fn(),
+    getSseTicket: vi.fn(),
     subscribeToStream: vi.fn(() => () => {}),
+    subscribeToUserStream: vi.fn(() => () => {}),
     subscribeToConversation: vi.fn(() => () => {}),
   },
 }));
@@ -167,11 +216,126 @@ describe('WYNKIE SHOP — Critical Phase 2 Corrective Tests', () => {
       expect(messagingService.markDelivered).toHaveBeenCalledWith('conv_sharma', ['m2']);
       expect(messagingService.markRead).toHaveBeenCalledWith('conv_sharma', ['m2']);
     });
+
+    it('resolves Store-to-DM ?vendorId= deep link cleanly and displays zero-message thread immediately', async () => {
+      messagingService.listConversations.mockResolvedValue([]);
+      messagingService.createConversation.mockResolvedValue({
+        id: 'conv_new_vendor',
+        vendorId: 'vnd_99',
+        vendor: { id: 'vnd_99', tradeName: 'Fresh Harvest Market', isVerified: true },
+        viewerRole: 'CUSTOMER',
+        unreadCount: 0,
+      });
+      messagingService.getMessages.mockResolvedValue({
+        conversation: {
+          id: 'conv_new_vendor',
+          vendorId: 'vnd_99',
+          vendor: { id: 'vnd_99', tradeName: 'Fresh Harvest Market', isVerified: true },
+          viewerRole: 'CUSTOMER',
+          unreadCount: 0,
+        },
+        messages: [],
+        nextCursor: null,
+      });
+
+      renderWithProviders(
+        <Routes>
+          <Route path="/messages" element={<MessagesPage />} />
+          <Route path="/messages/:conversationId" element={<MessagesPage />} />
+        </Routes>,
+        { route: '/messages?vendorId=vnd_99&branchId=br_1' }
+      );
+
+      await waitFor(() => {
+        expect(messagingService.createConversation).toHaveBeenCalledWith(
+          'vnd_99',
+          'br_1',
+          expect.any(Object)
+        );
+      });
+
+      await waitFor(() => {
+        expect(screen.getAllByText('Fresh Harvest Market').length).toBeGreaterThanOrEqual(1);
+        expect(screen.getByText('No messages in this chat yet')).toBeDefined();
+      });
+    });
+
+    it('shows real error & retry state instead of fake messages when sendMessage rejects', async () => {
+      messagingService.listConversations.mockResolvedValue([
+        {
+          id: 'conv_sharma',
+          vendor: { id: 'vnd_1', tradeName: 'Sharma Electronics & Mobile Hub' },
+          unreadCount: 0,
+        },
+      ]);
+      messagingService.getMessages.mockResolvedValue({
+        conversation: {
+          id: 'conv_sharma',
+          vendor: { id: 'vnd_1', tradeName: 'Sharma Electronics & Mobile Hub' },
+          viewerRole: 'CUSTOMER',
+        },
+        messages: [],
+      });
+      messagingService.sendMessage.mockRejectedValueOnce(new Error('Network offline'));
+
+      renderWithProviders(
+        <Routes>
+          <Route path="/messages/:conversationId" element={<MessagesPage />} />
+        </Routes>,
+        { route: '/messages/conv_sharma' }
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('No messages in this chat yet')).toBeDefined();
+      });
+
+      fireEvent.change(screen.getByPlaceholderText(/message store/i), {
+        target: { value: 'Hello store?' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /send message/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Not sent')).toBeDefined();
+        expect(screen.getByText('Retry')).toBeDefined();
+      });
+    });
+
+    it('preserves ?vendorId= query string in state.from when ProtectedRoute redirects unauthenticated users to /login', async () => {
+      authService.getMe.mockRejectedValueOnce(new Error('Unauthorized'));
+
+      const LoginStateProbe = () => {
+        const loc = useLocation();
+        return <div data-testid="login-from">{loc.state?.from || 'missing'}</div>;
+      };
+
+      renderWithProviders(
+        <Routes>
+          <Route
+            path="/messages"
+            element={
+              <ProtectedRoute>
+                <MessagesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/login" element={<LoginStateProbe />} />
+        </Routes>,
+        { route: '/messages?vendorId=vnd_99' }
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('login-from').textContent).toBe('/messages?vendorId=vnd_99');
+      });
+    });
   });
 
   describe('2. Reels Independent Full-Viewport Scrolling', () => {
-    it('renders 100dvh snap feed container with ambient backdrop and no cream strip', () => {
+    it('renders 100dvh snap feed container with ambient backdrop and no cream strip', async () => {
       const { container } = renderWithProviders(<ReelsPage />);
+      await waitFor(() => {
+        expect(socialService.getReels).toHaveBeenCalled();
+      });
+
       const stageWrapper = container.querySelector('.relative.w-full.h-\\[100dvh\\]');
       expect(stageWrapper).toBeDefined();
 
@@ -183,9 +347,12 @@ describe('WYNKIE SHOP — Critical Phase 2 Corrective Tests', () => {
       expect(screen.queryByText('WYNKIE Wynks')).toBeNull();
     });
 
-    it('hides floating product tiles when video is paused or caption is expanded', () => {
-      const { container } = renderWithProviders(<ReelsPage />);
-      const moreButtons = screen.getAllByText(/more/i);
+    it('hides floating product tiles when video is paused or caption is expanded', async () => {
+      renderWithProviders(<ReelsPage />);
+      await waitFor(() => {
+        expect(screen.getByText(/Freshly brewed artisan pour-over coffee/i)).toBeInTheDocument();
+      });
+      const moreButtons = screen.getAllByRole('button', { name: /^more$/i });
       expect(moreButtons.length).toBeGreaterThan(0);
     });
   });

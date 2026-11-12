@@ -8,19 +8,36 @@ const initialCart = {
   items: [],
   itemCount: 0,
   subtotal: 0,
+  currency: 'INR',
+  vendorBranchGroups: [],
+  cartType: 'PERSONAL',
+  appliedCouponCode: null,
+  appliedCouponCampaignId: null,
+  vendorDiscountAmount: 0,
+  platformCouponDiscount: 0,
+  otherDiscountAmount: 0,
+  discountAmount: 0,
+  couponEvaluation: null,
+  couponNotice: null,
+  hasPriceChanges: false,
+  hasAvailabilityIssues: false,
 };
 
 export function CartProvider({ children }) {
   const [cart, setCart] = useState(initialCart);
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   const refreshCart = useCallback(async () => {
     try {
       const data = await cartService.getCart();
       setCart(data);
-    } catch {
-      // keep fallback
+      setError(null);
+      return data;
+    } catch (err) {
+      setError(err?.message || null);
+      return null;
     }
   }, []);
 
@@ -28,12 +45,46 @@ export function CartProvider({ children }) {
     refreshCart();
   }, [refreshCart]);
 
-  const addItem = async (variantId, quantity = 1) => {
+  const addItem = async (
+    variantIdOrPayload,
+    quantity = 1,
+    branchId = undefined,
+    selectedOptions = undefined,
+    { openDrawer = true } = {}
+  ) => {
     setIsLoading(true);
+    setError(null);
     try {
-      const updated = await cartService.addItem(variantId, quantity);
+      let resolvedVariantId = variantIdOrPayload;
+      let resolvedQty = quantity;
+      let resolvedBranchId = branchId;
+      let resolvedOptions = selectedOptions;
+
+      if (variantIdOrPayload && typeof variantIdOrPayload === 'object') {
+        resolvedVariantId =
+          variantIdOrPayload.listingVariantId ||
+          variantIdOrPayload.variantId ||
+          variantIdOrPayload.variants?.[0]?.id ||
+          variantIdOrPayload.id;
+        resolvedQty = variantIdOrPayload.quantity ?? quantity ?? 1;
+        resolvedBranchId = variantIdOrPayload.branchId ?? variantIdOrPayload.branch?.id ?? branchId;
+        resolvedOptions = variantIdOrPayload.selectedOptions ?? selectedOptions;
+      }
+
+      const updated = await cartService.addItem(
+        resolvedVariantId,
+        resolvedQty,
+        resolvedBranchId,
+        resolvedOptions
+      );
       setCart(updated);
-      setIsOpen(true); // Open side cart on add
+      if (openDrawer) {
+        setIsOpen(true); // Open side cart on add by default
+      }
+      return updated;
+    } catch (err) {
+      setError(err?.message || 'Unable to add item to cart');
+      throw err;
     } finally {
       setIsLoading(false);
     }
@@ -41,14 +92,19 @@ export function CartProvider({ children }) {
 
   const updateQuantity = async (itemId, quantity) => {
     setIsLoading(true);
+    setError(null);
     try {
       if (quantity <= 0) {
         const updated = await cartService.removeItem(itemId);
         setCart(updated);
-      } else {
-        const updated = await cartService.updateQuantity(itemId, quantity);
-        setCart(updated);
+        return updated;
       }
+      const updated = await cartService.updateQuantity(itemId, quantity);
+      setCart(updated);
+      return updated;
+    } catch (err) {
+      setError(err?.message || 'Unable to update quantity');
+      throw err;
     } finally {
       setIsLoading(false);
     }
@@ -56,9 +112,14 @@ export function CartProvider({ children }) {
 
   const removeItem = async (itemId) => {
     setIsLoading(true);
+    setError(null);
     try {
       const updated = await cartService.removeItem(itemId);
       setCart(updated);
+      return updated;
+    } catch (err) {
+      setError(err?.message || 'Unable to remove item');
+      throw err;
     } finally {
       setIsLoading(false);
     }
@@ -66,9 +127,40 @@ export function CartProvider({ children }) {
 
   const clearCart = async () => {
     setIsLoading(true);
+    setError(null);
     try {
       await cartService.clearCart();
-      setCart({ id: '', items: [], itemCount: 0, subtotal: 0 });
+      setCart(initialCart);
+    } catch (err) {
+      setError(err?.message || 'Unable to clear cart');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const applyCoupon = async (couponCode) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const updated = await cartService.applyCoupon(couponCode);
+      setCart(updated);
+      return updated;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const removeCoupon = async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const updated = await cartService.removeCoupon();
+      setCart(updated);
+      return updated;
+    } catch (err) {
+      setError(err?.message || 'Unable to remove coupon');
+      throw err;
     } finally {
       setIsLoading(false);
     }
@@ -80,6 +172,9 @@ export function CartProvider({ children }) {
         cart,
         isOpen,
         isLoading,
+        isUpdating: isLoading,
+        error,
+        clearError: () => setError(null),
         openCart: () => setIsOpen(true),
         closeCart: () => setIsOpen(false),
         toggleCart: () => setIsOpen((prev) => !prev),
@@ -87,7 +182,10 @@ export function CartProvider({ children }) {
         addToCart: addItem,
         updateQuantity,
         removeItem,
+        removeFromCart: removeItem,
         clearCart,
+        applyCoupon,
+        removeCoupon,
         refreshCart,
       }}
     >
@@ -103,4 +201,3 @@ export function useCart() {
   }
   return context;
 }
-

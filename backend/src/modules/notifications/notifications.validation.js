@@ -3,7 +3,11 @@
 // =========================================================================
 
 const { z } = require('zod');
-const { NOTIFICATION_CHANNELS, NOTIFICATION_CATEGORIES } = require('../../shared/constants/notificationEvents');
+const {
+  NOTIFICATION_CHANNELS,
+  NOTIFICATION_CATEGORIES,
+  EXTENDED_NOTIFICATION_CATEGORIES,
+} = require('../../shared/constants/notificationEvents');
 
 const uuidSchema = z.string().uuid({ message: 'Invalid UUID format' });
 
@@ -14,13 +18,17 @@ const channelEnum = z.enum([
   NOTIFICATION_CHANNELS.PUSH,
 ]);
 
+const categorySource = EXTENDED_NOTIFICATION_CATEGORIES || NOTIFICATION_CATEGORIES;
+
 const categoryEnum = z.enum([
-  NOTIFICATION_CATEGORIES.ORDERS,
-  NOTIFICATION_CATEGORIES.DELIVERIES,
-  NOTIFICATION_CATEGORIES.BOOKINGS,
-  NOTIFICATION_CATEGORIES.PAYMENTS,
-  NOTIFICATION_CATEGORIES.MARKETING,
-  NOTIFICATION_CATEGORIES.ACCOUNT,
+  categorySource.ORDERS,
+  categorySource.DELIVERIES,
+  categorySource.BOOKINGS,
+  categorySource.PAYMENTS,
+  categorySource.MARKETING,
+  categorySource.ACCOUNT,
+  categorySource.MESSAGES,
+  categorySource.SOCIAL,
 ]);
 
 const listNotificationsQuerySchema = z.object({
