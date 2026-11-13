@@ -6,6 +6,16 @@
 const cors = require('cors');
 const config = require('./env');
 
+const TRUSTED_PRODUCTION_ORIGINS = new Set([
+  'https://wynkie.in',
+  'https://www.wynkie.in',
+  'https://shop.wynkie.in',
+  'https://vendor.wynkie.in',
+  'https://admin.wynkie.in',
+  'https://delivery.wynkie.in',
+  'https://api.wynkie.in',
+]);
+
 const corsOptions = {
   origin: (origin, callback) => {
     // 1. Allow non-browser clients (React Native mobile apps, cURL, server-to-server)
@@ -14,10 +24,15 @@ const corsOptions = {
       return callback(null, true);
     }
 
-    // 2. Production Origin Security: strict allowlist matching + authoritative wynkie.in domain matching
+    // 2. Production Origin Security: strictly explicit trusted origins and configured allowed origins (no wildcard or arbitrary subdomain matching)
     if (config.isProduction) {
-      const isWynkieOrigin = /^https:\/\/(.*\.)?wynkie\.in$/i.test(origin);
-      if (isWynkieOrigin || config.allowedOrigins.includes(origin)) {
+      const normalizedOrigin = String(origin).trim().replace(/\/+$/, '');
+      const isExplicitAllowed = config.allowedOrigins
+        .filter((o) => o !== '*')
+        .includes(normalizedOrigin);
+      const isTrustedOrigin = TRUSTED_PRODUCTION_ORIGINS.has(normalizedOrigin);
+
+      if (isExplicitAllowed || isTrustedOrigin) {
         return callback(null, true);
       }
       return callback(null, false);
@@ -54,4 +69,8 @@ const corsOptions = {
   maxAge: 86400, // 24 hours
 };
 
-module.exports = cors(corsOptions);
+const middleware = cors(corsOptions);
+middleware.corsOptions = corsOptions;
+middleware.TRUSTED_PRODUCTION_ORIGINS = TRUSTED_PRODUCTION_ORIGINS;
+
+module.exports = middleware;

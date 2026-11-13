@@ -15,6 +15,7 @@ const { validateRequest } = require('../src/middleware/validation/validate');
 const { createRateLimiter } = require('../src/middleware/rate-limit/rateLimiter');
 const { errorHandler } = require('../src/middleware/error-handler/errorHandler');
 const EmbeddingProvider = require('../src/infrastructure/ai/embedding-provider');
+const config = require('../src/config/env');
 
 function dispatch(app, options = {}) {
   return new Promise((resolve) => {
@@ -161,6 +162,50 @@ describe('ONE KEEP — Backend Security Middleware Hardening', () => {
       });
       assert.equal(res.statusCode, 200);
       assert.equal(res.headers['access-control-allow-origin'], undefined);
+    });
+
+    test('3.3 Production CORS strictly enforces explicit trusted origin whitelist', async () => {
+      const corsMiddleware = require('../src/config/cors');
+      const originFn = corsMiddleware.corsOptions.origin;
+      const originalIsProd = config.isProduction;
+
+      try {
+        config.isProduction = true;
+
+        // Helper to test origin evaluation
+        const testOrigin = (origin) =>
+          new Promise((resolve) => originFn(origin, (err, allow) => resolve(allow)));
+
+        // Trusted production origins MUST be allowed
+        assert.equal(await testOrigin('https://wynkie.in'), true);
+        assert.equal(await testOrigin('https://www.wynkie.in'), true);
+        assert.equal(await testOrigin('https://shop.wynkie.in'), true);
+        assert.equal(await testOrigin('https://vendor.wynkie.in'), true);
+        assert.equal(await testOrigin('https://admin.wynkie.in'), true);
+        assert.equal(await testOrigin('https://delivery.wynkie.in'), true);
+        assert.equal(await testOrigin('https://api.wynkie.in'), true);
+
+        // Arbitrary single-label subdomains MUST be rejected
+        assert.equal(await testOrigin('https://arbitrary.wynkie.in'), false);
+        assert.equal(await testOrigin('https://attacker.wynkie.in'), false);
+        assert.equal(await testOrigin('https://qa.wynkie.in'), false);
+
+        // Nested subdomains MUST be rejected
+        assert.equal(await testOrigin('https://sub.shop.wynkie.in'), false);
+        assert.equal(await testOrigin('https://evil.attacker.wynkie.in'), false);
+
+        // Malicious domain spoofing / suffix attacks MUST be rejected
+        assert.equal(await testOrigin('https://evil-wynkie.in'), false);
+        assert.equal(await testOrigin('https://wynkie.in.evil.com'), false);
+        assert.equal(await testOrigin('https://notwynkie.in'), false);
+        assert.equal(await testOrigin('https://wynkie.in.attacker.org'), false);
+
+        // Native mobile requests (null/undefined origin) MUST be allowed
+        assert.equal(await testOrigin(null), true);
+        assert.equal(await testOrigin(undefined), true);
+      } finally {
+        config.isProduction = originalIsProd;
+      }
     });
   });
 

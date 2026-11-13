@@ -18,6 +18,7 @@ class RedisClientManager {
     this.client = null;
     this.isReady = false;
     this.hasLoggedOffline = false;
+    this.connectionPromise = null;
 
     if (this.url && this.url.trim().length > 0) {
       this._initClient();
@@ -66,6 +67,9 @@ class RedisClientManager {
       this.client.on('close', () => {
         this.isReady = false;
       });
+
+      // Asynchronously initiate background connection through single-flight connect()
+      this.connect().catch(() => {});
     } catch (err) {
       this.client = null;
       this.isReady = false;
@@ -82,18 +86,76 @@ class RedisClientManager {
   }
 
   /**
-   * Attempts to establish connection if not already connected
+   * Attempts to establish connection using single-flight deduplication and status guards
+   * @returns {Promise<boolean>}
    */
   async connect() {
     if (!this.client) return false;
-    if (this.isReady) return true;
-    try {
-      await this.client.connect();
-      return true;
-    } catch (err) {
-      this.isReady = false;
-      return false;
+    if (this.isReady && this.client.status === 'ready') return true;
+
+    // Deduplicate concurrent connect calls into a shared single-flight promise
+    if (this.connectionPromise) {
+      try {
+        await this.connectionPromise;
+        return this.isReady;
+      } catch {
+        return false;
+      }
     }
+
+    // Status guard: if ioredis internal status is already 'connecting' or 'connect', await ready event
+    const status = this.client.status;
+    if (status === 'connecting' || status === 'connect') {
+      this.connectionPromise = new Promise((resolve) => {
+        const cleanup = () => {
+          this.client?.off('ready', onReady);
+          this.client?.off('error', onError);
+          this.client?.off('close', onClose);
+          this.connectionPromise = null;
+        };
+        const onReady = () => { cleanup(); resolve(true); };
+        const onError = () => { cleanup(); resolve(false); };
+        const onClose = () => { cleanup(); resolve(false); };
+        this.client.once('ready', onReady);
+        this.client.once('error', onError);
+        this.client.once('close', onClose);
+      });
+      return await this.connectionPromise;
+    }
+
+    // Initiate single-flight connection when client is in 'wait' or disconnected
+    this.connectionPromise = (async () => {
+      try {
+        await this.client.connect();
+        if (this.client && this.client.status !== 'ready') {
+          await new Promise((resolve) => {
+            const cleanup = () => {
+              this.client?.off('ready', onReady);
+              this.client?.off('error', onError);
+              this.client?.off('close', onClose);
+            };
+            const onReady = () => { cleanup(); resolve(); };
+            const onError = () => { cleanup(); resolve(); };
+            const onClose = () => { cleanup(); resolve(); };
+            this.client.once('ready', onReady);
+            this.client.once('error', onError);
+            this.client.once('close', onClose);
+          });
+        }
+        return this.isReady;
+      } catch (err) {
+        this.isReady = false;
+        if (!this.hasLoggedOffline) {
+          console.warn(`[Redis] Connection warning: ${err.message || 'Offline'}. Resilient fallback active.`);
+          this.hasLoggedOffline = true;
+        }
+        return false;
+      } finally {
+        this.connectionPromise = null;
+      }
+    })();
+
+    return await this.connectionPromise;
   }
 
   /**
@@ -125,6 +187,7 @@ class RedisClientManager {
    * Graceful shutdown of connection
    */
   async disconnect() {
+    this.connectionPromise = null;
     if (this.client) {
       try {
         await this.client.quit();
@@ -133,6 +196,7 @@ class RedisClientManager {
       } finally {
         this.client = null;
         this.isReady = false;
+        this.connectionPromise = null;
       }
     }
   }

@@ -154,5 +154,46 @@ describe('Redis Distributed Cache & Rate Limiter', () => {
     assert.strictEqual(nextError.statusCode, 429);
     assert.strictEqual(headers['Retry-After'], 1);
   });
+
+  test('RedisClientManager single-flight connect deduplicates concurrent calls safely', async () => {
+    let connectCalls = 0;
+    const mockIoredis = {
+      status: 'wait',
+      connect: async () => {
+        connectCalls++;
+        await new Promise((r) => setTimeout(r, 20));
+        mockIoredis.status = 'ready';
+        mockIoredis._emitReady();
+      },
+      once: (evt, cb) => {
+        if (evt === 'ready') mockIoredis._onReady = cb;
+      },
+      off: () => {},
+      _emitReady: () => {
+        manager.isReady = true;
+        if (mockIoredis._onReady) mockIoredis._onReady();
+      },
+      quit: async () => {},
+      disconnect: () => {},
+    };
+
+    const manager = new RedisClientManager({ url: '' });
+    manager.client = mockIoredis;
+
+    // Launch 10 simultaneous connect calls
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => manager.connect())
+    );
+
+    // Exactly one underlying ioredis.connect() call should have occurred
+    assert.strictEqual(connectCalls, 1, 'Concurrent connect calls must be deduplicated to exactly 1 socket connect attempt');
+    assert.strictEqual(results.every((r) => r === true), true);
+    assert.strictEqual(manager.isAvailable(), true);
+
+    // Clean shutdown resets state
+    await manager.disconnect();
+    assert.strictEqual(manager.isAvailable(), false);
+    assert.strictEqual(manager.client, null);
+  });
 });
 

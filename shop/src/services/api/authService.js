@@ -194,12 +194,9 @@ export const authService = {
           ...(refreshToken ? { refreshToken } : {}),
         }),
       });
-      const supabase = getSupabaseClient();
-      if (supabase) {
-        try {
-          await supabase.auth.signOut({ scope: 'local' });
-        } catch {}
-      }
+      // Note: We do NOT call supabase.auth.signOut({ scope: 'local' }) here because GoTrue
+      // treats signOut as a server-side session revocation, which invalidates the refresh token
+      // that the backend session depends on for subsequent silent cookie refreshes.
       clearSupabaseEphemeralStorage();
       broadcastAuthSync({
         type: 'TOKEN_REFRESHED',

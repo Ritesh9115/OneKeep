@@ -166,6 +166,42 @@ class SessionService {
     const effectiveTtlMs = Math.min(ttlHours * 60 * 60 * 1000, ABSOLUTE_SESSION_LIFETIME_MS);
     const expiresAt = new Date(now.getTime() + effectiveTtlMs);
 
+    // Fast idempotent path: If supabaseSessionId was provided, pre-check if the session already exists
+    // to avoid triggering PostgreSQL unique constraint violation (P2002) and false-alarm log noise
+    if (supabaseSessionId) {
+      const existing = await this.prisma.authSession.findFirst({
+        where: { supabaseSessionId },
+      });
+      if (existing) {
+        if (existing.isRevoked) {
+          throw new AppError('Session has been revoked', 401, ErrorCodes.SESSION_REVOKED);
+        }
+        if (existing.expiresAt <= now) {
+          throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
+        }
+        if (existing.userId !== userId) {
+          throw new AppError('Session does not belong to authenticated user', 401, ErrorCodes.TOKEN_INVALID);
+        }
+
+        const updates = { lastActivityAt: now };
+        if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
+          updates.deviceType = deviceType;
+        }
+        const updated = await this.prisma.authSession.update({
+          where: { id: existing.id },
+          data: updates,
+        }).catch(() => existing);
+
+        return {
+          sessionId: updated.id,
+          sessionToken: updated.supabaseSessionId,
+          expiresAt: updated.expiresAt,
+          deviceType: updated.deviceType,
+          deviceLabel: updated.deviceLabel,
+        };
+      }
+    }
+
     try {
       const session = await this.prisma.authSession.create({
         data: {

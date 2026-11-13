@@ -389,20 +389,15 @@ class AuthService {
             displayName: user.displayName,
             verifiedAt: confirmedAt || new Date().toISOString(),
           },
-          status: 'PROCESSED',
-          processedAt: new Date(),
+          status: 'PENDING',
+          nextRetryAt: new Date(),
         },
-      });
-
-      await this.emailService.sendWelcomeEmail({
-        to: user.email,
-        displayName: user.displayName,
       });
     } catch (err) {
       if (err.code === 'P2002' || err.message?.includes('Unique constraint')) {
         return;
       }
-      console.warn(`[AuthService] Failed to send welcome email to user ${user.id}: ${err.message}`);
+      console.warn(`[AuthService] Failed to enqueue welcome email for user ${user.id}: ${err.message}`);
     }
   }
 

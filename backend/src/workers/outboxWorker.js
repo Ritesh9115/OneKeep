@@ -155,26 +155,41 @@ class OutboxWorker {
         } catch (_) {}
       }
 
-      // A. Deliver In-App Notification if enabled or critical
-      if (recipientUserId && inAppEnabled) {
-        await this.repo.enqueueNotification({
-          recipientUserId,
-          actorUserId: payload.actorUserId || null,
-          vendorId: payload.vendorId || null,
-          notificationType: eventType,
-          title: payload.title || payload.subject || `Notification: ${eventType}`,
-          body: payload.body || payload.message || 'You have a new update regarding your account or order.',
-          referenceType: payload.referenceType || event.aggregateType || null,
-          referenceId: payload.referenceId || event.aggregateId || null,
-          actionUrl: payload.actionUrl || null,
-        }).catch((err) => {
-          logger.warn(`[OutboxWorker] In-app notification creation error: ${err.message}`);
+      // Handle USER_WELCOME_EMAIL as a mandatory, guaranteed delivery event
+      if (eventType === 'USER_WELCOME_EMAIL') {
+        if (!recipientEmail) {
+          throw new Error(`Missing recipient email for outbox event ${event.id} (USER_WELCOME_EMAIL)`);
+        }
+        if (!this.emailService) {
+          throw new Error(`Email service unavailable for outbox event ${event.id} (USER_WELCOME_EMAIL)`);
+        }
+        if (process.env.NODE_ENV === 'production' && !this.emailService.isConfigured()) {
+          throw new Error(`Email service unconfigured in production for outbox event ${event.id} (USER_WELCOME_EMAIL)`);
+        }
+        await this.emailService.sendWelcomeEmail({
+          to: recipientEmail,
+          displayName: payload.displayName || null,
         });
-      }
+      } else {
+        // A. Deliver In-App Notification if enabled or critical
+        if (recipientUserId && inAppEnabled) {
+          await this.repo.enqueueNotification({
+            recipientUserId,
+            actorUserId: payload.actorUserId || null,
+            vendorId: payload.vendorId || null,
+            notificationType: eventType,
+            title: payload.title || payload.subject || `Notification: ${eventType}`,
+            body: payload.body || payload.message || 'You have a new update regarding your account or order.',
+            referenceType: payload.referenceType || event.aggregateType || null,
+            referenceId: payload.referenceId || event.aggregateId || null,
+            actionUrl: payload.actionUrl || null,
+          }).catch((err) => {
+            logger.warn(`[OutboxWorker] In-app notification creation error: ${err.message}`);
+          });
+        }
 
-      // B. Deliver Email Notification via multi-sender Resend engine if enabled or critical
-      if (recipientEmail && emailEnabled && this.emailService) {
-        try {
+        // B. Deliver Email Notification via multi-sender Resend engine if enabled or critical
+        if (recipientEmail && emailEnabled && this.emailService) {
           await this.emailService.sendNotification({
             to: recipientEmail,
             subject: payload.subject || payload.title || `Notification: ${eventType}`,
@@ -182,12 +197,6 @@ class OutboxWorker {
             message: payload.body || payload.message || 'You have an update regarding your transaction.',
             actionUrl: payload.actionUrl || null,
           });
-        } catch (emailErr) {
-          // If in production and provider fails, throw to trigger exponential backoff
-          if (process.env.NODE_ENV === 'production' && !this.emailService.isConfigured()) {
-            throw emailErr;
-          }
-          logger.warn(`[OutboxWorker] Email dispatch warning: ${emailErr.message}`);
         }
       }
 
