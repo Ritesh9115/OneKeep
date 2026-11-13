@@ -239,6 +239,11 @@ function hydrateListing(listing, { reviewStats = null, distanceMeters = null } =
     const sellingPrice = toNumber(v.sellingPrice ?? v.price, null);
     const mrp = toNumber(v.mrp, sellingPrice);
     const inv = computeVariantInventory(v, defaultBranchId);
+    const resolvedIdentifiers = Array.isArray(v.productIdentifiers)
+      ? v.productIdentifiers
+      : Array.isArray(v.identifiers)
+      ? v.identifiers
+      : [];
 
     return {
       ...v,
@@ -254,6 +259,8 @@ function hydrateListing(listing, { reviewStats = null, distanceMeters = null } =
       branchId: inv.branchId,
       inStock: isServiceOrRental ? true : inv.inStock,
       branchBalances: inv.branches,
+      productIdentifiers: resolvedIdentifiers,
+      identifiers: resolvedIdentifiers,
     };
   });
 

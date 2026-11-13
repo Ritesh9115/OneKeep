@@ -327,6 +327,68 @@ describe('WYNKIE SHOP — Critical Phase 2 Corrective Tests', () => {
         expect(screen.getByTestId('login-from').textContent).toBe('/messages?vendorId=vnd_99');
       });
     });
+
+    it('renders MP4 video attachments with real <video controls playsInline> element and supports lightbox preview', async () => {
+      messagingService.listConversations.mockResolvedValue([
+        {
+          id: 'conv_video_demo',
+          vendor: { id: 'vnd_1', tradeName: 'Quantum Tech Hub' },
+          unreadCount: 0,
+        },
+      ]);
+      messagingService.getMessages.mockResolvedValue({
+        conversation: {
+          id: 'conv_video_demo',
+          vendor: { id: 'vnd_1', tradeName: 'Quantum Tech Hub' },
+          viewerRole: 'CUSTOMER',
+        },
+        messages: [
+          {
+            id: 'm_vid_1',
+            senderUserId: 'usr_vendor',
+            messageText: 'Here is a quick demo of the screen replacement',
+            mediaUrl: 'https://shop.wynkie.in/assets/wynkie-mascot-loader-540p.mp4',
+            mediaType: 'VIDEO',
+            mediaAsset: {
+              id: 'asset_vid_1',
+              mimeType: 'video/mp4',
+              url: 'https://shop.wynkie.in/assets/wynkie-mascot-loader-540p.mp4',
+            },
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      });
+
+      renderWithProviders(
+        <Routes>
+          <Route path="/messages/:conversationId" element={<MessagesPage />} />
+        </Routes>,
+        { route: '/messages/conv_video_demo' }
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Here is a quick demo of the screen replacement')).toBeDefined();
+      });
+
+      // Assert <video> element rendered instead of SafeImage
+      const videoElements = document.querySelectorAll('video');
+      expect(videoElements.length).toBeGreaterThanOrEqual(1);
+      const video = videoElements[0];
+      expect(video.getAttribute('src')).toBe('https://shop.wynkie.in/assets/wynkie-mascot-loader-540p.mp4');
+      expect(video.hasAttribute('controls')).toBe(true);
+      expect(video.hasAttribute('playsinline')).toBe(true);
+
+      // Full-screen preview button click opens lightbox
+      const previewBtn = screen.getByTitle('Full-screen video preview');
+      expect(previewBtn).toBeInTheDocument();
+      fireEvent.click(previewBtn);
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Close media preview')).toBeInTheDocument();
+        const lightboxVideos = document.querySelectorAll('video');
+        expect(lightboxVideos.length).toBeGreaterThanOrEqual(2);
+      });
+    });
   });
 
   describe('2. Reels Independent Full-Viewport Scrolling', () => {

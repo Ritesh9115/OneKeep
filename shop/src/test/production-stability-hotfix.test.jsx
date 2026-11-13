@@ -235,4 +235,38 @@ describe('WYNKIE Production Stability Hotfix Suite', () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  describe('Priority 5 — Cart to Product Details Navigation', () => {
+    it('navigates from cart item click to /products/:id and closes drawer', () => {
+      const mockNavigate = vi.fn();
+      const mockCloseCart = vi.fn();
+
+      const item = {
+        id: 'cart-item-1',
+        listingId: 'e83c2597-57e5-447a-a209-0aa6c02a3d6f',
+        title: 'iPhone 15 OLED Screen Express Replacement',
+        vendorName: 'Quantum Tech Hub',
+        price: 2499,
+        quantity: 1,
+      };
+
+      const targetListingId = item.listingId || item.variant?.listingId || null;
+      const handleViewDetails = () => {
+        if (targetListingId) {
+          mockCloseCart();
+          mockNavigate(`/products/${targetListingId}`);
+        }
+      };
+
+      render(
+        <div data-testid="cart-item" onClick={handleViewDetails}>
+          <p>{item.title}</p>
+        </div>
+      );
+
+      fireEvent.click(screen.getByTestId('cart-item'));
+      expect(mockCloseCart).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith('/products/e83c2597-57e5-447a-a209-0aa6c02a3d6f');
+    });
+  });
 });

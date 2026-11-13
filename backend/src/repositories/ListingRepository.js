@@ -261,7 +261,7 @@ class ListingRepository {
       },
       variants: {
         include: {
-          identifiers: true,
+          productIdentifiers: true,
           inventoryBalances: {
             include: {
               branch: {
