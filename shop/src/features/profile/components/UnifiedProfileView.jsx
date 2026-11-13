@@ -36,6 +36,9 @@ import {
   Copy,
   Archive,
   Share2,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useCart } from '../../../context/CartContext';
@@ -50,6 +53,8 @@ import { PostDetailModal } from '../../../components/social/PostDetailModal';
 import { ReportContentModal } from '../../../components/social/ReportContentModal';
 import { WynkieLoader } from '../../../components/ui/WynkieLoader';
 import { SafeImage } from '../../../components/ui/ProductPlaceholder';
+import { OverlayPortal } from '../../../components/ui';
+import { useBodyScrollLock } from '../../../hooks/useBodyScrollLock';
 import { useSafeQuery } from '../../../lib/queryClient';
 import { extractPostPosterUrl } from '../../../utils/mediaTransform';
 
@@ -130,6 +135,16 @@ export const UnifiedProfileView = ({
   const [isAddingMap, setIsAddingMap] = useState({});
   const [toastMessage, setToastMessage] = useState(null);
 
+  const [isAvatarZoomOpen, setIsAvatarZoomOpen] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1);
+
+  const closeAvatarZoom = useCallback(() => {
+    setIsAvatarZoomOpen(false);
+    setZoomScale(1);
+  }, []);
+
+  const { zIndex: avatarZoomZIndex } = useBodyScrollLock(isAvatarZoomOpen, closeAvatarZoom);
+
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2500);
@@ -153,8 +168,9 @@ export const UnifiedProfileView = ({
     setPendingRequestsOverride(null);
     setShowProfileMenu(false);
     setIsConfirmBlockOpen(false);
+    closeAvatarZoom();
     setActiveTab(isVendor ? 'LISTINGS' : 'POSTS');
-  }, [identifier, isVendor]);
+  }, [identifier, isVendor, closeAvatarZoom]);
 
   // 1. Primary Profile / Storefront Query (keyed by viewer scope to prevent leakage)
   const selfSeedProfile = useMemo(() => {
@@ -814,7 +830,22 @@ export const UnifiedProfileView = ({
         <div className="flex items-center gap-4 sm:gap-8">
           {/* Avatar with Crisp Gradient Ring */}
           <div className="relative shrink-0">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-[2.5px] bg-gradient-to-tr from-[#FF5A1F] via-[#FF9A1F] to-[#FFC83D] shadow-sm">
+            <button
+              type="button"
+              onClick={() => {
+                if (avatarSrc) {
+                  setZoomScale(1);
+                  setIsAvatarZoomOpen(true);
+                }
+              }}
+              className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full p-[2.5px] bg-gradient-to-tr from-[#FF5A1F] via-[#FF9A1F] to-[#FFC83D] shadow-sm block text-left ${
+                avatarSrc
+                  ? 'cursor-pointer hover:scale-105 active:scale-95 transition-transform focus:outline-hidden focus:ring-2 focus:ring-[var(--brand-primary)]/50'
+                  : 'cursor-default'
+              }`}
+              aria-label={avatarSrc ? `View ${displayName}'s profile picture` : displayName}
+              title={avatarSrc ? 'Click to view photo' : undefined}
+            >
               <div className="w-full h-full rounded-full overflow-hidden bg-[var(--bg-card)] border-2 border-[var(--bg-card)]">
                 <SafeImage
                   src={avatarSrc}
@@ -828,9 +859,9 @@ export const UnifiedProfileView = ({
                   sizes="(max-width: 640px) 80px, 96px"
                 />
               </div>
-            </div>
+            </button>
             {isVerified && (
-              <div className="absolute bottom-0 right-0 p-0.5 rounded-full bg-[var(--bg-card)] shadow-xs">
+              <div className="absolute bottom-0 right-0 p-0.5 rounded-full bg-[var(--bg-card)] shadow-xs pointer-events-none">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 fill-emerald-500 text-white" />
               </div>
             )}
@@ -1600,6 +1631,98 @@ export const UnifiedProfileView = ({
             merchantId: profile?.id || identifier,
           }}
         />
+      )}
+
+      {/* Profile Picture Zoom Lightbox */}
+      {isAvatarZoomOpen && (
+        <OverlayPortal>
+          <div
+            className="fixed inset-0 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md overflow-hidden animate-in fade-in duration-200 select-none"
+            style={{ zIndex: avatarZoomZIndex }}
+            onClick={closeAvatarZoom}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${displayName}'s profile picture preview`}
+            data-lenis-prevent
+          >
+            {/* Header / Actions toolbar */}
+            <div
+              className="absolute top-4 inset-x-4 flex items-center justify-between text-white z-10 max-w-xl mx-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-xs sm:text-sm font-semibold truncate max-w-[200px] drop-shadow-md">
+                  {displayName}
+                </span>
+                <span className="text-[10px] sm:text-xs text-white/70 px-2 py-0.5 rounded-full bg-white/10 backdrop-blur-xs">
+                  {Math.round(zoomScale * 100)}%
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => setZoomScale((s) => Math.max(1, Number((s - 0.25).toFixed(2))))}
+                  disabled={zoomScale <= 1}
+                  className="p-2 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors backdrop-blur-xs text-white"
+                  aria-label="Zoom out"
+                  title="Zoom out"
+                >
+                  <ZoomOut className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomScale((s) => Math.min(2.5, Number((s + 0.25).toFixed(2))))}
+                  disabled={zoomScale >= 2.5}
+                  className="p-2 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none transition-colors backdrop-blur-xs text-white"
+                  aria-label="Zoom in"
+                  title="Zoom in"
+                >
+                  <ZoomIn className="w-4 h-4" />
+                </button>
+                {zoomScale > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setZoomScale(1)}
+                    className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors backdrop-blur-xs text-white"
+                    aria-label="Reset zoom"
+                    title="Reset zoom"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeAvatarZoom}
+                  className="p-2 rounded-full bg-white/15 hover:bg-white/25 transition-colors backdrop-blur-xs text-white ml-1"
+                  aria-label="Close profile picture"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Image Preview Container */}
+            <div
+              className="relative max-w-sm sm:max-w-md w-full aspect-square rounded-3xl overflow-hidden shadow-2xl bg-black/40 border border-white/10 flex items-center justify-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className="w-full h-full flex items-center justify-center transition-transform duration-200 ease-out origin-center cursor-zoom-in"
+                style={{ transform: `scale(${zoomScale})` }}
+                onClick={() => setZoomScale((s) => (s >= 2 ? 1 : Number((s + 0.5).toFixed(2))))}
+              >
+                <SafeImage
+                  src={avatarSrc}
+                  alt={displayName}
+                  placeholderType={isVendor ? 'store' : 'avatar'}
+                  className="w-full h-full object-cover select-none"
+                  priority
+                  targetWidth={600}
+                />
+              </div>
+            </div>
+          </div>
+        </OverlayPortal>
       )}
     </div>
   );

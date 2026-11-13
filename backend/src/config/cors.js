@@ -45,6 +45,8 @@ const corsOptions = {
     'X-Internal-System-Key',
     'X-Monitoring-Secret',
     'X-Internal-Monitoring',
+    'Last-Event-ID',
+    'Cache-Control',
   ],
   exposedHeaders: ['X-Request-ID', 'Content-Disposition', 'Server-Timing'],
   credentials: true,

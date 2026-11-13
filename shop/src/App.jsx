@@ -44,6 +44,7 @@ const AuthCallbackPage = React.lazy(() => import('./features/auth/AuthCallbackPa
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { WynkieLoader } from './components/ui';
 import { useLenis } from './hooks/useLenis';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 function AppLayout() {
   const location = useLocation();
@@ -343,21 +344,25 @@ function AppLayout() {
 
 export const App = () => {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <LanguageProvider>
-          <AuthProvider>
-            <CartProvider>
-              <BrowserRouter>
-                <ProfileModalProvider>
-                  <AppLayout />
-                </ProfileModalProvider>
-              </BrowserRouter>
-            </CartProvider>
-          </AuthProvider>
-        </LanguageProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <LanguageProvider>
+            <AuthProvider>
+              <CartProvider>
+                <BrowserRouter>
+                  <ProfileModalProvider>
+                    <ErrorBoundary>
+                      <AppLayout />
+                    </ErrorBoundary>
+                  </ProfileModalProvider>
+                </BrowserRouter>
+              </CartProvider>
+            </AuthProvider>
+          </LanguageProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 };
 

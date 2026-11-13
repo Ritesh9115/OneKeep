@@ -233,8 +233,8 @@ export async function apiRequest(endpoint, options = {}) {
     headers.set('Content-Type', 'application/json');
   }
 
-  // Attach Authorization header only if a valid short-lived JWT is in memory
-  if (isValidJwt(activeAuthToken) && !headers.has('Authorization')) {
+  // Attach Authorization header only if a valid short-lived JWT is in memory (never on refresh endpoint)
+  if (isValidJwt(activeAuthToken) && !headers.has('Authorization') && !String(endpoint).includes('/auth/refresh')) {
     headers.set('Authorization', `Bearer ${activeAuthToken}`);
   }
 

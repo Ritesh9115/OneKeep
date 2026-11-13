@@ -6,6 +6,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MapPin, Flame, Sparkles, BriefcaseBusiness, ChevronRight } from 'lucide-react';
+import { SafeImage } from '../../../components/ui/ProductPlaceholder';
 
 export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
   const navigate = useNavigate();
@@ -15,6 +16,7 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'around-you',
       heading: 'Around You',
       description: 'Discover nearby shops and local finds.',
+      image: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=600&q=80',
       icon: MapPin,
       badge: 'Local',
       accentColor: 'text-[#FF5A1F]',
@@ -32,6 +34,7 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'trending-now',
       heading: 'Trending Now',
       description: "Explore what's popular on WYNKIE.",
+      image: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80',
       icon: Flame,
       badge: 'Hot',
       accentColor: 'text-[#FF9A1F]',
@@ -45,6 +48,7 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'fresh-finds',
       heading: 'Fresh Finds',
       description: 'Discover new arrivals and interesting products.',
+      image: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=600&q=80',
       icon: Sparkles,
       badge: 'New',
       accentColor: 'text-[#FFC83D]',
@@ -58,6 +62,7 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
       id: 'services-rentals',
       heading: 'Services & Rentals',
       description: 'Find local services and things to rent.',
+      image: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=600&q=80',
       icon: BriefcaseBusiness,
       badge: 'On-Demand',
       accentColor: 'text-indigo-400',
@@ -82,6 +87,19 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
               className={`group relative text-left p-3 sm:p-4 rounded-2xl sm:rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:shadow-lg transition-all duration-200 flex flex-col justify-between overflow-hidden active:scale-98 min-h-[105px] sm:min-h-[128px]`}
               aria-label={`${card.heading}: ${card.description}`}
             >
+              {/* Authentic subtle background photography with scrim */}
+              {card.image && (
+                <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+                  <SafeImage
+                    src={card.image}
+                    alt={card.heading}
+                    className="w-full h-full object-cover opacity-15 dark:opacity-20 group-hover:scale-105 group-hover:opacity-25 transition-all duration-500"
+                    loading="lazy"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-card)] via-[var(--bg-card)]/80 to-transparent" />
+                </div>
+              )}
+
               {/* Subtle theme-aware radial ambient gradient */}
               <div
                 className={`absolute inset-0 z-0 pointer-events-none bg-gradient-to-br ${card.gradientGlow} opacity-80 group-hover:opacity-100 transition-opacity`}

@@ -267,6 +267,12 @@ export const messagingService = {
         });
 
         eventSource.onerror = (err) => {
+          if (eventSource) {
+            try {
+              eventSource.close();
+            } catch {}
+            eventSource = null;
+          }
           if (onError) onError(err);
           startPolling();
         };
@@ -284,7 +290,9 @@ export const messagingService = {
       isDisposed = true;
       controller.abort();
       if (eventSource) {
-        eventSource.close();
+        try {
+          eventSource.close();
+        } catch {}
       }
       if (pollInterval) {
         clearInterval(pollInterval);
@@ -297,17 +305,53 @@ export const messagingService = {
    */
   subscribeToUserStream(handlers = {}, onError) {
     let eventSource = null;
+    let pollInterval = null;
     let isDisposed = false;
     const controller = new AbortController();
 
+    const startPolling = () => {
+      if (pollInterval || isDisposed) return;
+      pollInterval = setInterval(async () => {
+        if (isDisposed) return;
+        try {
+          const list = await messagingService.listConversations(undefined, { limit: 20 });
+          if (list && list.length > 0 && handlers.onInboxUpdated) {
+            const firstWithRecent = list.find((c) => c.lastMessage);
+            if (firstWithRecent) {
+              handlers.onInboxUpdated({
+                conversationId: firstWithRecent.id,
+                lastMessage: firstWithRecent.lastMessage,
+              });
+            }
+          }
+        } catch {
+          // ignore transient polling errors
+        }
+      }, 15000);
+    };
+
     const connect = async () => {
-      if (typeof EventSource === 'undefined') return;
+      if (typeof EventSource === 'undefined') {
+        startPolling();
+        return;
+      }
       try {
         const ticket = await messagingService.getSseTicket(controller.signal);
-        if (isDisposed || !ticket) return;
+        if (isDisposed) return;
+        if (!ticket) {
+          startPolling();
+          return;
+        }
 
         const url = buildStreamUrl('/messaging/stream', ticket);
         eventSource = new EventSource(url, { withCredentials: true });
+
+        eventSource.onopen = () => {
+          if (pollInterval) {
+            clearInterval(pollInterval);
+            pollInterval = null;
+          }
+        };
 
         eventSource.addEventListener('inbox.updated', (event) => {
           try {
@@ -324,10 +368,20 @@ export const messagingService = {
         });
 
         eventSource.onerror = (err) => {
+          if (eventSource) {
+            try {
+              eventSource.close();
+            } catch {}
+            eventSource = null;
+          }
           if (onError) onError(err);
+          startPolling();
         };
       } catch (err) {
-        if (!isDisposed && onError) onError(err);
+        if (!isDisposed) {
+          if (onError) onError(err);
+          startPolling();
+        }
       }
     };
 
@@ -337,7 +391,12 @@ export const messagingService = {
       isDisposed = true;
       controller.abort();
       if (eventSource) {
-        eventSource.close();
+        try {
+          eventSource.close();
+        } catch {}
+      }
+      if (pollInterval) {
+        clearInterval(pollInterval);
       }
     };
   },

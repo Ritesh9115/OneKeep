@@ -101,12 +101,15 @@ function buildRefreshCookieOptions(req, expiresAt = null) {
     ? Math.max(0, new Date(expiresAt).getTime() - Date.now())
     : THIRTY_DAYS_MS;
 
+  const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
+
   return {
     httpOnly: true,
     secure,
     sameSite: secure ? 'none' : 'lax',
     path: REFRESH_COOKIE_PATH,
     maxAge: Math.min(ttlMs || THIRTY_DAYS_MS, THIRTY_DAYS_MS),
+    ...(cookieDomain ? { domain: cookieDomain } : {}),
   };
 }
 
@@ -126,11 +129,13 @@ function readRefreshCookie(req) {
 function clearRefreshCookie(req, res) {
   if (!res || typeof res.clearCookie !== 'function') return;
   const secure = isSecureCookieRequest(req);
+  const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
     secure,
     sameSite: secure ? 'none' : 'lax',
     path: REFRESH_COOKIE_PATH,
+    ...(cookieDomain ? { domain: cookieDomain } : {}),
   });
 }
 

@@ -113,8 +113,7 @@ export const VendorDetailModal = ({
   const handleMessage = async () => {
     const targetVendorId = vendor?.id || vendorId;
     if (!isAuthenticated) {
-      onClose?.();
-      navigate(`/messages?vendorId=${encodeURIComponent(targetVendorId)}`);
+      openAuthModal();
       return;
     }
 

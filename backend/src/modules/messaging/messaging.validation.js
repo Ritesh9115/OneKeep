@@ -7,7 +7,7 @@ const { z } = require('zod');
 const uuidSchema = z.string().uuid({ message: 'Invalid UUID format' });
 
 const createConversationSchema = z.object({
-  vendorId: uuidSchema,
+  vendorId: z.string().min(1, { message: 'vendorId is required' }).max(100),
   branchId: uuidSchema.optional().nullable(),
   contextType: z.enum(['GENERAL_INQUIRY', 'ORDER_INQUIRY', 'SERVICE_INQUIRY', 'RENTAL_INQUIRY']).optional(),
   contextOrderId: uuidSchema.optional().nullable(),

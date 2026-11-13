@@ -89,17 +89,28 @@ class MessagingService {
     }
 
     const customerUserId = userContext.id;
-    const vendorId = data.vendorId;
+    let vendorId = data.vendorId;
     if (!vendorId) {
       throw new AppError('vendorId is required', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    // Verify vendor exists
-    const vendor = await this.prisma.vendor.findUnique({
-      where: { id: vendorId },
-    });
+    // Verify vendor exists by UUID or slug
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(vendorId);
+    let vendor = null;
+    if (isUuid) {
+      vendor = await this.prisma.vendor.findUnique({
+        where: { id: vendorId },
+      });
+    } else {
+      vendor = await this.prisma.vendor.findUnique({
+        where: { slug: vendorId },
+      });
+      if (vendor) {
+        vendorId = vendor.id;
+      }
+    }
     if (!vendor) {
-      throw new AppError(`Vendor ${vendorId} not found`, 404, ErrorCodes.NOT_FOUND);
+      throw new AppError(`Vendor ${data.vendorId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
     await this._assertNotBlocked(customerUserId, vendorId);

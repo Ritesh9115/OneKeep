@@ -97,7 +97,7 @@ export const MessagesPage = () => {
   const { conversationId } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { isAuthenticated, user, openAuthModal } = useAuth();
+  const { isAuthenticated, user, openAuthModal, isLoading } = useAuth();
   const { openProfile } = useProfileModal();
   const userId = user?.id || null;
 
@@ -145,6 +145,13 @@ export const MessagesPage = () => {
   const messagesEndRef = useRef(null);
   const resolvingKeyRef = useRef(null);
   const objectUrlsRef = useRef(new Set());
+
+  // Prompt unauthenticated users to log in if navigating directly to a store chat deep-link
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated && (targetVendorId || targetUserId)) {
+      openAuthModal();
+    }
+  }, [isLoading, isAuthenticated, targetVendorId, targetUserId, openAuthModal]);
 
   // Sync user-scoped locally hidden messages ("Delete for me")
   useEffect(() => {
@@ -277,6 +284,18 @@ export const MessagesPage = () => {
             throw new Error(
               'Direct messaging connects you with verified WYNKIE merchant stores. This user profile does not currently manage a storefront.'
             );
+          }
+        } else if (
+          vendorIdToOpen &&
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(vendorIdToOpen)
+        ) {
+          try {
+            const publicVendor = await userService.getPublicVendor(vendorIdToOpen);
+            if (publicVendor?.id) {
+              vendorIdToOpen = publicVendor.id;
+            }
+          } catch {
+            // Backend MessagingService also authoritatively resolves slug if client lookup misses
           }
         }
 
@@ -562,7 +581,9 @@ export const MessagesPage = () => {
         mediaAssetId = uploaded?.id || null;
       }
 
-      const textToSend = content || (mediaAssetId ? 'Photo message' : '');
+      const isVideo = file?.type?.startsWith('video/');
+      const defaultMediaPlaceholder = isVideo ? 'Video message' : 'Photo message';
+      const textToSend = content || (mediaAssetId ? defaultMediaPlaceholder : '');
       const delivered = await messagingService.sendMessage(
         conversationId,
         textToSend,
@@ -651,14 +672,16 @@ export const MessagesPage = () => {
 
     const clientMessageId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const myRole = activeConversation?.viewerRole || 'CUSTOMER';
+    const isVideo = fileToSend?.type?.startsWith('video/');
+    const defaultPlaceholder = isVideo ? 'Video message' : 'Photo message';
     const optimisticMessage = {
       id: clientMessageId,
       conversationId,
       senderUserId: userId,
       senderRole: myRole,
       senderType: myRole,
-      content: content || 'Photo message',
-      messageText: content || 'Photo message',
+      content: content || defaultPlaceholder,
+      messageText: content || defaultPlaceholder,
       localPreviewUrl: previewToKeep || null,
       clientMessageId,
       createdAt: null,
@@ -770,6 +793,15 @@ export const MessagesPage = () => {
     return messages.filter((m) => !deletedMessageIds.includes(m.id));
   }, [messages, deletedMessageIds]);
 
+  const isLightboxVideo = useMemo(() => {
+    if (!previewLightboxUrl || typeof previewLightboxUrl !== 'string') return false;
+    return (
+      /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(previewLightboxUrl) ||
+      previewLightboxUrl.includes('/video/upload/') ||
+      previewLightboxUrl.startsWith('data:video/')
+    );
+  }, [previewLightboxUrl]);
+
   return (
     <div className="min-safe-h bg-[var(--bg-main)] text-[var(--text-main)] transition-colors py-3 sm:py-6 px-2 sm:px-6 lg:px-8">
       {/* Toast Notice */}
@@ -788,23 +820,34 @@ export const MessagesPage = () => {
             onClick={() => setPreviewLightboxUrl(null)}
             role="dialog"
             aria-modal="true"
-            aria-label="Image attachment preview"
+            aria-label={isLightboxVideo ? 'Video attachment preview' : 'Image attachment preview'}
             data-lenis-prevent
           >
             <button
               type="button"
               onClick={() => setPreviewLightboxUrl(null)}
               className="absolute top-4 right-4 p-2 rounded-full bg-black/60 text-white hover:bg-black/80"
-              aria-label="Close image preview"
+              aria-label="Close media preview"
             >
               <X className="w-5 h-5" />
             </button>
-            <img
-              src={previewLightboxUrl}
-              alt="Shared photo"
-              className="max-w-full max-h-[85dvh] rounded-2xl object-contain shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            />
+            {isLightboxVideo ? (
+              <video
+                src={previewLightboxUrl}
+                controls
+                autoPlay
+                playsInline
+                className="max-w-full max-h-[85dvh] rounded-2xl object-contain shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              />
+            ) : (
+              <img
+                src={previewLightboxUrl}
+                alt="Shared attachment"
+                className="max-w-full max-h-[85dvh] rounded-2xl object-contain shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              />
+            )}
           </div>
         </OverlayPortal>
       )}
@@ -1271,8 +1314,19 @@ export const MessagesPage = () => {
                         const isRead = Boolean(m.isRead || m.readAt);
                         const isUnsent = Boolean(m.isUnsent || m.deletedAt);
                         const mediaSrc = !isUnsent
-                          ? m.mediaUrl || m.mediaAsset?.url || m.localPreviewUrl || null
+                          ? m.mediaUrl || m.mediaAsset?.secureUrl || m.mediaAsset?.url || m.localPreviewUrl || null
                           : null;
+                        const isVideoMedia = Boolean(
+                          !isUnsent && (
+                            m.mediaAsset?.mimeType?.startsWith('video/') ||
+                            m.mediaType === 'VIDEO' ||
+                            (typeof mediaSrc === 'string' && (
+                              /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(mediaSrc) ||
+                              mediaSrc.includes('/video/upload/') ||
+                              mediaSrc.startsWith('data:video/')
+                            ))
+                          )
+                        );
                         const quotedMsg = m.replyToMessageId
                           ? messages.find((x) => x.id === m.replyToMessageId)
                           : null;
@@ -1391,17 +1445,31 @@ export const MessagesPage = () => {
                                 )}
 
                                 {mediaSrc && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setPreviewLightboxUrl(mediaSrc)}
-                                    className="block mb-2 rounded-xl overflow-hidden border border-black/10 max-w-[240px]"
-                                  >
-                                    <SafeImage
-                                      src={mediaSrc}
-                                      alt="Shared image attachment"
-                                      className="w-full max-h-56 object-cover"
-                                    />
-                                  </button>
+                                  <div className="mb-2 max-w-[280px]">
+                                    {isVideoMedia ? (
+                                      <div className="rounded-xl overflow-hidden border border-black/10 bg-black/40">
+                                        <video
+                                          src={mediaSrc}
+                                          controls
+                                          preload="metadata"
+                                          playsInline
+                                          className="w-full max-h-56 rounded-xl object-contain"
+                                        />
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewLightboxUrl(mediaSrc)}
+                                        className="block rounded-xl overflow-hidden border border-black/10 max-w-[240px] focus:outline-none"
+                                      >
+                                        <SafeImage
+                                          src={mediaSrc}
+                                          alt="Shared image attachment"
+                                          className="w-full max-h-56 object-cover hover:opacity-95 transition-opacity"
+                                        />
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
 
                                 <p className={isUnsent ? 'italic' : ''}>
@@ -1556,11 +1624,20 @@ export const MessagesPage = () => {
 
                     {imagePreviewUrl && (
                       <div className="relative inline-block">
-                        <img
-                          src={imagePreviewUrl}
-                          alt="Attachment preview"
-                          className="w-16 h-16 rounded-xl object-cover border border-[var(--border-line)]"
-                        />
+                        {attachedImage?.type?.startsWith('video/') ? (
+                          <video
+                            src={imagePreviewUrl}
+                            className="w-16 h-16 rounded-xl object-cover border border-[var(--border-line)]"
+                            muted
+                            playsInline
+                          />
+                        ) : (
+                          <img
+                            src={imagePreviewUrl}
+                            alt="Attachment preview"
+                            className="w-16 h-16 rounded-xl object-cover border border-[var(--border-line)]"
+                          />
+                        )}
                         <button
                           type="button"
                           onClick={() => handleRemoveAttachedImage({ revoke: true })}
@@ -1576,7 +1653,7 @@ export const MessagesPage = () => {
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/*,video/*"
                         onChange={handleImageChange}
                         className="hidden"
                       />
@@ -1584,8 +1661,8 @@ export const MessagesPage = () => {
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         className="p-2 rounded-full text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]"
-                        title="Attach Photo"
-                        aria-label="Attach Photo"
+                        title="Attach Photo or Video"
+                        aria-label="Attach Photo or Video"
                       >
                         <ImageIcon className="w-5 h-5" />
                       </button>

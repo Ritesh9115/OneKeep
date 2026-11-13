@@ -20,7 +20,7 @@ const PORT = parseInt(process.env.PORT || '4000', 10);
 const DATABASE_URL = process.env.DATABASE_URL || '';
 const rawOrigins = process.env.ALLOWED_ORIGINS || process.env.CORS_ALLOWED_ORIGINS;
 const ALLOWED_ORIGINS = rawOrigins
-  ? rawOrigins.split(',').map(s => s.trim())
+  ? rawOrigins.split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean)
   : [
       'https://wynkie.in',
       'https://www.wynkie.in',
