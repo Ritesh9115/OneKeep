@@ -27,6 +27,9 @@ function resolveMediaUrl(keyOrUrl, options = {}) {
     trimmed.startsWith('data:') ||
     trimmed.startsWith('/')
   ) {
+    if (options.resourceType === 'video' && trimmed.includes('res.cloudinary.com') && trimmed.includes('/image/upload/')) {
+      return trimmed.replace('/image/upload/', '/video/upload/');
+    }
     return trimmed;
   }
 
@@ -53,11 +56,17 @@ function resolveMediaAssetUrl(asset, { preferThumbnail = false } = {}) {
   if (!asset) return null;
   if (typeof asset === 'string') return resolveMediaUrl(asset);
 
+  const isVideo =
+    (typeof asset.mimeType === 'string' && asset.mimeType.startsWith('video/')) ||
+    asset.resourceType === 'video' ||
+    /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(asset.s3Key || asset.filename || asset.url || '');
+  const resourceType = isVideo ? 'video' : 'image';
+
   if (preferThumbnail && asset.thumbnailUrl) {
     return resolveMediaUrl(asset.thumbnailUrl);
   }
   if (asset.url) {
-    return resolveMediaUrl(asset.url);
+    return resolveMediaUrl(asset.url, { resourceType });
   }
 
   const derivatives = Array.isArray(asset.derivatives) ? asset.derivatives : [];
@@ -75,12 +84,16 @@ function resolveMediaAssetUrl(asset, { preferThumbnail = false } = {}) {
   }
 
   if (asset.s3Key) {
-    const isVideo = typeof asset.mimeType === 'string' && asset.mimeType.startsWith('video/');
-    return resolveMediaUrl(asset.s3Key, { resourceType: isVideo ? 'video' : 'image' });
+    return resolveMediaUrl(asset.s3Key, { resourceType });
   }
 
   if (derivatives[0]?.s3Key) {
-    return resolveMediaUrl(derivatives[0].s3Key);
+    return resolveMediaUrl(derivatives[0].s3Key, { resourceType });
+  }
+
+  const rawKey = asset.cloudinaryPublicId || asset.storageKey || null;
+  if (rawKey) {
+    return resolveMediaUrl(rawKey, { resourceType });
   }
 
   return null;

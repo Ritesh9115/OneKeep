@@ -86,9 +86,10 @@ class AuthController {
         ipAddress,
       });
 
-      if (refreshToken && result?.session?.sessionId && result?.user?.id) {
+      const resolvedSessionId = result?.session?.id || result?.session?.sessionId;
+      if (refreshToken && resolvedSessionId && result?.user?.id) {
         setRefreshCookie(req, res, {
-          sessionId: result.session.sessionId,
+          sessionId: resolvedSessionId,
           refreshToken,
           userId: result.user.id,
           expiresAt: result.session.expiresAt,
@@ -201,9 +202,10 @@ class AuthController {
         userAgent: req.headers['user-agent'] || null,
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
       });
-      if (result?._refreshToken && result?.session?.id && result?.user?.id) {
+      const resolvedSessionId = result?.session?.id || result?.session?.sessionId;
+      if (result?._refreshToken && resolvedSessionId && result?.user?.id) {
         setRefreshCookie(req, res, {
-          sessionId: result.session.id,
+          sessionId: resolvedSessionId,
           refreshToken: result._refreshToken,
           userId: result.user.id,
           expiresAt: result.session.expiresAt,
@@ -232,9 +234,10 @@ class AuthController {
         userAgent: req.headers['user-agent'] || null,
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
       });
-      if (result?._refreshToken && result?.session?.id && result?.user?.id) {
+      const resolvedSessionId = result?.session?.id || result?.session?.sessionId;
+      if (result?._refreshToken && resolvedSessionId && result?.user?.id) {
         setRefreshCookie(req, res, {
-          sessionId: result.session.id,
+          sessionId: resolvedSessionId,
           refreshToken: result._refreshToken,
           userId: result.user.id,
           expiresAt: result.session.expiresAt,
@@ -259,9 +262,10 @@ class AuthController {
         throw new AppError('No active persistent session found. Please sign in.', 401, ErrorCodes.AUTH_REQUIRED);
       }
       const result = await this.authService.refreshSession(cookieData);
-      if (result?._refreshToken && result?.session?.id && result?.user?.id) {
+      const resolvedSessionId = result?.session?.id || result?.session?.sessionId;
+      if (result?._refreshToken && resolvedSessionId && result?.user?.id) {
         setRefreshCookie(req, res, {
-          sessionId: result.session.id,
+          sessionId: resolvedSessionId,
           refreshToken: result._refreshToken,
           userId: result.user.id,
           expiresAt: result.session.expiresAt,

@@ -14,8 +14,10 @@ import { SidebarNav } from './components/navigation/SidebarNav';
 import { MobileBottomNav } from './components/navigation/MobileBottomNav';
 import { CartDrawer } from './components/cart/CartDrawer';
 import { AuthModal } from './features/auth/AuthModal';
-import { NotificationDrawer } from './features/home/components/NotificationDrawer';
-import { CreateModal } from './components/creation/CreateModal';
+
+// Modals code-split for fast initial page paint
+const NotificationDrawer = React.lazy(() => import('./features/home/components/NotificationDrawer').then((m) => ({ default: m.NotificationDrawer || m.default })));
+const CreateModal = React.lazy(() => import('./components/creation/CreateModal').then((m) => ({ default: m.CreateModal || m.default })));
 
 // Route-Level Dynamic Code Splitting (React.lazy)
 const HomePage = React.lazy(() => import('./features/home/HomePage').then((m) => ({ default: m.HomePage || m.default })));
@@ -311,12 +313,14 @@ function AppLayout() {
         </main>
       </div>
 
-      {/* Global Slide-over Notification Drawer */}
-      {!isAuthView && (
-        <NotificationDrawer
-          isOpen={isNotificationOpen}
-          onClose={() => setIsNotificationOpen(false)}
-        />
+      {/* Global Slide-over Notification Drawer (Loaded on Demand) */}
+      {!isAuthView && isNotificationOpen && (
+        <React.Suspense fallback={null}>
+          <NotificationDrawer
+            isOpen={isNotificationOpen}
+            onClose={() => setIsNotificationOpen(false)}
+          />
+        </React.Suspense>
       )}
 
       {/* Slide-over Cart Drawer */}
@@ -328,12 +332,14 @@ function AppLayout() {
       {/* Mobile Floating Pill Bottom Navigation Bar */}
       {!isAuthView && <MobileBottomNav />}
 
-      {/* Global Creation Modal */}
-      {!isAuthView && (
-        <CreateModal
-          isOpen={isCreateModalOpen}
-          onClose={() => setIsCreateModalOpen(false)}
-        />
+      {/* Global Creation Modal (Loaded on Demand) */}
+      {!isAuthView && isCreateModalOpen && (
+        <React.Suspense fallback={null}>
+          <CreateModal
+            isOpen={isCreateModalOpen}
+            onClose={() => setIsCreateModalOpen(false)}
+          />
+        </React.Suspense>
       )}
 
       {/* Reusable Global Profile Dialog */}

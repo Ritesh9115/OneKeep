@@ -102,27 +102,47 @@ export const CartDrawer = () => {
                   {cart.items.map((item) => {
                     const title = item.title || item.variant?.listing?.title || item.variant?.title || 'Product';
                     const vendor = item.vendorName || item.variant?.listing?.vendor?.tradeName || 'Local Shop';
+                    const targetListingId = item.listingId || item.variant?.listingId || item.variant?.listing?.id || null;
                     const thumb =
                       item.thumbnailUrl ||
                       item.variant?.listing?.media?.[0]?.mediaAsset?.thumbnailUrl ||
                       item.variant?.listing?.media?.[0]?.mediaAsset?.url ||
                       null;
 
+                    const handleViewDetails = () => {
+                      if (targetListingId) {
+                        closeCart();
+                        navigate(`/products/${targetListingId}`);
+                      }
+                    };
+
                     return (
                       <div
                         key={item.id}
                         className="p-3.5 rounded-2xl border border-surface-line bg-surface-bg/50 flex gap-3.5 items-center group transition-colors hover:border-surface-ink/30"
                       >
-                        <SafeImage
-                          src={thumb}
-                          alt={title}
-                          placeholderType="product"
-                          className="w-16 h-16 rounded-xl object-cover border border-surface-line flex-none"
-                          placeholderClassName="w-16 h-16 rounded-xl flex-none"
-                        />
+                        <div
+                          onClick={handleViewDetails}
+                          className={`flex-none ${targetListingId ? 'cursor-pointer hover:opacity-90' : ''}`}
+                        >
+                          <SafeImage
+                            src={thumb}
+                            alt={title}
+                            placeholderType="product"
+                            className="w-16 h-16 rounded-xl object-cover border border-surface-line flex-none"
+                            placeholderClassName="w-16 h-16 rounded-xl flex-none"
+                          />
+                        </div>
 
                         <div className="flex-1 min-w-0">
-                          <p className="text-xs font-semibold text-surface-ink truncate">{title}</p>
+                          <p
+                            onClick={handleViewDetails}
+                            className={`text-xs font-semibold text-surface-ink truncate ${
+                              targetListingId ? 'cursor-pointer hover:text-brand-orange' : ''
+                            }`}
+                          >
+                            {title}
+                          </p>
                           <p className="text-[11px] text-surface-muted truncate">{vendor}</p>
                           <p className="text-xs font-bold text-surface-ink mt-1">₹{item.unitPrice}</p>
                         </div>

@@ -14,9 +14,10 @@ const corsOptions = {
       return callback(null, true);
     }
 
-    // 2. Production Origin Security: strict allowlist matching
+    // 2. Production Origin Security: strict allowlist matching + authoritative wynkie.in domain matching
     if (config.isProduction) {
-      if (config.allowedOrigins.includes(origin)) {
+      const isWynkieOrigin = /^https:\/\/(.*\.)?wynkie\.in$/i.test(origin);
+      if (isWynkieOrigin || config.allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
       return callback(null, false);

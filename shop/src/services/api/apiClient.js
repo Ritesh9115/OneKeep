@@ -136,7 +136,20 @@ export function setSessionRefreshHandler(handler) {
 async function runWithCrossTabRefreshLock(taskFn) {
   const locksApi = typeof navigator !== 'undefined' ? navigator?.locks : null;
   if (locksApi && typeof locksApi.request === 'function') {
-    return locksApi.request(AUTH_REFRESH_LOCK_NAME, () => taskFn());
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeout = controller ? setTimeout(() => controller.abort(), 4000) : null;
+    try {
+      const options = controller ? { signal: controller.signal } : undefined;
+      return await locksApi.request(AUTH_REFRESH_LOCK_NAME, options, () => taskFn());
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        // Lock acquisition timed out; fall back to direct single-flight execution
+        return taskFn();
+      }
+      throw err;
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
   }
   return taskFn();
 }

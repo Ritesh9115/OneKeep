@@ -93,7 +93,7 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
                   <SafeImage
                     src={card.image}
                     alt={card.heading}
-                    className="w-full h-full object-cover opacity-15 dark:opacity-20 group-hover:scale-105 group-hover:opacity-25 transition-all duration-500"
+                    className="w-full h-full object-cover opacity-35 dark:opacity-45 group-hover:scale-105 group-hover:opacity-50 transition-all duration-500"
                     loading="lazy"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-card)] via-[var(--bg-card)]/80 to-transparent" />

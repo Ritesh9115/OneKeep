@@ -252,7 +252,11 @@ class ListingRepository {
       catalogProduct: {
         include: {
           brand: true,
-          media: { include: { mediaAsset: true } },
+          primaryMedia: true,
+          productMedia: {
+            include: { mediaAsset: true },
+            orderBy: { displayOrder: 'asc' },
+          },
         },
       },
       variants: {
@@ -568,7 +572,11 @@ class ListingRepository {
     // 7. Media asset presence (either listing media or inherited canonical media)
     const hasMedia =
       (listing.media && listing.media.length > 0) ||
-      (listing.catalogProduct && listing.catalogProduct.media && listing.catalogProduct.media.length > 0);
+      (listing.catalogProduct && (
+        listing.catalogProduct.primaryMedia ||
+        (listing.catalogProduct.productMedia && listing.catalogProduct.productMedia.length > 0) ||
+        (listing.catalogProduct.media && listing.catalogProduct.media.length > 0)
+      ));
     if (!hasMedia) {
       issues.push('Listing must have at least one product photo or media asset.');
     }

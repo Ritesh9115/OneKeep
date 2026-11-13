@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   AlertCircle,
   RotateCcw,
+  Maximize2,
 } from 'lucide-react';
 import { messagingService } from '../../services/api/messagingService';
 import { userService } from '../../services/api/userService';
@@ -1313,20 +1314,23 @@ export const MessagesPage = () => {
                         const isDelivered = Boolean(m.deliveredAt) && !m.isRead;
                         const isRead = Boolean(m.isRead || m.readAt);
                         const isUnsent = Boolean(m.isUnsent || m.deletedAt);
-                        const mediaSrc = !isUnsent
+                        const rawMediaSrc = !isUnsent
                           ? m.mediaUrl || m.mediaAsset?.secureUrl || m.mediaAsset?.url || m.localPreviewUrl || null
                           : null;
                         const isVideoMedia = Boolean(
                           !isUnsent && (
                             m.mediaAsset?.mimeType?.startsWith('video/') ||
                             m.mediaType === 'VIDEO' ||
-                            (typeof mediaSrc === 'string' && (
-                              /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(mediaSrc) ||
-                              mediaSrc.includes('/video/upload/') ||
-                              mediaSrc.startsWith('data:video/')
+                            (typeof rawMediaSrc === 'string' && (
+                              /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(rawMediaSrc) ||
+                              rawMediaSrc.includes('/video/upload/') ||
+                              rawMediaSrc.startsWith('data:video/')
                             ))
                           )
                         );
+                        const mediaSrc = isVideoMedia && typeof rawMediaSrc === 'string' && rawMediaSrc.includes('res.cloudinary.com') && rawMediaSrc.includes('/image/upload/')
+                          ? rawMediaSrc.replace('/image/upload/', '/video/upload/')
+                          : rawMediaSrc;
                         const quotedMsg = m.replyToMessageId
                           ? messages.find((x) => x.id === m.replyToMessageId)
                           : null;
@@ -1447,7 +1451,7 @@ export const MessagesPage = () => {
                                 {mediaSrc && (
                                   <div className="mb-2 max-w-[280px]">
                                     {isVideoMedia ? (
-                                      <div className="rounded-xl overflow-hidden border border-black/10 bg-black/40">
+                                      <div className="rounded-xl overflow-hidden border border-black/10 bg-black/40 relative group/video">
                                         <video
                                           src={mediaSrc}
                                           controls
@@ -1455,6 +1459,15 @@ export const MessagesPage = () => {
                                           playsInline
                                           className="w-full max-h-56 rounded-xl object-contain"
                                         />
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewLightboxUrl(mediaSrc)}
+                                          className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors opacity-0 group-hover/video:opacity-100"
+                                          title="Full-screen video preview"
+                                          aria-label="Full-screen video preview"
+                                        >
+                                          <Maximize2 className="w-3.5 h-3.5" />
+                                        </button>
                                       </div>
                                     ) : (
                                       <button
