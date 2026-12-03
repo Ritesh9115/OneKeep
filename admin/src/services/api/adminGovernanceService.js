@@ -39,4 +39,17 @@ export const adminGovernanceService = {
     });
     return res?.data || res;
   },
+
+  async getGroupCommerceOverview() {
+    const res = await apiRequest('/group-carts/admin/overview');
+    return res?.data || res;
+  },
+
+  async moderateGroupReport(reportId, payload) {
+    const res = await apiRequest(`/group-carts/admin/moderation/${reportId}`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
 };

@@ -3191,7 +3191,8 @@ model VendorConversation {
   id                  String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
   conversationNumber  String   @unique @map("conversation_number") @db.VarChar(50)
   customerUserId      String   @map("customer_user_id") @db.Uuid
-  vendorId            String   @map("vendor_id") @db.Uuid
+  vendorId            String?  @map("vendor_id") @db.Uuid
+  groupCartId         String?  @unique @map("group_cart_id") @db.Uuid
   branchId            String?  @map("branch_id") @db.Uuid
   contextType         String?  @map("context_type") @db.VarChar(30)
   contextOrderId      String?  @map("context_order_id") @db.Uuid
@@ -3206,7 +3207,8 @@ model VendorConversation {
 
   // Relations
   customer       User                      @relation("CustomerConversations", fields: [customerUserId], references: [id], onDelete: Restrict)
-  vendor         Vendor                    @relation("VendorConversations", fields: [vendorId], references: [id], onDelete: Restrict)
+  vendor         Vendor?                   @relation("VendorConversations", fields: [vendorId], references: [id], onDelete: Restrict)
+  groupCart      GroupCart?                @relation(fields: [groupCartId], references: [id], onDelete: SetNull)
   branch         VendorBranch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
   contextOrder   CustomerOrder?            @relation(fields: [contextOrderId], references: [id], onDelete: SetNull)
   contextBooking ServiceBooking?           @relation(fields: [contextBookingId], references: [id], onDelete: SetNull)
@@ -3934,4 +3936,202 @@ model PosReturnItem {
 
   @@index([posReturnId])
   @@map("pos_return_items")
+}
+
+// =========================================================================
+// DOMAIN 29: GROUP COMMERCE & COLLABORATIVE SHOPPING (PHASE 5)
+// =========================================================================
+
+model GroupCart {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  groupCode         String    @unique @map("group_code") @db.VarChar(40)
+  title             String    @db.VarChar(150)
+  ownerUserId       String    @map("owner_user_id") @db.Uuid
+  status            String    @default("ACTIVE") @map("status") @db.VarChar(35)
+  version           Int       @default(1) @map("version")
+  currency          String    @default("INR") @map("currency") @db.Char(3)
+  appliedCouponCode String?   @map("applied_coupon_code") @db.VarChar(50)
+  expiresAt         DateTime? @map("expires_at") @db.Timestamptz(6)
+  cancelledAt       DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  members           GroupCartMember[]
+  invites           GroupCartInvite[]
+  items             GroupCartItem[]
+  checkoutAttempts  GroupCheckoutAttempt[]
+  auditEvents       GroupCartAuditEvent[]
+  moderationReports GroupModerationReport[]
+  conversation      VendorConversation?
+
+  @@index([ownerUserId, status])
+  @@index([status, createdAt])
+  @@map("group_carts")
+}
+
+model GroupCartMember {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  groupCartId     String    @map("group_cart_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  role            String    @default("GROUP_MEMBER") @map("role") @db.VarChar(30)
+  status          String    @default("ACTIVE") @map("status") @db.VarChar(30)
+  joinedAt        DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
+  leftAt          DateTime? @map("left_at") @db.Timestamptz(6)
+  removedByUserId String?   @map("removed_by_user_id") @db.Uuid
+  removalReason   String?   @map("removal_reason") @db.VarChar(255)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  groupCart GroupCart @relation(fields: [groupCartId], references: [id], onDelete: Cascade)
+
+  @@unique([groupCartId, userId])
+  @@index([userId, status])
+  @@map("group_cart_members")
+}
+
+model GroupCartInvite {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  groupCartId      String    @map("group_cart_id") @db.Uuid
+  invitedByUserId  String    @map("invited_by_user_id") @db.Uuid
+  invitedUserId    String?   @map("invited_user_id") @db.Uuid
+  invitedEmail     String?   @map("invited_email") @db.VarChar(180)
+  tokenHash        String    @unique @map("token_hash") @db.VarChar(128)
+  status           String    @default("PENDING") @map("status") @db.VarChar(30)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  redeemedByUserId String?   @map("redeemed_by_user_id") @db.Uuid
+  redeemedAt       DateTime? @map("redeemed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  groupCart GroupCart @relation(fields: [groupCartId], references: [id], onDelete: Cascade)
+
+  @@index([groupCartId, status])
+  @@index([invitedUserId, status])
+  @@map("group_cart_invites")
+}
+
+model GroupCartItem {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  groupCartId       String   @map("group_cart_id") @db.Uuid
+  listingVariantId  String   @map("listing_variant_id") @db.Uuid
+  vendorId          String   @map("vendor_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
+  addedByUserId     String   @map("added_by_user_id") @db.Uuid
+  quantity          Decimal  @map("quantity") @db.Decimal(12, 3)
+  unitPriceSnapshot Decimal  @map("unit_price_snapshot") @db.Decimal(12, 2)
+  status            String   @default("ACTIVE") @map("status") @db.VarChar(20)
+  version           Int      @default(1) @map("version")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  groupCart GroupCart @relation(fields: [groupCartId], references: [id], onDelete: Cascade)
+
+  @@unique([groupCartId, listingVariantId, addedByUserId])
+  @@index([groupCartId, status])
+  @@index([vendorId, branchId])
+  @@map("group_cart_items")
+}
+
+model GroupCheckoutAttempt {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  groupCartId             String    @map("group_cart_id") @db.Uuid
+  attemptNumber           Int       @map("attempt_number")
+  revisionRound           Int       @default(0) @map("revision_round")
+  parentAttemptId         String?   @map("parent_attempt_id") @db.Uuid
+  status                  String    @default("PENDING_CONTRIBUTIONS") @map("status") @db.VarChar(40)
+  initiatedByUserId       String    @map("initiated_by_user_id") @db.Uuid
+  shippingAddressId       String?   @map("shipping_address_id") @db.Uuid
+  shippingAddressSnapshot Json?     @map("shipping_address_snapshot") @db.JsonB
+  subtotalAmount          Decimal   @map("subtotal_amount") @db.Decimal(12, 2)
+  vendorDiscountAmount    Decimal   @default(0.00) @map("vendor_discount_amount") @db.Decimal(12, 2)
+  platformCouponDiscount  Decimal   @default(0.00) @map("platform_coupon_discount") @db.Decimal(12, 2)
+  discountAmount          Decimal   @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  taxAmount               Decimal   @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  deliveryFeeAmount       Decimal   @default(0.00) @map("delivery_fee_amount") @db.Decimal(12, 2)
+  platformFeeAmount       Decimal   @default(0.00) @map("platform_fee_amount") @db.Decimal(12, 2)
+  totalAmount             Decimal   @map("total_amount") @db.Decimal(12, 2)
+  currency                String    @default("INR") @map("currency") @db.Char(3)
+  reservationExpiresAt    DateTime  @map("reservation_expires_at") @db.Timestamptz(6)
+  paymentDeadlineAt       DateTime  @map("payment_deadline_at") @db.Timestamptz(6)
+  escalationAt            DateTime  @map("escalation_at") @db.Timestamptz(6)
+  escalatedToOpsAt        DateTime? @map("escalated_to_ops_at") @db.Timestamptz(6)
+  revisionSummaryJson     Json?     @map("revision_summary_json") @db.JsonB
+  customerOrderId         String?   @unique @map("customer_order_id") @db.Uuid
+  idempotencyKey          String    @unique @map("idempotency_key") @db.VarChar(120)
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  groupCart     GroupCart           @relation(fields: [groupCartId], references: [id], onDelete: Cascade)
+  contributions GroupContribution[]
+
+  @@unique([groupCartId, attemptNumber])
+  @@index([status, reservationExpiresAt])
+  @@index([status, escalationAt])
+  @@map("group_checkout_attempts")
+}
+
+model GroupContribution {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  checkoutAttemptId      String    @map("checkout_attempt_id") @db.Uuid
+  groupCartId            String    @map("group_cart_id") @db.Uuid
+  userId                 String    @map("user_id") @db.Uuid
+  allocatedAmount        Decimal   @map("allocated_amount") @db.Decimal(12, 2)
+  paidAmount             Decimal   @default(0.00) @map("paid_amount") @db.Decimal(12, 2)
+  paymentMethod          String    @default("UPI") @map("payment_method") @db.VarChar(20)
+  status                 String    @default("PENDING") @map("status") @db.VarChar(35)
+  gatewayProvider        String?   @map("gateway_provider") @db.VarChar(30)
+  gatewayOrderId         String?   @unique @map("gateway_order_id") @db.VarChar(120)
+  gatewayPaymentId       String?   @map("gateway_payment_id") @db.VarChar(120)
+  qrPayload              String?   @map("qr_payload") @db.Text
+  paymentAttemptCount    Int       @default(0) @map("payment_attempt_count")
+  confirmedRevisionRound Int       @default(0) @map("confirmed_revision_round")
+  paidAt                 DateTime? @map("paid_at") @db.Timestamptz(6)
+  refundId               String?   @map("refund_id") @db.VarChar(120)
+  refundStatus           String?   @map("refund_status") @db.VarChar(30)
+  refundedAt             DateTime? @map("refunded_at") @db.Timestamptz(6)
+  failureReason          String?   @map("failure_reason") @db.VarChar(255)
+  idempotencyKey         String    @unique @map("idempotency_key") @db.VarChar(120)
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  checkoutAttempt GroupCheckoutAttempt @relation(fields: [checkoutAttemptId], references: [id], onDelete: Cascade)
+
+  @@unique([checkoutAttemptId, userId])
+  @@index([userId, status])
+  @@index([status, updatedAt])
+  @@map("group_contributions")
+}
+
+model GroupCartAuditEvent {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  groupCartId String   @map("group_cart_id") @db.Uuid
+  actorUserId String   @map("actor_user_id") @db.Uuid
+  eventType   String   @map("event_type") @db.VarChar(60)
+  metadata    Json     @default("{}") @map("metadata") @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  groupCart GroupCart @relation(fields: [groupCartId], references: [id], onDelete: Cascade)
+
+  @@index([groupCartId, createdAt])
+  @@index([actorUserId, eventType])
+  @@map("group_cart_audit_events")
+}
+
+model GroupModerationReport {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  groupCartId      String    @map("group_cart_id") @db.Uuid
+  reporterUserId   String    @map("reporter_user_id") @db.Uuid
+  targetUserId     String?   @map("target_user_id") @db.Uuid
+  messageId        String?   @map("message_id") @db.Uuid
+  reason           String    @map("reason") @db.VarChar(255)
+  status           String    @default("OPEN") @map("status") @db.VarChar(30)
+  reviewedByUserId String?   @map("reviewed_by_user_id") @db.Uuid
+  resolutionNotes  String?   @map("resolution_notes") @db.Text
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  groupCart GroupCart @relation(fields: [groupCartId], references: [id], onDelete: Cascade)
+
+  @@index([groupCartId, status])
+  @@index([status, createdAt])
+  @@map("group_moderation_reports")
 }

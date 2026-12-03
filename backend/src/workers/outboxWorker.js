@@ -178,6 +178,10 @@ class OutboxWorker {
         const PosService = require('../modules/pos/pos.service');
         const posService = new PosService({ prisma: this.repo.prisma });
         await posService.reconcilePosRefundStatus(payload.posReturnId);
+      } else if (eventType === 'GROUP_CONTRIBUTION_REFUND') {
+        const GroupCommerceService = require('../modules/group-commerce/groupCommerce.service');
+        const gcService = new GroupCommerceService({ prisma: this.repo.prisma });
+        await gcService.processContributionRefundOutbox(payload);
       } else {
         // A. Deliver In-App Notification if enabled or critical
         if (recipientUserId && inAppEnabled) {

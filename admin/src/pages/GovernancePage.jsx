@@ -30,6 +30,12 @@ export function GovernancePage() {
     queryFn: () => adminGovernanceService.listCoupons(),
   });
 
+  const { data: groupOverviewData } = useQuery({
+    queryKey: ['admin-group-overview'],
+    enabled: tab === 'group-commerce',
+    queryFn: () => adminGovernanceService.getGroupCommerceOverview(),
+  });
+
   const capabilities = capData?.items || [];
   const coupons = couponData?.items || [];
 
@@ -131,6 +137,15 @@ export function GovernancePage() {
             }`}
           >
             <Ticket className="w-4 h-4" /> Platform & Vendor Coupons ({coupons.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('group-commerce')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+              tab === 'group-commerce' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-color)]'
+            }`}
+          >
+            <ShieldAlert className="w-4 h-4" /> Group Commerce Ops
           </button>
         </div>
 
@@ -245,6 +260,41 @@ export function GovernancePage() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {tab === 'group-commerce' && (
+          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-4">
+            <h2 className="text-sm font-bold">Group Commerce Operations, Escalations &amp; Moderation</h2>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]">
+                <div className="text-[var(--text-muted)]">Active Group Carts</div>
+                <div className="text-lg font-black">{(groupOverviewData?.activeCarts || []).length}</div>
+              </div>
+              <div className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]">
+                <div className="text-[var(--text-muted)]">Escalations (&gt;30m)</div>
+                <div className="text-lg font-black text-amber-600">{(groupOverviewData?.escalationsOver30Min || []).length}</div>
+              </div>
+              <div className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]">
+                <div className="text-[var(--text-muted)]">Open DM Reports</div>
+                <div className="text-lg font-black text-red-600">{(groupOverviewData?.moderationReports || []).length}</div>
+              </div>
+            </div>
+            {(groupOverviewData?.moderationReports || []).map((rep) => (
+              <div key={rep.id} className="flex items-center justify-between p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs">
+                <div>
+                  <div className="font-bold">{rep.reason}</div>
+                  <div className="text-[var(--text-muted)]">Group {rep.groupCartId?.slice(0, 8)} • Status: {rep.status}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => adminGovernanceService.moderateGroupReport(rep.id, { status: 'ACTIONED', resolutionNotes: 'Reviewed by Ops', removeTargetMember: true })}
+                  className="px-3 py-1 rounded-lg bg-red-600 text-white font-bold"
+                >
+                  Remove Member &amp; Resolve
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </div>

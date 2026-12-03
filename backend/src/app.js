@@ -53,6 +53,7 @@ const notificationsRouter = require('./modules/notifications/notifications.route
 const partnerRouter = require('./modules/partners/partner.routes');
 const outboxRouter = require('./modules/notifications/outbox.routes');
 const posRouter = require('./modules/pos/pos.routes');
+const groupCommerceRouter = require('./modules/group-commerce/groupCommerce.routes');
 const authEmailWebhookRouter = require('./modules/webhooks/supabase-auth-email.routes');
 const emailPreviewRouter = require('./modules/system/email-preview.routes');
 const { logger } = require('./infrastructure/logger/logger');
@@ -221,6 +222,7 @@ function createApp() {
   apiV1Router.use('/partner-applications', partnerRouter);
   apiV1Router.use('/outbox', outboxRouter);
   apiV1Router.use('/pos', posRouter);
+  apiV1Router.use('/group-carts', groupCommerceRouter);
   apiV1Router.use('/system/outbox', outboxRouter);
   apiV1Router.use('/system/email-previews', emailPreviewRouter);
   apiV1Router.use('/webhooks/supabase', authEmailWebhookRouter);

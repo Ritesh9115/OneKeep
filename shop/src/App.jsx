@@ -34,6 +34,7 @@ const ProfilePage = React.lazy(() => import('./features/profile/ProfilePage').th
 const ProductDetailPage = React.lazy(() => import('./features/products/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage || m.default })));
 const ShopDetailPage = React.lazy(() => import('./features/shops/ShopDetailPage').then((m) => ({ default: m.ShopDetailPage || m.default })));
 const VerticalMarketplacePage = React.lazy(() => import('./features/verticals/VerticalMarketplacePage').then((m) => ({ default: m.VerticalMarketplacePage || m.default })));
+const GroupCartPage = React.lazy(() => import('./features/group-cart/GroupCartPage').then((m) => ({ default: m.GroupCartPage || m.default })));
 const SettingsPage = React.lazy(() => import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage || m.default })));
 const SecuritySettingsPage = React.lazy(() => import('./features/settings/SecuritySettingsPage').then((m) => ({ default: m.SecuritySettingsPage || m.default })));
 
@@ -131,6 +132,14 @@ function AppLayout() {
                 element={
                   <ProtectedRoute>
                     <VerticalMarketplacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/group-carts"
+                element={
+                  <ProtectedRoute>
+                    <GroupCartPage />
                   </ProtectedRoute>
                 }
               />
