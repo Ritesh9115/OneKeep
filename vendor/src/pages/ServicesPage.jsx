@@ -12,7 +12,7 @@ export function ServicesPage() {
 
   const [error, setError] = useState('');
   const [offeringForm, setOfferingForm] = useState({ listingId: '', durationMinutes: '60', pricingModel: 'FIXED' });
-  const [slotForm, setSlotForm] = useState({ offeringId: '', dayOfWeek: '1', startTime: '09:00', endTime: '18:00', maxConcurrentBookings: '2' });
+  const [slotForm, setSlotForm] = useState({ offeringId: '', dayOfWeek: '1', startTime: '09:00', endTime: '18:00', slotCapacity: '2' });
 
   const { data: offeringsData } = useQuery({
     queryKey: ['vendor-service-offerings', activeVendorId],
@@ -54,7 +54,7 @@ export function ServicesPage() {
         dayOfWeek: Number(slotForm.dayOfWeek),
         startTime: `1970-01-01T${slotForm.startTime}:00.000Z`,
         endTime: `1970-01-01T${slotForm.endTime}:00.000Z`,
-        maxConcurrentBookings: Number(slotForm.maxConcurrentBookings || 1),
+        slotCapacity: Number(slotForm.slotCapacity || 1),
       });
       await queryClient.invalidateQueries({ queryKey: ['vendor-service-offerings', activeVendorId] });
     } catch (err) {
@@ -117,8 +117,9 @@ export function ServicesPage() {
               className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
             >
               <option value="FIXED">FIXED</option>
+              <option value="STARTING_AT">STARTING_AT</option>
               <option value="HOURLY">HOURLY</option>
-              <option value="QUOTATION">QUOTATION</option>
+              <option value="QUOTE_REQUIRED">QUOTE_REQUIRED</option>
             </select>
           </div>
           <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
@@ -179,7 +180,7 @@ export function ServicesPage() {
                 <span className="ml-2"><StatusBadge status={b.bookingStatus} /></span>
               </div>
               <div className="flex gap-2">
-                {b.bookingStatus === 'PENDING' && (
+                {(b.bookingStatus === 'REQUESTED' || b.bookingStatus === 'PENDING') && (
                   <button
                     type="button"
                     onClick={() => handleBookingStatus(b.id, 'CONFIRMED')}

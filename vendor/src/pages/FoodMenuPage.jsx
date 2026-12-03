@@ -19,6 +19,15 @@ export function FoodMenuPage() {
     dietaryType: 'VEG',
     preparationTimeMinutes: '15',
   });
+  const [modGroupForm, setModGroupForm] = useState({
+    itemId: '',
+    groupName: '',
+    isRequired: false,
+    minSelections: '0',
+    maxSelections: '1',
+    optionName: '',
+    priceAdjustment: '0.00',
+  });
 
   const { data: menusData, isLoading: loadingMenus } = useQuery({
     queryKey: ['vendor-food-menus', effectiveBranchId],
@@ -101,6 +110,34 @@ export function FoodMenuPage() {
       await queryClient.invalidateQueries({ queryKey: ['vendor-branch-kots', activeVendorId, effectiveBranchId] });
     } catch (err) {
       setError(err?.message || 'Failed to update KOT status.');
+    }
+  };
+
+  const handleAddModifierGroup = async (e) => {
+    e.preventDefault();
+    setError('');
+    try {
+      const options = modGroupForm.optionName.trim()
+        ? [
+            {
+              optionName: modGroupForm.optionName.trim(),
+              priceAdjustment: modGroupForm.priceAdjustment || '0.00',
+              isDefault: false,
+              isAvailable: true,
+            },
+          ]
+        : [];
+      await verticalService.addModifierGroup(activeVendorId, modGroupForm.itemId, {
+        groupName: modGroupForm.groupName.trim(),
+        isRequired: Boolean(modGroupForm.isRequired),
+        minSelections: Number(modGroupForm.minSelections || 0),
+        maxSelections: Number(modGroupForm.maxSelections || 1),
+        options,
+      });
+      setModGroupForm((p) => ({ ...p, groupName: '', optionName: '', priceAdjustment: '0.00' }));
+      await queryClient.invalidateQueries({ queryKey: ['vendor-food-menus', effectiveBranchId] });
+    } catch (err) {
+      setError(err?.message || 'Unable to add modifier group.');
     }
   };
 
@@ -243,6 +280,71 @@ export function FoodMenuPage() {
             </div>
           ))
         )}
+      </div>
+
+      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+        <h2 className="text-sm font-bold">Add Modifier Group & Option</h2>
+        <form onSubmit={handleAddModifierGroup} className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <select
+            required
+            value={modGroupForm.itemId}
+            onChange={(e) => setModGroupForm({ ...modGroupForm, itemId: e.target.value })}
+            className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+          >
+            <option value="">Select Menu Item...</option>
+            {menus.flatMap((m) => m.items || []).map((it) => (
+              <option key={it.id} value={it.id}>{it.listing?.title || it.listingId}</option>
+            ))}
+          </select>
+          <input
+            required
+            placeholder="Group Name (e.g. Extra Toppings)"
+            value={modGroupForm.groupName}
+            onChange={(e) => setModGroupForm({ ...modGroupForm, groupName: e.target.value })}
+            className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+          />
+          <label className="flex items-center gap-2 text-xs px-2">
+            <input
+              type="checkbox"
+              checked={modGroupForm.isRequired}
+              onChange={(e) => setModGroupForm({ ...modGroupForm, isRequired: e.target.checked })}
+            />
+            Required group
+          </label>
+          <input
+            type="number"
+            min="0"
+            placeholder="Min selections"
+            value={modGroupForm.minSelections}
+            onChange={(e) => setModGroupForm({ ...modGroupForm, minSelections: e.target.value })}
+            className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+          />
+          <input
+            type="number"
+            min="1"
+            placeholder="Max selections"
+            value={modGroupForm.maxSelections}
+            onChange={(e) => setModGroupForm({ ...modGroupForm, maxSelections: e.target.value })}
+            className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+          />
+          <div className="flex gap-2">
+            <input
+              placeholder="Option Name (e.g. Extra Cheese)"
+              value={modGroupForm.optionName}
+              onChange={(e) => setModGroupForm({ ...modGroupForm, optionName: e.target.value })}
+              className="flex-1 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            />
+            <input
+              placeholder="Price +INR"
+              value={modGroupForm.priceAdjustment}
+              onChange={(e) => setModGroupForm({ ...modGroupForm, priceAdjustment: e.target.value })}
+              className="w-24 px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            />
+          </div>
+          <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold md:col-span-3 w-fit">
+            Save Modifier Group
+          </button>
+        </form>
       </div>
 
       <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">

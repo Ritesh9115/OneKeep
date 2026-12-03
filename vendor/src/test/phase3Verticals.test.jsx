@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CouponsPage } from '../pages/CouponsPage';
 import { FoodMenuPage } from '../pages/FoodMenuPage';
@@ -42,17 +42,29 @@ describe('WYNKIE Vendor Hub — Phase 3 Multi-Vertical Pages', () => {
     expect(screen.getByText(/Food & Beverage Menus & KOT Queue/i)).toBeInTheDocument();
   });
 
-  it('renders Services Catalog & Appointments page', async () => {
+  it('renders Services Catalog & Appointments page and sends newStatus on confirm', async () => {
     vi.spyOn(verticalService, 'listServiceOfferings').mockResolvedValue({ items: [] });
-    vi.spyOn(verticalService, 'listServiceBookings').mockResolvedValue({ bookings: [] });
+    vi.spyOn(verticalService, 'listServiceBookings').mockResolvedValue({
+      bookings: [{ id: 'bk-1', bookingNumber: 'SRV-1', bookingStatus: 'REQUESTED' }],
+    });
+    const statusSpy = vi.spyOn(verticalService, 'updateServiceBookingStatus').mockResolvedValue({ id: 'bk-1' });
     renderWithQuery(<ServicesPage />);
     expect(screen.getByText(/Service Catalog & Appointments/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('SRV-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Confirm/i }));
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 'bk-1', 'CONFIRMED'));
   });
 
-  it('renders Rentals Catalog & Serialized Assets page', async () => {
+  it('renders Rentals Catalog & Serialized Assets page and transitions RESERVED -> HANDED_OVER', async () => {
     vi.spyOn(verticalService, 'listRentalOfferings').mockResolvedValue({ items: [] });
-    vi.spyOn(verticalService, 'listRentalBookings').mockResolvedValue({ bookings: [] });
+    vi.spyOn(verticalService, 'listRentalBookings').mockResolvedValue({
+      bookings: [{ id: 'rb-1', bookingNumber: 'RNT-1', bookingStatus: 'RESERVED' }],
+    });
+    const rentSpy = vi.spyOn(verticalService, 'updateRentalBookingStatus').mockResolvedValue({ id: 'rb-1' });
     renderWithQuery(<RentalsPage />);
     expect(screen.getByText(/Rental Catalog & Serialized Assets/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('RNT-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Handover \/ Dispatch/i }));
+    await waitFor(() => expect(rentSpy).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 'rb-1', 'HANDED_OVER'));
   });
 });

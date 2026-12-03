@@ -99,6 +99,7 @@ router.get(
   requireActiveUser,
   requireBranchScope('branchId'),
   requireVendorRole(...STAFF_ROLES),
+  requireVerticalCapability('FOOD_BEVERAGE'),
   generalRateLimiter,
   controller.getKitchenDisplayFeed
 );

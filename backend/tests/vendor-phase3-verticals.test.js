@@ -263,8 +263,8 @@ test('Phase 3C/3D/3E: Food menu pause/resume, Service offering isolation, and Re
     (e) => e.statusCode === 403
   );
 
-  // 3E: Rental booking CONFIRMED -> ACTIVE_RENTAL -> RETURNED updates asset status atomically
-  let bookingStatus = 'CONFIRMED';
+  // 3E: Rental booking RESERVED -> HANDED_OVER -> RETURNED updates asset status atomically
+  let bookingStatus = 'RESERVED';
   let assetStatus = 'AVAILABLE';
   const mockRentalPrisma = {
     rentalBooking: {
@@ -297,8 +297,8 @@ test('Phase 3C/3D/3E: Food menu pause/resume, Service offering isolation, and Re
   });
   rentalService.prisma = mockRentalPrisma;
 
-  await rentalService.updateRentalBookingStatus('rb-1', { status: 'ACTIVE_RENTAL' }, { vendorId: VENDOR_1, userId: 'u-v1' });
-  assert.equal(bookingStatus, 'ACTIVE_RENTAL');
+  await rentalService.updateRentalBookingStatus('rb-1', { status: 'HANDED_OVER' }, { vendorId: VENDOR_1, userId: 'u-v1' });
+  assert.equal(bookingStatus, 'HANDED_OVER');
   assert.equal(assetStatus, 'RENTED');
 
   await rentalService.updateRentalBookingStatus('rb-1', { status: 'RETURNED' }, { vendorId: VENDOR_1, userId: 'u-v1' });

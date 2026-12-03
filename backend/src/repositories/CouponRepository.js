@@ -6,6 +6,8 @@
 
 const { Prisma } = require('@prisma/client');
 const { toPaise } = require('../shared/utils/money');
+const AppError = require('../shared/errors/AppError');
+const { ErrorCodes } = require('../shared/errors/constants');
 
 class CouponRepository {
   /**
@@ -396,6 +398,41 @@ class CouponRepository {
         })
       : null;
 
+    // Revalidate campaign status, start/end window, per-customer limit, and global maxRedemptions at capture
+    if (campaign) {
+      if (String(campaign.status || '').toUpperCase() !== 'ACTIVE') {
+        throw new AppError(
+          `Coupon campaign ${campaign.code || campaign.id} is no longer active`,
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+      if (campaign.startsAt && now < new Date(campaign.startsAt)) {
+        throw new AppError('Coupon campaign has not started yet', 409, ErrorCodes.CONFLICT);
+      }
+      if (campaign.endsAt && now >= new Date(campaign.endsAt)) {
+        throw new AppError('Coupon campaign expired before payment capture', 409, ErrorCodes.CONFLICT);
+      }
+      if (campaign.maxRedemptions != null && (campaign.redemptionCount || 0) >= campaign.maxRedemptions) {
+        throw new AppError('Coupon campaign redemption limit reached', 409, ErrorCodes.CONFLICT);
+      }
+      if (
+        (campaign.perCustomerLimit ?? 0) > 0 &&
+        typeof client.couponRedemption?.count === 'function'
+      ) {
+        const userUsedCount = await client.couponRedemption.count({
+          where: {
+            campaignId: campaign.id,
+            userId: customerOrder.userId,
+            status: { not: 'REVERSED' },
+          },
+        });
+        if (userUsedCount >= campaign.perCustomerLimit) {
+          throw new AppError('Per-customer coupon redemption limit reached', 409, ErrorCodes.CONFLICT);
+        }
+      }
+    }
+
     // Ensure grant exists (bind one if order had campaignId without grantId)
     let grantId = customerOrder.appliedCouponGrantId || null;
     let grant = grantId && client.couponGrant?.findUnique
@@ -416,6 +453,45 @@ class CouponRepository {
       return null;
     }
 
+    const previouslyReservedPaise = Math.max(0, Number(grant?.reservedAmountPaise || 0));
+    const budgetSpendPaise =
+      campaign?.fundingSource === 'VENDOR' ? 0 : platformFundedPaise;
+    const releaseDiffPaise = Math.max(0, previouslyReservedPaise - budgetSpendPaise);
+
+    // Atomically claim campaign redemption slot BEFORE creating redemption record
+    if (campaign) {
+      const nextReserved = Math.max(0, (campaign.reservedBudgetPaise || 0) - previouslyReservedPaise);
+      if (typeof client.couponCampaign?.updateMany === 'function') {
+        const claimWhere = {
+          id: campaign.id,
+          status: 'ACTIVE',
+          ...(campaign.maxRedemptions != null ? { redemptionCount: { lt: campaign.maxRedemptions } } : {}),
+        };
+        const claimed = await client.couponCampaign.updateMany({
+          where: claimWhere,
+          data: {
+            redemptionCount: { increment: 1 },
+            reservedBudgetPaise: nextReserved,
+            spentBudgetPaise: (campaign.spentBudgetPaise || 0) + budgetSpendPaise,
+            updatedAt: now,
+          },
+        });
+        if (claimed && claimed.count === 0) {
+          throw new AppError('Coupon campaign redemption limit reached or inactive', 409, ErrorCodes.CONFLICT);
+        }
+      } else if (typeof client.couponCampaign?.update === 'function') {
+        await client.couponCampaign.update({
+          where: { id: campaign.id },
+          data: {
+            redemptionCount: (campaign.redemptionCount || 0) + 1,
+            reservedBudgetPaise: nextReserved,
+            spentBudgetPaise: (campaign.spentBudgetPaise || 0) + budgetSpendPaise,
+            updatedAt: now,
+          },
+        });
+      }
+    }
+
     const redemption = await client.couponRedemption.create({
       data: {
         campaignId: customerOrder.appliedCouponCampaignId,
@@ -432,30 +508,12 @@ class CouponRepository {
       },
     });
 
-    const previouslyReservedPaise = Math.max(0, Number(grant?.reservedAmountPaise || 0));
-    const budgetSpendPaise =
-      campaign?.fundingSource === 'VENDOR' ? 0 : platformFundedPaise;
-    const releaseDiffPaise = Math.max(0, previouslyReservedPaise - budgetSpendPaise);
-
     if (client.couponGrant?.update) {
       await client.couponGrant.update({
         where: { id: grantId },
         data: {
           status: 'REDEEMED',
           reservedAmountPaise: 0,
-          updatedAt: now,
-        },
-      });
-    }
-
-    if (campaign && client.couponCampaign?.update) {
-      const nextReserved = Math.max(0, (campaign.reservedBudgetPaise || 0) - previouslyReservedPaise);
-      await client.couponCampaign.update({
-        where: { id: campaign.id },
-        data: {
-          redemptionCount: (campaign.redemptionCount || 0) + 1,
-          reservedBudgetPaise: nextReserved,
-          spentBudgetPaise: (campaign.spentBudgetPaise || 0) + budgetSpendPaise,
           updatedAt: now,
         },
       });
@@ -584,6 +642,86 @@ class CouponRepository {
     }
 
     return { released: true, releasedPaise: releasePaise };
+  }
+
+  /**
+   * Idempotently reverse a coupon redemption ONLY on a completed FULL order refund/cancellation.
+   * Partial, pending, or failed refunds must NOT invoke this method.
+   */
+  async reverseRedemptionOnFullRefund({
+    customerOrderId,
+    refundId = null,
+    reason = 'Full order refund/cancellation',
+    tx = null,
+  }) {
+    const client = tx || this.prisma;
+    if (!customerOrderId || !client?.couponRedemption?.findUnique) {
+      return { reversed: false };
+    }
+
+    const redemption = await client.couponRedemption.findUnique({
+      where: { customerOrderId },
+    });
+    if (!redemption) {
+      return { reversed: false };
+    }
+    if (redemption.status === 'REVERSED') {
+      return { reversed: false, idempotent: true };
+    }
+
+    const now = new Date();
+
+    await client.couponRedemption.update({
+      where: { id: redemption.id },
+      data: { status: 'REVERSED' },
+    });
+
+    if (redemption.grantId && client.couponGrant?.findUnique) {
+      const grant = await client.couponGrant.findUnique({ where: { id: redemption.grantId } });
+      if (grant) {
+        const isExpired = grant.expiresAt && new Date(grant.expiresAt) <= now;
+        await client.couponGrant.update({
+          where: { id: grant.id },
+          data: {
+            status: isExpired ? 'EXPIRED' : 'ACTIVE',
+            reservedAmountPaise: 0,
+            updatedAt: now,
+          },
+        });
+      }
+    }
+
+    if (typeof client.couponCampaign?.updateMany === 'function') {
+      await client.couponCampaign.updateMany({
+        where: { id: redemption.campaignId, redemptionCount: { gt: 0 } },
+        data: {
+          redemptionCount: { decrement: 1 },
+          updatedAt: now,
+        },
+      });
+    }
+
+    if (client.campaignBudgetLedger?.create && (redemption.platformFundedPaise || 0) > 0) {
+      const ledgerKey = `reverse_redemption_${customerOrderId}`;
+      const existingLedger = client.campaignBudgetLedger.findUnique
+        ? await client.campaignBudgetLedger.findUnique({ where: { idempotencyKey: ledgerKey } })
+        : null;
+      if (!existingLedger) {
+        await client.campaignBudgetLedger.create({
+          data: {
+            campaignId: redemption.campaignId,
+            grantId: redemption.grantId,
+            customerOrderId,
+            entryType: 'RELEASE',
+            amountPaise: redemption.platformFundedPaise,
+            idempotencyKey: ledgerKey,
+            reason: `${reason}${refundId ? ` (refund ${refundId})` : ''}`,
+          },
+        });
+      }
+    }
+
+    return { reversed: true, redemptionId: redemption.id };
   }
 }
 

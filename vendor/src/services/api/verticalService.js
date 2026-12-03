@@ -156,11 +156,11 @@ export const verticalService = {
     return res?.data || res;
   },
 
-  async updateServiceBookingStatus(vendorId, bookingId, status) {
+  async updateServiceBookingStatus(vendorId, bookingId, newStatus) {
     const res = await apiRequest(`/services/bookings/${bookingId}/status`, {
       method: 'PATCH',
       headers: { 'x-vendor-id': vendorId },
-      body: { status },
+      body: { newStatus },
     });
     return res?.data || res;
   },

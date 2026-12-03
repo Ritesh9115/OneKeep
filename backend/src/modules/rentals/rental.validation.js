@@ -80,6 +80,11 @@ const listRentalBookingsQuerySchema = z.object({
   take: z.string().or(z.number()).transform(Number).optional(),
 });
 
+const updateRentalBookingStatusSchema = z.object({
+  status: z.enum(['HANDED_OVER', 'RETURNED', 'DISPUTED', 'CANCELLED']),
+  notes: z.string().max(1000).optional().nullable(),
+});
+
 module.exports = {
   uuidSchema,
   billingCycleEnum,
@@ -91,5 +96,6 @@ module.exports = {
   recordRentalInspectionSchema,
   settleRentalDepositSchema,
   listRentalBookingsQuerySchema,
+  updateRentalBookingStatusSchema,
 };
 

@@ -171,16 +171,25 @@ export function RentalsPage() {
                 <span className="ml-2"><StatusBadge status={b.bookingStatus} /></span>
               </div>
               <div className="flex gap-2">
-                {b.bookingStatus === 'CONFIRMED' && (
-                  <button
-                    type="button"
-                    onClick={() => handleBookingTransition(b.id, 'ACTIVE_RENTAL')}
-                    className="px-2.5 py-1 rounded-lg bg-[#FF5722] text-white font-semibold"
-                  >
-                    Handover / Dispatch
-                  </button>
+                {b.bookingStatus === 'RESERVED' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleBookingTransition(b.id, 'HANDED_OVER')}
+                      className="px-2.5 py-1 rounded-lg bg-[#FF5722] text-white font-semibold"
+                    >
+                      Handover / Dispatch
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBookingTransition(b.id, 'CANCELLED')}
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border-color)] font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  </>
                 )}
-                {b.bookingStatus === 'ACTIVE_RENTAL' && (
+                {b.bookingStatus === 'HANDED_OVER' && (
                   <button
                     type="button"
                     onClick={() => handleBookingTransition(b.id, 'RETURNED')}

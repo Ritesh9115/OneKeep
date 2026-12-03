@@ -548,6 +548,11 @@ class ServiceBookingRepository {
         listing: {
           include: {
             vendor: true,
+            variants: {
+              where: { isActive: true },
+              orderBy: { createdAt: 'asc' },
+              take: 5,
+            },
             branchListings: {
               include: { branch: true },
             },

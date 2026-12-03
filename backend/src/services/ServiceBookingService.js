@@ -284,24 +284,58 @@ class ServiceBookingService {
       }
     }
 
-    // Server-authoritative price calculation
-    let agreedPrice = data.agreedPrice;
-    if (!agreedPrice) {
-      if (offering.pricingModel === 'FIXED') {
-        const listing = offering.listing;
-        agreedPrice = listing?.sellingPrice ? Number(listing.sellingPrice) : 0;
-      } else if (offering.pricingModel === 'QUOTE_REQUIRED') {
-        throw new AppError('This service requires a custom quotation before booking', 400, ErrorCodes.BAD_REQUEST);
-      } else {
-        agreedPrice = 0;
+    // Verify branch belongs to offering vendor when vendorBranch model is available
+    if (typeof this.prisma?.vendorBranch?.findFirst === 'function' && data.branchId) {
+      const branch = await this.prisma.vendorBranch
+        .findFirst({
+          where: { id: data.branchId, vendorId: offering.listing.vendorId },
+          select: { id: true, vendorId: true },
+        })
+        .catch(() => null);
+      if (branch === null) {
+        throw new AppError(
+          'Invalid branch: specified branch does not belong to the service vendor',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
       }
     }
 
+    // Validate scheduled time window
+    const startDt = new Date(data.scheduledStartTime);
+    const endDt = new Date(data.scheduledEndTime);
+    if (isNaN(startDt.getTime()) || isNaN(endDt.getTime()) || endDt <= startDt) {
+      throw new AppError('Invalid service booking time window: scheduledEndTime must be after scheduledStartTime', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    // Strictly server-authoritative price calculation: NEVER trust client-supplied agreedPrice
+    if (offering.pricingModel === 'QUOTE_REQUIRED' || offering.isQuoteRequired) {
+      throw new AppError('This service requires a custom quotation before booking', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const activeVariantPrice = offering.listing?.variants?.[0]?.sellingPrice;
+    const rawUnitPrice = activeVariantPrice ?? offering.listing?.sellingPrice;
+    const unitPrice = rawUnitPrice != null ? Number(rawUnitPrice) : NaN;
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+      throw new AppError(
+        'Service offering does not have a valid authoritative price configured',
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    let authoritativePrice = unitPrice;
+    if (offering.pricingModel === 'HOURLY') {
+      const hours = Math.max(1, Math.ceil((endDt.getTime() - startDt.getTime()) / (60 * 60 * 1000)));
+      authoritativePrice = Number((unitPrice * hours).toFixed(2));
+    }
+
+    const { agreedPrice: _ignoredClientPrice, ...safeData } = data;
     const booking = await this.serviceBookingRepo.requestServiceBooking({
-      ...data,
+      ...safeData,
       customerId,
       vendorId: offering.listing.vendorId,
-      agreedPrice,
+      agreedPrice: authoritativePrice,
     });
 
     await this._invalidateOfferingCache(data.serviceOfferingId);

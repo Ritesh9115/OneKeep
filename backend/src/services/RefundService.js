@@ -4,6 +4,7 @@
 // =========================================================================
 
 const { Prisma } = require('@prisma/client');
+const CouponRepository = require('../repositories/CouponRepository');
 
 class RefundService {
   /**
@@ -13,13 +14,15 @@ class RefundService {
    * @param {import('../repositories/LedgerRepository')} params.ledgerRepo
    * @param {import('../repositories/OrderRepository')} params.orderRepo
    * @param {import('../repositories/InventoryRepository')} [params.inventoryRepo]
+   * @param {import('../repositories/CouponRepository')} [params.couponRepo]
    */
-  constructor({ prisma, fulfilmentRepo, ledgerRepo, orderRepo, inventoryRepo }) {
+  constructor({ prisma, fulfilmentRepo, ledgerRepo, orderRepo, inventoryRepo, couponRepo = null }) {
     this.prisma = prisma;
     this.fulfilmentRepo = fulfilmentRepo;
     this.ledgerRepo = ledgerRepo;
     this.orderRepo = orderRepo;
     this.inventoryRepo = inventoryRepo;
+    this.couponRepo = couponRepo || new CouponRepository(prisma);
   }
 
   /**
@@ -97,6 +100,39 @@ class RefundService {
         },
       });
 
+      // 5. Idempotently reverse coupon redemption ONLY when the entire customerOrder is fully refunded
+      if (
+        updatedRefund.status === 'SUCCEEDED' &&
+        vendorOrder.customerOrderId &&
+        this.couponRepo &&
+        typeof tx.customerOrder?.findUnique === 'function' &&
+        typeof tx.refund?.aggregate === 'function'
+      ) {
+        const customerOrder = await tx.customerOrder.findUnique({
+          where: { id: vendorOrder.customerOrderId },
+          select: { id: true, totalAmount: true, appliedCouponCampaignId: true },
+        });
+        if (customerOrder?.appliedCouponCampaignId) {
+          const agg = await tx.refund.aggregate({
+            where: {
+              vendorOrder: { customerOrderId: customerOrder.id },
+              status: 'SUCCEEDED',
+            },
+            _sum: { amount: true },
+          });
+          const totalRefunded = new Prisma.Decimal(agg?._sum?.amount || 0);
+          const orderTotal = new Prisma.Decimal(customerOrder.totalAmount || 0);
+          if (orderTotal.gt(0) && totalRefunded.gte(orderTotal)) {
+            await this.couponRepo.reverseRedemptionOnFullRefund({
+              customerOrderId: customerOrder.id,
+              refundId: updatedRefund.id,
+              reason,
+              tx,
+            });
+          }
+        }
+      }
+
       return {
         success: true,
         refund: updatedRefund,
@@ -165,7 +201,20 @@ class RefundService {
       });
 
       if (!paymentIntent) {
-        // Order was not paid yet; simply mark cancelled
+        // Order was not paid yet; release any held coupon grant reservation and mark cancelled
+        if (
+          order.customerOrder?.appliedCouponGrantId &&
+          order.customerOrder?.appliedCouponCampaignId &&
+          this.couponRepo
+        ) {
+          await this.couponRepo.releaseGrantReservation({
+            grantId: order.customerOrder.appliedCouponGrantId,
+            campaignId: order.customerOrder.appliedCouponCampaignId,
+            customerOrderId: order.customerOrderId,
+            reason: `Pre-payment order cancellation: ${reason}`,
+            tx,
+          });
+        }
         return { success: true, orderId: vendorOrderId, refunded: false };
       }
 

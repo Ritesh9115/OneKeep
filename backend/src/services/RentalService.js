@@ -89,9 +89,9 @@ class RentalService {
    */
   async updateRentalBookingStatus(bookingId, { status, notes = null }, userContext = {}) {
     const allowedTransitions = {
-      PENDING: ['CONFIRMED', 'CANCELLED'],
-      CONFIRMED: ['ACTIVE_RENTAL', 'CANCELLED'],
-      ACTIVE_RENTAL: ['RETURNED'],
+      RESERVED: ['HANDED_OVER', 'CANCELLED'],
+      HANDED_OVER: ['RETURNED', 'DISPUTED'],
+      DISPUTED: ['RETURNED'],
     };
 
     const nextStatus = String(status || '').toUpperCase();
@@ -123,7 +123,7 @@ class RentalService {
 
       if (booking.assetId) {
         const assetStatus =
-          nextStatus === 'ACTIVE_RENTAL'
+          nextStatus === 'HANDED_OVER'
             ? 'RENTED'
             : nextStatus === 'RETURNED' || nextStatus === 'CANCELLED'
             ? 'AVAILABLE'

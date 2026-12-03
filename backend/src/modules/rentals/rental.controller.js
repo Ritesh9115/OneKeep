@@ -12,6 +12,7 @@ const {
   recordRentalInspectionSchema,
   settleRentalDepositSchema,
   listRentalBookingsQuerySchema,
+  updateRentalBookingStatusSchema,
 } = require('./rental.validation');
 const { formatSuccessResponse } = require('../../shared/utils/responseFormatter');
 const AppError = require('../../shared/errors/AppError');
@@ -284,9 +285,13 @@ class RentalController {
       if (!paramCheck.success) {
         throw new AppError('Invalid booking ID format', 400, ErrorCodes.VALIDATION_ERROR);
       }
+      const parsed = updateRentalBookingStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
       const updated = await this.rentalService.updateRentalBookingStatus(
         req.params.id,
-        req.body || {},
+        parsed.data,
         this._buildUserContext(req)
       );
       return res.status(200).json(formatSuccessResponse(updated, req.id));
