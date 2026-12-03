@@ -31,6 +31,46 @@ class RentalController {
     this.settleDeposit = this.settleDeposit.bind(this);
   }
 
+  _buildUserContext(req) {
+    const isCoreAdmin = Boolean(req.auth?.isCoreAdmin || req.user?.isCoreAdmin);
+    const scopes = Array.isArray(req.auth?.vendorScopes) ? req.auth.vendorScopes : [];
+    const requestedVendorId = req.vendorScopeId || req.headers?.['x-vendor-id'] || req.query?.vendorId || req.body?.vendorId || null;
+
+    let vendorId = null;
+    let role = req.user?.role || null;
+    if (isCoreAdmin) {
+      vendorId = requestedVendorId || null;
+      role = 'CORE_ADMIN';
+    } else if (req.vendorScope && !req.vendorScope.isCoreAdminOverride) {
+      vendorId = req.vendorScope.vendorId;
+      role = req.vendorScope.vendorRole;
+    } else if (requestedVendorId && scopes.length > 0) {
+      const matched = scopes.find((vs) => vs.vendorId === requestedVendorId);
+      if (!matched) {
+        throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      vendorId = matched.vendorId;
+      role = matched.vendorRole;
+    } else if (scopes.length === 1) {
+      vendorId = scopes[0].vendorId;
+      role = scopes[0].vendorRole;
+    } else if (req.user?.vendorId) {
+      vendorId = req.user.vendorId;
+    }
+
+    if (!role && req.auth?.userId) {
+      role = (req.auth.roles || [])[0] || 'CUSTOMER';
+    }
+
+    return {
+      userId: req.auth?.userId || req.user?.id || null,
+      vendorId,
+      branchId: req.vendorScope?.isAllBranches ? null : (req.vendorScope?.branchIds?.[0] || req.user?.branchId || null),
+      role,
+      isCoreAdmin,
+    };
+  }
+
   /**
    * POST /api/v1/rentals/offerings (API-RNT-01)
    * Create or extend listing with a rental offering
@@ -42,11 +82,10 @@ class RentalController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const offering = await this.rentalService.createRentalOffering(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const offering = await this.rentalService.createRentalOffering(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(offering, req.id));
     } catch (err) {
@@ -88,11 +127,11 @@ class RentalController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const asset = await this.rentalService.registerRentalAsset(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const asset = await this.rentalService.registerRentalAsset(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(asset, req.id));
     } catch (err) {
@@ -134,11 +173,10 @@ class RentalController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const booking = await this.rentalService.createRentalBooking(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const booking = await this.rentalService.createRentalBooking(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(booking, req.id));
     } catch (err) {
@@ -157,12 +195,10 @@ class RentalController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const result = await this.rentalService.listRentalBookings(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        branchId: req.user?.branchId,
-        role: req.user?.role,
-      });
+      const result = await this.rentalService.listRentalBookings(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
     } catch (err) {
@@ -186,11 +222,11 @@ class RentalController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const inspection = await this.rentalService.recordRentalInspection(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const inspection = await this.rentalService.recordRentalInspection(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(inspection, req.id));
     } catch (err) {
@@ -214,11 +250,11 @@ class RentalController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const settled = await this.rentalService.settleRentalDeposit(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const settled = await this.rentalService.settleRentalDeposit(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(settled, req.id));
     } catch (err) {

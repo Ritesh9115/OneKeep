@@ -17,6 +17,25 @@ class ShipmentController {
     this.getShipmentLabel = this.getShipmentLabel.bind(this);
   }
 
+  _resolveVendorId(req) {
+    if (req.auth?.isCoreAdmin) return null;
+    if (req.vendorScopeId) return req.vendorScopeId;
+    if (req.auth) {
+      const scopes = Array.isArray(req.auth.vendorScopes) ? req.auth.vendorScopes : [];
+      const explicit = req.headers?.['x-vendor-id'] || req.query?.vendorId || req.body?.vendorId || null;
+      if (explicit) {
+        const matched = scopes.find((vs) => vs.vendorId === explicit);
+        if (!matched) {
+          throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+        }
+        return matched.vendorId;
+      }
+      if (scopes.length === 1) return scopes[0].vendorId;
+      throw new AppError('Vendor context required for shipment operation', 403, ErrorCodes.FORBIDDEN);
+    }
+    return req.user?.vendorId || null;
+  }
+
   /**
    * POST /api/v1/shipments
    * Create shipment for a vendor order
@@ -28,8 +47,7 @@ class ShipmentController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      // Check vendor isolation if vendor user
-      const vendorId = req.user?.vendorId || null;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.deliveryService.createShipment({
         ...parsed.data,
@@ -54,7 +72,7 @@ class ShipmentController {
         throw new AppError('Invalid shipment ID', 400, ErrorCodes.VALIDATION_ERROR);
       }
 
-      const vendorId = req.user?.vendorId || null;
+      const vendorId = this._resolveVendorId(req);
       const result = await this.deliveryService.getShipmentById({
         shipmentId: req.params.id,
         user: req.user,
@@ -78,7 +96,7 @@ class ShipmentController {
         throw new AppError('Invalid shipment ID', 400, ErrorCodes.VALIDATION_ERROR);
       }
 
-      const vendorId = req.user?.vendorId || null;
+      const vendorId = this._resolveVendorId(req);
       const result = await this.deliveryService.generateShipmentLabel({
         shipmentId: req.params.id,
         user: req.user,

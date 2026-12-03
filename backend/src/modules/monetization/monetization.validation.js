@@ -83,6 +83,11 @@ const recordAdSpendSchema = z.object({
   visibilityPercent: z.number().min(0).max(100).optional(),
   durationMs: z.number().min(0).optional(),
   isVideo: z.boolean().optional(),
+  isBot: z.boolean().optional(),
+  eventId: z.string().min(1).max(150).optional(),
+  clickId: z.string().min(1).max(150).optional(),
+  idempotencyKey: z.string().min(1).max(150).optional(),
+  vendorId: uuidSchema.optional(),
   userId: uuidSchema.optional(),
 });
 

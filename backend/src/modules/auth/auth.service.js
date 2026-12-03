@@ -9,6 +9,7 @@ const SessionService = require('./session.service');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { emailService } = require('../../infrastructure/email/email.service');
 const { createTestToken } = require('../../infrastructure/auth/supabaseAuth');
+const { redisManager } = require('../../infrastructure/cache/redis.client');
 const {
   supabaseAnon,
   supabaseAdmin,
@@ -53,6 +54,8 @@ class AuthService {
     this.prisma = prisma || userRepository?.prisma || sessionService?.prisma || dynamicPrisma;
     this._pendingRefreshByKey = new Map();
     this._recentRotationCache = new Map();
+    this._localSsoJtiCache = new Map();
+    this.redisManager = redisManager;
   }
 
   _hashRefreshToken(refreshToken) {
@@ -914,7 +917,7 @@ class AuthService {
   /**
    * Issue an authorized portal SSO handoff token & destination URL for verified Vendors or approved Riders.
    */
-  async issuePortalSsoHandoff({ userId, targetPortal = 'VENDOR', sessionId = null }) {
+  async issuePortalSsoHandoff({ userId, targetPortal = 'VENDOR', sessionId = null, allowOnboarding = false }) {
     if (!userId) {
       throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
     }
@@ -927,6 +930,9 @@ class AuthService {
     if (!context || !context.user) {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
+    if (context.isActive === false || context.isSuspended === true) {
+      throw new AppError('Account is inactive or suspended', 403, ErrorCodes.FORBIDDEN);
+    }
 
     if (normalizedPortal === 'VENDOR') {
       const verifiedScope = (context.vendorScopes || []).find(
@@ -934,7 +940,7 @@ class AuthService {
           vs.vendorStatus === 'ACTIVE' &&
           (vs.isVerified || vs.verificationStatus === 'VERIFIED' || vs.verificationStatus === 'APPROVED')
       );
-      if (!verifiedScope) {
+      if (!verifiedScope && !allowOnboarding) {
         throw new AppError(
           'Only verified active vendor accounts can access the Vendor Portal.',
           403,
@@ -943,24 +949,24 @@ class AuthService {
       }
 
       const baseUrl = (process.env.VENDOR_PORTAL_URL || 'https://vendor.wynkie.in').replace(/\/+$/, '');
-      const handoffToken = createTestToken(
-        {
-          sub: userId,
-          email: context.user.email || null,
-          phone: context.user.phoneNumber || null,
-          sessionId: sessionId || crypto.randomUUID(),
-          purpose: 'PORTAL_SSO_HANDOFF',
-          targetPortal: 'VENDOR',
-          vendorId: verifiedScope.vendorId,
-          expInSeconds: 120,
-        }
-      );
+      const handoffToken = this._signPortalSsoToken({
+        sub: userId,
+        email: context.user.email || null,
+        phone: context.user.phoneNumber || null,
+        sessionId: sessionId || crypto.randomUUID(),
+        purpose: 'PORTAL_SSO_HANDOFF',
+        targetPortal: 'VENDOR',
+        vendorId: verifiedScope ? verifiedScope.vendorId : null,
+        jti: crypto.randomUUID(),
+        expInSeconds: 120,
+      });
 
       return {
         authorized: true,
         targetPortal: 'VENDOR',
-        vendorId: verifiedScope.vendorId,
-        vendorName: verifiedScope.vendorName,
+        accessTier: verifiedScope ? 'VERIFIED_VENDOR' : 'ONBOARDING_RESTRICTED',
+        vendorId: verifiedScope ? verifiedScope.vendorId : null,
+        vendorName: verifiedScope ? verifiedScope.vendorName : null,
         baseUrl,
         handoffToken,
         targetUrl: `${baseUrl}/#sso_token=${encodeURIComponent(handoffToken)}`,
@@ -993,18 +999,17 @@ class AuthService {
     }
 
     const baseUrl = (process.env.DELIVERY_PORTAL_URL || 'https://delivery.wynkie.in').replace(/\/+$/, '');
-    const handoffToken = createTestToken(
-      {
-        sub: userId,
-        email: context.user.email || null,
-        phone: context.user.phoneNumber || null,
-        sessionId: sessionId || crypto.randomUUID(),
-        purpose: 'PORTAL_SSO_HANDOFF',
-        targetPortal: 'DELIVERY',
-        applicationId: approvedApplicationId,
-        expInSeconds: 120,
-      }
-    );
+    const handoffToken = this._signPortalSsoToken({
+      sub: userId,
+      email: context.user.email || null,
+      phone: context.user.phoneNumber || null,
+      sessionId: sessionId || crypto.randomUUID(),
+      purpose: 'PORTAL_SSO_HANDOFF',
+      targetPortal: 'DELIVERY',
+      applicationId: approvedApplicationId,
+      jti: crypto.randomUUID(),
+      expInSeconds: 120,
+    });
 
     return {
       authorized: true,
@@ -1013,6 +1018,310 @@ class AuthService {
       handoffToken,
       targetUrl: `${baseUrl}/#sso_token=${encodeURIComponent(handoffToken)}`,
       expiresInSeconds: 120,
+    };
+  }
+
+  _getPortalSsoSecret() {
+    const configured =
+      process.env.SSO_HANDOFF_SECRET ||
+      process.env.INTERNAL_SYSTEM_KEY ||
+      process.env.SUPABASE_JWT_SECRET;
+    if (configured) return configured;
+    const env = process.env.NODE_ENV || 'development';
+    if (env === 'production' || env === 'staging') {
+      throw new AppError(
+        'Portal SSO handoff secret is not configured',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+    return 'one-keep-local-dev-sso-secret';
+  }
+
+  _signPortalSsoToken(claims) {
+    const secret = this._getPortalSsoSecret();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const { expInSeconds = 120, ...rest } = claims;
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from(
+      JSON.stringify({
+        ...rest,
+        iss: 'wynkie-auth-handoff',
+        aud: 'wynkie-portal-sso',
+        iat: nowSec,
+        exp: nowSec + expInSeconds,
+      })
+    ).toString('base64url');
+    const signature = crypto
+      .createHmac('sha256', secret)
+      .update(`${header}.${payload}`)
+      .digest('base64url');
+    return `${header}.${payload}.${signature}`;
+  }
+
+  _verifyPortalSsoToken(token, expectedPortal) {
+    if (!token || typeof token !== 'string') {
+      throw new AppError('SSO handoff token is required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    const parts = token.trim().split('.');
+    if (parts.length !== 3) {
+      throw new AppError('Invalid SSO handoff token format', 401, ErrorCodes.TOKEN_INVALID);
+    }
+    const [headerB64, payloadB64, signatureB64] = parts;
+    let header;
+    let payload;
+    try {
+      header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+      payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    } catch {
+      throw new AppError('Malformed SSO handoff token', 401, ErrorCodes.TOKEN_INVALID);
+    }
+
+    if (header?.alg !== 'HS256') {
+      throw new AppError('Unsupported SSO handoff token algorithm', 401, ErrorCodes.TOKEN_INVALID);
+    }
+
+    const secret = this._getPortalSsoSecret();
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(`${headerB64}.${payloadB64}`)
+      .digest();
+    let providedSig;
+    try {
+      providedSig = Buffer.from(signatureB64, 'base64url');
+    } catch {
+      throw new AppError('Invalid SSO handoff token signature', 401, ErrorCodes.TOKEN_INVALID);
+    }
+
+    if (
+      providedSig.length !== expectedSig.length ||
+      !crypto.timingSafeEqual(providedSig, expectedSig)
+    ) {
+      throw new AppError('Invalid SSO handoff token signature', 401, ErrorCodes.TOKEN_INVALID);
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!payload.exp || payload.exp <= nowSec) {
+      throw new AppError('SSO handoff token has expired', 401, ErrorCodes.TOKEN_EXPIRED);
+    }
+    if (payload.iss !== 'wynkie-auth-handoff' || payload.aud !== 'wynkie-portal-sso') {
+      throw new AppError('Invalid SSO handoff token issuer or audience', 401, ErrorCodes.TOKEN_INVALID);
+    }
+    if (payload.purpose !== 'PORTAL_SSO_HANDOFF') {
+      throw new AppError('Invalid SSO handoff token purpose', 401, ErrorCodes.TOKEN_INVALID);
+    }
+    if (expectedPortal && payload.targetPortal !== expectedPortal) {
+      throw new AppError('SSO handoff token is not valid for this portal', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (!payload.sub || !payload.jti) {
+      throw new AppError('SSO handoff token is missing subject or jti', 401, ErrorCodes.TOKEN_INVALID);
+    }
+
+    return payload;
+  }
+
+  async _consumePortalSsoJti(jti, ttlSeconds = 120) {
+    const safeTtl = Math.max(1, Math.min(300, Number(ttlSeconds) || 120));
+    if (this.redisManager && typeof this.redisManager.isAvailable === 'function' && this.redisManager.isAvailable()) {
+      const client = this.redisManager.getClient();
+      const result = await client.set(`sso:jti:${jti}`, '1', 'EX', safeTtl, 'NX');
+      if (result !== 'OK') {
+        throw new AppError('SSO handoff token has already been used', 401, ErrorCodes.TOKEN_INVALID);
+      }
+      return;
+    }
+
+    const env = process.env.NODE_ENV || 'development';
+    if (env === 'production' || env === 'staging') {
+      throw new AppError(
+        'SSO replay protection store is temporarily unavailable',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    const nowMs = Date.now();
+    for (const [key, expMs] of this._localSsoJtiCache.entries()) {
+      if (expMs <= nowMs) this._localSsoJtiCache.delete(key);
+    }
+    if (this._localSsoJtiCache.has(jti)) {
+      throw new AppError('SSO handoff token has already been used', 401, ErrorCodes.TOKEN_INVALID);
+    }
+    this._localSsoJtiCache.set(jti, nowMs + safeTtl * 1000);
+  }
+
+  /**
+   * Exchange a single-use portal SSO handoff token for an authenticated portal session.
+   */
+  async exchangePortalSsoHandoff({
+    token,
+    targetPortal = 'VENDOR',
+    callerUserId = null,
+    cookieRefreshData = null,
+    deviceType = 'WEB',
+    deviceLabel = null,
+    userAgent = null,
+    ipAddress = null,
+  }) {
+    const normalizedPortal = String(targetPortal || 'VENDOR').toUpperCase();
+    if (!['VENDOR', 'DELIVERY'].includes(normalizedPortal)) {
+      throw new AppError('Unsupported targetPortal', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const payload = this._verifyPortalSsoToken(token, normalizedPortal);
+
+    if (callerUserId && callerUserId !== payload.sub) {
+      throw new AppError(
+        'SSO handoff token belongs to a different user account',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
+    const remainingTtl = Math.max(1, payload.exp - Math.floor(Date.now() / 1000));
+    await this._consumePortalSsoJti(payload.jti, remainingTtl);
+
+    const context = await this.userRepo.findUserWithRolesAndPermissions(payload.sub);
+    if (!context || !context.user) {
+      throw new AppError('Authenticated user profile not found', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+    if (context.isActive === false || context.isSuspended === true) {
+      throw new AppError('Account is inactive or suspended', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    let activeVendorId = null;
+    let accessTier = 'ONBOARDING_RESTRICTED';
+    if (normalizedPortal === 'VENDOR') {
+      const verifiedScopes = (context.vendorScopes || []).filter(
+        (vs) =>
+          vs.vendorStatus === 'ACTIVE' &&
+          (vs.isVerified || vs.verificationStatus === 'VERIFIED' || vs.verificationStatus === 'APPROVED')
+      );
+      const matchedScope = payload.vendorId
+        ? verifiedScopes.find((vs) => vs.vendorId === payload.vendorId) || verifiedScopes[0]
+        : verifiedScopes[0];
+
+      // Do NOT reject pending/onboarding/new applicants: establish normal session with restricted onboarding tier
+      if (matchedScope) {
+        activeVendorId = matchedScope.vendorId;
+        accessTier = 'VERIFIED_VENDOR';
+      }
+    } else {
+      const roles = context.platformRoles || [];
+      let isApprovedRider = roles.includes('RIDER') || roles.includes('DELIVERY_PARTNER');
+      if (!isApprovedRider && typeof this.prisma.deliveryPartnerApplication?.findFirst === 'function') {
+        const approvedApp = await this.prisma.deliveryPartnerApplication.findFirst({
+          where: { userId: payload.sub, status: 'APPROVED' },
+          select: { id: true },
+        }).catch(() => null);
+        isApprovedRider = Boolean(approvedApp);
+      }
+      if (!isApprovedRider) {
+        throw new AppError(
+          'Delivery Partner access is granted only after your application is approved.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+    }
+
+    // 1. Prefer refreshing existing shared-domain session if cookie belongs to same user
+    if (
+      cookieRefreshData?.userId === payload.sub &&
+      cookieRefreshData?.sessionId &&
+      cookieRefreshData?.refreshToken &&
+      this._isSupabaseAnonConfigured()
+    ) {
+      try {
+        const refreshed = await this.refreshSession({
+          sessionId: cookieRefreshData.sessionId,
+          userId: cookieRefreshData.userId,
+          refreshToken: cookieRefreshData.refreshToken,
+        });
+        return {
+          ...refreshed,
+          targetPortal: normalizedPortal,
+          activeVendorId,
+          accessTier,
+        };
+      } catch {
+        // Fall through to minting a fresh session
+      }
+    }
+
+    let accessToken = null;
+    let refreshToken = null;
+
+    // 2. Mint fresh Supabase session via Admin generateLink + verifyOtp when configured
+    if (this._isSupabaseAdminConfigured() && this._isSupabaseAnonConfigured() && context.user.email) {
+      const linkResult = await this.supabaseAdmin.auth.admin.generateLink({
+        type: 'magiclink',
+        email: context.user.email,
+      });
+      const tokenHash = linkResult?.data?.properties?.hashed_token;
+      if (tokenHash) {
+        const otpResult = await this.supabaseAnon.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: 'magiclink',
+        });
+        if (otpResult?.data?.session?.access_token) {
+          accessToken = otpResult.data.session.access_token;
+          refreshToken = otpResult.data.session.refresh_token || null;
+        }
+      }
+    }
+
+    // 3. Non-production local/test fallback when Supabase Admin is not configured
+    if (!accessToken) {
+      const env = process.env.NODE_ENV || 'development';
+      if (env === 'production' || env === 'staging') {
+        throw new AppError(
+          'Unable to establish portal session. Please sign in directly.',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
+      const newSessionId = crypto.randomUUID();
+      accessToken = createTestToken({
+        sub: payload.sub,
+        email: context.user.email || null,
+        phone: context.user.phoneNumber || null,
+        sessionId: newSessionId,
+        role: 'authenticated',
+        aud: 'authenticated',
+      });
+      refreshToken = `dev-rt-${crypto.randomUUID()}`;
+    }
+
+    const sessionId = this._decodeJwtSessionId(accessToken) || crypto.randomUUID();
+    const bootstrapped = await this.bootstrapSession({
+      tokenPayload: {
+        userId: payload.sub,
+        email: context.user.email || null,
+        phoneNumber: context.user.phoneNumber || null,
+        sessionId,
+        userMetadata: { display_name: context.user.displayName },
+        appMetadata: { provider: 'portal_sso' },
+        rawPayload: { id: payload.sub, email: context.user.email },
+      },
+      deviceType,
+      deviceLabel,
+      userAgent,
+      ipAddress,
+    });
+
+    return {
+      success: true,
+      token: accessToken,
+      _refreshToken: refreshToken,
+      user: bootstrapped.user,
+      session: {
+        id: bootstrapped.session.sessionId,
+        expiresAt: bootstrapped.session.expiresAt,
+      },
+      targetPortal: normalizedPortal,
+      activeVendorId,
+      accessTier,
     };
   }
 

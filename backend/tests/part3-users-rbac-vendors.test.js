@@ -1041,12 +1041,22 @@ describe('ONE KEEP — Part 3: Users, RBAC, Vendors, Branches & Compliance Suite
         ownerUserId: owner.id,
       });
 
-      // Attempting to set ACTIVE while verificationStatus is PENDING must throw 403 FORBIDDEN
+      // Attempting to self-activate as VENDOR_OWNER must throw 403 FORBIDDEN
       await assert.rejects(
         () => vendorRepo.updateVendorStatus(vendor.id, {
           status: 'ACTIVE',
           actorUserId: owner.id,
           actorRole: 'VENDOR_OWNER',
+        }),
+        /Vendor self-activation is prohibited/
+      );
+
+      // Even CORE_ADMIN cannot activate while verificationStatus is PENDING
+      await assert.rejects(
+        () => vendorRepo.updateVendorStatus(vendor.id, {
+          status: 'ACTIVE',
+          actorUserId: 'core-admin-id',
+          actorRole: 'CORE_ADMIN',
         }),
         /Transaction Gating: Vendor cannot be set to ACTIVE/
       );
@@ -1054,6 +1064,7 @@ describe('ONE KEEP — Part 3: Users, RBAC, Vendors, Branches & Compliance Suite
 
     test('Lifecycle transitions: DRAFT -> PENDING_VERIFICATION -> ACTIVE after verification', async () => {
       const owner = await mockPrisma.user.create({ data: { displayName: 'Owner' } });
+      const admin = await mockPrisma.user.create({ data: { displayName: 'Core Admin' } });
       const vendor = await vendorRepo.createVendorDraft({
         legalName: 'Organic Greens LLP',
         tradeName: 'Organic Greens',
@@ -1077,18 +1088,33 @@ describe('ONE KEEP — Part 3: Users, RBAC, Vendors, Branches & Compliance Suite
         data: { isVerified: true, verificationStatus: 'VERIFIED' },
       });
 
-      // Now setting ACTIVE succeeds
+      // Vendor self-activation still blocked
+      await assert.rejects(
+        () => vendorRepo.updateVendorStatus(vendor.id, {
+          status: 'ACTIVE',
+          actorUserId: owner.id,
+          actorRole: 'VENDOR_OWNER',
+        }),
+        /Vendor self-activation is prohibited/
+      );
+
+      // Now CORE_ADMIN setting ACTIVE succeeds
       const active = await vendorRepo.updateVendorStatus(vendor.id, {
         status: 'ACTIVE',
-        actorUserId: owner.id,
+        actorUserId: admin.id,
+        actorRole: 'CORE_ADMIN',
       });
       assert.equal(active.status, 'ACTIVE');
 
-      // Vendor pauses and resumes operations
+      // Vendor pauses operations; Core Admin reactivates
       const paused = await vendorRepo.updateVendorStatus(vendor.id, { status: 'PAUSED', actorUserId: owner.id });
       assert.equal(paused.status, 'PAUSED');
 
-      const resumed = await vendorRepo.updateVendorStatus(vendor.id, { status: 'ACTIVE', actorUserId: owner.id });
+      const resumed = await vendorRepo.updateVendorStatus(vendor.id, {
+        status: 'ACTIVE',
+        actorUserId: admin.id,
+        actorRole: 'CORE_ADMIN',
+      });
       assert.equal(resumed.status, 'ACTIVE');
     });
 
@@ -1616,9 +1642,9 @@ describe('ONE KEEP — Part 3: Users, RBAC, Vendors, Branches & Compliance Suite
       assert.equal(evaluation.isEligible, false);
       assert.ok(evaluation.reason.includes('Expired'));
 
-      // Transition to ACTIVE is blocked
+      // Transition to ACTIVE is blocked even for CORE_ADMIN when compliance doc is expired
       await assert.rejects(
-        () => vendorRepo.updateVendorStatus(vendor.id, { status: 'ACTIVE', actorUserId: owner.id }),
+        () => vendorRepo.updateVendorStatus(vendor.id, { status: 'ACTIVE', actorUserId: owner.id, actorRole: 'CORE_ADMIN' }),
         /Compliance requirements not met/
       );
     });
@@ -1642,7 +1668,7 @@ describe('ONE KEEP — Part 3: Users, RBAC, Vendors, Branches & Compliance Suite
       assert.equal(evaluation.determination, 'SUSPENDED');
 
       await assert.rejects(
-        () => vendorRepo.updateVendorStatus(vendor.id, { status: 'ACTIVE', actorUserId: owner.id }),
+        () => vendorRepo.updateVendorStatus(vendor.id, { status: 'ACTIVE', actorUserId: owner.id, actorRole: 'CORE_ADMIN' }),
         /Compliance requirements not met/
       );
     });
@@ -1698,7 +1724,7 @@ describe('ONE KEEP — Part 3: Users, RBAC, Vendors, Branches & Compliance Suite
           expiresAt: future,
         },
       });
-      await vendorRepo.updateVendorStatus(vendor.id, { status: 'ACTIVE', actorUserId: owner.id });
+      await vendorRepo.updateVendorStatus(vendor.id, { status: 'ACTIVE', actorUserId: coreAdmin.id, actorRole: 'CORE_ADMIN' });
 
       // Step 1: District Admin proposes new rule requiring LOCAL_PHARMACY_PERMIT
       const proposed = await vendorRepo.proposeComplianceRule({
@@ -2024,11 +2050,19 @@ describe('ONE KEEP — Part 3: Users, RBAC, Vendors, Branches & Compliance Suite
       assert.equal(revRes.statusCode, 200);
       assert.equal(revRes.json().data.status, 'VERIFIED');
 
-      // 5. Vendor Status Transition: POST /api/v1/vendors/:vendorId/status
-      const statRes = await dispatch(app, {
+      // 5. Vendor Status Transition: Self-activation by owner is rejected; Core Admin + MFA activates
+      const selfActRes = await dispatch(app, {
         method: 'POST',
         url: `/api/v1/vendors/${vendor.id}/status`,
         headers: { authorization: `Bearer ${ownerToken}` },
+        body: { status: 'ACTIVE' },
+      });
+      assert.equal(selfActRes.statusCode, 403);
+
+      const statRes = await dispatch(app, {
+        method: 'POST',
+        url: `/api/v1/vendors/${vendor.id}/status`,
+        headers: { authorization: `Bearer ${adminToken}` },
         body: { status: 'ACTIVE' },
       });
       assert.equal(statRes.statusCode, 200);

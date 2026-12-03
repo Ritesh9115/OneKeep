@@ -14,6 +14,8 @@ const SpatialRepository = require('../repositories/SpatialRepository');
 const OrderRepository = require('../repositories/OrderRepository');
 const { redisManager } = require('../infrastructure/cache/redis.client');
 const { emailService } = require('../infrastructure/email/email.service');
+const AppError = require('../shared/errors/AppError');
+const { ErrorCodes } = require('../shared/errors/constants');
 
 class DeliveryService {
   /**
@@ -64,12 +66,12 @@ class DeliveryService {
     });
 
     if (!vendorOrder) {
-      throw new Error(`Vendor order ${vendorOrderId} not found`);
+      throw new AppError(`Vendor order ${vendorOrderId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
     // Tenant authorization check
     if (vendorId && vendorOrder.vendorId !== vendorId) {
-      throw new Error('Forbidden: Vendor order does not belong to authorized vendor');
+      throw new AppError('Forbidden: Vendor order does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
     }
 
     // Validate readiness
@@ -143,12 +145,12 @@ class DeliveryService {
   async getShipmentById({ shipmentId, user = null, vendorId = null }) {
     const shipment = await this.shipmentRepo.getShipmentById(shipmentId);
     if (!shipment) {
-      throw new Error(`Shipment ${shipmentId} not found`);
+      throw new AppError(`Shipment ${shipmentId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
     // Tenant check
     if (vendorId && shipment.vendorOrder?.vendorId !== vendorId) {
-      throw new Error('Forbidden: Access to shipment is denied');
+      throw new AppError('Forbidden: Access to shipment is denied', 403, ErrorCodes.FORBIDDEN);
     }
 
     return shipment;
@@ -212,11 +214,11 @@ class DeliveryService {
     });
 
     if (!vendorOrder) {
-      throw new Error(`Vendor order ${vendorOrderId} not found`);
+      throw new AppError(`Vendor order ${vendorOrderId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
     if (vendorId && vendorOrder.vendorId !== vendorId) {
-      throw new Error('Forbidden: Vendor order does not belong to authorized vendor');
+      throw new AppError('Forbidden: Vendor order does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
     }
 
     // Require vendor order to be ready for pickup or accepted
@@ -332,7 +334,7 @@ class DeliveryService {
   /**
    * 4b. List delivery tasks for assigned rider or platform managers.
    */
-  async listDeliveryTasks({ riderId = null, status = null, user = null, limit = 50, offset = 0 } = {}) {
+  async listDeliveryTasks({ riderId = null, vendorId = null, status = null, user = null, limit = 50, offset = 0 } = {}) {
     const isRider = ['DELIVERY_AGENT', 'RIDER'].includes(user?.role);
     // Riders can ONLY view their own assigned tasks
     const effectiveRiderId = isRider ? user.id : riderId;
@@ -343,7 +345,11 @@ class DeliveryService {
       offset,
     });
 
-    return tasks.map((task) => {
+    const scopedTasks = vendorId
+      ? tasks.filter((t) => (t.shipment?.vendorOrder?.vendorId || t.branch?.vendorId) === vendorId)
+      : tasks;
+
+    return scopedTasks.map((task) => {
       const isVendorReady =
         task.shipment?.vendorOrder?.fulfillmentStatus === 'READY_FOR_PICKUP' ||
         ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(task.taskStatus);
@@ -361,14 +367,19 @@ class DeliveryService {
   /**
    * 4c. Generate Dynamic POD QR code for cash-free doorstep payment.
    */
-  async generateTaskPodQr({ taskId, user = null, forceRefresh = false } = {}) {
+  async generateTaskPodQr({ taskId, user = null, vendorId = null, riderId = null, forceRefresh = false } = {}) {
     const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
     if (!task) {
-      throw new Error(`Delivery task ${taskId} not found`);
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    if (['DELIVERY_AGENT', 'RIDER'].includes(user?.role) && task.assignedRiderId !== user.id) {
-      throw new Error('Forbidden: Delivery task is not assigned to this rider');
+    if ((riderId || ['DELIVERY_AGENT', 'RIDER'].includes(user?.role)) && task.assignedRiderId !== (riderId || user?.id)) {
+      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
+    if (vendorId && taskVendorId !== vendorId) {
+      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
     }
 
     if (!task.vendorOrderId) {
@@ -429,15 +440,15 @@ class DeliveryService {
   async getDeliveryTaskById({ taskId, user = null, vendorId = null, riderId = null }) {
     const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
     if (!task) {
-      throw new Error(`Delivery task ${taskId} not found`);
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
     // Role-based visibility check
     if (vendorId && task.shipment?.vendorOrder?.vendorId !== vendorId) {
-      throw new Error('Forbidden: Delivery task does not belong to authorized vendor');
+      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
     }
     if (riderId && task.assignedRiderId !== riderId) {
-      throw new Error('Forbidden: Delivery task is not assigned to this rider');
+      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
     }
 
     // Vendor readiness check: If vendor order is not READY_FOR_PICKUP, pickup instructions remain locked
@@ -457,7 +468,17 @@ class DeliveryService {
   /**
    * 6. Assign or reassign rider to a delivery task.
    */
-  async assignRiderToTask({ taskId, riderId, assignedByUserId = null }) {
+  async assignRiderToTask({ taskId, riderId, assignedByUserId = null, vendorId = null }) {
+    if (vendorId) {
+      const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+      if (!task) {
+        throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
+      if (taskVendorId !== vendorId) {
+        throw new AppError('Unauthorized: Delivery task belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
     return this.deliveryTaskRepo.assignRider({
       taskId,
       riderId,
@@ -479,11 +500,23 @@ class DeliveryService {
     failureReason = null,
     exceptionDetails = null,
     changedByUserId = null,
+    vendorId = null,
+    riderId = null,
   }) {
-    // Vendor readiness invariant: rider cannot mark PICKED_UP until vendor marks READY_FOR_PICKUP
-    if (newStatus === 'PICKED_UP') {
+    if (vendorId || riderId || newStatus === 'PICKED_UP') {
       const currentTask = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
-      if (currentTask?.vendorOrderId) {
+      if (!currentTask) {
+        throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      const taskVendorId = currentTask.shipment?.vendorOrder?.vendorId || currentTask.branch?.vendorId || null;
+      if (vendorId && taskVendorId !== vendorId) {
+        throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (riderId && currentTask.assignedRiderId !== riderId) {
+        throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
+      }
+      // Vendor readiness invariant: rider cannot mark PICKED_UP until vendor marks READY_FOR_PICKUP
+      if (newStatus === 'PICKED_UP' && currentTask?.vendorOrderId) {
         const vo = await this.prisma.vendorOrder.findUnique({
           where: { id: currentTask.vendorOrderId },
         });
@@ -542,14 +575,22 @@ class DeliveryService {
    * verification AND dynamic UPI QR payment before moving to DELIVERED.
    * If prepaid, transitions to DELIVERED and stamps UTC returnDeadlineAt.
    */
-  async verifyDeliveryOtp({ taskId, otp, verifiedByUserId = null }) {
+  async verifyDeliveryOtp({ taskId, otp, verifiedByUserId = null, vendorId = null, riderId = null }) {
     if (!otp || typeof otp !== 'string' || otp.trim().length !== 6) {
       throw new Error('Delivery OTP must be a 6-digit numeric string');
     }
 
     const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
     if (!task) {
-      throw new Error(`Delivery task ${taskId} not found`);
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
+    if (vendorId && taskVendorId !== vendorId) {
+      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (riderId && task.assignedRiderId !== riderId) {
+      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
     }
 
     // Direct status skipping protection: Handover OTP verification requires package to be in delivery transit

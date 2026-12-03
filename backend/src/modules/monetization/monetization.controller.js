@@ -36,6 +36,25 @@ class MonetizationController {
     this.recordSpend = this.recordSpend.bind(this);
   }
 
+  _buildUserContext(req) {
+    const isCoreAdmin = Boolean(req.auth?.isCoreAdmin || req.user?.isCoreAdmin);
+    const vendorId = isCoreAdmin
+      ? (req.vendorScopeId || req.query?.vendorId || req.body?.vendorId || req.headers?.['x-vendor-id'] || null)
+      : (req.vendorScopeId || req.vendorScope?.vendorId || req.user?.vendorId || null);
+    const role = isCoreAdmin
+      ? 'CORE_ADMIN'
+      : (req.vendorScope?.vendorRole || req.user?.role || (req.auth?.roles || [])[0] || null);
+
+    return {
+      userId: req.auth?.userId || req.user?.id || null,
+      vendorId,
+      branchId: req.vendorScope?.isAllBranches ? null : (req.vendorScope?.branchIds?.[0] || req.user?.branchId || null),
+      role,
+      isCoreAdmin,
+      vendorScopes: req.auth?.vendorScopes || req.user?.vendorScopes || [],
+    };
+  }
+
   // =========================================================================
   // 1. VERIFIED LEADS
   // =========================================================================
@@ -50,9 +69,10 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      const ctx = this._buildUserContext(req);
       const lead = await this.monetizationService.createVerifiedLead(parsed.data, {
-        userId: req.user?.id,
-        role: req.user?.role,
+        userId: ctx.userId,
+        role: ctx.role,
       });
 
       return res.status(201).json(formatSuccessResponse(lead, req.id));
@@ -71,12 +91,7 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const leads = await this.monetizationService.listVerifiedLeads(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        branchId: req.user?.branchId,
-        role: req.user?.role,
-      });
+      const leads = await this.monetizationService.listVerifiedLeads(parsed.data, this._buildUserContext(req));
 
       return res.status(200).json(formatSuccessResponse(leads, req.id));
     } catch (err) {
@@ -99,11 +114,11 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const updated = await this.monetizationService.updateLeadStatus(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const updated = await this.monetizationService.updateLeadStatus(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
@@ -126,11 +141,11 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const chargeResult = await this.monetizationService.chargeVerifiedLead(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const chargeResult = await this.monetizationService.chargeVerifiedLead(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(chargeResult, req.id));
     } catch (err) {
@@ -152,11 +167,10 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const campaign = await this.monetizationService.createAdCampaign(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const campaign = await this.monetizationService.createAdCampaign(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(campaign, req.id));
     } catch (err) {
@@ -174,11 +188,10 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const campaigns = await this.monetizationService.listAdCampaigns(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const campaigns = await this.monetizationService.listAdCampaigns(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(campaigns, req.id));
     } catch (err) {
@@ -196,11 +209,10 @@ class MonetizationController {
         throw new AppError('Invalid campaign ID format', 400, ErrorCodes.VALIDATION_ERROR);
       }
 
-      const campaign = await this.monetizationService.getAdCampaignById(req.params.id, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const campaign = await this.monetizationService.getAdCampaignById(
+        req.params.id,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(campaign, req.id));
     } catch (err) {
@@ -223,11 +235,11 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const updated = await this.monetizationService.updateAdCampaign(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const updated = await this.monetizationService.updateAdCampaign(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
@@ -250,10 +262,38 @@ class MonetizationController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const result = await this.monetizationService.recordAdSpend(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        role: req.user?.role,
-      });
+      const ctx = this._buildUserContext(req);
+      if (!ctx.userId) {
+        throw new AppError('Authentication required to record ad spend', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+
+      const idempotencyKey =
+        req.headers?.['idempotency-key'] ||
+        parsed.data.idempotencyKey ||
+        parsed.data.eventId ||
+        parsed.data.clickId ||
+        null;
+
+      if (!idempotencyKey) {
+        throw new AppError(
+          'Idempotency key (Idempotency-Key header or eventId/idempotencyKey) is required for ad spend events',
+          400,
+          ErrorCodes.VALIDATION_ERROR
+        );
+      }
+
+      const result = await this.monetizationService.recordAdSpend(
+        req.params.id,
+        {
+          ...parsed.data,
+          idempotencyKey,
+        },
+        {
+          ...ctx,
+          idempotencyKey,
+          enforceOwnership: true,
+        }
+      );
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
     } catch (err) {

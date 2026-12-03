@@ -5,35 +5,26 @@
 const express = require('express');
 const ServiceController = require('./service.controller');
 const { authenticate } = require('../../middleware/auth/authenticate');
-const { requireActiveUser, requireRole } = require('../../middleware/auth/authorize');
+const {
+  requireActiveUser,
+  requireVendorScope,
+  requireVendorRole,
+} = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const router = express.Router();
 const controller = new ServiceController();
 
-// Roles definitions
-const VENDOR_ROLES = [
-  'VENDOR_OWNER',
-  'VENDOR_MANAGER',
-  'BRANCH_STAFF',
-  'ADMIN',
-  'SUPER_ADMIN',
-  'DISTRICT_ADMIN',
-];
-const MANAGEMENT_ROLES = [
-  'VENDOR_OWNER',
-  'VENDOR_MANAGER',
-  'ADMIN',
-  'SUPER_ADMIN',
-  'DISTRICT_ADMIN',
-];
+const VENDOR_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF'];
+const MANAGEMENT_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER'];
 
 // 1. Service Offering Management
 router.post(
   '/offerings',
   authenticate,
   requireActiveUser,
-  requireRole(...MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.createOffering
 );
@@ -48,7 +39,8 @@ router.post(
   '/offerings/:id/slots',
   authenticate,
   requireActiveUser,
-  requireRole(...MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.createSlot
 );
@@ -83,7 +75,8 @@ router.post(
   '/quotations',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_ROLES),
   sensitiveActionRateLimiter,
   controller.createQuotation
 );

@@ -122,6 +122,7 @@ function createMockPrisma() {
   const authSessions = new Map();
   const platformRoles = new Map();
   const userPlatformRoles = new Map();
+  const vendorMemberships = new Map();
   const contentEmbeddings = new Map();
   const securityAuditLogs = new Map();
   const inventoryBalances = new Map();
@@ -155,6 +156,7 @@ function createMockPrisma() {
       users,
       platformRoles,
       userPlatformRoles,
+      vendorMemberships,
       contentEmbeddings,
       securityAuditLogs,
       inventoryBalances,
@@ -260,10 +262,12 @@ function createMockPrisma() {
             ...r,
             role: { ...platformRoles.get(r.roleId), permissions: [] },
           }));
+        const uMemberships = Array.from(vendorMemberships.values())
+          .filter((m) => m.userId === u.id && m.status === 'ACTIVE');
         return {
           ...u,
           platformRoles: uRoles,
-          vendorMemberships: [],
+          vendorMemberships: uMemberships,
         };
       },
     },
@@ -748,8 +752,8 @@ function createMockPrisma() {
         let existing = null;
         for (const av of listingAttributeValues.values()) {
           if (where.listingId_attributeDefinitionId &&
-              av.listingId === where.listingId_attributeDefinitionId.listingId &&
-              av.attributeDefinitionId === where.listingId_attributeDefinitionId.attributeDefinitionId) {
+            av.listingId === where.listingId_attributeDefinitionId.listingId &&
+            av.attributeDefinitionId === where.listingId_attributeDefinitionId.attributeDefinitionId) {
             existing = av;
             break;
           }
@@ -1065,11 +1069,42 @@ describe('ONE KEEP — Part 4: Categories, Catalogue, Listings, Media, Geospatia
       id: 'ven-supermart-1',
       tradeName: 'Kollam Supermart',
       legalBusinessName: 'Kollam Supermart Pvt Ltd',
+      businessType: 'GROCERY',
       status: 'ACTIVE',
       isVerified: true,
       verificationStatus: 'VERIFIED',
     };
     mockPrisma._stores.vendors.set(testActiveVendor.id, testActiveVendor);
+
+    mockPrisma._stores.vendorMemberships.set('vm-supermart-owner-1', {
+      id: 'vm-supermart-owner-1',
+      userId: testVendorUser.id,
+      vendorId: testActiveVendor.id,
+      status: 'ACTIVE',
+      isAllBranches: true,
+      branchScopeType: 'ALL_BRANCHES',
+      vendor: {
+        id: testActiveVendor.id,
+        slug: 'kollam-supermart',
+        tradeName: testActiveVendor.tradeName,
+        status: testActiveVendor.status,
+        verificationStatus: testActiveVendor.verificationStatus,
+        isVerified: true,
+        businessType: testActiveVendor.businessType,
+      },
+      vendorRole: {
+        roleCode: 'VENDOR_OWNER',
+        isActive: true,
+        isOwnerRole: true,
+        permissions: [
+          { permission: { permissionKey: 'vendor:store:manage', isActive: true } },
+          { permission: { permissionKey: 'vendor:listing:create', isActive: true } },
+          { permission: { permissionKey: 'vendor:listing:publish', isActive: true } },
+          { permission: { permissionKey: 'vendor:price:update', isActive: true } },
+        ],
+      },
+      branchScopes: [],
+    });
 
     adminJwt = createTestToken({ sub: testAdminUser.id, role: 'authenticated' });
     districtAdminJwt = createTestToken({ sub: testDistrictAdminUser.id, role: 'authenticated' });

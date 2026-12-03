@@ -90,7 +90,18 @@ class ReviewController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const result = await this.reviewService.createReviewResponse(req.params.id, parsed.data, req.user || {});
+      const responderContext = {
+        ...(req.user || {}),
+        id: req.auth?.userId || req.user?.id,
+        vendorId: req.vendorScopeId || req.user?.vendorId || null,
+        vendorScopes: req.auth?.vendorScopes || req.user?.vendorScopes || [],
+        isCoreAdmin: Boolean(req.auth?.isCoreAdmin || req.user?.isCoreAdmin),
+        role: req.auth?.isCoreAdmin
+          ? 'CORE_ADMIN'
+          : (req.vendorScope?.vendorRole || req.user?.role),
+      };
+
+      const result = await this.reviewService.createReviewResponse(req.params.id, parsed.data, responderContext);
       return res.status(201).json(formatSuccessResponse(result, 'Response published successfully', req.id));
     } catch (err) {
       next(err);

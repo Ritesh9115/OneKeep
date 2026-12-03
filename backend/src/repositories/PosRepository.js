@@ -388,8 +388,16 @@ class PosRepository {
    * @param {number} [params.limit=50]
    * @param {number} [params.offset=0]
    */
-  async listSyncEvents({ configId = null, branchId = null, processingStatus = null, limit = 50, offset = 0 }) {
+  async listSyncEvents({
+    vendorId = null,
+    configId = null,
+    branchId = null,
+    processingStatus = null,
+    limit = 50,
+    offset = 0,
+  }) {
     const where = {};
+    if (vendorId) where.vendorId = vendorId;
     if (configId) where.configId = configId;
     if (branchId) where.branchId = branchId;
     if (processingStatus) where.processingStatus = processingStatus;

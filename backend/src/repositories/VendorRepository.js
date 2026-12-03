@@ -440,6 +440,131 @@ class VendorRepository {
   }
 
   /**
+   * List vendor onboarding/KYC applications for CORE_ADMIN review queue.
+   *
+   * @param {Object} [options]
+   * @returns {Promise<{ applications: Array<Object>, total: number }>}
+   */
+  async listAdminVendorApplications({
+    status = null,
+    verificationStatus = null,
+    search = null,
+    limit = 50,
+    offset = 0,
+  } = {}) {
+    const where = {};
+    if (status) {
+      where.status = String(status).toUpperCase();
+    }
+    if (verificationStatus) {
+      where.verificationStatus = String(verificationStatus).toUpperCase();
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim();
+      where.OR = [
+        { legalName: { contains: q, mode: 'insensitive' } },
+        { tradeName: { contains: q, mode: 'insensitive' } },
+        { slug: { contains: q, mode: 'insensitive' } },
+        { primaryContactEmail: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+    const safeOffset = Math.max(0, Number(offset) || 0);
+
+    const [applications, total] = await Promise.all([
+      this.prisma.vendor.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }],
+        take: safeLimit,
+        skip: safeOffset,
+        include: {
+          branches: {
+            orderBy: { createdAt: 'asc' },
+          },
+          complianceDocuments: {
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              documentType: true,
+              documentIdentifier: true,
+              mediaAssetId: true,
+              status: true,
+              expiresAt: true,
+              verifiedAt: true,
+              rejectionReason: true,
+              correctionNotes: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+          },
+          memberships: {
+            orderBy: { createdAt: 'asc' },
+            include: {
+              user: {
+                select: { id: true, displayName: true, email: true, phoneNumber: true },
+              },
+              vendorRole: {
+                select: { roleCode: true, name: true },
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.vendor.count({ where }),
+    ]);
+
+    return { applications, total };
+  }
+
+  /**
+   * Get full vendor application + compliance documents + branches for CORE_ADMIN review.
+   *
+   * @param {string} vendorId
+   * @returns {Promise<Object|null>}
+   */
+  async getAdminVendorApplicationById(vendorId) {
+    if (!vendorId) return null;
+    return this.prisma.vendor.findUnique({
+      where: { id: vendorId },
+      include: {
+        branches: {
+          orderBy: { createdAt: 'asc' },
+        },
+        complianceDocuments: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            mediaAsset: {
+              select: {
+                id: true,
+                mimeType: true,
+                fileSizeBytes: true,
+                visibility: true,
+                status: true,
+                createdAt: true,
+              },
+            },
+            verifiedBy: {
+              select: { id: true, displayName: true, email: true },
+            },
+          },
+        },
+        memberships: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            user: {
+              select: { id: true, displayName: true, email: true, phoneNumber: true },
+            },
+            vendorRole: {
+              select: { roleCode: true, name: true },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  /**
    * Find a vendor by ID with associated branches and compliance state
    * 
    * @param {string} vendorId
@@ -496,7 +621,7 @@ class VendorRepository {
    * @param {string} [actorUserId]
    * @returns {Promise<Object>}
    */
-  async updateVendorProfile(vendorId, data = {}, actorUserId = null) {
+  async updateVendorProfile(vendorId, data = {}, actorUserId = null, { isCoreAdmin = false } = {}) {
     if (!vendorId) {
       throw new AppError('vendorId is required', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -513,6 +638,8 @@ class VendorRepository {
       'bannerMediaId',
     ];
 
+    const lockedIdentityFields = ['legalName', 'businessType', 'taxIdentifier'];
+
     const updateData = {};
     for (const field of allowedFields) {
       if (data[field] !== undefined) {
@@ -521,6 +648,51 @@ class VendorRepository {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.vendor.findUnique({ where: { id: vendorId } });
+      if (!existing) {
+        throw new AppError('Vendor not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      const isVerifiedOrActive = Boolean(
+        existing.isVerified ||
+        existing.verificationStatus === 'VERIFIED' ||
+        existing.verificationStatus === 'APPROVED' ||
+        existing.status === 'ACTIVE'
+      );
+
+      let identityChangedAfterVerification = false;
+      if (isVerifiedOrActive) {
+        const changedLockedFields = lockedIdentityFields.filter((field) => {
+          if (updateData[field] === undefined) return false;
+          const nextVal =
+            field === 'businessType' && typeof updateData[field] === 'string'
+              ? updateData[field].trim().toUpperCase()
+              : updateData[field];
+          const prevVal = existing[field];
+          return nextVal !== prevVal;
+        });
+
+        if (changedLockedFields.length > 0) {
+          if (!isCoreAdmin) {
+            throw new AppError(
+              `Post-KYC legal identity fields (${changedLockedFields.join(', ')}) are locked after verification and require CORE_ADMIN re-verification`,
+              403,
+              ErrorCodes.FORBIDDEN
+            );
+          }
+          identityChangedAfterVerification = true;
+          updateData.isVerified = false;
+          updateData.verificationStatus = 'PENDING';
+          updateData.status = 'PENDING_VERIFICATION';
+          updateData.verifiedAt = null;
+          updateData.verifiedByUserId = null;
+        }
+      }
+
+      if (typeof updateData.businessType === 'string') {
+        updateData.businessType = updateData.businessType.trim().toUpperCase();
+      }
+
       const updated = await tx.vendor.update({
         where: { id: vendorId },
         data: updateData,
@@ -530,8 +702,10 @@ class VendorRepository {
         await tx.securityAuditLog.create({
           data: {
             actorUserId,
-            actorRole: 'VENDOR_OWNER',
-            action: 'VENDOR_PROFILE_UPDATED',
+            actorRole: isCoreAdmin ? 'CORE_ADMIN' : 'VENDOR_OWNER',
+            action: identityChangedAfterVerification
+              ? 'VENDOR_IDENTITY_CHANGE_REVERIFICATION'
+              : 'VENDOR_PROFILE_UPDATED',
             targetEntityType: 'VENDOR',
             targetEntityId: vendorId,
             changes: updateData,
@@ -558,6 +732,22 @@ class VendorRepository {
     const validStatuses = ['DRAFT', 'PENDING_VERIFICATION', 'ACTIVE', 'PAUSED', 'SUSPENDED', 'OFFBOARDING', 'CLOSED'];
     if (!validStatuses.includes(status)) {
       throw new AppError(`Invalid vendor status: ${status}`, 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    if (status === 'ACTIVE' && actorRole !== 'CORE_ADMIN') {
+      throw new AppError(
+        'Unauthorized: Vendor self-activation is prohibited. Only CORE_ADMIN may activate a vendor.',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
+    if (status === 'SUSPENDED' && actorRole !== 'CORE_ADMIN') {
+      throw new AppError(
+        'Unauthorized: Only CORE_ADMIN may suspend a vendor account.',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -1477,7 +1667,7 @@ class VendorRepository {
    * @param {string} params.revokedByUserId
    * @returns {Promise<{ success: boolean }>}
    */
-  async revokeStaffInvite({ membershipId, revokedByUserId }) {
+  async revokeStaffInvite({ membershipId, vendorId = null, revokedByUserId }) {
     if (!membershipId) {
       throw new AppError('membershipId is required', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -1486,6 +1676,9 @@ class VendorRepository {
       const membership = await tx.vendorMembership.findUnique({ where: { id: membershipId } });
       if (!membership || membership.status !== 'INVITED') {
         throw new AppError('Pending invitation not found', 404, ErrorCodes.NOT_FOUND);
+      }
+      if (vendorId && membership.vendorId !== vendorId) {
+        throw new AppError('Unauthorized: staff invitation belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
       }
 
       await tx.vendorMembership.update({
@@ -1519,7 +1712,7 @@ class VendorRepository {
    * @param {string} params.removedByUserId
    * @returns {Promise<{ success: boolean }>}
    */
-  async removeStaffMember({ membershipId, removedByUserId }) {
+  async removeStaffMember({ membershipId, vendorId = null, removedByUserId }) {
     if (!membershipId) {
       throw new AppError('membershipId is required', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -1532,6 +1725,9 @@ class VendorRepository {
 
       if (!membership) {
         throw new AppError('Membership not found', 404, ErrorCodes.NOT_FOUND);
+      }
+      if (vendorId && membership.vendorId !== vendorId) {
+        throw new AppError('Unauthorized: staff membership belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
       }
 
       // Check if trying to remove owner

@@ -1,46 +1,58 @@
-import React, { useState, useEffect } from 'react';
-import { Navbar } from './components/Navbar';
-import { VendorDashboard } from './components/VendorDashboard';
+import React, { useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from './lib/queryClient';
+import { AuthProvider } from './context/AuthContext';
+import { VendorProvider } from './context/VendorContext';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { VendorPortalLayout } from './components/VendorPortalLayout';
+import { LoginPage } from './pages/LoginPage';
+import { AuthCallbackPage } from './pages/AuthCallbackPage';
+import { AccessDeniedPage } from './pages/AccessDeniedPage';
+import { DashboardHomePage } from './pages/DashboardHomePage';
+import { OnboardingWizardPage } from './pages/OnboardingWizardPage';
+import { KycCompliancePage } from './pages/KycCompliancePage';
+import { BranchesPage } from './pages/BranchesPage';
+import { StoreSettingsPage } from './pages/StoreSettingsPage';
+import { CatalogPage } from './pages/CatalogPage';
+import { InventoryPage } from './pages/InventoryPage';
+import { OrdersPage } from './pages/OrdersPage';
+import { FinancePage } from './pages/FinancePage';
 
-const DEMO_VENDORS = [
-  {
-    id: 'vnd_demo_sharma',
-    name: 'Sharma Electronics & Mobile Hub',
-    category: 'Consumer Electronics & Repairs',
-    branches: [
-      { id: 'b1', name: 'Indirapuram Branch', locality: 'Shop 14, Main Market' },
-      { id: 'b2', name: 'Sector 62 Branch', locality: 'C-Block Commercial Complex' },
-    ],
-  },
-  {
-    id: 'vnd_demo_theobroma',
-    name: 'Theobroma Artisanal Bakery',
-    category: 'Fresh Bakes & Desserts',
-    branches: [
-      { id: 'b3', name: 'Sector 62 High Street', locality: 'G-18 Ground Floor' },
-    ],
-  },
-  {
-    id: 'vnd_demo_fixit',
-    name: 'FixIt Mobile Clinic',
-    category: 'Tech Repairs',
-    branches: [
-      { id: 'b4', name: 'Sector 63 Tech Booth', locality: 'Booth 4, Electronic Zone' },
-    ],
-  },
-];
+export function AppRoutes({ theme, toggleTheme }) {
+  const wrapProtected = (element) => (
+    <ProtectedRoute>
+      <VendorPortalLayout theme={theme} toggleTheme={toggleTheme}>
+        {element}
+      </VendorPortalLayout>
+    </ProtectedRoute>
+  );
 
-export function App() {
-  const [vendor, setVendor] = useState(DEMO_VENDORS[0]);
-  const [activeBranch, setActiveBranch] = useState(DEMO_VENDORS[0].branches[0].name);
-  const [isOnline, setIsOnline] = useState(true);
-  const [theme, setTheme] = useState(() => {
-    try {
-      return localStorage.getItem('wynkie-vendor-theme') || 'light';
-    } catch {
-      return 'light';
-    }
-  });
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      <Route path="/access-denied" element={<AccessDeniedPage />} />
+
+      <Route path="/" element={wrapProtected(<DashboardHomePage />)} />
+      <Route path="/onboarding" element={wrapProtected(<OnboardingWizardPage />)} />
+      <Route path="/onboarding/:vendorId" element={wrapProtected(<OnboardingWizardPage />)} />
+      <Route path="/onboarding/:vendorId/kyc" element={wrapProtected(<KycCompliancePage />)} />
+      <Route path="/onboarding/:vendorId/branches" element={wrapProtected(<BranchesPage />)} />
+      <Route path="/settings/store" element={wrapProtected(<StoreSettingsPage />)} />
+      <Route path="/settings/branches" element={wrapProtected(<BranchesPage />)} />
+      <Route path="/catalog" element={wrapProtected(<CatalogPage />)} />
+      <Route path="/inventory" element={wrapProtected(<InventoryPage />)} />
+      <Route path="/orders" element={wrapProtected(<OrdersPage />)} />
+      <Route path="/finance" element={wrapProtected(<FinancePage />)} />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  const [theme, setTheme] = useState('light');
 
   useEffect(() => {
     const root = document.documentElement;
@@ -49,68 +61,21 @@ export function App() {
     } else {
       root.classList.remove('dark');
     }
-    try {
-      localStorage.setItem('wynkie-vendor-theme', theme);
-    } catch {}
   }, [theme]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   };
 
-  const handleSelectVendor = (vendorId) => {
-    const selected = DEMO_VENDORS.find((v) => v.id === vendorId) || DEMO_VENDORS[0];
-    setVendor(selected);
-    setActiveBranch(selected.branches[0].name);
-  };
-
   return (
-    <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors duration-200">
-      {/* Top Navigation */}
-      <Navbar
-        vendor={vendor}
-        isOnline={isOnline}
-        setIsOnline={setIsOnline}
-        theme={theme}
-        toggleTheme={toggleTheme}
-        activeBranch={activeBranch}
-        branches={vendor.branches}
-        onSelectBranch={setActiveBranch}
-      />
-
-      {/* Reviewer Vendor Switcher bar */}
-      <div className="bg-[var(--bg-card)] border-b border-[var(--border-line)] px-4 py-2 text-xs">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-[var(--text-muted)]">Switch Merchant Store:</span>
-            {DEMO_VENDORS.map((v) => (
-              <button
-                key={v.id}
-                onClick={() => handleSelectVendor(v.id)}
-                className={`px-2.5 py-1 rounded-xl font-semibold transition-all ${
-                  vendor.id === v.id
-                    ? 'bg-[var(--brand-primary)] text-white shadow-sm'
-                    : 'bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
-                }`}
-              >
-                {v.name.split(' ')[0]}
-              </button>
-            ))}
-          </div>
-
-          <span className="text-[11px] text-[var(--text-muted)]">
-            Operating Domain: <strong>vendor.wynkie.in</strong>
-          </span>
-        </div>
-      </div>
-
-      {/* Main Vendor Dashboard */}
-      <main>
-        <VendorDashboard vendor={vendor} activeBranch={activeBranch} />
-      </main>
-    </div>
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <AuthProvider>
+          <VendorProvider>
+            <AppRoutes theme={theme} toggleTheme={toggleTheme} />
+          </VendorProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </QueryClientProvider>
   );
 }
-
-export default App;
-

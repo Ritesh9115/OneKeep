@@ -536,16 +536,47 @@ class PaymentService {
     timestamp = null,
     headers = {},
     reservationIds = [],
+    requireSignature = false,
   }) {
-    // 1. Signature Verification
-    if (signature && rawBody) {
-      const isValid = this.corePaymentService.verifyWebhookSignature({
-        gatewayProvider,
-        rawBody,
-        signature,
-        timestamp,
-        headers,
-      });
+    // 1. Fail-closed signature verification:
+    // Cashfree and HTTP webhook callers (requireSignature=true) MUST provide rawBody + signature.
+    const normalizedProvider = (gatewayProvider || '').toUpperCase();
+    const mustVerifySignature = requireSignature || normalizedProvider === 'CASHFREE';
+
+    if (mustVerifySignature) {
+      if (!rawBody || !signature) {
+        throw new AppError(
+          'Missing webhook signature or raw request body',
+          401,
+          ErrorCodes.UNAUTHORIZED
+        );
+      }
+      if (normalizedProvider === 'CASHFREE' && !timestamp && !headers['x-webhook-timestamp'] && !headers['X-Webhook-Timestamp']) {
+        throw new AppError(
+          'Missing Cashfree webhook timestamp header (x-webhook-timestamp)',
+          401,
+          ErrorCodes.UNAUTHORIZED
+        );
+      }
+    }
+
+    if (mustVerifySignature || (signature && rawBody)) {
+      let isValid = false;
+      try {
+        isValid = this.corePaymentService.verifyWebhookSignature({
+          gatewayProvider,
+          rawBody,
+          signature,
+          timestamp,
+          headers,
+        });
+      } catch (err) {
+        throw new AppError(
+          err?.message || 'Invalid webhook signature',
+          401,
+          ErrorCodes.UNAUTHORIZED
+        );
+      }
       if (!isValid) {
         throw new AppError('Invalid webhook signature', 401, ErrorCodes.UNAUTHORIZED);
       }
@@ -793,17 +824,38 @@ class PaymentService {
       throw new AppError('No active QR code found for this suborder', 404, ErrorCodes.NOT_FOUND);
     }
 
-    let isConfirmedByProvider = mockProviderConfirmation?.isPaid || false;
-    let providerTxId = mockProviderConfirmation?.gatewayTransactionId || null;
+    if (qrRecord.vendorOrderId && qrRecord.vendorOrderId !== suborder.id) {
+      throw new AppError('QR code does not belong to this vendor suborder', 400, ErrorCodes.BAD_REQUEST);
+    }
 
-    if (!mockProviderConfirmation && qrRecord.gatewayProvider === 'CASHFREE' && this.cashfreeAdapter) {
+    const expectedAmount = Number(suborder.totalAmount);
+    const qrAmount = Number(qrRecord.amount);
+    if (Number.isFinite(expectedAmount) && Number.isFinite(qrAmount) && Math.abs(expectedAmount - qrAmount) > 0.01) {
+      throw new AppError('QR payment amount mismatch with suborder total', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    if (
+      qrRecord.currency &&
+      suborder.currency &&
+      String(qrRecord.currency).toUpperCase() !== String(suborder.currency).toUpperCase()
+    ) {
+      throw new AppError('QR currency mismatch with suborder currency', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    // Never trust client-supplied confirmation in non-test environments
+    const allowMock = process.env.NODE_ENV === 'test';
+    let isConfirmedByProvider = allowMock ? Boolean(mockProviderConfirmation?.isPaid) : false;
+    let providerTxId = allowMock ? mockProviderConfirmation?.gatewayTransactionId || null : null;
+
+    if (!isConfirmedByProvider && qrRecord.gatewayProvider === 'CASHFREE' && this.cashfreeAdapter) {
       try {
         const orderStatus = await this.cashfreeAdapter.getOrderStatus({
           orderId: qrRecord.cashfreeOrderId || qrRecord.qrCodeId,
         });
-        if (orderStatus?.orderStatus === 'PAID') {
+        const providerAmount = orderStatus?.orderAmount != null ? Number(orderStatus.orderAmount) : expectedAmount;
+        if (orderStatus?.orderStatus === 'PAID' && Math.abs(providerAmount - expectedAmount) <= 0.01) {
           isConfirmedByProvider = true;
-          providerTxId = `cf_tx_${qrRecord.qrCodeId}`;
+          providerTxId = orderStatus.paymentId || `cf_tx_${qrRecord.qrCodeId}`;
         }
       } catch (_) {
         isConfirmedByProvider = false;
@@ -824,6 +876,20 @@ class PaymentService {
       providerTxId || mockProviderConfirmation?.gatewayTransactionId || `tx_${crypto.randomBytes(8).toString('hex')}`;
 
     return this.prisma.$transaction(async (tx) => {
+      const currentSuborder = await tx.vendorOrder.findUnique({
+        where: { id: suborder.id },
+        select: { id: true, paymentStatus: true, fulfillmentStatus: true },
+      });
+      if (currentSuborder?.paymentStatus === 'PAID') {
+        return {
+          isPaid: true,
+          suborderId: suborder.id,
+          paymentStatus: 'PAID',
+          fulfillmentStatus: currentSuborder.fulfillmentStatus,
+          message: 'Suborder is already confirmed paid',
+        };
+      }
+
       // 1. Consume stock reservation
       const checkoutSessionId = suborder.customerOrder?.checkoutSessionId;
       if (checkoutSessionId) {

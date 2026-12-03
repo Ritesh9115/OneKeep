@@ -16,10 +16,21 @@ import { RouteMapPanel } from './features/routes/RouteMapPanel';
 import { DeliveryHistory } from './features/history/DeliveryHistory';
 import { RiderProfile } from './features/profile/RiderProfile';
 import { NotificationsDrawer } from './features/notifications/NotificationsDrawer';
-import { DEMO_RIDERS, INITIAL_DELIVERY_TASKS, deliveryApi } from './services/api/deliveryApi';
+import {
+  DEMO_RIDERS,
+  INITIAL_DELIVERY_TASKS,
+  deliveryApi,
+  bootstrapDeliverySession,
+  clearDeliveryAccessToken,
+  isDeliveryDemoMode,
+} from './services/api/deliveryApi';
 
 export function App() {
+  const demoMode = isDeliveryDemoMode();
+  const [authStatus, setAuthStatus] = useState(demoMode ? 'authenticated' : 'loading');
+  const [authError, setAuthError] = useState(null);
   const [rider, setRider] = useState(() => {
+    if (!demoMode) return null;
     try {
       const saved = localStorage.getItem('wynkie-delivery-rider');
       return saved ? JSON.parse(saved) : DEMO_RIDERS[0];
@@ -28,7 +39,7 @@ export function App() {
     }
   });
 
-  const [tasks, setTasks] = useState(INITIAL_DELIVERY_TASKS);
+  const [tasks, setTasks] = useState(() => (demoMode ? INITIAL_DELIVERY_TASKS : []));
   const [activeTab, setActiveTab] = useState('tasks'); // 'tasks' | 'map' | 'history' | 'profile'
   const [selectedTaskForMap, setSelectedTaskForMap] = useState(null);
   const [isOnline, setIsOnline] = useState(true);
@@ -54,15 +65,59 @@ export function App() {
     } catch {}
   }, [theme]);
 
-  // Initial load from backend / fallback
-  useEffect(() => {
-    async function loadTasks() {
-      const liveTasks = await deliveryApi.getTasks();
-      if (liveTasks && liveTasks.length > 0) {
-        setTasks(liveTasks);
+  // Startup authentication bootstrap & initial task load
+  const runAuthBootstrap = async () => {
+    if (isDeliveryDemoMode()) {
+      setAuthStatus('authenticated');
+      setAuthError(null);
+      try {
+        const liveTasks = await deliveryApi.getTasks();
+        if (Array.isArray(liveTasks) && liveTasks.length > 0) {
+          setTasks(liveTasks);
+        }
+      } catch {
+        // Explicit demo mode keeps demo tasks
       }
+      return;
     }
-    loadTasks();
+
+    setAuthStatus('loading');
+    setAuthError(null);
+    try {
+      const session = await bootstrapDeliverySession();
+      if (!session.authenticated) {
+        setRider(null);
+        setTasks([]);
+        setAuthStatus('unauthenticated');
+        return;
+      }
+      if (session.rider) {
+        setRider(session.rider);
+      }
+      setAuthStatus('authenticated');
+      try {
+        const liveTasks = await deliveryApi.getTasks();
+        setTasks(Array.isArray(liveTasks) ? liveTasks : []);
+      } catch (taskErr) {
+        if (taskErr?.status === 401 || taskErr?.status === 403) {
+          clearDeliveryAccessToken();
+          setRider(null);
+          setTasks([]);
+          setAuthStatus('unauthenticated');
+          return;
+        }
+        setTasks([]);
+      }
+    } catch (err) {
+      setRider(null);
+      setTasks([]);
+      setAuthError(err?.message || 'Unable to verify delivery partner session.');
+      setAuthStatus('error');
+    }
+  };
+
+  useEffect(() => {
+    runAuthBootstrap();
   }, []);
 
   const toggleTheme = () => {
@@ -72,7 +127,11 @@ export function App() {
   const handleToggleOnline = async () => {
     const nextState = !isOnline;
     setIsOnline(nextState);
-    await deliveryApi.updateAvailability(nextState);
+    try {
+      await deliveryApi.updateAvailability(nextState);
+    } catch {
+      // Handled by caller/banner in live mode
+    }
   };
 
   const handleSwitchRider = (newRider) => {
@@ -146,6 +205,65 @@ export function App() {
     )
   ).length;
 
+  if (authStatus === 'loading') {
+    return (
+      <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 text-center space-y-3">
+          <div className="w-10 h-10 rounded-full bg-[#FF5722]/10 text-[#FF5722] flex items-center justify-center mx-auto">
+            <Bike className="w-5 h-5" />
+          </div>
+          <h1 className="text-base font-extrabold">Verifying Delivery Session</h1>
+          <p className="text-xs text-[var(--text-muted)]">
+            Restoring your WYNKIE Rider Ops authentication...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'unauthenticated') {
+    return (
+      <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 text-center space-y-4">
+          <div className="w-10 h-10 rounded-full bg-[#FF5722]/10 text-[#FF5722] flex items-center justify-center mx-auto">
+            <User className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-base font-extrabold">Delivery Partner Sign-In Required</h1>
+            <p className="text-xs text-[var(--text-muted)]">
+              Your session is not active or has expired. Sign in via WYNKIE Auth to access Rider Ops.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={runAuthBootstrap}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold hover:opacity-95 transition-opacity"
+          >
+            Retry Session Verification
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'error') {
+    return (
+      <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-6">
+        <div className="max-w-sm w-full rounded-2xl border border-red-500/30 bg-[var(--bg-card)] p-6 text-center space-y-4">
+          <h1 className="text-base font-extrabold text-red-600">Session Verification Failed</h1>
+          <p className="text-xs text-[var(--text-muted)]">{authError}</p>
+          <button
+            type="button"
+            onClick={runAuthBootstrap}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold hover:opacity-95 transition-opacity"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors duration-200 pb-20 md:pb-6">
       {/* Top Operations Header */}
@@ -190,8 +308,14 @@ export function App() {
                 rider={rider}
                 onSwitchRider={handleSwitchRider}
                 onLogout={() => {
-                  alert('Session signed out. Restoring default demo rider.');
-                  handleSwitchRider(DEMO_RIDERS[0]);
+                  clearDeliveryAccessToken();
+                  if (isDeliveryDemoMode()) {
+                    handleSwitchRider(DEMO_RIDERS[0]);
+                    return;
+                  }
+                  setRider(null);
+                  setTasks([]);
+                  setAuthStatus('unauthenticated');
                 }}
               />
             )}

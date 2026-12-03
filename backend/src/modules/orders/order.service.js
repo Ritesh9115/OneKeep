@@ -113,26 +113,26 @@ function attachOrderItemThumbnails(order) {
   order.vendorOrders = order.vendorOrders.map((vo) => {
     const items = Array.isArray(vo.items)
       ? vo.items.map((item) => {
-          const listing = item.listingVariant?.listing || null;
-          const variantImg = resolveMediaAssetUrl(item.listingVariant?.imageMedia, { preferThumbnail: true });
-          const thumbnailUrl = variantImg || resolveListingThumbnail(listing);
-          return {
-            ...item,
-            listingId: listing?.id || null,
-            listingSlug: listing?.slug || null,
-            listingType: listing?.listingType || listing?.catalogProduct?.verticalType || null,
-            variantTitle: item.listingVariant?.variantTitle || null,
-            thumbnailUrl,
-          };
-        })
+        const listing = item.listingVariant?.listing || null;
+        const variantImg = resolveMediaAssetUrl(item.listingVariant?.imageMedia, { preferThumbnail: true });
+        const thumbnailUrl = variantImg || resolveListingThumbnail(listing);
+        return {
+          ...item,
+          listingId: listing?.id || null,
+          listingSlug: listing?.slug || null,
+          listingType: listing?.listingType || listing?.catalogProduct?.verticalType || null,
+          variantTitle: item.listingVariant?.variantTitle || null,
+          thumbnailUrl,
+        };
+      })
       : [];
     return {
       ...vo,
       vendor: vo.vendor
         ? {
-            ...vo.vendor,
-            logoUrl: resolveMediaAssetUrl(vo.vendor.logoMedia, { preferThumbnail: true }),
-          }
+          ...vo.vendor,
+          logoUrl: resolveMediaAssetUrl(vo.vendor.logoMedia, { preferThumbnail: true }),
+        }
         : vo.vendor,
       items,
     };
@@ -554,7 +554,7 @@ class OrderService {
             });
             shipmentsByVo.set(shp.vendorOrderId, list);
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       if (typeof this.prisma.refund?.findMany === 'function') {
@@ -578,7 +578,7 @@ class OrderService {
             });
             refundsByVo.set(ref.vendorOrderId, list);
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       if (typeof this.prisma.invoice?.findMany === 'function') {
@@ -593,7 +593,7 @@ class OrderService {
             list.push(inv);
             invoicesByVo.set(inv.vendorOrderId, list);
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       if (typeof this.prisma.creditNote?.findMany === 'function') {
@@ -608,7 +608,7 @@ class OrderService {
             list.push(cn);
             creditNotesByVo.set(cn.vendorOrderId, list);
           }
-        } catch (_) {}
+        } catch (_) { }
       }
     }
 
@@ -914,7 +914,7 @@ class OrderService {
               invalidatedAt: new Date(),
             },
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 3. Transition active child vendor orders to CANCELLED & mark items CANCELLED
@@ -935,7 +935,7 @@ class OrderService {
                 where: { vendorOrderId: vo.id, itemStatus: { in: ['PENDING', 'ACCEPTED'] } },
                 data: { itemStatus: 'CANCELLED', updatedAt: new Date() },
               });
-            } catch (_) {}
+            } catch (_) { }
           }
 
           const voPaidOrOrderPaid =
@@ -953,7 +953,7 @@ class OrderService {
               if (typeof tx.refund?.findUnique === 'function') {
                 try {
                   existingRefund = await tx.refund.findUnique({ where: { idempotencyKey } });
-                } catch (_) {}
+                } catch (_) { }
               }
               if (existingRefund) {
                 createdRefunds.push(existingRefund);
@@ -1003,7 +1003,7 @@ class OrderService {
             },
             data: { status: 'CANCELLED', updatedAt: new Date() },
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 5. Update customer order status (separate payment status vs order status)
@@ -1033,7 +1033,7 @@ class OrderService {
             reason: `Unpaid order #${order.orderNumber} cancelled by customer prior to payment capture`,
             tx,
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 6. Persist customer notification & outbox event atomically when tables exist
@@ -1056,7 +1056,7 @@ class OrderService {
               actionUrl: `/orders/${order.id}`,
             },
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       if (typeof tx.transactionalOutboxEvent?.create === 'function') {
@@ -1083,7 +1083,7 @@ class OrderService {
               nextRetryAt: new Date(),
             },
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       return {
@@ -1098,7 +1098,7 @@ class OrderService {
       try {
         const { sseManager } = require('../../infrastructure/realtime/sseManager');
         sseManager.broadcastToUser(userId, 'notification.received', txResult.createdNotification);
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Best-effort live Cashfree gateway refund submission (never fakes instant completion)
@@ -1150,7 +1150,7 @@ class OrderService {
           data: { paymentStatus: 'REFUNDED' },
         });
         txResult.updatedOrder.paymentStatus = 'REFUNDED';
-      } catch (_) {}
+      } catch (_) { }
     }
 
     return {
@@ -1193,9 +1193,23 @@ class OrderService {
    * @param {number} [params.limit=20]
    * @param {number} [params.offset=0]
    */
-  async listVendorOrders({ vendorId, branchId = null, status = null, limit = 20, offset = 0 }) {
+  async listVendorOrders({
+    vendorId,
+    branchId = null,
+    allowedBranchIds = null,
+    status = null,
+    limit = 20,
+    offset = 0,
+  }) {
     const where = { vendorId };
-    if (branchId) where.branchId = branchId;
+    if (Array.isArray(allowedBranchIds)) {
+      if (branchId && !allowedBranchIds.includes(branchId)) {
+        throw new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
+      }
+      where.branchId = branchId || { in: allowedBranchIds };
+    } else if (branchId) {
+      where.branchId = branchId;
+    }
     if (status) where.fulfillmentStatus = status;
 
     const [suborders, total] = await Promise.all([
@@ -1235,10 +1249,13 @@ class OrderService {
    * @param {string} params.vendorId
    * @param {string} params.vendorOrderId
    */
-  async getVendorOrder({ vendorId, vendorOrderId }) {
+  async getVendorOrder({ vendorId, vendorOrderId, allowedBranchIds = null }) {
     const suborder = await this.orderRepo.getVendorOrderForFulfillment(vendorOrderId, vendorId);
     if (!suborder) {
       throw new AppError('Vendor suborder not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (Array.isArray(allowedBranchIds) && !allowedBranchIds.includes(suborder.branchId)) {
+      throw new AppError('Unauthorized: suborder branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
     }
     return suborder;
   }
@@ -1251,12 +1268,14 @@ class OrderService {
    * @param {string} params.vendorOrderId
    * @param {string} params.changedByUserId
    */
-  async acceptVendorOrder({ vendorId, vendorOrderId, changedByUserId }) {
-    const suborder = await this.prisma.vendorOrder.findFirst({
-      where: { id: vendorOrderId, vendorId },
-    });
+  async acceptVendorOrder({ vendorId, vendorOrderId, changedByUserId, allowedBranchIds = null }) {
+    const where = vendorId ? { id: vendorOrderId, vendorId } : { id: vendorOrderId };
+    const suborder = await this.prisma.vendorOrder.findFirst({ where });
     if (!suborder) {
       throw new AppError('Vendor suborder not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (Array.isArray(allowedBranchIds) && !allowedBranchIds.includes(suborder.branchId)) {
+      throw new AppError('Unauthorized: suborder branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
     }
 
     return this.orderRepo.transitionVendorOrderStatus({
@@ -1277,9 +1296,10 @@ class OrderService {
    * @param {string} params.reason
    * @param {string} params.changedByUserId
    */
-  async rejectVendorOrder({ vendorId, vendorOrderId, reason, changedByUserId }) {
+  async rejectVendorOrder({ vendorId, vendorOrderId, reason, changedByUserId, allowedBranchIds = null }) {
+    const where = vendorId ? { id: vendorOrderId, vendorId } : { id: vendorOrderId };
     const suborder = await this.prisma.vendorOrder.findFirst({
-      where: { id: vendorOrderId, vendorId },
+      where,
       include: {
         customerOrder: {
           include: {
@@ -1293,6 +1313,9 @@ class OrderService {
 
     if (!suborder) {
       throw new AppError('Vendor suborder not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (Array.isArray(allowedBranchIds) && !allowedBranchIds.includes(suborder.branchId)) {
+      throw new AppError('Unauthorized: suborder branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
     }
 
     if (suborder.fulfillmentStatus !== 'PENDING_ACCEPTANCE') {
@@ -1342,7 +1365,7 @@ class OrderService {
                 reason: `Vendor rejected suborder: ${reason}`,
                 tx,
               });
-            } catch (_) {}
+            } catch (_) { }
           }
         }
       }
@@ -1413,12 +1436,34 @@ class OrderService {
     reason = null,
     changedByUserId,
     metadata = null,
+    allowedBranchIds = null,
+    isCoreAdminOverride = false,
   }) {
+    const where = vendorId ? { id: vendorOrderId, vendorId } : { id: vendorOrderId };
     const suborder = await this.prisma.vendorOrder.findFirst({
-      where: { id: vendorOrderId, vendorId },
+      where,
+      include: {
+        deliveryTasks: { select: { id: true, assignedRiderId: true } },
+      },
     });
     if (!suborder) {
       throw new AppError('Vendor suborder not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (Array.isArray(allowedBranchIds) && !allowedBranchIds.includes(suborder.branchId)) {
+      throw new AppError('Unauthorized: suborder branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    if (
+      newStatus === 'DELIVERED' &&
+      !isCoreAdminOverride &&
+      Array.isArray(suborder.deliveryTasks) &&
+      suborder.deliveryTasks.length > 0
+    ) {
+      throw new AppError(
+        '3PL Delivery Boundary: Vendors cannot mark rider-dispatched orders as DELIVERED.',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
     }
 
     const result = await this.orderRepo.transitionVendorOrderStatus({
@@ -1470,13 +1515,18 @@ class OrderService {
     proposedVariantId,
     reason = null,
     changedByUserId,
+    allowedBranchIds = null,
   }) {
+    const where = vendorId ? { id: vendorOrderId, vendorId } : { id: vendorOrderId };
     const suborder = await this.prisma.vendorOrder.findFirst({
-      where: { id: vendorOrderId, vendorId },
+      where,
       include: {
         items: { where: { id: orderItemId } },
       },
     });
+    if (suborder && Array.isArray(allowedBranchIds) && !allowedBranchIds.includes(suborder.branchId)) {
+      throw new AppError('Unauthorized: suborder branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
+    }
 
     if (!suborder) {
       throw new AppError('Vendor suborder not found', 404, ErrorCodes.NOT_FOUND);
@@ -1500,29 +1550,170 @@ class OrderService {
       throw new AppError('Cannot substitute with variant from another vendor', 403, ErrorCodes.FORBIDDEN);
     }
 
+    const originalVariant = orderItem.listingVariantId
+      ? await this.prisma.listingVariant
+          .findUnique({
+            where: { id: orderItem.listingVariantId },
+            include: { listing: true },
+          })
+          .catch(() => null)
+      : null;
+
+    // Enforce strict canonical product & category equivalence:
+    // Category equality alone NEVER establishes equivalence, and non-canonical items cannot auto-approve.
+    const origCatProd = originalVariant?.listing?.catalogProductId || null;
+    const propCatProd = proposedVariant?.listing?.catalogProductId || null;
+    if (origCatProd && propCatProd && origCatProd !== propCatProd) {
+      throw new AppError(
+        'Substitution rejected: proposed item does not match the original canonical product.',
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+    const origCategory = originalVariant?.listing?.categoryId || null;
+    const propCategory = proposedVariant?.listing?.categoryId || null;
+    if (origCategory && propCategory && origCategory !== propCategory) {
+      throw new AppError(
+        'Substitution rejected: proposed item must belong to the same product category.',
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    const hasExactCanonicalMatch = Boolean(
+      origCatProd &&
+      propCatProd &&
+      origCatProd === propCatProd &&
+      (!originalVariant?.catalogVariantId ||
+        !proposedVariant?.catalogVariantId ||
+        originalVariant.catalogVariantId === proposedVariant.catalogVariantId)
+    );
+
+    // Verify unit, weight, quantity, and pack-size attributes match when present on both variants
+    let hasMatchingAttributes = true;
+    if (
+      originalVariant?.quantityUnit &&
+      proposedVariant?.quantityUnit &&
+      originalVariant.quantityUnit !== proposedVariant.quantityUnit
+    ) {
+      hasMatchingAttributes = false;
+    }
+    const origAttrs = originalVariant?.attributesJson && typeof originalVariant.attributesJson === 'object' ? originalVariant.attributesJson : {};
+    const propAttrs = proposedVariant?.attributesJson && typeof proposedVariant.attributesJson === 'object' ? proposedVariant.attributesJson : {};
+    for (const attrKey of ['weight', 'netWeight', 'packSize', 'size', 'unit', 'quantity']) {
+      if (origAttrs[attrKey] != null && propAttrs[attrKey] != null) {
+        if (String(origAttrs[attrKey]).trim().toLowerCase() !== String(propAttrs[attrKey]).trim().toLowerCase()) {
+          hasMatchingAttributes = false;
+          break;
+        }
+      }
+    }
+
     const originalUnitPrice = new Prisma.Decimal(orderItem.unitPrice);
     const proposedUnitPrice = new Prisma.Decimal(proposedVariant.sellingPrice);
     const priceDifference = proposedUnitPrice.sub(originalUnitPrice);
 
-    // Auto-approve if proposed variant is same price or cheaper
-    const isAutoApproved = priceDifference.lte(0);
+    // Auto-approve ONLY when canonical product + unit/pack attributes match AND priceDifference is strictly 0.
+    const isExactSamePrice = priceDifference.eq(0);
+    const isAutoApproved = hasExactCanonicalMatch && hasMatchingAttributes && isExactSamePrice;
     const status = isAutoApproved ? 'AUTO_APPROVED' : 'PENDING_APPROVAL';
 
-    const substitution = await this.prisma.grocerySubstitution.create({
-      data: {
-        orderItemId: orderItem.id,
-        originalVariantId: orderItem.listingVariantId,
-        proposedVariantId: proposedVariant.id,
-        originalUnitPrice,
-        proposedUnitPrice,
-        priceDifference,
-        status,
-        autoApprovedReason: isAutoApproved ? 'Substitute price is equal to or less than original' : null,
-      },
-      include: {
-        proposedVariant: { select: { id: true, variantTitle: true, sellingPrice: true } },
-      },
-    });
+    const requiredQty = new Prisma.Decimal(orderItem.quantity ?? 1);
+
+    const executeSubstitution = async (tx) => {
+      // Verify branch sellable stock and atomically reserve with optimistic concurrency guard when tracked
+      if (typeof tx.inventoryBalance?.findUnique === 'function' && suborder.branchId) {
+        const bal = await tx.inventoryBalance
+          .findUnique({
+            where: {
+              branchId_listingVariantId: {
+                branchId: suborder.branchId,
+                listingVariantId: proposedVariant.id,
+              },
+            },
+          })
+          .catch(() => null);
+        if (bal) {
+          const available =
+            Number(bal.onHandQty ?? 0) -
+            Number(bal.reservedQty ?? 0) -
+            Number(bal.transferReservedQty ?? 0) -
+            Number(bal.damagedQty ?? 0);
+          if (available < Number(requiredQty)) {
+            throw new AppError(
+              'Substitution rejected: proposed variant has insufficient sellable stock at this branch.',
+              422,
+              ErrorCodes.VALIDATION_ERROR
+            );
+          }
+
+          if (typeof tx.stockReservation?.create === 'function') {
+            const newReservedQty = new Prisma.Decimal(bal.reservedQty ?? 0).add(requiredQty);
+            if (typeof tx.inventoryBalance?.updateMany === 'function') {
+              const updated = await tx.inventoryBalance.updateMany({
+                where: {
+                  branchId: suborder.branchId,
+                  listingVariantId: proposedVariant.id,
+                  reservedQty: bal.reservedQty ?? 0,
+                },
+                data: { reservedQty: newReservedQty },
+              });
+              if (updated && updated.count === 0) {
+                throw new AppError(
+                  'Concurrent stock modification detected; please retry substitution.',
+                  409,
+                  ErrorCodes.CONFLICT
+                );
+              }
+            } else if (typeof tx.inventoryBalance?.update === 'function') {
+              await tx.inventoryBalance.update({
+                where: {
+                  branchId_listingVariantId: {
+                    branchId: suborder.branchId,
+                    listingVariantId: proposedVariant.id,
+                  },
+                },
+                data: { reservedQty: newReservedQty },
+              });
+            }
+            await tx.stockReservation.create({
+              data: {
+                branchId: suborder.branchId,
+                listingVariantId: proposedVariant.id,
+                quantity: requiredQty,
+                reservationStatus: 'PENDING',
+                checkoutSessionId: `sub_${suborder.id}_${orderItem.id}`.slice(0, 100),
+                userId: changedByUserId || null,
+                expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+              },
+            });
+          }
+        }
+      }
+
+      return tx.grocerySubstitution.create({
+        data: {
+          orderItemId: orderItem.id,
+          originalVariantId: orderItem.listingVariantId,
+          proposedVariantId: proposedVariant.id,
+          originalUnitPrice,
+          proposedUnitPrice,
+          priceDifference,
+          status,
+          autoApprovedReason: isAutoApproved
+            ? 'Exact canonical product match at identical unit price'
+            : null,
+        },
+        include: {
+          proposedVariant: { select: { id: true, variantTitle: true, sellingPrice: true } },
+        },
+      });
+    };
+
+    const substitution =
+      typeof this.prisma.$transaction === 'function'
+        ? await this.prisma.$transaction(executeSubstitution)
+        : await executeSubstitution(this.prisma);
 
     return {
       success: true,

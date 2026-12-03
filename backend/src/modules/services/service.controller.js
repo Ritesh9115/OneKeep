@@ -32,6 +32,46 @@ class ServiceController {
     this.acceptQuotation = this.acceptQuotation.bind(this);
   }
 
+  _buildUserContext(req) {
+    const isCoreAdmin = Boolean(req.auth?.isCoreAdmin || req.user?.isCoreAdmin);
+    const scopes = Array.isArray(req.auth?.vendorScopes) ? req.auth.vendorScopes : [];
+    const requestedVendorId = req.vendorScopeId || req.headers?.['x-vendor-id'] || req.query?.vendorId || req.body?.vendorId || null;
+
+    let vendorId = null;
+    let role = req.user?.role || null;
+    if (isCoreAdmin) {
+      vendorId = requestedVendorId || null;
+      role = 'CORE_ADMIN';
+    } else if (req.vendorScope && !req.vendorScope.isCoreAdminOverride) {
+      vendorId = req.vendorScope.vendorId;
+      role = req.vendorScope.vendorRole;
+    } else if (requestedVendorId && scopes.length > 0) {
+      const matched = scopes.find((vs) => vs.vendorId === requestedVendorId);
+      if (!matched) {
+        throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      vendorId = matched.vendorId;
+      role = matched.vendorRole;
+    } else if (scopes.length === 1) {
+      vendorId = scopes[0].vendorId;
+      role = scopes[0].vendorRole;
+    } else if (req.user?.vendorId) {
+      vendorId = req.user.vendorId;
+    }
+
+    if (!role && req.auth?.userId) {
+      role = (req.auth.roles || [])[0] || 'CUSTOMER';
+    }
+
+    return {
+      userId: req.auth?.userId || req.user?.id || null,
+      vendorId,
+      branchId: req.vendorScope?.isAllBranches ? null : (req.vendorScope?.branchIds?.[0] || req.user?.branchId || null),
+      role,
+      isCoreAdmin,
+    };
+  }
+
   /**
    * POST /api/v1/services/offerings (API-SRV-01)
    * Create or extend listing with a service offering
@@ -43,11 +83,10 @@ class ServiceController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const offering = await this.serviceBookingService.createServiceOffering(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const offering = await this.serviceBookingService.createServiceOffering(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(offering, req.id));
     } catch (err) {
@@ -90,11 +129,11 @@ class ServiceController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const slot = await this.serviceBookingService.createAvailabilitySlot(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const slot = await this.serviceBookingService.createAvailabilitySlot(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(slot, req.id));
     } catch (err) {
@@ -136,11 +175,10 @@ class ServiceController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const booking = await this.serviceBookingService.createServiceBooking(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const booking = await this.serviceBookingService.createServiceBooking(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(booking, req.id));
     } catch (err) {
@@ -159,12 +197,10 @@ class ServiceController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const result = await this.serviceBookingService.listServiceBookings(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        branchId: req.user?.branchId,
-        role: req.user?.role,
-      });
+      const result = await this.serviceBookingService.listServiceBookings(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
     } catch (err) {
@@ -188,11 +224,11 @@ class ServiceController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const updated = await this.serviceBookingService.updateServiceBookingStatus(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const updated = await this.serviceBookingService.updateServiceBookingStatus(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
@@ -211,11 +247,10 @@ class ServiceController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const quotation = await this.serviceBookingService.createServiceQuotation(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const quotation = await this.serviceBookingService.createServiceQuotation(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(quotation, req.id));
     } catch (err) {
@@ -234,10 +269,10 @@ class ServiceController {
         throw new AppError('Invalid quotation ID format', 400, ErrorCodes.VALIDATION_ERROR);
       }
 
-      const accepted = await this.serviceBookingService.acceptServiceQuotation(req.params.id, {
-        userId: req.user?.id,
-        role: req.user?.role,
-      });
+      const accepted = await this.serviceBookingService.acceptServiceQuotation(
+        req.params.id,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(accepted, req.id));
     } catch (err) {

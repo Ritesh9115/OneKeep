@@ -7,6 +7,7 @@
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
+const { validateProductIdentifier } = require('../shared/utils/product-identifiers');
 const { evaluateVendorCompliance } = require('../modules/compliance/compliance-evaluator');
 const {
   hydrateListing,
@@ -26,8 +27,33 @@ class ListingRepository {
   }
 
   // -------------------------------------------------------------------------
-  // 1. LISTING CRUD
+  // 1. LISTING CRUD & TENANT OWNERSHIP HELPERS
   // -------------------------------------------------------------------------
+
+  async _assertListingOwnership(listingId, actorVendorId = null) {
+    const listing = await this.prisma.vendorListing.findUnique({ where: { id: listingId } });
+    if (!listing) {
+      throw new AppError(`Listing not found: ${listingId}`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (actorVendorId && listing.vendorId !== actorVendorId) {
+      throw new AppError('Unauthorized: listing belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    return listing;
+  }
+
+  async _assertVariantOwnership(variantId, actorVendorId = null) {
+    const variant = await this.prisma.listingVariant.findUnique({
+      where: { id: variantId },
+      include: { listing: true },
+    });
+    if (!variant) {
+      throw new AppError(`Variant not found: ${variantId}`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (actorVendorId && variant.listing?.vendorId !== actorVendorId) {
+      throw new AppError('Unauthorized: listing variant belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    return variant;
+  }
 
   async createListing({
     vendorId,
@@ -330,15 +356,13 @@ class ListingRepository {
     });
   }
 
-  async updateListing(id, data) {
-    const existing = await this.prisma.vendorListing.findUnique({ where: { id } });
-    if (!existing) {
-      throw new AppError(`Listing not found: ${id}`, 404, ErrorCodes.NOT_FOUND);
-    }
+  async updateListing(id, data, actorVendorId = null) {
+    await this._assertListingOwnership(id, actorVendorId);
+    const { vendorId: _ignoreVendor, id: _ignoreId, ...safeData } = data || {};
 
     return this.prisma.vendorListing.update({
       where: { id },
-      data,
+      data: safeData,
       include: {
         vendor: true,
         category: true,
@@ -364,7 +388,8 @@ class ListingRepository {
     isWeighted = false,
     attributesJson = {},
     isActive = true,
-  }) {
+  }, actorVendorId = null) {
+    await this._assertListingOwnership(listingId, actorVendorId);
     const resolvedTitle = variantTitle || variantName;
     if (!listingId || !vendorSku || !resolvedTitle || mrp == null || sellingPrice == null) {
       throw new AppError('listingId, vendorSku, variantTitle (or variantName), mrp, and sellingPrice are required', 400, ErrorCodes.BAD_REQUEST);
@@ -398,11 +423,8 @@ class ListingRepository {
     });
   }
 
-  async updateVariantPricing(variantId, { mrp, sellingPrice }) {
-    const variant = await this.prisma.listingVariant.findUnique({ where: { id: variantId } });
-    if (!variant) {
-      throw new AppError(`Variant not found: ${variantId}`, 404, ErrorCodes.NOT_FOUND);
-    }
+  async updateVariantPricing(variantId, { mrp, sellingPrice }, actorVendorId = null) {
+    const variant = await this._assertVariantOwnership(variantId, actorVendorId);
 
     const targetMrp = mrp != null ? Number(mrp) : Number(variant.mrp);
     const targetSelling = sellingPrice != null ? Number(sellingPrice) : Number(variant.sellingPrice);
@@ -427,11 +449,8 @@ class ListingRepository {
   // 3. DYNAMIC ATTRIBUTE VALUES
   // -------------------------------------------------------------------------
 
-  async setListingAttributeValues(listingId, values = []) {
-    const listing = await this.prisma.vendorListing.findUnique({ where: { id: listingId } });
-    if (!listing) {
-      throw new AppError(`Listing not found: ${listingId}`, 404, ErrorCodes.NOT_FOUND);
-    }
+  async setListingAttributeValues(listingId, values = [], actorVendorId = null) {
+    await this._assertListingOwnership(listingId, actorVendorId);
 
     const results = [];
     for (const val of values) {
@@ -471,8 +490,11 @@ class ListingRepository {
    * category-level statutory rules, branch operational status, mandatory attributes,
    * sellable active variants, pricing constraints, and media presence.
    */
-  async validatePublicationEligibility(listingId) {
+  async validatePublicationEligibility(listingId, actorVendorId = null) {
     const listing = await this.getListingById(listingId);
+    if (actorVendorId && listing.vendorId !== actorVendorId) {
+      throw new AppError('Unauthorized: listing belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
 
     const issues = [];
 
@@ -598,8 +620,8 @@ class ListingRepository {
   /**
    * Publishes listing to public storefront after executing publication gate.
    */
-  async publishListing(listingId, actorUserId = null) {
-    const gate = await this.validatePublicationEligibility(listingId);
+  async publishListing(listingId, actorUserId = null, actorVendorId = null) {
+    const gate = await this.validatePublicationEligibility(listingId, actorVendorId);
     if (!gate.isEligible) {
       throw new AppError(
         `Listing publication blocked: ${gate.issues.join(' | ')}`,
@@ -644,6 +666,7 @@ class ListingRepository {
   async saveDraftListing({
     id = null,
     vendorId,
+    actorVendorId = null,
     categoryId,
     catalogProductId = null,
     title,
@@ -653,10 +676,7 @@ class ListingRepository {
     isAvailablePos = true,
   }) {
     if (id) {
-      const existing = await this.prisma.vendorListing.findUnique({ where: { id } });
-      if (!existing) {
-        throw new AppError(`Listing not found: ${id}`, 404, ErrorCodes.NOT_FOUND);
-      }
+      const existing = await this._assertListingOwnership(id, actorVendorId || null);
       return this.prisma.vendorListing.update({
         where: { id },
         data: {
@@ -671,7 +691,7 @@ class ListingRepository {
     }
 
     return this.createListing({
-      vendorId,
+      vendorId: actorVendorId || vendorId,
       categoryId,
       catalogProductId,
       title,
@@ -686,8 +706,11 @@ class ListingRepository {
   /**
    * Associates a listing with one or multiple vendor branches by creating/updating inventory balances.
    */
-  async associateListingBranches(listingId, branchIds = [], { initialOnHandQty = 0 } = {}) {
+  async associateListingBranches(listingId, branchIds = [], { initialOnHandQty = 0, actorVendorId = null } = {}) {
     const listing = await this.getListingById(listingId);
+    if (actorVendorId && listing.vendorId !== actorVendorId) {
+      throw new AppError('Unauthorized: listing belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
     if (!branchIds || branchIds.length === 0) {
       throw new AppError('At least one branchId must be provided', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -741,14 +764,8 @@ class ListingRepository {
   /**
    * Sets branch-specific pricing for a listing variant.
    */
-  async setBranchPricing(variantId, branchId, { sellingPrice, mrp = null }) {
-    const variant = await this.prisma.listingVariant.findUnique({
-      where: { id: variantId },
-      include: { listing: true },
-    });
-    if (!variant) {
-      throw new AppError(`Variant not found: ${variantId}`, 404, ErrorCodes.NOT_FOUND);
-    }
+  async setBranchPricing(variantId, branchId, { sellingPrice, mrp = null }, actorVendorId = null) {
+    const variant = await this._assertVariantOwnership(variantId, actorVendorId);
 
     const branch = await this.prisma.vendorBranch.findUnique({ where: { id: branchId } });
     if (!branch || branch.vendorId !== variant.listing.vendorId) {
@@ -788,26 +805,30 @@ class ListingRepository {
   /**
    * Updates listing with material edit detection, versioning, and re-review triggering.
    */
-  async updateListingWithVersioning(listingId, updates = {}, actorUserId = null) {
+  async updateListingWithVersioning(listingId, updates = {}, actorUserId = null, actorVendorId = null) {
     const existing = await this.getListingById(listingId);
+    if (actorVendorId && existing.vendorId !== actorVendorId) {
+      throw new AppError('Unauthorized: listing belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    const { vendorId: _ignoreVendor, id: _ignoreId, ...safeUpdates } = updates || {};
 
     const materialChanges = {};
-    if (updates.categoryId && updates.categoryId !== existing.categoryId) {
-      materialChanges.categoryId = { from: existing.categoryId, to: updates.categoryId };
+    if (safeUpdates.categoryId && safeUpdates.categoryId !== existing.categoryId) {
+      materialChanges.categoryId = { from: existing.categoryId, to: safeUpdates.categoryId };
     }
-    if (updates.title && updates.title !== existing.title) {
-      materialChanges.title = { from: existing.title, to: updates.title };
+    if (safeUpdates.title && safeUpdates.title !== existing.title) {
+      materialChanges.title = { from: existing.title, to: safeUpdates.title };
     }
 
     const isMaterial = Object.keys(materialChanges).length > 0;
     const nextStatus = isMaterial && existing.listingStatus === 'PUBLISHED'
       ? 'PENDING_APPROVAL'
-      : (updates.listingStatus || existing.listingStatus);
+      : (safeUpdates.listingStatus || existing.listingStatus);
 
     const updated = await this.prisma.vendorListing.update({
       where: { id: listingId },
       data: {
-        ...updates,
+        ...safeUpdates,
         listingStatus: nextStatus,
       },
     });
@@ -837,8 +858,11 @@ class ListingRepository {
    * Pauses listing while strictly preserving existing active commitments
    * (existing orders and stock reservations remain fully honored).
    */
-  async pauseListing(listingId, actorUserId = null, reason = 'Vendor initiated pause') {
+  async pauseListing(listingId, actorUserId = null, reason = 'Vendor initiated pause', actorVendorId = null) {
     const listing = await this.getListingById(listingId);
+    if (actorVendorId && listing.vendorId !== actorVendorId) {
+      throw new AppError('Unauthorized: listing belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
     if (listing.listingStatus !== 'PUBLISHED') {
       throw new AppError(`Cannot pause listing in status "${listing.listingStatus}". Must be PUBLISHED.`, 400, ErrorCodes.BAD_REQUEST);
     }
@@ -871,13 +895,16 @@ class ListingRepository {
   /**
    * Resumes paused listing to PUBLISHED status.
    */
-  async resumeListing(listingId, actorUserId = null) {
+  async resumeListing(listingId, actorUserId = null, actorVendorId = null) {
     const listing = await this.getListingById(listingId);
+    if (actorVendorId && listing.vendorId !== actorVendorId) {
+      throw new AppError('Unauthorized: listing belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
     if (listing.listingStatus !== 'PAUSED') {
       throw new AppError(`Cannot resume listing in status "${listing.listingStatus}". Must be PAUSED.`, 400, ErrorCodes.BAD_REQUEST);
     }
 
-    const gate = await this.validatePublicationEligibility(listingId);
+    const gate = await this.validatePublicationEligibility(listingId, actorVendorId);
     if (!gate.isEligible) {
       throw new AppError(`Cannot resume listing: ${gate.issues.join(' | ')}`, 422, ErrorCodes.VALIDATION_ERROR);
     }
@@ -910,7 +937,8 @@ class ListingRepository {
   /**
    * Soft archive: hides listing from search and catalogue while preserving all historical references.
    */
-  async archiveListing(listingId, actorUserId = null) {
+  async archiveListing(listingId, actorUserId = null, actorVendorId = null) {
+    await this._assertListingOwnership(listingId, actorVendorId);
     const updated = await this.prisma.vendorListing.update({
       where: { id: listingId },
       data: {
@@ -938,8 +966,8 @@ class ListingRepository {
   /**
    * Reactivates archived listing by running publication gate.
    */
-  async reactivateListing(listingId, actorUserId = null) {
-    const gate = await this.validatePublicationEligibility(listingId);
+  async reactivateListing(listingId, actorUserId = null, actorVendorId = null) {
+    const gate = await this.validatePublicationEligibility(listingId, actorVendorId);
     const targetStatus = gate.isEligible ? 'PUBLISHED' : 'DRAFT';
 
     const updated = await this.prisma.vendorListing.update({
@@ -964,6 +992,110 @@ class ListingRepository {
     }
 
     return { listing: updated, publicationGate: gate };
+  }
+
+  /**
+   * Vendor-authorized barcode / ProductIdentifier registration on an owned ListingVariant.
+   * Enforces ownership, format validation, duplicate protection, and audit logging.
+   */
+  async registerVariantIdentifier(
+    variantId,
+    { idType = 'EAN13', idValue, isPrimary = false },
+    actorVendorId = null,
+    actorUserId = null
+  ) {
+    const variant = await this._assertVariantOwnership(variantId, actorVendorId);
+
+    const validation = validateProductIdentifier(idType, idValue);
+    if (!validation.isValid) {
+      throw new AppError(
+        `Invalid barcode/identifier (${idType}: "${idValue}"): ${validation.error}`,
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    const existingForSame = await this.prisma.productIdentifier.findFirst({
+      where: {
+        listingVariantId: variant.id,
+        idType: validation.idType,
+        idValue: validation.idValue,
+      },
+    });
+    if (existingForSame) {
+      return { ...existingForSame, isDuplicate: true };
+    }
+
+    const existingElsewhere = await this.prisma.productIdentifier.findFirst({
+      where: {
+        idType: validation.idType,
+        idValue: validation.idValue,
+        listingVariantId: { not: null },
+        listingVariant: {
+          listing: { vendorId: variant.listing.vendorId },
+        },
+      },
+    });
+    if (existingElsewhere) {
+      throw new AppError(
+        `Identifier ${validation.idType}:${validation.idValue} is already registered to another variant in your catalog`,
+        409,
+        ErrorCodes.CONFLICT
+      );
+    }
+
+    let created;
+    try {
+      created = await this.prisma.productIdentifier.create({
+        data: {
+          listingVariantId: variant.id,
+          vendorId: variant.listing.vendorId,
+          idType: validation.idType,
+          idValue: validation.idValue,
+          isPrimary: Boolean(isPrimary),
+        },
+      });
+    } catch (err) {
+      if (err?.code === 'P2002') {
+        const racedSame = await this.prisma.productIdentifier.findFirst({
+          where: {
+            listingVariantId: variant.id,
+            idType: validation.idType,
+            idValue: validation.idValue,
+          },
+        });
+        if (racedSame) {
+          return { ...racedSame, isDuplicate: true };
+        }
+        throw new AppError(
+          `Identifier ${validation.idType}:${validation.idValue} is already registered`,
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+      throw err;
+    }
+
+    if (actorUserId && this.prisma.securityAuditLog) {
+      try {
+        await this.prisma.securityAuditLog.create({
+          data: {
+            actorUserId,
+            action: 'LISTING_VARIANT_IDENTIFIER_ADDED',
+            resourceType: 'LISTING_VARIANT',
+            resourceId: variant.id,
+            detailsJson: {
+              vendorId: variant.listing.vendorId,
+              listingId: variant.listingId,
+              idType: validation.idType,
+              idValue: validation.idValue,
+            },
+          },
+        });
+      } catch (_) {}
+    }
+
+    return created;
   }
 }
 

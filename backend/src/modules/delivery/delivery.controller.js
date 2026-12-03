@@ -38,17 +38,50 @@ class DeliveryController {
     this.getDeliveryQuote = this.getDeliveryQuote.bind(this);
   }
 
+  _isPlatformDispatcher(req) {
+    const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+    return Boolean(
+      req.auth?.isCoreAdmin ||
+      req.auth?.isDistrictAdmin ||
+      roles.includes('CORE_ADMIN') ||
+      roles.includes('DISTRICT_ADMIN')
+    );
+  }
+
+  _isRiderActor(req) {
+    const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+    const userRole = req.user?.role;
+    return (
+      roles.includes('DELIVERY_AGENT') ||
+      roles.includes('RIDER') ||
+      ['DELIVERY_AGENT', 'RIDER'].includes(userRole)
+    );
+  }
+
+  _resolveActorContext(req) {
+    const userId = req.auth?.userId || req.user?.id || null;
+    const isDispatcher = this._isPlatformDispatcher(req);
+    const isRider = !isDispatcher && this._isRiderActor(req);
+    const riderId = isRider ? userId : null;
+    const vendorId = isDispatcher || isRider
+      ? null
+      : (req.vendorScopeId || req.vendorScope?.vendorId || req.user?.vendorId || null);
+    return { userId, isDispatcher, isRider, riderId, vendorId };
+  }
+
   /**
    * GET /api/v1/delivery/tasks
    * List delivery tasks scoped to assigned rider or filtered by status
    */
   async listTasks(req, res, next) {
     try {
-      const { status, riderId, limit, offset } = req.query;
+      const { status, riderId: queryRiderId, limit, offset } = req.query;
+      const actor = this._resolveActorContext(req);
       const tasks = await this.deliveryService.listDeliveryTasks({
         status: status || null,
-        riderId: riderId || null,
-        user: req.user,
+        riderId: actor.isRider ? actor.riderId : (queryRiderId || null),
+        vendorId: actor.vendorId,
+        user: { ...(req.user || {}), id: actor.userId, role: actor.isRider ? 'DELIVERY_AGENT' : req.user?.role },
         limit: limit ? parseInt(limit, 10) : 50,
         offset: offset ? parseInt(offset, 10) : 0,
       });
@@ -70,9 +103,12 @@ class DeliveryController {
         throw new AppError('Invalid delivery task ID', 400, ErrorCodes.VALIDATION_ERROR);
       }
 
+      const actor = this._resolveActorContext(req);
       const result = await this.deliveryService.generateTaskPodQr({
         taskId: req.params.id,
-        user: req.user,
+        user: { ...(req.user || {}), id: actor.userId, role: actor.isRider ? 'DELIVERY_AGENT' : req.user?.role },
+        vendorId: actor.vendorId,
+        riderId: actor.riderId,
         forceRefresh: req.body?.forceRefresh === true,
       });
 
@@ -130,11 +166,11 @@ class DeliveryController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const vendorId = req.user?.vendorId || null;
+      const actor = this._resolveActorContext(req);
       const result = await this.deliveryService.dispatchDeliveryTask({
         ...parsed.data,
         user: req.user,
-        vendorId,
+        vendorId: actor.vendorId,
       });
 
       return res.status(201).json(formatSuccessResponse(result, req.id));
@@ -154,14 +190,13 @@ class DeliveryController {
         throw new AppError('Invalid delivery task ID', 400, ErrorCodes.VALIDATION_ERROR);
       }
 
-      const vendorId = req.user?.vendorId || null;
-      const riderId = ['DELIVERY_AGENT', 'RIDER'].includes(req.user?.role) ? req.user.id : null;
+      const actor = this._resolveActorContext(req);
 
       const result = await this.deliveryService.getDeliveryTaskById({
         taskId: req.params.id,
         user: req.user,
-        vendorId,
-        riderId,
+        vendorId: actor.vendorId,
+        riderId: actor.riderId,
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
@@ -186,10 +221,15 @@ class DeliveryController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      const vendorId = req.auth?.isCoreAdmin || req.auth?.isDistrictAdmin
+        ? null
+        : (req.vendorScopeId || req.user?.vendorId || null);
+
       const result = await this.deliveryService.assignRiderToTask({
         taskId: req.params.id,
         riderId: parsed.data.riderId,
-        assignedByUserId: req.user?.id,
+        assignedByUserId: req.auth?.userId || req.user?.id,
+        vendorId,
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
@@ -214,6 +254,7 @@ class DeliveryController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      const actor = this._resolveActorContext(req);
       const result = await this.deliveryService.updateDeliveryTaskStatus({
         taskId: req.params.id,
         newStatus: parsed.data.status,
@@ -223,7 +264,9 @@ class DeliveryController {
         description: parsed.data.description,
         failureReason: parsed.data.failureReason,
         exceptionDetails: parsed.data.exceptionDetails,
-        changedByUserId: req.user?.id,
+        changedByUserId: actor.userId,
+        vendorId: actor.vendorId,
+        riderId: actor.riderId,
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
@@ -248,10 +291,13 @@ class DeliveryController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      const actor = this._resolveActorContext(req);
       const result = await this.deliveryService.verifyDeliveryOtp({
         taskId: req.params.id,
         otp: parsed.data.otp,
-        verifiedByUserId: req.user?.id,
+        verifiedByUserId: actor.userId,
+        vendorId: actor.vendorId,
+        riderId: actor.riderId,
       });
 
       if (!result.success) {

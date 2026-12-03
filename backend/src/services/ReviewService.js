@@ -143,8 +143,13 @@ class ReviewService {
     }
 
     // Verify vendor staff authorization
-    const isVendorStaff = userContext.vendorId === review.vendorId;
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+    const hasScopedMembership =
+      Array.isArray(userContext.vendorScopes) &&
+      userContext.vendorScopes.some((vs) => vs.vendorId === review.vendorId);
+    const isVendorStaff = userContext.vendorId === review.vendorId || hasScopedMembership;
+    const isAdmin =
+      Boolean(userContext.isCoreAdmin) ||
+      ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
     if (!isVendorStaff && !isAdmin) {
       throw new AppError('Unauthorized: Only authorized vendor staff can respond to this review', 403, ErrorCodes.FORBIDDEN);
     }

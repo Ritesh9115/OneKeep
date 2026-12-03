@@ -831,6 +831,7 @@ model ProductIdentifier {
   id               String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
   catalogVariantId String?  @map("catalog_variant_id") @db.Uuid
   listingVariantId String?  @map("listing_variant_id") @db.Uuid
+  vendorId         String?  @map("vendor_id") @db.Uuid
   idType           String   @map("id_type") @db.VarChar(30)
   idValue          String   @map("id_value") @db.VarChar(100)
   isPrimary        Boolean  @default(false) @map("is_primary")
@@ -843,6 +844,7 @@ model ProductIdentifier {
   @@index([idType, idValue])
   @@index([catalogVariantId])
   @@index([listingVariantId])
+  @@index([vendorId])
   @@map("product_identifiers")
 }
 

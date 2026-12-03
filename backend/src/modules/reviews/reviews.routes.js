@@ -5,20 +5,17 @@
 const express = require('express');
 const ReviewController = require('./reviews.controller');
 const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
-const { requireActiveUser, requireRole } = require('../../middleware/auth/authorize');
+const {
+  requireActiveUser,
+  requireVendorScope,
+  requireVendorRole,
+} = require('../../middleware/auth/authorize');
 const { generalRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/redisRateLimiter');
 
 const controller = new ReviewController();
 const router = express.Router();
 
-const VENDOR_RESPONDER_ROLES = [
-  'VENDOR_OWNER',
-  'VENDOR_MANAGER',
-  'BRANCH_STAFF',
-  'ADMIN',
-  'SUPER_ADMIN',
-  'DISTRICT_ADMIN',
-];
+const VENDOR_RESPONDER_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF'];
 
 // Public / Authenticated Discovery
 // API-REV-02: List reviews for vendor or listing
@@ -61,7 +58,8 @@ router.post(
   '/:id/responses',
   authenticate,
   requireActiveUser,
-  requireRole(VENDOR_RESPONDER_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_RESPONDER_ROLES),
   sensitiveActionRateLimiter,
   controller.createResponse
 );

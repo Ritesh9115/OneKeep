@@ -1,0 +1,241 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAuth } from './AuthContext';
+import { vendorService } from '../services/api/vendorService';
+import { branchService } from '../services/api/branchService';
+import { setVendorScopeHeaders } from '../services/api/apiClient';
+
+const VendorContext = createContext(null);
+
+export function isScopeVerifiedActive(scope) {
+  if (!scope) return false;
+  return (
+    scope.vendorStatus === 'ACTIVE' &&
+    Boolean(
+      scope.isVerified ||
+        scope.verificationStatus === 'VERIFIED' ||
+        scope.verificationStatus === 'APPROVED'
+    )
+  );
+}
+
+export function VendorProvider({ children }) {
+  const queryClient = useQueryClient();
+  const { user, isAuthenticated, ssoTargetVendorId } = useAuth();
+
+  const [selectedVendorId, setSelectedVendorId] = useState(null);
+  const [selectedBranchId, setSelectedBranchId] = useState(null);
+
+  const vendorScopes = useMemo(() => {
+    return Array.isArray(user?.vendorScopes) ? user.vendorScopes : [];
+  }, [user]);
+
+  const verifiedVendorScopes = useMemo(
+    () => vendorScopes.filter(isScopeVerifiedActive),
+    [vendorScopes]
+  );
+
+  const applicationsQuery = useQuery({
+    queryKey: ['my-vendor-applications', user?.id || null],
+    queryFn: ({ signal }) => vendorService.listMyApplications({ signal }),
+    enabled: isAuthenticated,
+    staleTime: 30_000,
+  });
+
+  const applications = useMemo(
+    () => (Array.isArray(applicationsQuery.data) ? applicationsQuery.data : []),
+    [applicationsQuery.data]
+  );
+
+  const pendingApplications = useMemo(
+    () => applications.filter((app) => !app.isApproved),
+    [applications]
+  );
+
+  // Determine authoritative activeVendorId
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setSelectedVendorId(null);
+      setSelectedBranchId(null);
+      setVendorScopeHeaders({ vendorId: null, branchId: null });
+      return;
+    }
+
+    if (selectedVendorId && verifiedVendorScopes.some((s) => s.vendorId === selectedVendorId)) {
+      return;
+    }
+
+    if (ssoTargetVendorId && verifiedVendorScopes.some((s) => s.vendorId === ssoTargetVendorId)) {
+      setSelectedVendorId(ssoTargetVendorId);
+      return;
+    }
+
+    if (verifiedVendorScopes.length === 1) {
+      setSelectedVendorId(verifiedVendorScopes[0].vendorId);
+      return;
+    }
+
+    // Multiple verified stores: require explicit user selection (never silently guess)
+    setSelectedVendorId(null);
+    setSelectedBranchId(null);
+  }, [isAuthenticated, verifiedVendorScopes, selectedVendorId, ssoTargetVendorId]);
+
+  const activeVendorScope = useMemo(
+    () => verifiedVendorScopes.find((s) => s.vendorId === selectedVendorId) || null,
+    [verifiedVendorScopes, selectedVendorId]
+  );
+
+  const branchesQuery = useQuery({
+    queryKey: ['vendor-branches', activeVendorScope?.vendorId || null],
+    queryFn: ({ signal }) => branchService.listVendorBranches(activeVendorScope.vendorId, { signal }),
+    enabled: Boolean(isAuthenticated && activeVendorScope?.vendorId),
+    staleTime: 30_000,
+  });
+
+  const availableBranches = useMemo(() => {
+    const rawBranches = Array.isArray(branchesQuery.data) ? branchesQuery.data : [];
+    if (!activeVendorScope) return [];
+    if (activeVendorScope.isAllBranches !== false) {
+      return rawBranches;
+    }
+    const allowedIds = new Set(activeVendorScope.branchIds || []);
+    return rawBranches.filter((b) => allowedIds.has(b.id));
+  }, [branchesQuery.data, activeVendorScope]);
+
+  // Determine authoritative activeBranchId
+  useEffect(() => {
+    if (!activeVendorScope) {
+      setSelectedBranchId(null);
+      setVendorScopeHeaders({ vendorId: null, branchId: null });
+      return;
+    }
+
+    let nextBranchId = selectedBranchId;
+    const branchValid =
+      (nextBranchId === 'ALL' && activeVendorScope.isAllBranches !== false) ||
+      availableBranches.some((b) => b.id === nextBranchId);
+
+    if (!branchValid) {
+      if (availableBranches.length > 0) {
+        const primary = availableBranches.find((b) => b.isPrimary) || availableBranches[0];
+        nextBranchId = primary.id;
+      } else {
+        nextBranchId = null;
+      }
+      setSelectedBranchId(nextBranchId);
+    }
+
+    setVendorScopeHeaders({
+      vendorId: activeVendorScope.vendorId,
+      branchId: nextBranchId && nextBranchId !== 'ALL' ? nextBranchId : null,
+    });
+  }, [activeVendorScope, availableBranches, selectedBranchId]);
+
+  const selectVendor = useCallback(
+    (nextVendorId) => {
+      const target = verifiedVendorScopes.find((s) => s.vendorId === nextVendorId);
+      if (!target) {
+        throw new Error('Unauthorized vendor selection');
+      }
+      if (target.vendorId === selectedVendorId) return;
+
+      // Clear previous store/branch caches to prevent cross-tenant data leakage
+      queryClient.removeQueries({
+        predicate: (q) => {
+          const key = q.queryKey?.[0];
+          return key !== 'my-vendor-applications' && key !== 'compliance-rules';
+        },
+      });
+
+      setSelectedVendorId(target.vendorId);
+      setSelectedBranchId(null);
+      setVendorScopeHeaders({ vendorId: target.vendorId, branchId: null });
+    },
+    [verifiedVendorScopes, selectedVendorId, queryClient]
+  );
+
+  const selectBranch = useCallback(
+    (nextBranchId) => {
+      if (!activeVendorScope) return;
+      if (nextBranchId === 'ALL') {
+        if (activeVendorScope.isAllBranches === false) {
+          throw new Error('Branch-scoped staff cannot select all branches');
+        }
+        setSelectedBranchId('ALL');
+        setVendorScopeHeaders({ vendorId: activeVendorScope.vendorId, branchId: null });
+      } else {
+        const allowed = availableBranches.some((b) => b.id === nextBranchId);
+        if (!allowed) {
+          throw new Error('Unauthorized branch selection');
+        }
+        setSelectedBranchId(nextBranchId);
+        setVendorScopeHeaders({ vendorId: activeVendorScope.vendorId, branchId: nextBranchId });
+      }
+
+      queryClient.invalidateQueries({
+        predicate: (q) => {
+          const key = q.queryKey?.[0];
+          return key !== 'my-vendor-applications' && key !== 'vendor-branches' && key !== 'compliance-rules';
+        },
+      });
+    },
+    [activeVendorScope, availableBranches, queryClient]
+  );
+
+  const activeBranch = useMemo(() => {
+    if (!selectedBranchId || selectedBranchId === 'ALL') return null;
+    return availableBranches.find((b) => b.id === selectedBranchId) || null;
+  }, [availableBranches, selectedBranchId]);
+
+  const requiresStoreSelection = Boolean(
+    isAuthenticated && verifiedVendorScopes.length > 1 && !activeVendorScope
+  );
+
+  const value = useMemo(
+    () => ({
+      vendorScopes,
+      verifiedVendorScopes,
+      activeVendorScope,
+      activeVendorId: activeVendorScope?.vendorId || null,
+      applications,
+      pendingApplications,
+      isApplicationsLoading: applicationsQuery.isLoading,
+      refetchApplications: applicationsQuery.refetch,
+      availableBranches,
+      isBranchesLoading: branchesQuery.isLoading,
+      refetchBranches: branchesQuery.refetch,
+      activeBranchId: selectedBranchId,
+      activeBranch,
+      requiresStoreSelection,
+      selectVendor,
+      selectBranch,
+    }),
+    [
+      vendorScopes,
+      verifiedVendorScopes,
+      activeVendorScope,
+      applications,
+      pendingApplications,
+      applicationsQuery.isLoading,
+      applicationsQuery.refetch,
+      availableBranches,
+      branchesQuery.isLoading,
+      branchesQuery.refetch,
+      selectedBranchId,
+      activeBranch,
+      requiresStoreSelection,
+      selectVendor,
+      selectBranch,
+    ]
+  );
+
+  return <VendorContext.Provider value={value}>{children}</VendorContext.Provider>;
+}
+
+export function useVendor() {
+  const ctx = useContext(VendorContext);
+  if (!ctx) {
+    throw new Error('useVendor must be used within VendorProvider');
+  }
+  return ctx;
+}

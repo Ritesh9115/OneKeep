@@ -354,7 +354,18 @@ class MediaRepository {
   /**
    * Retrieve media asset by ID with tenant authorization and signed URL generation.
    */
-  async getMediaAssetById(id, { requestingVendorId = null, isCoreAdmin = false } = {}) {
+  async getMediaAssetById(
+    id,
+    {
+      requestingVendorId = null,
+      authorizedVendorIds = [],
+      isAuthenticated = false,
+      enforceAuth = false,
+      userId = null,
+      aal = 'aal1',
+      isCoreAdmin = false,
+    } = {}
+  ) {
     const asset = await this.prisma.mediaAsset.findUnique({
       where: { id },
       include: {
@@ -366,11 +377,40 @@ class MediaRepository {
       throw new AppError(`Media asset not found: ${id}`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    const isPrivate = asset.s3Key.startsWith('private/');
+    const isPrivate =
+      Boolean(asset.s3Key && asset.s3Key.startsWith('private/')) ||
+      String(asset.visibility || '').toUpperCase() === 'PRIVATE';
 
-    // Tenant-level authorization check for private assets
-    if (isPrivate && requestingVendorId && asset.vendorId && asset.vendorId !== requestingVendorId && !isCoreAdmin) {
-      throw new AppError('Cross-vendor access to private media is prohibited', 403, ErrorCodes.FORBIDDEN);
+    // Strict authorization check for private assets (including KYC documents)
+    if (isPrivate) {
+      if (enforceAuth && !isAuthenticated && !userId && !isCoreAdmin) {
+        throw new AppError('Authentication required to access private media', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+
+      if (isCoreAdmin) {
+        if (enforceAuth && aal !== 'aal2') {
+          throw new AppError(
+            'Privileged admin access to private KYC media requires AAL2 MFA assurance',
+            403,
+            ErrorCodes.MFA_REQUIRED
+          );
+        }
+      } else {
+        const hasAuthorizedScope =
+          Boolean(asset.vendorId) &&
+          Array.isArray(authorizedVendorIds) &&
+          authorizedVendorIds.includes(asset.vendorId);
+        const matchesRequestingVendor =
+          Boolean(asset.vendorId && requestingVendorId && asset.vendorId === requestingVendorId) &&
+          (!Array.isArray(authorizedVendorIds) ||
+            authorizedVendorIds.length === 0 ||
+            authorizedVendorIds.includes(requestingVendorId));
+        const isUploader = Boolean(userId && asset.uploadedByUserId && asset.uploadedByUserId === userId);
+
+        if (!hasAuthorizedScope && !matchesRequestingVendor && !isUploader) {
+          throw new AppError('Cross-vendor access to private media is prohibited', 403, ErrorCodes.FORBIDDEN);
+        }
+      }
     }
 
     const serialized = MediaRepository.serializeMediaAsset(asset);

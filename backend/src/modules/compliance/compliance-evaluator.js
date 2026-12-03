@@ -8,6 +8,7 @@
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 const { AUTHORITATIVE_LEGAL_COMPLIANCE_MATRIX } = require('./authoritative-compliance-matrix');
+const { normalizeBusinessType } = require('./business-types');
 
 /**
  * Normalizes document type matching across common variations.
@@ -161,16 +162,16 @@ async function evaluateVendorCompliance({ vendorId, prismaClient }) {
 
   const activeMatrixRules = Array.from(ruleMap.values());
   const vendorType = (vendor.businessType || '').toUpperCase().trim();
+  const canonicalVendorType = normalizeBusinessType(vendorType);
 
   // Filter rules applicable to vendor's businessType, vertical or jurisdiction
   const applicableRules = activeMatrixRules.filter((rule) => {
     const ruleBusinessType = (rule.businessType || '').toUpperCase().trim();
+    const canonicalRuleType = ruleBusinessType === 'ALL' ? 'ALL' : normalizeBusinessType(ruleBusinessType);
     const typeMatches =
       ruleBusinessType === 'ALL' ||
       ruleBusinessType === vendorType ||
-      (vendorType === 'FOOD' && ruleBusinessType === 'RESTAURANT') ||
-      (vendorType === 'FOOD_AND_BEVERAGE' && ruleBusinessType === 'RESTAURANT') ||
-      (vendorType === 'COMMERCIAL' && ruleBusinessType === 'RETAIL');
+      canonicalRuleType === canonicalVendorType;
 
     if (!typeMatches) return false;
 
@@ -233,8 +234,8 @@ async function evaluateVendorCompliance({ vendorId, prismaClient }) {
   // 7. Determination Logic
   // Check statutory non-negotiable breaches (e.g. food without FSSAI, pharma without Drug License)
   const hasStatutoryBreach = missingDocuments.some((m) => {
-    if (['FOOD_AND_BEVERAGE', 'RESTAURANT', 'FOOD'].includes(vendorType) && m.includes('FSSAI')) return true;
-    if (['PHARMACY', 'HEALTHCARE', 'MEDICAL'].includes(vendorType) && m.includes('DRUG_LICENSE')) return true;
+    if ((canonicalVendorType === 'FOOD_BEVERAGE' || ['FOOD_AND_BEVERAGE', 'RESTAURANT', 'FOOD'].includes(vendorType)) && m.includes('FSSAI')) return true;
+    if ((canonicalVendorType === 'PHARMACY' || ['PHARMACY', 'HEALTHCARE', 'MEDICAL'].includes(vendorType)) && m.includes('DRUG_LICENSE')) return true;
     if (dbRules.some((r) => r.isMandatory && matchesDocumentType(m, r.requiredDocumentType))) return true;
     return false;
   });

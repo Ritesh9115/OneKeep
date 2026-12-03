@@ -51,11 +51,24 @@ class InventoryService {
     });
   }
 
-  async getVariantStockAcrossBranches({ listingVariantId, vendorId }) {
-    return this.inventoryRepo.getVariantStockAcrossBranches({
+  async getVariantStockAcrossBranches({ listingVariantId, vendorId, allowedBranchIds = null }) {
+    if (vendorId && typeof this.prisma?.listingVariant?.findFirst === 'function') {
+      const variant = await this.prisma.listingVariant.findFirst({
+        where: { id: listingVariantId },
+        include: { listing: { select: { vendorId: true } } },
+      });
+      if (variant && (variant.vendorId || variant.listing?.vendorId) && (variant.vendorId || variant.listing?.vendorId) !== vendorId) {
+        throw new AppError('Unauthorized: variant does not belong to requested vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
+    const result = await this.inventoryRepo.getVariantStockAcrossBranches({
       listingVariantId,
       vendorId,
     });
+    if (Array.isArray(allowedBranchIds) && Array.isArray(result?.branches)) {
+      result.branches = result.branches.filter((b) => allowedBranchIds.includes(b.branchId || b.branch?.id));
+    }
+    return result;
   }
 
   async getInventoryMovementHistory({ branchId, listingVariantId, movementType, startDate, endDate, limit, offset }) {
@@ -132,6 +145,10 @@ class InventoryService {
         performedByUserId,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -144,6 +161,10 @@ class InventoryService {
         reason,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -167,6 +188,10 @@ class InventoryService {
         items,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -179,6 +204,10 @@ class InventoryService {
         approvedByUserId,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -191,6 +220,10 @@ class InventoryService {
         rejectionReason,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -204,6 +237,10 @@ class InventoryService {
         cancellationReason,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -218,6 +255,10 @@ class InventoryService {
         carrier,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -231,6 +272,10 @@ class InventoryService {
         items,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -252,6 +297,14 @@ class InventoryService {
   // ==========================================
 
   async configurePos({ vendorId, branchId, providerName, syncMode, apiKey, webhookSecret, settingsJson, isActive }) {
+    if (vendorId && branchId && typeof this.prisma?.vendorBranch?.findFirst === 'function') {
+      const branch = await this.prisma.vendorBranch.findFirst({
+        where: { id: branchId, vendorId },
+      });
+      if (!branch) {
+        throw new AppError('Branch does not belong to the selected vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
     try {
       return await this.posRepo.createOrUpdateConfig({
         vendorId,
@@ -264,6 +317,10 @@ class InventoryService {
         isActive,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -297,8 +354,8 @@ class InventoryService {
     });
   }
 
-  async listPosSyncEvents({ configId, branchId, processingStatus, limit, offset }) {
-    return this.posRepo.listSyncEvents({ configId, branchId, processingStatus, limit, offset });
+  async listPosSyncEvents({ vendorId = null, configId, branchId, processingStatus, limit, offset }) {
+    return this.posRepo.listSyncEvents({ vendorId, configId, branchId, processingStatus, limit, offset });
   }
 
   // ==========================================
@@ -316,6 +373,10 @@ class InventoryService {
         userId,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -329,6 +390,10 @@ class InventoryService {
         confirmedByUserId,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -358,6 +423,10 @@ class InventoryService {
         notes,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }
@@ -372,6 +441,10 @@ class InventoryService {
         resolvedByUserId,
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      if (err?.message === 'Import job not found') {
+        throw new AppError('Import job not found', 404, ErrorCodes.NOT_FOUND);
+      }
       throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
     }
   }

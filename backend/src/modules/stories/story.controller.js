@@ -70,6 +70,8 @@ class StoryController {
       const story = await this.storyService.createStory({
         authorUserId: userId,
         ...parsed.data,
+        vendorScopes: req.auth?.vendorScopes || [],
+        isCoreAdmin: this._isCoreAdmin(req),
       });
 
       return res.status(201).json({
@@ -108,7 +110,7 @@ class StoryController {
       }
 
       const isCoreAdmin = this._isCoreAdmin(req);
-      await this.storyService.deleteStory(id, userId, isCoreAdmin);
+      await this.storyService.deleteStory(id, userId, isCoreAdmin, req.auth?.vendorScopes || []);
 
       return res.status(200).json({
         status: 'success',

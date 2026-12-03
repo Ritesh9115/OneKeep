@@ -49,7 +49,7 @@ router.get(
   '/metrics',
   authenticate,
   requireActiveUser,
-  requireRole(['CORE_ADMIN']),
+  requireRole('CORE_ADMIN'),
   generalRateLimiter,
   controller.getMetrics
 );
@@ -59,7 +59,7 @@ router.post(
   '/dead-letter/replay',
   authenticate,
   requireActiveUser,
-  requireRole(['CORE_ADMIN']),
+  requireRole('CORE_ADMIN'),
   generalRateLimiter,
   controller.replayDeadLetter
 );

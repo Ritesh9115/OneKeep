@@ -106,19 +106,36 @@ class PaymentController {
    */
   async handleWebhook(req, res, next) {
     try {
-      let gatewayProvider = req.body?.gatewayProvider;
+      const isCashfreeRoute = Boolean(req.path && req.path.toLowerCase().includes('cashfree'));
+      let gatewayProvider = isCashfreeRoute ? 'CASHFREE' : req.body?.gatewayProvider;
       let signature = null;
-      let timestamp = req.headers['x-webhook-timestamp'] || null;
+      const timestamp = req.headers['x-webhook-timestamp'] || req.headers['X-Webhook-Timestamp'] || null;
 
-      if (req.headers['x-webhook-signature']) {
-        gatewayProvider = gatewayProvider || 'CASHFREE';
-        signature = req.headers['x-webhook-signature'];
+      if (isCashfreeRoute || req.headers['x-webhook-signature'] || req.headers['X-Webhook-Signature']) {
+        gatewayProvider = isCashfreeRoute ? 'CASHFREE' : (gatewayProvider || 'CASHFREE');
+        signature = req.headers['x-webhook-signature'] || req.headers['X-Webhook-Signature'] || null;
       } else if (req.headers['x-razorpay-signature']) {
         gatewayProvider = gatewayProvider || 'RAZORPAY';
         signature = req.headers['x-razorpay-signature'];
       } else if (req.headers['stripe-signature']) {
         gatewayProvider = gatewayProvider || 'STRIPE';
         signature = req.headers['stripe-signature'];
+      }
+
+      if (!req.rawBody || !signature) {
+        throw new AppError(
+          'Missing webhook signature or raw request body',
+          401,
+          ErrorCodes.UNAUTHORIZED
+        );
+      }
+
+      if ((gatewayProvider || '').toUpperCase() === 'CASHFREE' && !timestamp) {
+        throw new AppError(
+          'Missing Cashfree webhook timestamp header (x-webhook-timestamp)',
+          401,
+          ErrorCodes.UNAUTHORIZED
+        );
       }
 
       const eventId =
@@ -149,6 +166,7 @@ class PaymentController {
         timestamp,
         headers: req.headers,
         reservationIds: req.body?.reservationIds || [],
+        requireSignature: true,
       });
 
       return res.status(200).json({
@@ -186,9 +204,13 @@ class PaymentController {
    */
   async onboardVendorForEasySplit(req, res, next) {
     try {
-      const { vendorId, name, email, phone, bankAccount, ifsc, upiId, scheduleOption } = req.body;
+      const { vendorId: bodyVendorId, name, email, phone, bankAccount, ifsc, upiId, scheduleOption } = req.body;
+      const vendorId = req.auth?.isCoreAdmin ? (bodyVendorId || req.vendorScopeId) : req.vendorScopeId;
       if (!vendorId) {
         throw new AppError('vendorId is required', 400, ErrorCodes.BAD_REQUEST);
+      }
+      if (!req.auth?.isCoreAdmin && bodyVendorId && bodyVendorId !== vendorId) {
+        throw new AppError('Unauthorized: cannot onboard another vendor for Easy Split', 403, ErrorCodes.FORBIDDEN);
       }
 
       const result = await this.service.onboardVendorForEasySplit({
@@ -303,7 +325,12 @@ class PaymentController {
    */
   async listDisputes(req, res, next) {
     try {
-      const vendorId = req.query.vendorId || req.headers['x-vendor-id'] || null;
+      const vendorId = req.auth?.isCoreAdmin
+        ? (req.query.vendorId || req.headers['x-vendor-id'] || null)
+        : req.vendorScopeId;
+      if (!req.auth?.isCoreAdmin && !vendorId) {
+        throw new AppError('Vendor context required to list payment disputes', 403, ErrorCodes.FORBIDDEN);
+      }
       const status = req.query.status || null;
       const limit = parseInt(req.query.limit || '20', 10);
       const offset = parseInt(req.query.offset || '0', 10);

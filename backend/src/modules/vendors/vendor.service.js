@@ -49,6 +49,24 @@ class VendorService {
   }
 
   /**
+   * List vendor applications for CORE_ADMIN KYC queue
+   */
+  async listAdminVendorApplications(options = {}) {
+    return this.vendorRepo.listAdminVendorApplications(options);
+  }
+
+  /**
+   * Get detailed vendor application for CORE_ADMIN KYC review
+   */
+  async getAdminVendorApplication(vendorId) {
+    const application = await this.vendorRepo.getAdminVendorApplicationById(vendorId);
+    if (!application) {
+      throw new AppError('Vendor application not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    return application;
+  }
+
+  /**
    * List active public customer-facing storefronts
    */
   async listPublicVendors(options = {}) {
@@ -91,8 +109,8 @@ class VendorService {
   /**
    * Update vendor business profile
    */
-  async updateVendorProfile(vendorId, data, actorUserId) {
-    return this.vendorRepo.updateVendorProfile(vendorId, data, actorUserId);
+  async updateVendorProfile(vendorId, data, actorUserId, options = {}) {
+    return this.vendorRepo.updateVendorProfile(vendorId, data, actorUserId, options);
   }
 
   /**
@@ -165,15 +183,15 @@ class VendorService {
   /**
    * Revoke a staff invitation
    */
-  async revokeStaffInvite({ membershipId, revokedByUserId }) {
-    return this.vendorRepo.revokeStaffInvite({ membershipId, revokedByUserId });
+  async revokeStaffInvite({ membershipId, vendorId = null, revokedByUserId }) {
+    return this.vendorRepo.revokeStaffInvite({ membershipId, vendorId, revokedByUserId });
   }
 
   /**
    * Remove a staff member
    */
-  async removeStaffMember({ membershipId, removedByUserId }) {
-    return this.vendorRepo.removeStaffMember({ membershipId, removedByUserId });
+  async removeStaffMember({ membershipId, vendorId = null, removedByUserId }) {
+    return this.vendorRepo.removeStaffMember({ membershipId, vendorId, removedByUserId });
   }
 
   /**

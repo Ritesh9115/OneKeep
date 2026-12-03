@@ -185,10 +185,12 @@ class UserRepository {
           vendorId: vm.vendorId,
           vendorCode: vm.vendor.slug,
           vendorName: vm.vendor.tradeName,
+          businessType: vm.vendor.businessType || 'RETAIL',
           vendorStatus: vm.vendor.status,
           verificationStatus: vm.vendor.verificationStatus,
           isVerified: Boolean(vm.vendor.isVerified),
           vendorRole: vm.vendorRole.roleCode,
+          isOwnerRole: Boolean(vm.vendorRole.isOwnerRole),
           isAllBranches: vm.isAllBranches,
           branchIds,
           permissions: vendorPermissions,
@@ -360,6 +362,7 @@ class UserRepository {
                       'slug', v.slug,
                       'tradeName', v.trade_name,
                       'legalName', v.legal_name,
+                      'businessType', v.business_type,
                       'status', v.status,
                       'verificationStatus', v.verification_status,
                       'isVerified', v.is_verified
@@ -368,6 +371,7 @@ class UserRepository {
                       'id', vr.id,
                       'roleCode', vr.role_code,
                       'name', vr.name,
+                      'isOwnerRole', vr.is_owner_role,
                       'isActive', vr.is_active,
                       'permissions', COALESCE((
                         SELECT jsonb_agg(
@@ -530,6 +534,7 @@ class UserRepository {
                       'slug', v.slug,
                       'tradeName', v.trade_name,
                       'legalName', v.legal_name,
+                      'businessType', v.business_type,
                       'status', v.status,
                       'verificationStatus', v.verification_status,
                       'isVerified', v.is_verified
@@ -538,6 +543,7 @@ class UserRepository {
                       'id', vr.id,
                       'roleCode', vr.role_code,
                       'name', vr.name,
+                      'isOwnerRole', vr.is_owner_role,
                       'isActive', vr.is_active,
                       'permissions', COALESCE((
                         SELECT jsonb_agg(

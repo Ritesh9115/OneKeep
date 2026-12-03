@@ -5,20 +5,91 @@
 const express = require('express');
 const DeliveryController = require('./delivery.controller');
 const { authenticate } = require('../../middleware/auth/authenticate');
-const { requireActiveUser, requireRole } = require('../../middleware/auth/authorize');
+const {
+  requireActiveUser,
+  requireRole,
+  matchesVendorRole,
+  resolveVendorContext,
+} = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const router = express.Router();
 const controller = new DeliveryController();
 
+/**
+ * Authorize rider assignment for CORE_ADMIN, DISTRICT_ADMIN, or verified vendor owner/manager.
+ */
+function requireDispatcherOrVendorManager(req, res, next) {
+  try {
+    if (!req.auth || !req.auth.userId) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'AUTH_REQUIRED', message: 'Authentication required' },
+      });
+    }
+    const platformRoles = Array.isArray(req.auth.roles) ? req.auth.roles : [];
+    if (req.auth.isCoreAdmin || req.auth.isDistrictAdmin || platformRoles.includes('CORE_ADMIN') || platformRoles.includes('DISTRICT_ADMIN')) {
+      return next();
+    }
+    const scope = resolveVendorContext(req, { allowImplicitSingleVendor: true });
+    if (!matchesVendorRole(scope.vendorRole, ['VENDOR_OWNER', 'VENDOR_MANAGER'])) {
+      const AppError = require('../../shared/errors/AppError');
+      const { ErrorCodes } = require('../../shared/errors/constants');
+      return next(new AppError('Access denied: requires VENDOR_OWNER, VENDOR_MANAGER, or platform dispatcher role', 403, ErrorCodes.FORBIDDEN));
+    }
+    req.vendorScope = scope;
+    req.vendorScopeId = scope.vendorId;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * Authorize delivery operations for CORE_ADMIN, DISTRICT_ADMIN, assigned riders (DELIVERY_AGENT/RIDER),
+ * or verified vendor members (VENDOR_OWNER, VENDOR_MANAGER, VENDOR_STAFF).
+ */
+function requireDeliveryActor(req, res, next) {
+  try {
+    if (!req.auth || !req.auth.userId) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'AUTH_REQUIRED', message: 'Authentication required' },
+      });
+    }
+    const platformRoles = Array.isArray(req.auth.roles) ? req.auth.roles : [];
+    if (
+      req.auth.isCoreAdmin ||
+      req.auth.isDistrictAdmin ||
+      platformRoles.includes('CORE_ADMIN') ||
+      platformRoles.includes('DISTRICT_ADMIN') ||
+      platformRoles.includes('DELIVERY_AGENT') ||
+      platformRoles.includes('RIDER')
+    ) {
+      return next();
+    }
+    const scope = resolveVendorContext(req, { allowImplicitSingleVendor: true });
+    if (!matchesVendorRole(scope.vendorRole, ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF'])) {
+      const AppError = require('../../shared/errors/AppError');
+      const { ErrorCodes } = require('../../shared/errors/constants');
+      return next(new AppError('Access denied: requires delivery agent, vendor member, or dispatcher role', 403, ErrorCodes.FORBIDDEN));
+    }
+    req.vendorScope = scope;
+    req.vendorScopeId = scope.vendorId;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
 // 1. Task Management
-router.post('/tasks/dispatch', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.dispatchTask);
-router.get('/tasks', authenticate, requireActiveUser, controller.listTasks);
-router.get('/tasks/:id', authenticate, requireActiveUser, controller.getTask);
-router.post('/tasks/:id/assign', authenticate, requireActiveUser, requireRole('ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN', 'VENDOR_OWNER', 'VENDOR_MANAGER'), sensitiveActionRateLimiter, controller.assignRider);
-router.patch('/tasks/:id/status', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.updateTaskStatus);
-router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.verifyOtp);
-router.post('/tasks/:id/pod-qr', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.generatePodQr);
+router.post('/tasks/dispatch', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.dispatchTask);
+router.get('/tasks', authenticate, requireActiveUser, requireDeliveryActor, controller.listTasks);
+router.get('/tasks/:id', authenticate, requireActiveUser, requireDeliveryActor, controller.getTask);
+router.post('/tasks/:id/assign', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.assignRider);
+router.patch('/tasks/:id/status', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.updateTaskStatus);
+router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.verifyOtp);
+router.post('/tasks/:id/pod-qr', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.generatePodQr);
 
 // 1b. Rider Availability & Location
 router.post('/rider/availability', authenticate, requireActiveUser, controller.updateRiderAvailability);
@@ -32,7 +103,7 @@ router.post('/webhooks/:carrier', controller.handleCarrierWebhook);
 
 // 4. Delivery Fee Rules (Admin Only for Global Rules)
 router.get('/fee-rules', authenticate, requireActiveUser, controller.listFeeRules);
-router.post('/fee-rules', authenticate, requireActiveUser, requireRole('ADMIN', 'SUPER_ADMIN'), sensitiveActionRateLimiter, controller.createFeeRule);
+router.post('/fee-rules', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), sensitiveActionRateLimiter, controller.createFeeRule);
 
 // 5. PostGIS Geospatial Delivery Fee Quote
 router.post('/quote', generalRateLimiter, controller.getDeliveryQuote);

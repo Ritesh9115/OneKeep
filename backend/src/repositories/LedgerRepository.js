@@ -5,13 +5,14 @@
 
 const { Prisma } = require('@prisma/client');
 const crypto = require('crypto');
+const { prisma: defaultPrisma } = require('../infrastructure/prisma/client');
 
 class LedgerRepository {
   /**
-   * @param {import('@prisma/client').PrismaClient} prisma
+   * @param {import('@prisma/client').PrismaClient} [prisma]
    */
-  constructor(prisma) {
-    this.prisma = prisma;
+  constructor(prisma = null) {
+    this.prisma = prisma || defaultPrisma;
   }
 
   /**

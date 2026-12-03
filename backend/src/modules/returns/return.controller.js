@@ -74,12 +74,30 @@ class ReturnController {
     }
   }
 
+  _resolveVerifiedVendorId(req, bodyOverride = null) {
+    if (req.auth?.isCoreAdmin) {
+      return req.vendorScopeId || bodyOverride || req.query.vendorId || req.headers['x-vendor-id'] || null;
+    }
+    if (req.vendorScopeId) return req.vendorScopeId;
+    const scopes = Array.isArray(req.auth?.vendorScopes) ? req.auth.vendorScopes : [];
+    const candidate = bodyOverride || req.query.vendorId || req.headers['x-vendor-id'] || null;
+    if (candidate) {
+      const matched = scopes.find((vs) => vs.vendorId === candidate);
+      if (!matched) {
+        throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      return matched.vendorId;
+    }
+    if (scopes.length === 1) return scopes[0].vendorId;
+    return null;
+  }
+
   /**
    * API-FIN-03: Vendor lists return requests
    */
   async listVendorReturns(req, res, next) {
     try {
-      const vendorId = req.query.vendorId || req.headers['x-vendor-id'];
+      const vendorId = this._resolveVerifiedVendorId(req);
       if (!vendorId) {
         throw new AppError('vendorId is required via query parameter or x-vendor-id header', 400, ErrorCodes.VALIDATION_ERROR);
       }
@@ -112,8 +130,8 @@ class ReturnController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const vendorId = req.body.vendorId || req.headers['x-vendor-id'];
-      if (!vendorId) {
+      const vendorId = this._resolveVerifiedVendorId(req, req.body.vendorId);
+      if (!vendorId && !req.auth?.isCoreAdmin) {
         throw new AppError('vendorId is required via request body or x-vendor-id header', 400, ErrorCodes.VALIDATION_ERROR);
       }
 

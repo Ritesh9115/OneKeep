@@ -28,9 +28,20 @@ class StoryService {
     category = 'general',
     visibility = 'PUBLIC',
     durationHours = 24,
+    vendorScopes = [],
+    isCoreAdmin = false,
   }) {
     if (!authorUserId) {
       throw AppError.unauthorized('Authentication required to create a story');
+    }
+
+    if (authorVendorId && !isCoreAdmin) {
+      const hasVendorScope =
+        Array.isArray(vendorScopes) &&
+        vendorScopes.some((vs) => vs.vendorId === authorVendorId);
+      if (!hasVendorScope) {
+        throw AppError.forbidden('Unauthorized: You cannot publish stories on behalf of this vendor');
+      }
     }
 
     const expiresAt = new Date(Date.now() + durationHours * 60 * 60 * 1000);
@@ -109,14 +120,14 @@ class StoryService {
   }
 
   /**
-   * Delete a story (owner or CORE_ADMIN only)
+   * Delete a story (owner, authorized vendor member, or CORE_ADMIN only)
    */
-  async deleteStory(storyId, actorUserId, isCoreAdmin = false) {
+  async deleteStory(storyId, actorUserId, isCoreAdmin = false, vendorScopes = []) {
     if (!actorUserId) {
       throw AppError.unauthorized('Authentication required to delete a story');
     }
 
-    return this.storyRepo.deleteStory(storyId, actorUserId, isCoreAdmin);
+    return this.storyRepo.deleteStory(storyId, actorUserId, isCoreAdmin, vendorScopes);
   }
 }
 

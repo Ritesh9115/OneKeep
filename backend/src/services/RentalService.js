@@ -249,8 +249,8 @@ class RentalService {
     }
 
     const isCustomer = userContext.userId === booking.customerId;
-    const isVendorStaff = userContext.vendorId === booking.vendorId;
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+    const isVendorStaff = Boolean(userContext.vendorId && userContext.vendorId === booking.vendorId);
+    const isAdmin = Boolean(userContext.isCoreAdmin) || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
 
     if (!isCustomer && !isVendorStaff && !isAdmin) {
       throw new AppError('Unauthorized: You do not have permission to view this booking', 403, ErrorCodes.FORBIDDEN);
@@ -272,8 +272,8 @@ class RentalService {
       throw new AppError(`Rental booking ${bookingId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    const isVendorStaff = userContext.vendorId === booking.vendorId;
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+    const isVendorStaff = Boolean(userContext.vendorId && userContext.vendorId === booking.vendorId);
+    const isAdmin = Boolean(userContext.isCoreAdmin) || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
     if (!isVendorStaff && !isAdmin) {
       throw new AppError('Unauthorized: Only authorized vendor or platform staff can record inspections', 403, ErrorCodes.FORBIDDEN);
     }
@@ -332,8 +332,8 @@ class RentalService {
       throw new AppError(`Rental deposit ${depositId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    const isVendorStaff = userContext.vendorId === deposit.vendorId;
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+    const isVendorStaff = Boolean(userContext.vendorId && userContext.vendorId === deposit.vendorId);
+    const isAdmin = Boolean(userContext.isCoreAdmin) || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
     if (!isVendorStaff && !isAdmin) {
       throw new AppError('Unauthorized: Only authorized vendor or platform staff can settle deposits', 403, ErrorCodes.FORBIDDEN);
     }

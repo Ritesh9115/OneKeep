@@ -348,7 +348,7 @@ class StoryRepository {
   /**
    * Soft delete story with ownership / admin authorization
    */
-  async deleteStory(id, actorUserId, isCoreAdmin = false) {
+  async deleteStory(id, actorUserId, isCoreAdmin = false, vendorScopes = []) {
     const story = await this.prisma.story.findUnique({
       where: { id },
     });
@@ -357,7 +357,13 @@ class StoryRepository {
       throw AppError.notFound('Story not found');
     }
 
-    if (story.authorUserId !== actorUserId && !isCoreAdmin) {
+    const isAuthorizedVendorMember = Boolean(
+      story.authorVendorId &&
+      Array.isArray(vendorScopes) &&
+      vendorScopes.some((vs) => vs.vendorId === story.authorVendorId)
+    );
+
+    if (story.authorUserId !== actorUserId && !isCoreAdmin && !isAuthorizedVendorMember) {
       throw AppError.forbidden('You are not authorized to delete this story');
     }
 

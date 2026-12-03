@@ -263,8 +263,8 @@ class ServiceBookingService {
 
     // Role and tenant authorization
     const isCustomer = userContext.userId === booking.customerId;
-    const isVendorStaff = userContext.vendorId === booking.vendorId;
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+    const isVendorStaff = Boolean(userContext.vendorId && userContext.vendorId === booking.vendorId);
+    const isAdmin = Boolean(userContext.isCoreAdmin) || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
 
     if (!isCustomer && !isVendorStaff && !isAdmin) {
       throw new AppError('Unauthorized: You do not have permission to modify this booking', 403, ErrorCodes.FORBIDDEN);

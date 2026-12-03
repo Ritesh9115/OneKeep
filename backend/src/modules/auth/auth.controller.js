@@ -340,13 +340,52 @@ class AuthController {
    */
   ssoHandoff = async (req, res, next) => {
     try {
-      const { targetPortal } = req.body || {};
+      const { targetPortal, mode } = req.body || {};
       const result = await this.authService.issuePortalSsoHandoff({
         userId: req.auth.userId,
         targetPortal,
         sessionId: req.auth.sessionId,
+        allowOnboarding: String(mode || '').toUpperCase() === 'ONBOARDING',
       });
       return sendSuccess(res, result, 200, { message: 'Portal SSO handoff authorized' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/sso-exchange
+   */
+  ssoExchange = async (req, res, next) => {
+    try {
+      const { token, targetPortal, deviceType, deviceLabel } = req.body || {};
+      const cookieData = readRefreshCookie(req);
+      const callerUserId = req.auth?.userId || cookieData?.userId || null;
+
+      const result = await this.authService.exchangePortalSsoHandoff({
+        token,
+        targetPortal: targetPortal || 'VENDOR',
+        callerUserId,
+        cookieRefreshData: cookieData,
+        deviceType: deviceType || 'WEB',
+        deviceLabel: deviceLabel || null,
+        userAgent: req.headers['user-agent'] || null,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+      });
+
+      const resolvedSessionId = result?.session?.id || result?.session?.sessionId;
+      if (result?._refreshToken && resolvedSessionId && result?.user?.id) {
+        setRefreshCookie(req, res, {
+          sessionId: resolvedSessionId,
+          refreshToken: result._refreshToken,
+          userId: result.user.id,
+          expiresAt: result.session.expiresAt,
+        });
+      }
+
+      return sendSuccess(res, stripInternalAuthFields(result), 200, {
+        message: 'Portal SSO session established',
+      });
     } catch (err) {
       return next(err);
     }

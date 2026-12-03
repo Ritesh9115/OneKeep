@@ -24,6 +24,28 @@ class SubscriptionController {
     this.getEntitlements = this.getEntitlements.bind(this);
   }
 
+  _buildUserContext(req) {
+    const isCoreAdmin = Boolean(req.auth?.isCoreAdmin || req.user?.isCoreAdmin);
+    let vendorId = null;
+    if (isCoreAdmin) {
+      vendorId = req.vendorScopeId || req.body?.vendorId || req.query?.vendorId || req.headers?.['x-vendor-id'] || null;
+    } else if (req.auth) {
+      vendorId = req.vendorScopeId || req.vendorScope?.vendorId || null;
+    } else {
+      vendorId = req.user?.vendorId || req.body?.vendorId || null;
+    }
+    const role = isCoreAdmin
+      ? 'CORE_ADMIN'
+      : (req.vendorScope?.vendorRole || req.user?.role || (req.auth?.roles || [])[0] || null);
+
+    return {
+      userId: req.auth?.userId || req.user?.id || null,
+      vendorId,
+      role,
+      isCoreAdmin,
+    };
+  }
+
   /**
    * GET /api/v1/subscriptions/plans (API-SUB-01)
    */
@@ -68,11 +90,10 @@ class SubscriptionController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const subscription = await this.subscriptionService.subscribeVendor(parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId || req.body.vendorId,
-        role: req.user?.role,
-      });
+      const subscription = await this.subscriptionService.subscribeVendor(
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(201).json(formatSuccessResponse(subscription, req.id));
     } catch (err) {
@@ -95,11 +116,11 @@ class SubscriptionController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const updated = await this.subscriptionService.updateVendorSubscription(req.params.id, parsed.data, {
-        userId: req.user?.id,
-        vendorId: req.user?.vendorId,
-        role: req.user?.role,
-      });
+      const updated = await this.subscriptionService.updateVendorSubscription(
+        req.params.id,
+        parsed.data,
+        this._buildUserContext(req)
+      );
 
       return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
@@ -112,7 +133,8 @@ class SubscriptionController {
    */
   async getEntitlements(req, res, next) {
     try {
-      const vendorId = req.user?.vendorId || req.query.vendorId;
+      const ctx = this._buildUserContext(req);
+      const vendorId = ctx.vendorId || req.query.vendorId;
       if (!vendorId) {
         throw new AppError('vendorId is required', 400, ErrorCodes.VALIDATION_ERROR);
       }

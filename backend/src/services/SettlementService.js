@@ -319,16 +319,19 @@ class SettlementService {
   }
 
   /**
-   * List settlement batches
+   * List settlement batches (scoped to vendorId when invoked by a vendor)
    */
-  async listSettlementBatches({ limit = 20, offset = 0 } = {}) {
+  async listSettlementBatches({ vendorId = null, limit = 20, offset = 0 } = {}) {
+    const where = vendorId ? { payoutRequests: { some: { vendorId } } } : {};
     const [items, total] = await Promise.all([
       this.prisma.settlementBatch.findMany({
+        where,
         take: limit,
         skip: offset,
         orderBy: { createdAt: 'desc' },
         include: {
           payoutRequests: {
+            ...(vendorId ? { where: { vendorId } } : {}),
             select: {
               id: true,
               payoutNumber: true,
@@ -339,20 +342,21 @@ class SettlementService {
           },
         },
       }),
-      this.prisma.settlementBatch.count(),
+      this.prisma.settlementBatch.count({ where }),
     ]);
 
     return { items, total };
   }
 
   /**
-   * Get settlement batch by ID
+   * Get settlement batch by ID (enforces vendor tenant isolation when vendorId is provided)
    */
-  async getSettlementBatchById(batchId) {
+  async getSettlementBatchById(batchId, { vendorId = null } = {}) {
     const batch = await this.prisma.settlementBatch.findUnique({
       where: { id: batchId },
       include: {
         payoutRequests: {
+          ...(vendorId ? { where: { vendorId } } : {}),
           include: {
             payoutAccount: {
               select: {
@@ -373,7 +377,7 @@ class SettlementService {
       },
     });
 
-    if (!batch) {
+    if (!batch || (vendorId && (!batch.payoutRequests || batch.payoutRequests.length === 0))) {
       throw new AppError(`Settlement batch ${batchId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 

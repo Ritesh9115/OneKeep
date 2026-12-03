@@ -65,9 +65,18 @@ class MediaController {
   async getAsset(req, res, next) {
     try {
       const { assetId } = req.params;
-      const isCoreAdmin = (req.user?.roles || []).some((r) => r.roleCode === 'CORE_ADMIN');
+      const isCoreAdmin = Boolean(
+        req.auth?.isCoreAdmin || (req.user?.roles || []).some((r) => r.roleCode === 'CORE_ADMIN')
+      );
+      const authorizedVendorIds = (req.auth?.vendorScopes || []).map((vs) => vs.vendorId).filter(Boolean);
+      const headerVendorId = req.headers?.['x-vendor-id'] || null;
       const asset = await this.mediaService.getMediaAsset(assetId, {
-        requestingVendorId: req.vendorId || null,
+        requestingVendorId: req.vendorId || headerVendorId || null,
+        authorizedVendorIds,
+        isAuthenticated: Boolean(req.auth?.userId || req.user?.id),
+        enforceAuth: true,
+        userId: req.auth?.userId || req.user?.id || null,
+        aal: req.auth?.aal || 'aal1',
         isCoreAdmin,
       });
       return res.status(200).json({

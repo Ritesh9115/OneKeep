@@ -6,12 +6,14 @@ on:
       - main
       - 'fix/**'
       - 'feat/**'
+      - 'feature/**'
       - 'chore/**'
   pull_request:
     branches:
       - main
       - 'fix/**'
       - 'feat/**'
+      - 'feature/**'
       - 'chore/**'
   workflow_dispatch:
 

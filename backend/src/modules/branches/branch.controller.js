@@ -33,8 +33,16 @@ class BranchController {
 
   async getBranch(req, res, next) {
     try {
-      const isPublic = req.query.public === 'true' || !req.auth;
-      const branch = await this.service.getBranch(req.params.branchId, { isPublic });
+      const rawBranch = await this.service.getBranch(req.params.branchId, { isPublic: false });
+      const scopes = Array.isArray(req.auth?.vendorScopes) ? req.auth.vendorScopes : [];
+      const hasPrivateAccess = Boolean(
+        req.auth?.isCoreAdmin ||
+        (rawBranch && scopes.some((vs) => vs.vendorId === rawBranch.vendorId))
+      );
+      const isPublic = req.query.public === 'true' || !req.auth || !hasPrivateAccess;
+      const branch = isPublic
+        ? await this.service.getBranch(req.params.branchId, { isPublic: true })
+        : rawBranch;
       return res.status(200).json({ status: 'success', data: branch });
     } catch (err) {
       return next(err);

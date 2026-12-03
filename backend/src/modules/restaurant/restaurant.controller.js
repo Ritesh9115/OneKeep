@@ -51,6 +51,100 @@ class RestaurantController {
       .replace(/^-+|-+$/g, '');
   }
 
+  _resolveVendorScope(req) {
+    if (!req.auth) return null; // Direct unit tests without middleware
+    if (req.auth.isCoreAdmin) return { isCoreAdminOverride: true, vendorId: req.vendorScopeId || null, isAllBranches: true, branchIds: [] };
+    if (req.vendorScope) return req.vendorScope;
+    const scopes = Array.isArray(req.auth.vendorScopes) ? req.auth.vendorScopes : [];
+    const requested = req.vendorScopeId || req.headers?.['x-vendor-id'] || req.query?.vendorId || req.body?.vendorId || null;
+    if (requested) {
+      const matched = scopes.find((vs) => vs.vendorId === requested);
+      if (!matched) {
+        throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      return matched;
+    }
+    if (scopes.length === 1) return scopes[0];
+    throw new AppError('Vendor context required for restaurant operation', 403, ErrorCodes.FORBIDDEN);
+  }
+
+  async _assertEntityOwnership(req, { branchId = null, menuId = null, menuItemId = null, modifierGroupId = null, optionId = null, vendorOrderId = null, kotId = null } = {}) {
+    const scope = this._resolveVendorScope(req);
+    if (!scope || scope.isCoreAdminOverride) return;
+
+    const prisma = this.restaurantService?.restaurantRepo?.prisma;
+    if (!prisma) return;
+
+    let resolvedVendorId = null;
+    let resolvedBranchId = branchId;
+
+    if (branchId && typeof prisma.vendorBranch?.findUnique === 'function') {
+      const b = await prisma.vendorBranch.findUnique({ where: { id: branchId }, select: { vendorId: true } });
+      if (b) resolvedVendorId = b.vendorId;
+    } else if (menuId && typeof prisma.restaurantMenu?.findUnique === 'function') {
+      const m = await prisma.restaurantMenu.findUnique({
+        where: { id: menuId },
+        include: { branch: { select: { id: true, vendorId: true } } },
+      });
+      if (m?.branch) {
+        resolvedVendorId = m.branch.vendorId;
+        resolvedBranchId = m.branch.id;
+      }
+    } else if (menuItemId && typeof prisma.restaurantMenuItem?.findUnique === 'function') {
+      const item = await prisma.restaurantMenuItem.findUnique({
+        where: { id: menuItemId },
+        include: { menu: { include: { branch: { select: { id: true, vendorId: true } } } } },
+      });
+      if (item?.menu?.branch) {
+        resolvedVendorId = item.menu.branch.vendorId;
+        resolvedBranchId = item.menu.branch.id;
+      }
+    } else if (modifierGroupId && typeof prisma.menuItemModifier?.findUnique === 'function') {
+      const grp = await prisma.menuItemModifier.findUnique({
+        where: { id: modifierGroupId },
+        include: { menuItem: { include: { menu: { include: { branch: { select: { id: true, vendorId: true } } } } } } },
+      });
+      if (grp?.menuItem?.menu?.branch) {
+        resolvedVendorId = grp.menuItem.menu.branch.vendorId;
+        resolvedBranchId = grp.menuItem.menu.branch.id;
+      }
+    } else if (optionId && typeof prisma.modifierOption?.findUnique === 'function') {
+      const opt = await prisma.modifierOption.findUnique({
+        where: { id: optionId },
+        include: { modifierGroup: { include: { menuItem: { include: { menu: { include: { branch: { select: { id: true, vendorId: true } } } } } } } } },
+      });
+      if (opt?.modifierGroup?.menuItem?.menu?.branch) {
+        resolvedVendorId = opt.modifierGroup.menuItem.menu.branch.vendorId;
+        resolvedBranchId = opt.modifierGroup.menuItem.menu.branch.id;
+      }
+    } else if (vendorOrderId && typeof prisma.vendorOrder?.findUnique === 'function') {
+      const vo = await prisma.vendorOrder.findUnique({
+        where: { id: vendorOrderId },
+        select: { vendorId: true, branchId: true },
+      });
+      if (vo) {
+        resolvedVendorId = vo.vendorId;
+        resolvedBranchId = vo.branchId;
+      }
+    } else if (kotId && typeof prisma.kitchenOrderTicket?.findUnique === 'function') {
+      const kot = await prisma.kitchenOrderTicket.findUnique({
+        where: { id: kotId },
+        select: { vendorId: true, branchId: true },
+      });
+      if (kot) {
+        resolvedVendorId = kot.vendorId;
+        resolvedBranchId = kot.branchId;
+      }
+    }
+
+    if (resolvedVendorId && resolvedVendorId !== scope.vendorId) {
+      throw new AppError('Unauthorized: resource belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (resolvedBranchId && !scope.isAllBranches && !scope.branchIds?.includes(resolvedBranchId)) {
+      throw new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
+    }
+  }
+
   /**
    * POST /api/v1/restaurants/menus (API-RES-01)
    * Create digital restaurant menu for a specific branch
@@ -61,6 +155,8 @@ class RestaurantController {
       if (!parsed.success) {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
+
+      await this._assertEntityOwnership(req, { branchId: parsed.data.branchId });
 
       const slug = parsed.data.slug || `${this._generateSlug(parsed.data.menuName)}-${Date.now()}`;
       const menu = await this.restaurantService.createMenu({
@@ -130,6 +226,8 @@ class RestaurantController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      await this._assertEntityOwnership(req, { menuId: req.params.id });
+
       const item = await this.restaurantService.addMenuItem({
         menuId: req.params.id,
         ...parsed.data,
@@ -157,6 +255,8 @@ class RestaurantController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      await this._assertEntityOwnership(req, { menuItemId: req.params.id });
+
       const updated = await this.restaurantService.updateMenuItemAvailability(req.params.id, parsed.data);
       return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
@@ -179,6 +279,8 @@ class RestaurantController {
       if (!parsed.success) {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
+
+      await this._assertEntityOwnership(req, { menuItemId: req.params.id });
 
       const group = await this.restaurantService.addModifierGroup({
         menuItemId: req.params.id,
@@ -207,6 +309,8 @@ class RestaurantController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      await this._assertEntityOwnership(req, { modifierGroupId: req.params.id });
+
       const option = await this.restaurantService.addModifierOption({
         modifierGroupId: req.params.id,
         ...parsed.data,
@@ -234,6 +338,8 @@ class RestaurantController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      await this._assertEntityOwnership(req, { optionId: req.params.optionId });
+
       const updated = await this.restaurantService.updateModifierOptionAvailability(req.params.optionId, parsed.data);
       return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
@@ -256,6 +362,8 @@ class RestaurantController {
       if (!parsed.success) {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
+
+      await this._assertEntityOwnership(req, { vendorOrderId: req.params.suborderId });
 
       const result = await this.restaurantService.generateKitchenOrderTicket({
         vendorOrderId: req.params.suborderId,
@@ -308,11 +416,13 @@ class RestaurantController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
+      await this._assertEntityOwnership(req, { kotId: req.params.kotId });
+
       const result = await this.restaurantService.updateKotStatus({
         kotId: req.params.kotId,
         newStatus: parsed.data.newStatus,
         cancellationReason: parsed.data.cancellationReason,
-        changedByUserId: req.user?.id || null,
+        changedByUserId: req.auth?.userId || req.user?.id || null,
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));

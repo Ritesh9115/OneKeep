@@ -2,11 +2,17 @@ import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
+import { deliveryApi, setDeliveryAccessToken, clearDeliveryAccessToken } from '../services/api/deliveryApi';
 
 describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.stubEnv('VITE_DELIVERY_DEMO_MODE', 'true');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: {} }),
+    });
   });
 
   it('renders authentic Delivery Partner branding and verified rider identity', () => {
@@ -195,5 +201,21 @@ describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
     fireEvent.click(mapTabs[mapTabs.length - 1]);
 
     expect(screen.getAllByText(/Rider Offline:/i).length).toBeGreaterThan(0);
+  });
+
+  it('deliveryApi attaches Bearer token and rejects unauthenticated 401 responses without simulated QR fallback', async () => {
+    vi.stubEnv('VITE_DELIVERY_DEMO_MODE', 'false');
+    clearDeliveryAccessToken();
+    setDeliveryAccessToken('rider-jwt-123');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ message: 'Authentication required' }),
+    });
+
+    await expect(deliveryApi.generatePodQr('task-1')).rejects.toThrow(/Authentication required/);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer rider-jwt-123');
+    fetchMock.mockRestore();
+    clearDeliveryAccessToken();
   });
 });

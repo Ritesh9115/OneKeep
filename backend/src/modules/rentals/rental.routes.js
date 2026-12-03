@@ -5,35 +5,26 @@
 const express = require('express');
 const RentalController = require('./rental.controller');
 const { authenticate } = require('../../middleware/auth/authenticate');
-const { requireActiveUser, requireRole } = require('../../middleware/auth/authorize');
+const {
+  requireActiveUser,
+  requireVendorScope,
+  requireVendorRole,
+} = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const router = express.Router();
 const controller = new RentalController();
 
-// Roles definitions
-const VENDOR_STAFF_ROLES = [
-  'VENDOR_OWNER',
-  'VENDOR_MANAGER',
-  'BRANCH_STAFF',
-  'ADMIN',
-  'SUPER_ADMIN',
-  'DISTRICT_ADMIN',
-];
-const MANAGEMENT_ROLES = [
-  'VENDOR_OWNER',
-  'VENDOR_MANAGER',
-  'ADMIN',
-  'SUPER_ADMIN',
-  'DISTRICT_ADMIN',
-];
+const VENDOR_STAFF_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF'];
+const MANAGEMENT_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER'];
 
 // 1. Rental Offering Management
 router.post(
   '/offerings',
   authenticate,
   requireActiveUser,
-  requireRole(...MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.createOffering
 );
@@ -45,7 +36,8 @@ router.post(
   '/offerings/:id/assets',
   authenticate,
   requireActiveUser,
-  requireRole(...MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.registerAsset
 );
@@ -75,7 +67,8 @@ router.post(
   '/bookings/:id/inspections',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_STAFF_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_STAFF_ROLES),
   sensitiveActionRateLimiter,
   controller.recordInspection
 );
@@ -85,7 +78,8 @@ router.post(
   '/deposits/:id/settle',
   authenticate,
   requireActiveUser,
-  requireRole(...MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.settleDeposit
 );

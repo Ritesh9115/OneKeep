@@ -65,7 +65,10 @@ class PaymentService {
     if (gatewayProvider === 'CASHFREE') {
       const secret = process.env.CASHFREE_SECRET_KEY || process.env.CASHFREE_WEBHOOK_SECRET;
       if (!secret) {
-        return process.env.NODE_ENV !== 'production';
+        throw new Error('Cashfree webhook secret is not configured');
+      }
+      if (!rawBody) {
+        throw new Error('Missing Cashfree webhook raw body');
       }
       const effectiveTimestamp =
         timestamp || headers['x-webhook-timestamp'] || headers['X-Webhook-Timestamp'];

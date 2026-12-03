@@ -85,7 +85,7 @@ class MonetizationService {
    */
   async listVerifiedLeads(query = {}, userContext = {}) {
     const isVendorStaff = Boolean(userContext.vendorId);
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+    const isAdmin = Boolean(userContext.isCoreAdmin) || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
 
     if (!isVendorStaff && !isAdmin) {
       throw new AppError('Unauthorized: Access restricted to authorized vendor staff or admins', 403, ErrorCodes.FORBIDDEN);
@@ -124,7 +124,7 @@ class MonetizationService {
     }
 
     const isAuthorizedVendor = userContext.vendorId === lead.vendorId;
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isAdmin = Boolean(userContext.isCoreAdmin) || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
     if (!isAuthorizedVendor && !isAdmin) {
       throw new AppError('Unauthorized: You do not have permission to manage this lead', 403, ErrorCodes.FORBIDDEN);
     }
@@ -143,7 +143,15 @@ class MonetizationService {
    * Charge vendor for a verified lead with 1-to-1 idempotency (API-LED-04).
    */
   async chargeVerifiedLead(leadId, data = {}, userContext = {}) {
-    const isVendorAdmin = ['VENDOR_OWNER', 'ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isVendorAdmin = Boolean(userContext.isCoreAdmin) || [
+      'VENDOR_OWNER',
+      'OWNER',
+      'VENDOR_MANAGER',
+      'STORE_MANAGER',
+      'ADMIN',
+      'SUPER_ADMIN',
+      'CORE_ADMIN',
+    ].includes(userContext.role);
     if (!isVendorAdmin) {
       throw new AppError('Unauthorized: Only authorized admin or vendor owner can charge leads', 403, ErrorCodes.FORBIDDEN);
     }
@@ -188,7 +196,16 @@ class MonetizationService {
       throw new AppError('vendorId is required', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    const isVendorStaff = ['VENDOR_OWNER', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isVendorStaff = Boolean(userContext.isCoreAdmin) || [
+      'VENDOR_OWNER',
+      'OWNER',
+      'VENDOR_MANAGER',
+      'STORE_MANAGER',
+      'VENDOR_ADMIN',
+      'ADMIN',
+      'SUPER_ADMIN',
+      'CORE_ADMIN',
+    ].includes(userContext.role);
     if (!isVendorStaff) {
       throw new AppError('Unauthorized: Only authorized vendor staff or admins can create ad campaigns', 403, ErrorCodes.FORBIDDEN);
     }
@@ -235,7 +252,7 @@ class MonetizationService {
    */
   async listAdCampaigns(query = {}, userContext = {}) {
     const isVendorStaff = Boolean(userContext.vendorId);
-    const isAdmin = ['ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
+    const isAdmin = Boolean(userContext.isCoreAdmin) || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'DISTRICT_ADMIN'].includes(userContext.role);
 
     if (!isVendorStaff && !isAdmin) {
       throw new AppError('Unauthorized: Access restricted to authorized vendor staff or admins', 403, ErrorCodes.FORBIDDEN);
@@ -283,7 +300,10 @@ class MonetizationService {
       throw new AppError(`Ad campaign ${campaignId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    const isAuthorized = userContext.vendorId === campaign.vendorId || ['ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isAuthorized =
+      Boolean(userContext.isCoreAdmin) ||
+      userContext.vendorId === campaign.vendorId ||
+      ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
     if (!isAuthorized) {
       throw new AppError('Unauthorized: You do not have permission to manage this campaign', 403, ErrorCodes.FORBIDDEN);
     }
@@ -318,7 +338,48 @@ class MonetizationService {
       throw new AppError(`Ad campaign ${campaignId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
+    if (userContext && userContext.enforceOwnership) {
+      if (!userContext.userId) {
+        throw new AppError('Authentication required to record ad spend', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+      const isCoreAdmin = Boolean(
+        userContext.isCoreAdmin || ['CORE_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(userContext.role)
+      );
+      if (!isCoreAdmin && (!userContext.vendorId || campaign.vendorId !== userContext.vendorId)) {
+        throw new AppError(
+          'Unauthorized: Cannot charge advertising budget of another vendor campaign',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+      if (campaign.status !== 'ACTIVE') {
+        throw new AppError(
+          `Cannot record spend for campaign in status ${campaign.status}`,
+          400,
+          ErrorCodes.BAD_REQUEST
+        );
+      }
+    }
+
     const eventType = (eventData.eventType || 'IMPRESSION').toUpperCase();
+    const idempotencyKey =
+      eventData.idempotencyKey ||
+      userContext?.idempotencyKey ||
+      (eventType !== 'CLICK' ? eventData.eventId : null) ||
+      null;
+    if (idempotencyKey) {
+      const spendDedupKey = `ads:spend:idemp:${campaignId}:${idempotencyKey}`;
+      const seen = await this.cacheService.get(spendDedupKey);
+      if (seen) {
+        return {
+          qualified: false,
+          reason: 'DUPLICATE_EVENT',
+          message: 'Duplicate ad spend event ignored (idempotency guard)',
+          recorded: false,
+        };
+      }
+      await this.cacheService.set(spendDedupKey, '1', 86400);
+    }
 
     // 1. Impression Qualification (MRC viewability standard)
     if (eventType === 'IMPRESSION') {

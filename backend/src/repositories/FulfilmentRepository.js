@@ -182,6 +182,49 @@ class FulfilmentRepository {
       },
     });
 
+    // Revalidate/consume reservation on acceptance, or release on rejection
+    const reservationSessionKey = `sub_${sub.orderItem.vendorOrderId}_${sub.orderItemId}`.slice(0, 100);
+    if (typeof client.stockReservation?.findFirst === 'function') {
+      const pendingRes = await client.stockReservation
+        .findFirst({
+          where: {
+            checkoutSessionId: reservationSessionKey,
+            listingVariantId: sub.proposedVariantId,
+            reservationStatus: 'PENDING',
+          },
+        })
+        .catch(() => null);
+
+      if (pendingRes) {
+        if (approved) {
+          if (pendingRes.expiresAt && new Date(pendingRes.expiresAt) < new Date()) {
+            throw new Error('Substitution stock reservation has expired; please re-propose substitution.');
+          }
+          await client.stockReservation.update({
+            where: { id: pendingRes.id },
+            data: { reservationStatus: 'CONSUMED', consumedAt: new Date() },
+          });
+        } else {
+          await client.stockReservation.update({
+            where: { id: pendingRes.id },
+            data: { reservationStatus: 'RELEASED', releasedAt: new Date() },
+          });
+          if (typeof client.inventoryBalance?.updateMany === 'function') {
+            await client.inventoryBalance.updateMany({
+              where: {
+                branchId: pendingRes.branchId,
+                listingVariantId: pendingRes.listingVariantId,
+                reservedQty: { gte: pendingRes.quantity },
+              },
+              data: {
+                reservedQty: { decrement: pendingRes.quantity },
+              },
+            });
+          }
+        }
+      }
+    }
+
     if (approved) {
       // Mark item as SUBSTITUTED and update unit price
       const newTotal = sub.proposedUnitPrice.mul(sub.orderItem.quantity);

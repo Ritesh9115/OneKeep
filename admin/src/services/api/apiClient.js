@@ -1,0 +1,102 @@
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
+
+export class ApiError extends Error {
+  constructor(message, { status = 500, code = 'UNKNOWN_ERROR', details = null } = {}) {
+    super(message || 'Request failed');
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+    this.isAuthError = status === 401;
+    this.isForbidden = status === 403;
+    this.isMfaRequired = code === 'MFA_REQUIRED';
+  }
+}
+
+let inMemoryAccessToken = null;
+let refreshInFlight = null;
+
+export function setAccessToken(token) {
+  inMemoryAccessToken = token || null;
+}
+
+export function clearAccessToken() {
+  inMemoryAccessToken = null;
+}
+
+export function buildApiUrl(path) {
+  if (/^https?:\/\//i.test(path)) return path;
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}${cleanPath}`;
+}
+
+export async function refreshAccessToken() {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    const response = await fetch(buildApiUrl('/auth/refresh'), {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      clearAccessToken();
+      throw new ApiError(payload?.message || 'Admin session expired.', {
+        status: response.status,
+        code: payload?.code || 'SESSION_EXPIRED',
+      });
+    }
+    const data = payload?.data || payload;
+    if (data?.token) setAccessToken(data.token);
+    return data;
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
+}
+
+export async function apiRequest(path, options = {}) {
+  const { method = 'GET', body, headers = {}, signal, skipAuthRefresh = false } = options;
+
+  const requestHeaders = { Accept: 'application/json', ...headers };
+  let serializedBody = body;
+  if (body !== undefined && body !== null && typeof body !== 'string') {
+    requestHeaders['Content-Type'] = 'application/json';
+    serializedBody = JSON.stringify(body);
+  }
+  if (inMemoryAccessToken) {
+    requestHeaders.Authorization = `Bearer ${inMemoryAccessToken}`;
+  }
+
+  const doFetch = () =>
+    fetch(buildApiUrl(path), {
+      method,
+      headers: requestHeaders,
+      body: serializedBody,
+      credentials: 'include',
+      signal,
+    });
+
+  let response = await doFetch();
+  if (response.status === 401 && !skipAuthRefresh && !path.includes('/auth/refresh') && !path.includes('/auth/login')) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.token) {
+      requestHeaders.Authorization = `Bearer ${refreshed.token}`;
+      response = await doFetch();
+    }
+  }
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new ApiError(payload?.message || payload?.error?.message || `Request failed (${response.status})`, {
+      status: response.status,
+      code: payload?.code || payload?.error?.code || 'API_ERROR',
+      details: payload?.details || null,
+    });
+  }
+
+  return 'data' in payload ? payload : { status: 'success', data: payload };
+}

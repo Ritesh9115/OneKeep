@@ -5,33 +5,24 @@
 const express = require('express');
 const MonetizationController = require('./monetization.controller');
 const { authenticate } = require('../../middleware/auth/authenticate');
-const { requireActiveUser, requireRole } = require('../../middleware/auth/authorize');
+const {
+  requireActiveUser,
+  requireVendorScope,
+  requireVendorRole,
+} = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const controller = new MonetizationController();
 
-const VENDOR_MANAGEMENT_ROLES = [
-  'VENDOR_OWNER',
-  'VENDOR_MANAGER',
-  'ADMIN',
-  'SUPER_ADMIN',
-  'DISTRICT_ADMIN',
-];
-const VENDOR_STAFF_ROLES = [
-  'VENDOR_OWNER',
-  'VENDOR_MANAGER',
-  'BRANCH_STAFF',
-  'ADMIN',
-  'SUPER_ADMIN',
-  'DISTRICT_ADMIN',
-];
+const VENDOR_MANAGEMENT_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER'];
+const VENDOR_STAFF_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF'];
 
 // =========================================================================
 // 1. VERIFIED LEADS ROUTER (/api/v1/leads)
 // =========================================================================
 const leadRouter = express.Router();
 
-// Customer submits verified inquiry (authenticated or verified guest)
+// Customer submits verified inquiry (authenticated user)
 leadRouter.post(
   '/',
   authenticate,
@@ -45,7 +36,8 @@ leadRouter.get(
   '/',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_STAFF_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_STAFF_ROLES),
   generalRateLimiter,
   controller.listLeads
 ); // API-LED-02
@@ -55,7 +47,8 @@ leadRouter.patch(
   '/:id/status',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_STAFF_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_STAFF_ROLES),
   sensitiveActionRateLimiter,
   controller.updateLeadStatus
 ); // API-LED-03
@@ -65,7 +58,8 @@ leadRouter.post(
   '/:id/charge',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.chargeLead
 ); // API-LED-04
@@ -80,7 +74,8 @@ advertisingRouter.post(
   '/campaigns',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.createCampaign
 ); // API-ADV-01
@@ -90,7 +85,8 @@ advertisingRouter.get(
   '/campaigns',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_STAFF_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_STAFF_ROLES),
   generalRateLimiter,
   controller.listCampaigns
 ); // API-ADV-02
@@ -100,7 +96,8 @@ advertisingRouter.get(
   '/campaigns/:id',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_STAFF_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_STAFF_ROLES),
   generalRateLimiter,
   controller.getCampaign
 ); // API-ADV-02 sub
@@ -110,14 +107,19 @@ advertisingRouter.patch(
   '/campaigns/:id',
   authenticate,
   requireActiveUser,
-  requireRole(...VENDOR_MANAGEMENT_ROLES),
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_MANAGEMENT_ROLES),
   sensitiveActionRateLimiter,
   controller.updateCampaign
 ); // API-ADV-03
 
-// Record qualified ad spend event with MRC viewability qualification & budget capping
+// Record qualified ad spend event with MRC viewability qualification, campaign ownership & idempotency
 advertisingRouter.post(
   '/campaigns/:id/spend',
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_STAFF_ROLES),
   sensitiveActionRateLimiter,
   controller.recordSpend
 ); // API-ADV-04

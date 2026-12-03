@@ -3,8 +3,13 @@
 // =========================================================================
 
 const express = require('express');
-const { authenticate } = require('../../middleware/auth/authenticate');
-const { requireActiveUser, requireVendorScope } = require('../../middleware/auth/authorize');
+const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
+const {
+  requireActiveUser,
+  requireVendorScope,
+  requireVendorPermission,
+} = require('../../middleware/auth/authorize');
+const { sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const ListingRepository = require('../../repositories/ListingRepository');
 const ListingService = require('./listing.service');
@@ -13,113 +18,127 @@ const ListingController = require('./listing.controller');
 function createListingRouter(listingController) {
   const router = express.Router();
 
-  // Public listings browse
-  router.get('/', (req, res, next) => listingController.getListings(req, res, next));
-  router.get('/:listingId', (req, res, next) => listingController.getById(req, res, next));
+  // Public listings browse (non-PUBLISHED queries require matching vendor scope or CORE_ADMIN)
+  router.get('/', optionalAuth, (req, res, next) => listingController.getListings(req, res, next));
+  router.get('/:listingId', optionalAuth, (req, res, next) => listingController.getById(req, res, next));
+
+  const requireListingVendor = [
+    authenticate,
+    requireActiveUser,
+    requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  ];
 
   // Vendor listing management
   router.post(
     '/draft',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.saveDraft(req, res, next)
   );
 
   router.post(
     '/',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.create(req, res, next)
   );
 
   router.patch(
     '/:listingId',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.update(req, res, next)
   );
 
   router.patch(
     '/:listingId/versioned',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.updateWithVersioning(req, res, next)
   );
 
   router.post(
     '/:listingId/branches',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.associateBranches(req, res, next)
   );
 
   router.post(
     '/:listingId/variants',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.createVariant(req, res, next)
   );
 
   router.patch(
     '/variants/:variantId/price',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:price:update'),
     (req, res, next) => listingController.updatePricing(req, res, next)
   );
 
   router.put(
     '/variants/:variantId/branches/:branchId/price',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:price:update'),
     (req, res, next) => listingController.setBranchPricing(req, res, next)
   );
 
   router.post(
+    '/variants/:variantId/identifiers',
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
+    sensitiveActionRateLimiter,
+    (req, res, next) => listingController.registerVariantIdentifier(req, res, next)
+  );
+
+  router.post(
     '/:listingId/attributes',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.setAttributes(req, res, next)
   );
 
   router.get(
     '/:listingId/eligibility',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
     (req, res, next) => listingController.checkEligibility(req, res, next)
   );
 
   router.post(
     '/:listingId/publish',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:publish'),
     (req, res, next) => listingController.publish(req, res, next)
   );
 
   router.post(
     '/:listingId/pause',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:publish'),
     (req, res, next) => listingController.pause(req, res, next)
   );
 
   router.post(
     '/:listingId/resume',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:publish'),
     (req, res, next) => listingController.resume(req, res, next)
   );
 
   router.post(
     '/:listingId/archive',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:publish'),
     (req, res, next) => listingController.archive(req, res, next)
   );
 
   router.post(
     '/:listingId/reactivate',
-    authenticate,
-    requireActiveUser,
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:publish'),
     (req, res, next) => listingController.reactivate(req, res, next)
   );
 

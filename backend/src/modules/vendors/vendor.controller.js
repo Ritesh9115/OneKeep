@@ -13,6 +13,8 @@ class VendorController {
     this.service = vendorService || new VendorService();
     this.onboard = this.onboard.bind(this);
     this.listMyApplications = this.listMyApplications.bind(this);
+    this.listAdminApplications = this.listAdminApplications.bind(this);
+    this.getAdminApplication = this.getAdminApplication.bind(this);
     this.getVendor = this.getVendor.bind(this);
     this.listPublicVendors = this.listPublicVendors.bind(this);
     this.getPublicStorefront = this.getPublicStorefront.bind(this);
@@ -41,6 +43,35 @@ class VendorController {
     try {
       const applications = await this.service.listMyVendorApplications(req.auth.userId);
       return res.status(200).json({ status: 'success', data: applications });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listAdminApplications(req, res, next) {
+    try {
+      const { status, verificationStatus, search, limit, offset } = req.query;
+      const result = await this.service.listAdminVendorApplications({
+        status,
+        verificationStatus,
+        search,
+        limit,
+        offset,
+      });
+      return res.status(200).json({
+        status: 'success',
+        data: result.applications,
+        meta: { total: result.total },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async getAdminApplication(req, res, next) {
+    try {
+      const application = await this.service.getAdminVendorApplication(req.params.vendorId);
+      return res.status(200).json({ status: 'success', data: application });
     } catch (err) {
       return next(err);
     }
@@ -87,7 +118,10 @@ class VendorController {
 
   async updateProfile(req, res, next) {
     try {
-      const updated = await this.service.updateVendorProfile(req.params.vendorId, req.body, req.auth.userId);
+      const isCoreAdmin = Boolean(req.auth?.isCoreAdmin);
+      const updated = await this.service.updateVendorProfile(req.params.vendorId, req.body, req.auth.userId, {
+        isCoreAdmin,
+      });
       return res.status(200).json({ status: 'success', data: updated });
     } catch (err) {
       return next(err);
@@ -97,7 +131,26 @@ class VendorController {
   async updateStatus(req, res, next) {
     try {
       const { status, reason } = req.body;
-      const actorRole = req.auth.isCoreAdmin ? 'CORE_ADMIN' : 'VENDOR_OWNER';
+      const isCoreAdmin = Boolean(req.auth?.isCoreAdmin);
+      if ((status === 'ACTIVE' || status === 'SUSPENDED') && !isCoreAdmin) {
+        const AppError = require('../../shared/errors/AppError');
+        const { ErrorCodes } = require('../../shared/errors/constants');
+        throw new AppError(
+          `Unauthorized: Only an authorized CORE_ADMIN may transition vendor status to ${status}`,
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+      if ((status === 'ACTIVE' || status === 'SUSPENDED') && req.auth?.aal !== 'aal2') {
+        const AppError = require('../../shared/errors/AppError');
+        const { ErrorCodes } = require('../../shared/errors/constants');
+        throw new AppError(
+          'Privileged operation requires multi-factor authentication (AAL2 assurance)',
+          403,
+          ErrorCodes.MFA_REQUIRED
+        );
+      }
+      const actorRole = isCoreAdmin ? 'CORE_ADMIN' : 'VENDOR_OWNER';
       const updated = await this.service.updateVendorStatus(req.params.vendorId, {
         status,
         reason,
@@ -187,6 +240,7 @@ class VendorController {
     try {
       const result = await this.service.revokeStaffInvite({
         membershipId: req.params.membershipId,
+        vendorId: req.params.vendorId,
         revokedByUserId: req.auth.userId,
       });
       return res.status(200).json({ status: 'success', data: result });
@@ -199,6 +253,7 @@ class VendorController {
     try {
       const result = await this.service.removeStaffMember({
         membershipId: req.params.membershipId,
+        vendorId: req.params.vendorId,
         removedByUserId: req.auth.userId,
       });
       return res.status(200).json({ status: 'success', data: result });

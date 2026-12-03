@@ -60,12 +60,39 @@ class InventoryController {
     this.resolveDiscrepancy = this.resolveDiscrepancy.bind(this);
   }
 
+  _resolveVendorId(req) {
+    if (req.auth?.isCoreAdmin) {
+      return req.vendorScopeId || req.query?.vendorId || req.body?.vendorId || req.headers?.['x-vendor-id'] || null;
+    }
+    if (req.vendorScopeId) return req.vendorScopeId;
+    const scopes = Array.isArray(req.auth?.vendorScopes) ? req.auth.vendorScopes : [];
+    const requested = req.headers?.['x-vendor-id'] || req.query?.vendorId || req.body?.vendorId || null;
+    if (requested) {
+      const matched = scopes.find((vs) => vs.vendorId === requested);
+      if (!matched) {
+        throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      return matched.vendorId;
+    }
+    if (scopes.length === 1) return scopes[0].vendorId;
+    return req.user?.vendorId || null;
+  }
+
+  _assertBranchAuthorized(req, branchId) {
+    if (!branchId || req.auth?.isCoreAdmin) return;
+    const scope = req.vendorScope;
+    if (!scope || scope.isCoreAdminOverride || scope.isAllBranches) return;
+    if (!Array.isArray(scope.branchIds) || !scope.branchIds.includes(branchId)) {
+      throw new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN);
+    }
+  }
+
   // 1. INVENTORY BALANCES & AUDIT MOVEMENTS
   async getBranchInventory(req, res, next) {
     try {
       const { branchId } = req.params;
       const { search, categoryId, lowStockOnly, limit, offset } = req.query;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.getBranchInventory({
         branchId,
@@ -86,11 +113,18 @@ class InventoryController {
   async getVariantStock(req, res, next) {
     try {
       const { variantId } = req.params;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
+      if (!vendorId) {
+        throw new AppError('Vendor context required', 403, ErrorCodes.FORBIDDEN);
+      }
 
       const result = await this.service.getVariantStockAcrossBranches({
         listingVariantId: variantId,
         vendorId,
+        allowedBranchIds:
+          !req.auth?.isCoreAdmin && req.vendorScope && !req.vendorScope.isAllBranches
+            ? req.vendorScope.branchIds
+            : null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -212,11 +246,13 @@ class InventoryController {
   async createTransfer(req, res, next) {
     try {
       const validated = createTransferSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       if (!vendorId) {
         throw new AppError('Vendor context required to initiate transfer', 403, ErrorCodes.FORBIDDEN);
       }
+
+      this._assertBranchAuthorized(req, validated.sourceBranchId);
 
       const result = await this.service.createTransferRequest({
         vendorId,
@@ -236,7 +272,7 @@ class InventoryController {
   async approveTransfer(req, res, next) {
     try {
       const { transferId } = req.params;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.approveTransfer({
         transferId,
@@ -254,7 +290,7 @@ class InventoryController {
     try {
       const { transferId } = req.params;
       const validated = rejectTransferSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.rejectTransfer({
         transferId,
@@ -272,7 +308,7 @@ class InventoryController {
     try {
       const { transferId } = req.params;
       const validated = cancelTransferSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.cancelTransfer({
         transferId,
@@ -291,7 +327,7 @@ class InventoryController {
     try {
       const { transferId } = req.params;
       const validated = dispatchTransferSchema.parse(req.body || {});
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.dispatchTransfer({
         transferId,
@@ -311,7 +347,7 @@ class InventoryController {
     try {
       const { transferId } = req.params;
       const validated = receiveTransferSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.receiveTransfer({
         transferId,
@@ -329,7 +365,7 @@ class InventoryController {
   async getTransfer(req, res, next) {
     try {
       const { transferId } = req.params;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.getTransferDetails({ transferId, vendorId });
       return res.status(200).json({ status: 'success', data: result });
@@ -341,7 +377,10 @@ class InventoryController {
   async listTransfers(req, res, next) {
     try {
       const { branchId, status, limit, offset } = req.query;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
+      if (branchId) {
+        this._assertBranchAuthorized(req, branchId);
+      }
 
       const result = await this.service.listTransfers({
         vendorId,
@@ -361,7 +400,8 @@ class InventoryController {
   async configurePos(req, res, next) {
     try {
       const validated = posConfigSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
+      this._assertBranchAuthorized(req, validated.branchId);
 
       const result = await this.service.configurePos({
         vendorId,
@@ -387,7 +427,7 @@ class InventoryController {
       const timestampHeader = req.headers['x-pos-timestamp'];
 
       const validated = posWebhookEventSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = req.vendorScopeId || req.body?.vendorId || null;
       const branchId = req.body.branchId || req.params.branchId;
 
       const result = await this.service.ingestPosWebhook({
@@ -410,7 +450,13 @@ class InventoryController {
   async listPosEvents(req, res, next) {
     try {
       const { configId, branchId, processingStatus, limit, offset } = req.query;
+      const vendorId = this._resolveVendorId(req);
+      if (branchId) {
+        this._assertBranchAuthorized(req, branchId);
+      }
+
       const result = await this.service.listPosSyncEvents({
+        vendorId,
         configId,
         branchId,
         processingStatus,
@@ -428,7 +474,8 @@ class InventoryController {
   async previewImport(req, res, next) {
     try {
       const validated = importBatchSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
+      this._assertBranchAuthorized(req, validated.branchId);
 
       const result = await this.service.previewImportBatch({
         vendorId,
@@ -448,8 +495,11 @@ class InventoryController {
   async confirmImport(req, res, next) {
     try {
       const { importJobId } = req.params;
-      const { branchId } = req.body;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const { branchId } = req.body || {};
+      const vendorId = this._resolveVendorId(req);
+      if (branchId) {
+        this._assertBranchAuthorized(req, branchId);
+      }
 
       const result = await this.service.confirmImportBatch({
         importJobId,
@@ -467,7 +517,7 @@ class InventoryController {
   async getImportJob(req, res, next) {
     try {
       const { importJobId } = req.params;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.getImportJob({ importJobId, vendorId });
       return res.status(200).json({ status: 'success', data: result });
@@ -479,7 +529,7 @@ class InventoryController {
   async listImportJobs(req, res, next) {
     try {
       const { limit, offset } = req.query;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.listImportJobs({
         vendorId,
@@ -497,7 +547,8 @@ class InventoryController {
   async auditCycleCount(req, res, next) {
     try {
       const validated = reconciliationAuditSchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
+      this._assertBranchAuthorized(req, validated.branchId);
 
       const result = await this.service.runReconciliationAudit({
         vendorId,
@@ -515,7 +566,10 @@ class InventoryController {
   async listExceptions(req, res, next) {
     try {
       const { branchId, status, discrepancyType, limit, offset } = req.query;
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
+      if (branchId) {
+        this._assertBranchAuthorized(req, branchId);
+      }
 
       const result = await this.service.listReconciliationExceptions({
         vendorId,
@@ -536,7 +590,7 @@ class InventoryController {
     try {
       const { reconciliationId } = req.params;
       const validated = resolveDiscrepancySchema.parse(req.body);
-      const vendorId = req.vendorScopeId || req.auth?.vendorId;
+      const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.resolveDiscrepancy({
         reconciliationId,

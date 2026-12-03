@@ -77,7 +77,16 @@ class SubscriptionService {
     }
 
     // Role verification
-    const isVendorOwner = ['VENDOR_OWNER', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isVendorOwner = Boolean(userContext.isCoreAdmin) || [
+      'VENDOR_OWNER',
+      'OWNER',
+      'VENDOR_MANAGER',
+      'STORE_MANAGER',
+      'VENDOR_ADMIN',
+      'CORE_ADMIN',
+      'ADMIN',
+      'SUPER_ADMIN',
+    ].includes(userContext.role);
     if (!isVendorOwner) {
       throw new AppError('Unauthorized: Only vendor owners or platform admins can manage subscriptions', 403, ErrorCodes.FORBIDDEN);
     }
@@ -128,7 +137,16 @@ class SubscriptionService {
    * Update a vendor subscription (API-SUB-04).
    */
   async updateVendorSubscription(subscriptionId, data, userContext = {}) {
-    const isVendorAdmin = ['VENDOR_OWNER', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(userContext.role);
+    const isVendorAdmin = Boolean(userContext.isCoreAdmin) || [
+      'VENDOR_OWNER',
+      'OWNER',
+      'VENDOR_MANAGER',
+      'STORE_MANAGER',
+      'VENDOR_ADMIN',
+      'CORE_ADMIN',
+      'ADMIN',
+      'SUPER_ADMIN',
+    ].includes(userContext.role);
     if (!isVendorAdmin) {
       throw new AppError('Unauthorized: Only authorized vendor staff or admins can update subscriptions', 403, ErrorCodes.FORBIDDEN);
     }

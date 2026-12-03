@@ -273,6 +273,32 @@ class CatalogRepository {
       },
     });
   }
+
+  async lookupCatalogByBarcode(barcode) {
+    const trimmed = String(barcode || '').trim();
+    if (!trimmed) {
+      throw new AppError('Barcode value is required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    return this.prisma.productIdentifier.findMany({
+      where: {
+        idValue: trimmed,
+        catalogVariantId: { not: null },
+      },
+      include: {
+        catalogVariant: {
+          include: {
+            product: {
+              include: {
+                brand: true,
+                category: true,
+              },
+            },
+          },
+        },
+      },
+      take: 5,
+    });
+  }
 }
 
 module.exports = CatalogRepository;

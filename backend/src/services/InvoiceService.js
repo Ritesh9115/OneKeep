@@ -517,10 +517,9 @@ class InvoiceService {
         throw new AppError(`Invoice for vendor order ${vendorOrderId} not found`, 404, ErrorCodes.NOT_FOUND);
       }
       if (!isCoreAdmin) {
-        if (userId && order.customerOrder?.userId !== userId) {
-          throw new AppError('Unauthorized access to invoice', 403, ErrorCodes.FORBIDDEN);
-        }
-        if (vendorId && order.vendorId !== vendorId) {
+        const isCustomerOwner = Boolean(userId && order.customerOrder?.userId === userId);
+        const isVendorOwner = Boolean(vendorId && order.vendorId === vendorId);
+        if (!isCustomerOwner && !isVendorOwner) {
           throw new AppError('Unauthorized access to invoice', 403, ErrorCodes.FORBIDDEN);
         }
       }
@@ -532,10 +531,9 @@ class InvoiceService {
 
     // Access control verification
     if (!isCoreAdmin) {
-      if (userId && invoice.vendorOrder?.customerOrder?.userId !== userId) {
-        throw new AppError('Unauthorized access to invoice', 403, ErrorCodes.FORBIDDEN);
-      }
-      if (vendorId && invoice.vendorId !== vendorId) {
+      const isCustomerOwner = Boolean(userId && invoice.vendorOrder?.customerOrder?.userId === userId);
+      const isVendorOwner = Boolean(vendorId && invoice.vendorId === vendorId);
+      if (!isCustomerOwner && !isVendorOwner) {
         throw new AppError('Unauthorized access to invoice', 403, ErrorCodes.FORBIDDEN);
       }
     }

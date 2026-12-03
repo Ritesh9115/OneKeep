@@ -1,0 +1,156 @@
+import {
+  apiRequest,
+  refreshAccessToken,
+  setAccessToken,
+  clearAccessToken,
+  setVendorScopeHeaders,
+} from './apiClient';
+import { getSupabaseClient, isSupabaseConfigured } from '../../lib/supabaseClient';
+
+export const authService = {
+  async loginWithPassword({ email, password }) {
+    const res = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: { email, password, deviceType: 'WEB' },
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    const data = res?.data || res;
+    if (data?.token) {
+      setAccessToken(data.token);
+    }
+    return data;
+  },
+
+  async signupWithPassword({ email, password, displayName, phoneNumber }) {
+    const res = await apiRequest('/auth/signup', {
+      method: 'POST',
+      body: { email, password, displayName, phoneNumber, deviceType: 'WEB' },
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    const data = res?.data || res;
+    if (data?.token) {
+      setAccessToken(data.token);
+    }
+    return data;
+  },
+
+  async sendOtp({ identifier, type = 'EMAIL', purpose = 'LOGIN' }) {
+    const res = await apiRequest('/auth/otp/send', {
+      method: 'POST',
+      body: { identifier, type, purpose },
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
+
+  async verifyOtp({ identifier, type = 'EMAIL', otp, purpose = 'LOGIN', displayName }) {
+    const res = await apiRequest('/auth/otp/verify', {
+      method: 'POST',
+      body: { identifier, type, otp, purpose, displayName },
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    const data = res?.data || res;
+    if (data?.token) {
+      setAccessToken(data.token);
+    }
+    return data;
+  },
+
+  async bootstrapSession(accessToken, { deviceType = 'WEB' } = {}) {
+    if (accessToken) {
+      setAccessToken(accessToken);
+    }
+    const res = await apiRequest('/auth/session/bootstrap', {
+      method: 'POST',
+      body: { deviceType },
+      tokenOverride: accessToken || undefined,
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
+
+  async refreshSession() {
+    return refreshAccessToken();
+  },
+
+  async getMe({ signal } = {}) {
+    const res = await apiRequest('/auth/me', {
+      method: 'GET',
+      signal,
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
+
+  async exchangeSsoToken(token, targetPortal = 'VENDOR') {
+    const res = await apiRequest('/auth/sso-exchange', {
+      method: 'POST',
+      body: { token, targetPortal, deviceType: 'WEB' },
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    const data = res?.data || res;
+    if (data?.token) {
+      setAccessToken(data.token);
+    }
+    return data;
+  },
+
+  async signInWithGoogle() {
+    if (!isSupabaseConfigured()) {
+      throw new Error('Google Sign-In is not configured in this environment. Use Email & Password.');
+    }
+    const supabase = getSupabaseClient();
+    const redirectTo = `${window.location.origin}/auth/callback`;
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'select_account',
+        },
+      },
+    });
+    if (error) {
+      throw error;
+    }
+    return data;
+  },
+
+  async exchangeOAuthCode(code) {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      throw new Error('Supabase client is not configured');
+    }
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error) {
+      throw error;
+    }
+    const accessToken = data?.session?.access_token;
+    if (!accessToken) {
+      throw new Error('No access token received from OAuth callback');
+    }
+    setAccessToken(accessToken);
+    return this.bootstrapSession(accessToken);
+  },
+
+  async logout() {
+    try {
+      await apiRequest('/auth/logout', {
+        method: 'POST',
+        body: {},
+        skipAuthRefresh: true,
+        omitVendorScope: true,
+      });
+    } finally {
+      clearAccessToken();
+      setVendorScopeHeaders({ vendorId: null, branchId: null });
+    }
+  },
+};

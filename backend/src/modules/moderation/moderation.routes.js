@@ -11,7 +11,7 @@ const { generalRateLimiter, sensitiveActionRateLimiter } = require('../../middle
 const controller = new ModerationController();
 const router = express.Router();
 
-const ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN', 'CORE_ADMIN', 'DISTRICT_ADMIN'];
+const ADMIN_ROLES = ['CORE_ADMIN', 'DISTRICT_ADMIN'];
 
 // API-MOD-01: Submit content report (Authenticated user)
 router.post(
@@ -27,7 +27,7 @@ router.get(
   '/reports',
   authenticate,
   requireActiveUser,
-  requireRole(ADMIN_ROLES),
+  requireRole(...ADMIN_ROLES),
   generalRateLimiter,
   controller.getQueue
 );
@@ -37,7 +37,7 @@ router.post(
   '/actions',
   authenticate,
   requireActiveUser,
-  requireRole(ADMIN_ROLES),
+  requireRole(...ADMIN_ROLES),
   sensitiveActionRateLimiter,
   controller.takeAction
 );

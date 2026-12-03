@@ -141,6 +141,7 @@ describe('WYNKIE — Part 14: Stories & Ephemeral Media Architecture', () => {
     const story = await storyService.createStory({
       authorUserId: userId,
       authorVendorId: vendorId,
+      vendorScopes: [{ vendorId }],
       mediaUrl: 'https://images.unsplash.com/photo-fresh-mangoes.jpg',
       caption: 'Fresh Alphonso mangoes arrived today!',
       category: 'deals',

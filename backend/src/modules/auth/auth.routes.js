@@ -31,6 +31,7 @@ router.post('/password/change', authenticate, requireActiveUser, sensitiveAction
 
 // 1d. Authorized Cross-Portal SSO Handoff (vendor.wynkie.in / delivery.wynkie.in)
 router.post('/sso-handoff', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.ssoHandoff);
+router.post('/sso-exchange', optionalAuth, sensitiveActionRateLimiter, controller.ssoExchange);
 
 // 2. Current Authenticated User Context
 router.get('/me', authenticate, requireActiveUser, controller.getMe);

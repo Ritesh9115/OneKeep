@@ -3,8 +3,146 @@
 // Role verification, permission checks, MFA enforcement, tenant scoping, and RLS context
 // =========================================================================
 
+const crypto = require('crypto');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
+const { getPrismaClient } = require('../../infrastructure/prisma/client');
+
+// Canonical vendor role alias groups (strictly scoped to vendor memberships, never platform roles)
+const VENDOR_ROLE_ALIASES = {
+  VENDOR_OWNER: new Set(['VENDOR_OWNER', 'OWNER']),
+  OWNER: new Set(['VENDOR_OWNER', 'OWNER']),
+  VENDOR_MANAGER: new Set(['VENDOR_MANAGER', 'STORE_MANAGER', 'VENDOR_ADMIN']),
+  STORE_MANAGER: new Set(['VENDOR_MANAGER', 'STORE_MANAGER', 'VENDOR_ADMIN']),
+  VENDOR_ADMIN: new Set(['VENDOR_MANAGER', 'STORE_MANAGER', 'VENDOR_ADMIN']),
+  VENDOR_STAFF: new Set(['VENDOR_STAFF', 'BRANCH_STAFF', 'INVENTORY_STAFF', 'CASHIER_POS', 'KITCHEN_STAFF']),
+  BRANCH_STAFF: new Set(['VENDOR_STAFF', 'BRANCH_STAFF', 'INVENTORY_STAFF', 'CASHIER_POS', 'KITCHEN_STAFF']),
+  INVENTORY_STAFF: new Set(['INVENTORY_STAFF', 'VENDOR_STAFF', 'BRANCH_STAFF']),
+  CASHIER_POS: new Set(['CASHIER_POS', 'VENDOR_STAFF', 'BRANCH_STAFF']),
+  KITCHEN_STAFF: new Set(['KITCHEN_STAFF', 'VENDOR_STAFF', 'BRANCH_STAFF']),
+};
+
+function matchesVendorRole(actualRole, allowedRoles) {
+  if (!actualRole) return false;
+  const upperActual = String(actualRole).trim().toUpperCase();
+  return allowedRoles.some((allowed) => {
+    const upperAllowed = String(allowed).trim().toUpperCase();
+    if (upperActual === upperAllowed) return true;
+    const aliasGroup = VENDOR_ROLE_ALIASES[upperAllowed];
+    return aliasGroup ? aliasGroup.has(upperActual) : false;
+  });
+}
+
+function constantTimeEquals(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Resolve and validate the target vendor scope from authenticated context.
+ * Rejects client-supplied vendor IDs that are not present in req.auth.vendorScopes
+ * unless the caller is CORE_ADMIN.
+ */
+function resolveVendorContext(
+  req,
+  {
+    paramName = 'vendorId',
+    allowImplicitSingleVendor = false,
+    requireExplicitParam = false,
+  } = {}
+) {
+  if (!req.auth || !req.auth.userId) {
+    throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
+  }
+
+  const paramVal = paramName && req.params ? req.params[paramName] : undefined;
+  const headerVal = req.headers?.['x-vendor-id'];
+  const bodyVal = (paramName && req.body?.[paramName]) || req.body?.vendorId;
+  const queryVal = (paramName && req.query?.[paramName]) || req.query?.vendorId;
+
+  // Reject conflicting vendor selectors across path/header/body/query
+  const explicitCandidates = [paramVal, headerVal, bodyVal, queryVal]
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+    .map((v) => String(v).trim());
+  const uniqueExplicit = Array.from(new Set(explicitCandidates));
+  if (uniqueExplicit.length > 1) {
+    throw new AppError('Conflicting vendorId selectors in request', 403, ErrorCodes.FORBIDDEN);
+  }
+
+  const targetVendorId = uniqueExplicit[0] || null;
+  const scopes = Array.isArray(req.auth.vendorScopes) ? req.auth.vendorScopes : [];
+
+  if (req.auth.isCoreAdmin) {
+    if (!targetVendorId && requireExplicitParam) {
+      throw new AppError(`Missing required vendor ID parameter: ${paramName}`, 400, ErrorCodes.BAD_REQUEST);
+    }
+    return {
+      vendorId: targetVendorId,
+      vendorRole: 'CORE_ADMIN',
+      isOwnerRole: false,
+      isAllBranches: true,
+      branchIds: [],
+      permissions: Array.isArray(req.auth.permissions) ? req.auth.permissions : [],
+      isCoreAdminOverride: true,
+    };
+  }
+
+  if (targetVendorId) {
+    const matchedScope = scopes.find((vs) => vs.vendorId === targetVendorId);
+    if (!matchedScope) {
+      throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    return matchedScope;
+  }
+
+  if (requireExplicitParam && !allowImplicitSingleVendor) {
+    throw new AppError(`Missing required vendor ID parameter: ${paramName}`, 400, ErrorCodes.BAD_REQUEST);
+  }
+
+  if (scopes.length === 0) {
+    throw new AppError('Unauthorized: active vendor membership required', 403, ErrorCodes.FORBIDDEN);
+  }
+
+  if (allowImplicitSingleVendor) {
+    if (scopes.length === 1) {
+      return scopes[0];
+    }
+    throw new AppError(
+      'Multiple vendor memberships found: explicitly specify vendorId or x-vendor-id header',
+      400,
+      ErrorCodes.BAD_REQUEST
+    );
+  }
+
+  throw new AppError(`Missing required vendor ID parameter: ${paramName}`, 400, ErrorCodes.BAD_REQUEST);
+}
+
+/**
+ * Look up branch vendor ownership using the active Prisma client if available.
+ */
+async function lookupBranchOwnership(branchId) {
+  try {
+    const prisma = getPrismaClient();
+    if (!prisma || !prisma.vendorBranch) return null;
+    if (typeof prisma.vendorBranch.findUnique === 'function') {
+      return await prisma.vendorBranch.findUnique({
+        where: { id: branchId },
+        select: { id: true, vendorId: true, isActive: true },
+      });
+    }
+    if (typeof prisma.vendorBranch.findFirst === 'function') {
+      return await prisma.vendorBranch.findFirst({
+        where: { id: branchId },
+        select: { id: true, vendorId: true, isActive: true },
+      });
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
 
 /**
  * Ensure the request has a valid authenticated context
@@ -34,20 +172,22 @@ function requireActiveUser(req, res, next) {
 
 /**
  * Ensure the user possesses at least one of the required platform roles
+ * (Strictly checks platformRoles on req.auth.roles; never treats vendor memberships as platform roles)
  * 
  * @param {...string} allowedRoles
  */
 function requireRole(...allowedRoles) {
+  const flatRoles = allowedRoles.flat().filter(Boolean);
   return function (req, res, next) {
     if (!req.auth || !req.auth.userId) {
       return next(new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED));
     }
 
-    const userRoles = req.auth.roles || [];
-    const hasRole = allowedRoles.some(r => userRoles.includes(r));
+    const userRoles = Array.isArray(req.auth.roles) ? req.auth.roles : [];
+    const hasRole = flatRoles.some(r => userRoles.includes(r));
 
     if (!hasRole) {
-      return next(new AppError(`Access denied: required role (${allowedRoles.join(' or ')}) not present`, 403, ErrorCodes.FORBIDDEN));
+      return next(new AppError(`Access denied: required role (${flatRoles.join(' or ')}) not present`, 403, ErrorCodes.FORBIDDEN));
     }
 
     return next();
@@ -100,67 +240,263 @@ function requireMfa(req, res, next) {
  * Ensure the user has active membership with the targeted vendor
  * 
  * @param {string} [paramName='vendorId']
+ * @param {Object} [options]
+ * @param {boolean} [options.allowImplicitSingleVendor=false]
  */
-function requireVendorScope(paramName = 'vendorId') {
+function requireVendorScope(paramName = 'vendorId', options = {}) {
+  const allowImplicitSingleVendor = Boolean(options.allowImplicitSingleVendor);
   return function (req, res, next) {
-    if (!req.auth || !req.auth.userId) {
-      return next(new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED));
-    }
+    try {
+      const vendorScope = resolveVendorContext(req, {
+        paramName,
+        allowImplicitSingleVendor,
+        requireExplicitParam: !allowImplicitSingleVendor,
+      });
 
-    const targetVendorId = req.params[paramName] || req.body[paramName] || req.query[paramName];
-    if (!targetVendorId) {
-      return next(new AppError(`Missing required vendor ID parameter: ${paramName}`, 400, ErrorCodes.BAD_REQUEST));
-    }
-
-    // Core Admin is granted global cross-vendor oversight
-    if (req.auth.isCoreAdmin) {
+      req.vendorScope = vendorScope;
+      req.vendorScopeId = vendorScope.vendorId;
       return next();
+    } catch (err) {
+      return next(err);
     }
-
-    const vendorScope = req.auth.vendorScopes.find(vs => vs.vendorId === targetVendorId);
-    if (!vendorScope) {
-      return next(new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN));
-    }
-
-    req.vendorScope = vendorScope;
-    return next();
   };
 }
 
 /**
- * Ensure the user is authorized to manage the targeted branch
+ * Ensure the user holds at least one of the allowed vendor membership roles
+ * for the selected vendor (or is CORE_ADMIN).
+ *
+ * @param {...string} allowedRoles
+ */
+function requireVendorRole(...allowedRoles) {
+  const flatRoles = allowedRoles.flat().filter(Boolean);
+  return function (req, res, next) {
+    try {
+      if (!req.auth || !req.auth.userId) {
+        return next(new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED));
+      }
+
+      if (req.auth.isCoreAdmin) {
+        if (!req.vendorScope) {
+          req.vendorScope = resolveVendorContext(req, { allowImplicitSingleVendor: true });
+          req.vendorScopeId = req.vendorScope.vendorId;
+        }
+        return next();
+      }
+
+      const vendorScope = req.vendorScope && !req.vendorScope.isCoreAdminOverride
+        ? req.vendorScope
+        : resolveVendorContext(req, { allowImplicitSingleVendor: true });
+
+      if (!matchesVendorRole(vendorScope.vendorRole, flatRoles)) {
+        return next(
+          new AppError(
+            `Access denied: required vendor role (${flatRoles.join(' or ')}) not present`,
+            403,
+            ErrorCodes.FORBIDDEN
+          )
+        );
+      }
+
+      req.vendorScope = vendorScope;
+      req.vendorScopeId = vendorScope.vendorId;
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+/**
+ * Ensure the user possesses all specified permissions within the selected vendor scope.
+ * VENDOR_OWNER / OWNER memberships implicitly hold full vendor tenant permissions.
+ *
+ * @param {...string} requiredPermissions
+ */
+function requireVendorPermission(...requiredPermissions) {
+  const flatPermissions = requiredPermissions.flat().filter(Boolean);
+  return function (req, res, next) {
+    try {
+      if (!req.auth || !req.auth.userId) {
+        return next(new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED));
+      }
+
+      if (req.auth.isCoreAdmin) {
+        return next();
+      }
+
+      const vendorScope = req.vendorScope && !req.vendorScope.isCoreAdminOverride
+        ? req.vendorScope
+        : resolveVendorContext(req, { allowImplicitSingleVendor: true });
+
+      const isOwner = matchesVendorRole(vendorScope.vendorRole, ['VENDOR_OWNER']);
+      if (!isOwner && !vendorScope.isOwnerRole) {
+        const scopedPermissions = Array.isArray(vendorScope.permissions) ? vendorScope.permissions : [];
+        const missing = flatPermissions.filter((p) => !scopedPermissions.includes(p));
+        if (missing.length > 0) {
+          return next(
+            new AppError(
+              `Missing required vendor permission(s): ${missing.join(', ')}`,
+              403,
+              ErrorCodes.FORBIDDEN
+            )
+          );
+        }
+      }
+
+      req.vendorScope = vendorScope;
+      req.vendorScopeId = vendorScope.vendorId;
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+/**
+ * Ensure the user is authorized to manage the targeted branch.
+ * Verifies branch -> vendor ownership when database access is active so an
+ * isAllBranches scope for Vendor A never grants access to a branch of Vendor B.
  * 
  * @param {string} [branchParam='branchId']
  * @param {string} [vendorParam='vendorId']
  */
 function requireBranchScope(branchParam = 'branchId', vendorParam = 'vendorId') {
   return function (req, res, next) {
-    if (!req.auth || !req.auth.userId) {
-      return next(new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED));
+    try {
+      if (!req.auth || !req.auth.userId) {
+        return next(new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED));
+      }
+
+      const targetBranchId =
+        req.params?.[branchParam] ||
+        req.headers?.['x-branch-id'] ||
+        req.body?.[branchParam] ||
+        req.query?.[branchParam];
+      if (!targetBranchId) {
+        return next(new AppError(`Missing required branch ID parameter: ${branchParam}`, 400, ErrorCodes.BAD_REQUEST));
+      }
+
+      // Core Admin is granted global branch access
+      if (req.auth.isCoreAdmin) {
+        req.branchScopeId = targetBranchId;
+        return next();
+      }
+
+      const explicitVendorId =
+        req.params?.[vendorParam] ||
+        req.headers?.['x-vendor-id'] ||
+        req.body?.[vendorParam] ||
+        req.query?.[vendorParam] ||
+        null;
+
+      const scopes = Array.isArray(req.auth.vendorScopes) ? req.auth.vendorScopes : [];
+      if (scopes.length === 0) {
+        return next(new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN));
+      }
+
+      const requiresOwnershipLookup =
+        Boolean(explicitVendorId) || scopes.some((vs) => Boolean(vs.isAllBranches));
+
+      // Fast synchronous path when no explicit vendor selector or ALL_BRANCHES wildcard is involved
+      if (!requiresOwnershipLookup) {
+        const directMatch = scopes.find(
+          (vs) => Array.isArray(vs.branchIds) && vs.branchIds.includes(targetBranchId)
+        );
+        if (!directMatch) {
+          return next(new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN));
+        }
+        req.vendorScope = directMatch;
+        req.vendorScopeId = directMatch.vendorId;
+        req.branchScopeId = targetBranchId;
+        return next();
+      }
+
+      lookupBranchOwnership(targetBranchId)
+        .then((branchRecord) => {
+          if (branchRecord && branchRecord.vendorId) {
+            if (explicitVendorId && branchRecord.vendorId !== explicitVendorId) {
+              return next(new AppError('Unauthorized: branch does not belong to selected vendor', 403, ErrorCodes.FORBIDDEN));
+            }
+
+            const matchedScope = scopes.find(
+              (vs) =>
+                vs.vendorId === branchRecord.vendorId &&
+                (vs.isAllBranches || (vs.branchIds && vs.branchIds.includes(targetBranchId)))
+            );
+
+            if (!matchedScope) {
+              return next(new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN));
+            }
+
+            req.vendorScope = matchedScope;
+            req.vendorScopeId = matchedScope.vendorId;
+            req.branchScopeId = targetBranchId;
+            return next();
+          }
+
+          // Fallback when running unit tests without database branch records:
+          // never permit isAllBranches if explicitVendorId contradicts or if scopes span multiple vendors without branch match
+          const candidateScopes = explicitVendorId
+            ? scopes.filter((vs) => vs.vendorId === explicitVendorId)
+            : scopes;
+
+          const matchedScope = candidateScopes.find((vs) => {
+            if (vs.branchIds && vs.branchIds.includes(targetBranchId)) return true;
+            return Boolean(vs.isAllBranches && candidateScopes.length === 1);
+          });
+
+          if (!matchedScope) {
+            return next(new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN));
+          }
+
+          req.vendorScope = matchedScope;
+          req.vendorScopeId = matchedScope.vendorId;
+          req.branchScopeId = targetBranchId;
+          return next();
+        })
+        .catch(next);
+    } catch (err) {
+      return next(err);
     }
-
-    const targetBranchId = req.params[branchParam] || req.body[branchParam] || req.query[branchParam];
-    if (!targetBranchId) {
-      return next(new AppError(`Missing required branch ID parameter: ${branchParam}`, 400, ErrorCodes.BAD_REQUEST));
-    }
-
-    // Core Admin is granted global branch access
-    if (req.auth.isCoreAdmin) {
-      return next();
-    }
-
-    // Find vendor scope that encompasses this branch
-    const hasBranchAccess = req.auth.vendorScopes.some(vs => {
-      if (vs.isAllBranches) return true;
-      return vs.branchIds && vs.branchIds.includes(targetBranchId);
-    });
-
-    if (!hasBranchAccess) {
-      return next(new AppError('Unauthorized: branch not within user authorized scope', 403, ErrorCodes.FORBIDDEN));
-    }
-
-    return next();
   };
+}
+
+/**
+ * Restrict internal/system maintenance endpoints to verified internal worker
+ * credentials (X-Internal-System-Key / X-Monitoring-Secret) or CORE_ADMIN / SYSTEM roles.
+ */
+function requireInternalOrAdmin(req, res, next) {
+  const internalSecret = process.env.INTERNAL_SYSTEM_KEY || process.env.INTERNAL_MONITORING_SECRET;
+  const incoming = req.headers?.['x-internal-system-key'] || req.headers?.['x-monitoring-secret'];
+
+  if (internalSecret && typeof incoming === 'string' && constantTimeEquals(incoming.trim(), internalSecret.trim())) {
+    req.auth = req.auth || { userId: 'system-worker', roles: ['SYSTEM'], isCoreAdmin: false };
+    return next();
+  }
+
+  if (!req.auth || !req.auth.userId) {
+    return next(
+      new AppError(
+        'Authentication required: internal system token or admin credentials',
+        401,
+        ErrorCodes.AUTH_REQUIRED
+      )
+    );
+  }
+
+  const userRoles = Array.isArray(req.auth.roles) ? req.auth.roles : [];
+  if (req.auth.isCoreAdmin || userRoles.includes('CORE_ADMIN') || userRoles.includes('SYSTEM')) {
+    return next();
+  }
+
+  return next(
+    new AppError(
+      'Access denied: restricted to authorized internal/system or CORE_ADMIN execution',
+      403,
+      ErrorCodes.FORBIDDEN
+    )
+  );
 }
 
 /**
@@ -239,8 +575,13 @@ module.exports = {
   requirePermission,
   requireMfa,
   requireVendorScope,
+  requireVendorRole,
+  requireVendorPermission,
   requireBranchScope,
   requireDistrictScope,
+  requireInternalOrAdmin,
   withRlsContext,
+  resolveVendorContext,
+  matchesVendorRole,
 };
 

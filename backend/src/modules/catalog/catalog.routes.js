@@ -25,9 +25,10 @@ function createCatalogRouter(catalogController) {
     (req, res, next) => catalogController.createBrand(req, res, next)
   );
 
-  // Public Canonical Products Browse
+  // Public Canonical Products Browse & Barcode Lookup
   router.get('/products', (req, res, next) => catalogController.getProducts(req, res, next));
   router.get('/products/:productId', (req, res, next) => catalogController.getProductById(req, res, next));
+  router.get('/barcode/:barcode', (req, res, next) => catalogController.lookupByBarcode(req, res, next));
 
   // Admin Canonical Products & Variants Curating (Core Admin)
   router.post(

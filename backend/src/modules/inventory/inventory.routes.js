@@ -6,12 +6,39 @@
 
 const express = require('express');
 const InventoryController = require('./inventory.controller');
-const { authenticate } = require('../../middleware/auth/authenticate');
-const { requireActiveUser, requireVendorScope, requireBranchScope } = require('../../middleware/auth/authorize');
+const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
+const {
+  requireActiveUser,
+  requireVendorScope,
+  requireVendorPermission,
+  requireBranchScope,
+  requireInternalOrAdmin,
+} = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const router = express.Router();
 const controller = new InventoryController();
+
+const requireTransferAccess = [
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorPermission('vendor:inventory:transfer'),
+];
+
+const requireImportAccess = [
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorPermission('vendor:import:execute'),
+];
+
+const requireReconcileAccess = [
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorPermission('vendor:inventory:adjust'),
+];
 
 // 1. INVENTORY BALANCES & MOVEMENTS
 // List branch inventory balances
@@ -20,6 +47,7 @@ router.get(
   authenticate,
   requireActiveUser,
   requireBranchScope('branchId'),
+  requireVendorPermission('vendor:inventory:view'),
   controller.getBranchInventory
 );
 
@@ -28,6 +56,8 @@ router.get(
   '/variants/:variantId/branches',
   authenticate,
   requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorPermission('vendor:inventory:view'),
   controller.getVariantStock
 );
 
@@ -37,6 +67,7 @@ router.get(
   authenticate,
   requireActiveUser,
   requireBranchScope('branchId'),
+  requireVendorPermission('vendor:inventory:view'),
   controller.getMovements
 );
 
@@ -46,6 +77,7 @@ router.post(
   authenticate,
   requireActiveUser,
   requireBranchScope('branchId'),
+  requireVendorPermission('vendor:inventory:adjust'),
   sensitiveActionRateLimiter,
   controller.adjustStock
 );
@@ -78,11 +110,11 @@ router.post(
   controller.cancelReservation
 );
 
-// Expired reservation reaper execution (internal/worker/admin trigger)
+// Expired reservation reaper execution (restricted strictly to internal/system or CORE_ADMIN)
 router.post(
   '/reservations/reap',
-  authenticate,
-  requireActiveUser,
+  optionalAuth,
+  requireInternalOrAdmin,
   controller.reapExpiredReservations
 );
 
@@ -90,8 +122,7 @@ router.post(
 // Create transfer request
 router.post(
   '/transfers',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   sensitiveActionRateLimiter,
   controller.createTransfer
 );
@@ -99,24 +130,21 @@ router.post(
 // List transfers
 router.get(
   '/transfers',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   controller.listTransfers
 );
 
 // Get transfer details
 router.get(
   '/transfers/:transferId',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   controller.getTransfer
 );
 
 // Approve transfer (locks stock at source branch)
 router.post(
   '/transfers/:transferId/approve',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   sensitiveActionRateLimiter,
   controller.approveTransfer
 );
@@ -124,8 +152,7 @@ router.post(
 // Reject transfer
 router.post(
   '/transfers/:transferId/reject',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   sensitiveActionRateLimiter,
   controller.rejectTransfer
 );
@@ -133,8 +160,7 @@ router.post(
 // Cancel transfer (releases stock if approved)
 router.post(
   '/transfers/:transferId/cancel',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   sensitiveActionRateLimiter,
   controller.cancelTransfer
 );
@@ -142,8 +168,7 @@ router.post(
 // Dispatch transfer (moves stock to in-transit)
 router.post(
   '/transfers/:transferId/dispatch',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   sensitiveActionRateLimiter,
   controller.dispatchTransfer
 );
@@ -151,8 +176,7 @@ router.post(
 // Receive transfer at destination branch (handles discrepancies & quarantine)
 router.post(
   '/transfers/:transferId/receive',
-  authenticate,
-  requireActiveUser,
+  ...requireTransferAccess,
   sensitiveActionRateLimiter,
   controller.receiveTransfer
 );
@@ -163,6 +187,8 @@ router.post(
   '/pos/config',
   authenticate,
   requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorPermission('vendor:pos:operate'),
   sensitiveActionRateLimiter,
   controller.configurePos
 );
@@ -179,6 +205,8 @@ router.get(
   '/pos/events',
   authenticate,
   requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorPermission('vendor:pos:operate'),
   controller.listPosEvents
 );
 
@@ -186,8 +214,7 @@ router.get(
 // Phase 1: Upload CSV/Excel and generate preview (zero stock alteration)
 router.post(
   '/imports/preview',
-  authenticate,
-  requireActiveUser,
+  ...requireImportAccess,
   sensitiveActionRateLimiter,
   controller.previewImport
 );
@@ -195,8 +222,7 @@ router.post(
 // Phase 2: Explicit vendor confirmation and atomic ledger execution
 router.post(
   '/imports/:importJobId/confirm',
-  authenticate,
-  requireActiveUser,
+  ...requireImportAccess,
   sensitiveActionRateLimiter,
   controller.confirmImport
 );
@@ -204,16 +230,14 @@ router.post(
 // Get import job details and preview summary
 router.get(
   '/imports/:importJobId',
-  authenticate,
-  requireActiveUser,
+  ...requireImportAccess,
   controller.getImportJob
 );
 
 // List import jobs
 router.get(
   '/imports',
-  authenticate,
-  requireActiveUser,
+  ...requireImportAccess,
   controller.listImportJobs
 );
 
@@ -221,8 +245,7 @@ router.get(
 // Submit physical cycle count audit
 router.post(
   '/reconciliations/audit',
-  authenticate,
-  requireActiveUser,
+  ...requireReconcileAccess,
   sensitiveActionRateLimiter,
   controller.auditCycleCount
 );
@@ -230,16 +253,14 @@ router.post(
 // List inventory reconciliation exceptions
 router.get(
   '/reconciliations',
-  authenticate,
-  requireActiveUser,
+  ...requireReconcileAccess,
   controller.listExceptions
 );
 
 // Resolve inventory discrepancy
 router.post(
   '/reconciliations/:reconciliationId/resolve',
-  authenticate,
-  requireActiveUser,
+  ...requireReconcileAccess,
   sensitiveActionRateLimiter,
   controller.resolveDiscrepancy
 );

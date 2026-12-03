@@ -1084,12 +1084,14 @@ describe('WYNKIE — Part 11: Subscriptions, Leads & Monetization Test Suite (MO
       // API-ADV-04
       const reqSpend = {
         params: { id: campId },
+        headers: { 'idempotency-key': `idem-spend-${campId}` },
         body: {
           eventType: 'IMPRESSION',
           visibilityPercent: 100,
           durationMs: 1200,
           costAmount: '0.50',
         },
+        user: { id: customerId1, vendorId: vendorId1, role: 'VENDOR_OWNER' },
         id: 'req-adv-04',
       };
       const resSpend = createMockRes();

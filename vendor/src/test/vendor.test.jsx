@@ -1,7 +1,39 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import App from '../App';
+import { Navbar } from '../components/Navbar';
+import { VendorDashboard } from '../components/VendorDashboard';
+
+function VendorDashboardHarness() {
+  const [vendor, setVendor] = useState({ name: 'Sharma Electronics & Fresh Mart' });
+  const [isOnline, setIsOnline] = useState(true);
+  const [activeBranch, setActiveBranch] = useState('Sector 62 Main');
+  const branches = [
+    { id: 'b-1', name: 'Sector 62 Main', locality: 'Noida' },
+    { id: 'b-2', name: 'Indirapuram', locality: 'Ghaziabad' },
+  ];
+
+  return (
+    <div>
+      <Navbar
+        vendor={vendor}
+        isOnline={isOnline}
+        setIsOnline={setIsOnline}
+        theme="light"
+        toggleTheme={() => {}}
+        activeBranch={activeBranch}
+        branches={branches}
+        onSelectBranch={setActiveBranch}
+      />
+      <div className="flex gap-2 p-2">
+        <button type="button" onClick={() => setVendor({ name: 'Theobroma Artisanal Bakery' })}>
+          Theobroma
+        </button>
+      </div>
+      <VendorDashboard vendor={vendor} activeBranch={activeBranch} isOnline={isOnline} />
+    </div>
+  );
+}
 
 describe('WYNKIE Vendor Hub (vendor.wynkie.in)', () => {
   beforeEach(() => {
@@ -9,7 +41,7 @@ describe('WYNKIE Vendor Hub (vendor.wynkie.in)', () => {
   });
 
   it('renders authentic Vendor Hub brand logo and merchant identity', () => {
-    render(<App />);
+    render(<VendorDashboardHarness />);
 
     expect(screen.getByLabelText(/wynkie vendor hub/i)).toBeInTheDocument();
     expect(screen.getAllByText(/sharma electronics/i).length).toBeGreaterThan(0);
@@ -17,7 +49,7 @@ describe('WYNKIE Vendor Hub (vendor.wynkie.in)', () => {
   });
 
   it('renders live KPI metrics for revenue, orders, catalog health, and digital POD', () => {
-    render(<App />);
+    render(<VendorDashboardHarness />);
 
     expect(screen.getByText(/Today's Net Sales/i)).toBeInTheDocument();
     expect(screen.getByText('₹42,850')).toBeInTheDocument();
@@ -26,27 +58,24 @@ describe('WYNKIE Vendor Hub (vendor.wynkie.in)', () => {
   });
 
   it('switches between order queue, branch inventory, digital POD, and settlements tabs', () => {
-    render(<App />);
+    render(<VendorDashboardHarness />);
 
-    // Click Branch Inventory tab
     const inventoryTab = screen.getByRole('button', { name: /Branch Inventory/i });
     fireEvent.click(inventoryTab);
     expect(screen.getByText(/Branch Stock & Availability/i)).toBeInTheDocument();
     expect(screen.getByText(/Amul Taaza Homogenised Toned Milk/i)).toBeInTheDocument();
 
-    // Click Digital POD tab
     const podTab = screen.getByRole('button', { name: /Doorstep Digital POD/i });
     fireEvent.click(podTab);
     expect(screen.getByText(/Cashfree Doorstep Digital POD/i)).toBeInTheDocument();
 
-    // Click Settlements tab
     const settlementsTab = screen.getByRole('button', { name: /Settlements & Payouts/i });
     fireEvent.click(settlementsTab);
     expect(screen.getByText(/Merchant Payouts & Settlement/i)).toBeInTheDocument();
   });
 
   it('toggles store operational status between Open and Paused', () => {
-    render(<App />);
+    render(<VendorDashboardHarness />);
 
     const storeToggle = screen.getByTitle(/toggle store receiving orders/i);
     expect(screen.getByText(/Store Open/i)).toBeInTheDocument();
@@ -56,7 +85,7 @@ describe('WYNKIE Vendor Hub (vendor.wynkie.in)', () => {
   });
 
   it('allows switching merchant store in reviewer simulator', () => {
-    render(<App />);
+    render(<VendorDashboardHarness />);
 
     const theobromaBtn = screen.getByRole('button', { name: 'Theobroma' });
     fireEvent.click(theobromaBtn);

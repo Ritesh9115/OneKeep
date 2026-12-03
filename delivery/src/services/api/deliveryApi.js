@@ -191,148 +191,248 @@ export const INITIAL_DELIVERY_TASKS = [
   },
 ];
 
+let inMemoryDeliveryToken = null;
+let refreshInFlight = null;
+
+export function setDeliveryAccessToken(token) {
+  inMemoryDeliveryToken = token || null;
+}
+
+export function getDeliveryAccessToken() {
+  return inMemoryDeliveryToken;
+}
+
+export function clearDeliveryAccessToken() {
+  inMemoryDeliveryToken = null;
+}
+
+export function isDeliveryDemoMode() {
+  return Boolean(!import.meta.env.PROD && import.meta.env.VITE_DELIVERY_DEMO_MODE === 'true');
+}
+
+export async function refreshDeliveryToken() {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const res = await fetch('/api/v1/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) {
+      clearDeliveryAccessToken();
+      return null;
+    }
+    const json = await res.json().catch(() => ({}));
+    const token = json?.data?.token || json?.token || null;
+    if (token) setDeliveryAccessToken(token);
+    return token;
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+/**
+ * Bootstrap Delivery Partner session on startup using HttpOnly refresh cookie.
+ * Fails closed unless explicit non-production demo mode is enabled.
+ */
+export async function bootstrapDeliverySession() {
+  if (isDeliveryDemoMode()) {
+    return {
+      authenticated: true,
+      demo: true,
+      rider: DEMO_RIDERS[0],
+      token: null,
+    };
+  }
+
+  const token = await refreshDeliveryToken();
+  if (!token) {
+    clearDeliveryAccessToken();
+    return {
+      authenticated: false,
+      demo: false,
+      rider: null,
+      token: null,
+    };
+  }
+
+  try {
+    const meRes = await fetch('/api/v1/auth/me', {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!meRes.ok) {
+      if (meRes.status === 401 || meRes.status === 403) {
+        clearDeliveryAccessToken();
+        return { authenticated: false, demo: false, rider: null, token: null };
+      }
+      return { authenticated: true, demo: false, rider: null, token };
+    }
+    const meJson = await meRes.json().catch(() => ({}));
+    const user = meJson?.data?.user || meJson?.user || meJson?.data || null;
+    return { authenticated: true, demo: false, rider: user, token };
+  } catch {
+    return { authenticated: true, demo: false, rider: null, token };
+  }
+}
+
+async function deliveryFetch(url, options = {}) {
+  const headers = {
+    Accept: 'application/json',
+    ...(options.headers || {}),
+  };
+  if (inMemoryDeliveryToken) {
+    headers.Authorization = `Bearer ${inMemoryDeliveryToken}`;
+  }
+
+  let res = await fetch(url, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
+
+  if (res.status === 401) {
+    const newToken = await refreshDeliveryToken().catch(() => null);
+    if (newToken) {
+      headers.Authorization = `Bearer ${newToken}`;
+      res = await fetch(url, { ...options, headers, credentials: 'include' });
+    }
+  }
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(json?.message || json?.error?.message || `Delivery API failed (${res.status})`);
+    err.status = res.status;
+    err.code = json?.code || json?.error?.code || 'DELIVERY_API_ERROR';
+    throw err;
+  }
+  return json;
+}
+
 export const deliveryApi = {
   /**
    * Fetch assigned tasks for current rider
    */
   async getTasks(status = null) {
-    try {
-      const url = status ? `/api/v1/delivery/tasks?status=${encodeURIComponent(status)}` : '/api/v1/delivery/tasks';
-      const res = await fetch(url);
-      if (res.ok) {
-        const json = await res.json();
-        if (json.data && Array.isArray(json.data) && json.data.length > 0) {
-          return json.data;
-        }
-      }
-    } catch (_) {}
-    return INITIAL_DELIVERY_TASKS;
+    if (isDeliveryDemoMode()) {
+      return INITIAL_DELIVERY_TASKS.map((t) => ({ ...t, isDemoData: true }));
+    }
+    const url = status ? `/api/v1/delivery/tasks?status=${encodeURIComponent(status)}` : '/api/v1/delivery/tasks';
+    const json = await deliveryFetch(url);
+    return Array.isArray(json?.data) ? json.data : json?.data?.tasks || [];
   },
 
   /**
    * Fetch single task details
    */
   async getTask(taskId) {
-    try {
-      const res = await fetch(`/api/v1/delivery/tasks/${taskId}`);
-      if (res.ok) {
-        const json = await res.json();
-        return json.data;
-      }
-    } catch (_) {}
-    return INITIAL_DELIVERY_TASKS.find((t) => t.id === taskId) || null;
+    if (isDeliveryDemoMode()) {
+      const found = INITIAL_DELIVERY_TASKS.find((t) => t.id === taskId);
+      return found ? { ...found, isDemoData: true } : null;
+    }
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}`);
+    return json?.data || null;
   },
 
   /**
-   * Update task status (ACCEPTED, AT_PICKUP, PICKED_UP, OUT_FOR_DELIVERY, FAILED, etc.)
+   * Update task status (ACCEPTED, AT_PICKUP, PICKED_UP, OUT_FOR_DELIVERY, DELIVERED, FAILED, etc.)
    */
   async updateStatus(taskId, status, metadata = {}) {
-    try {
-      const res = await fetch(`/api/v1/delivery/tasks/${taskId}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status,
-          latitude: metadata.latitude || 28.628,
-          longitude: metadata.longitude || 77.3649,
-          accuracyMeters: 5,
-          description: metadata.description || `Status updated to ${status}`,
-          failureReason: metadata.failureReason,
-          exceptionDetails: metadata.exceptionDetails,
-        }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        return { success: true, data: json.data };
-      }
-    } catch (_) {}
-    return { success: true, localOnly: true, status };
+    if (isDeliveryDemoMode()) {
+      return { success: true, isDemoData: true, status };
+    }
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status,
+        latitude: metadata.latitude || 28.628,
+        longitude: metadata.longitude || 77.3649,
+        accuracyMeters: 5,
+        description: metadata.description || `Status updated to ${status}`,
+        failureReason: metadata.failureReason,
+        exceptionDetails: metadata.exceptionDetails,
+      }),
+    });
+    return { success: true, data: json?.data };
   },
 
   /**
    * Verify customer OTP at doorstep
    */
   async verifyOtp(taskId, otp) {
-    try {
-      const res = await fetch(`/api/v1/delivery/tasks/${taskId}/verify-otp`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ otp }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        return json.data;
-      }
-      const errJson = await res.json().catch(() => ({}));
-      return { success: false, reason: errJson.message || 'Incorrect OTP' };
-    } catch (_) {}
-    return { success: true, verified: true };
+    if (isDeliveryDemoMode()) {
+      return { success: true, verified: true, isDemoData: true };
+    }
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ otp }),
+    });
+    return json?.data;
   },
 
   /**
    * Generate Cashfree dynamic UPI QR for Digital POD
    */
   async generatePodQr(taskId, forceRefresh = false) {
-    try {
-      const res = await fetch(`/api/v1/delivery/tasks/${taskId}/pod-qr`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ forceRefresh }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        return json.data;
-      }
-    } catch (_) {}
-    // Simulated dynamic Cashfree QR payload adhering to exact spec
-    const randomHex = Math.random().toString(36).substring(2, 10);
-    return {
-      qrCodeId: `cf_qr_${randomHex}`,
-      gatewayProvider: 'CASHFREE',
-      qrPayload: `upi://pay?pa=wynkie.pod@icici&pn=WYNKIE+Hyperlocal&am=1499.00&cu=INR&tr=cf_pod_${randomHex}&tn=Delivery+POD+Payment`,
-      amount: 1499.0,
-      currency: 'INR',
-      status: 'AWAITING_CUSTOMER_UPI_SCAN',
-      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-      cashPaymentAllowed: false,
-      isSingleUse: true,
-    };
+    if (isDeliveryDemoMode()) {
+      const randomHex = Math.random().toString(36).substring(2, 10);
+      return {
+        qrCodeId: `cf_qr_${randomHex}`,
+        gatewayProvider: 'CASHFREE',
+        qrPayload: `upi://pay?pa=wynkie.pod@icici&pn=WYNKIE+Hyperlocal&am=1499.00&cu=INR&tr=cf_pod_${randomHex}&tn=Delivery+POD+Payment`,
+        amount: 1499.0,
+        currency: 'INR',
+        status: 'AWAITING_CUSTOMER_UPI_SCAN',
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        cashPaymentAllowed: false,
+        isSingleUse: true,
+        isDemoData: true,
+      };
+    }
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/pod-qr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forceRefresh }),
+    });
+    return json?.data;
   },
 
   /**
    * Update rider availability
    */
   async updateAvailability(isOnline, coords = { latitude: 28.628, longitude: 77.3649 }) {
-    try {
-      const res = await fetch('/api/v1/delivery/rider/availability', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          isOnline,
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-        }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        return json.data;
-      }
-    } catch (_) {}
-    return { isOnline, updatedAt: new Date().toISOString() };
+    if (isDeliveryDemoMode()) {
+      return { isOnline, updatedAt: new Date().toISOString(), isDemoData: true };
+    }
+    const json = await deliveryFetch('/api/v1/delivery/rider/availability', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        isOnline,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      }),
+    });
+    return json?.data;
   },
 
   /**
    * Get rider availability
    */
   async getAvailability() {
-    try {
-      const res = await fetch('/api/v1/delivery/rider/availability');
-      if (res.ok) {
-        const json = await res.json();
-        return json.data;
-      }
-    } catch (_) {}
-    return { isOnline: true, updatedAt: new Date().toISOString() };
+    if (isDeliveryDemoMode()) {
+      return { isOnline: true, updatedAt: new Date().toISOString(), isDemoData: true };
+    }
+    const json = await deliveryFetch('/api/v1/delivery/rider/availability');
+    return json?.data;
   },
 };
 

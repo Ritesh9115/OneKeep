@@ -1548,7 +1548,7 @@ describe('WYNKIE — Part 6: Carts, Checkout & Orders Test Suite', () => {
       assert.strictEqual(v2After.fulfillmentStatus, 'PENDING_ACCEPTANCE');
     });
 
-    it('proposes grocery variable-weight substitution and auto-approves if price is equal or lower', async () => {
+    it('proposes grocery variable-weight substitution and requires customer approval when price differs', async () => {
       const checkout = await checkoutService.createCheckout({
         userId: user1,
         shippingAddressId: address1,
@@ -1562,7 +1562,7 @@ describe('WYNKIE — Part 6: Carts, Checkout & Orders Test Suite', () => {
       const suborder = order.vendorOrders[0];
       const orderItemId = suborder.items[0].id;
 
-      // Propose variantC (₹45) as substitute for variantA (₹60)
+      // Propose variantC (₹45) as substitute for variantA (₹60): price differs, so must NOT auto-approve
       const subRes = await orderService.proposeGrocerySubstitution({
         vendorId: vendor1,
         vendorOrderId: suborder.id,
@@ -1572,7 +1572,7 @@ describe('WYNKIE — Part 6: Carts, Checkout & Orders Test Suite', () => {
         changedByUserId: 'vendor-user-1',
       });
 
-      assert.strictEqual(subRes.status, 'AUTO_APPROVED');
+      assert.strictEqual(subRes.status, 'PENDING_APPROVAL');
       assert.strictEqual(subRes.priceDifference, '-15.00'); // ₹45 - ₹60 = -₹15
     });
   });

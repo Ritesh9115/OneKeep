@@ -17,6 +17,23 @@ class InvoiceController {
     this.getCreditNote = this.getCreditNote.bind(this);
   }
 
+  _resolveAuthorizedVendorId(req) {
+    if (req.auth?.isCoreAdmin) {
+      return req.vendorScopeId || req.query.vendorId || req.headers['x-vendor-id'] || null;
+    }
+    const scopes = Array.isArray(req.auth?.vendorScopes) ? req.auth.vendorScopes : [];
+    const requested = req.vendorScopeId || req.query.vendorId || req.headers['x-vendor-id'] || null;
+    if (requested) {
+      const match = scopes.find((vs) => vs.vendorId === requested);
+      if (!match) {
+        throw new AppError('Unauthorized: not a member of the requested vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      return match.vendorId;
+    }
+    if (scopes.length === 1) return scopes[0].vendorId;
+    return null;
+  }
+
   /**
    * API-FIN-05: Customer or Vendor retrieves tax invoice for an order
    */
@@ -29,14 +46,13 @@ class InvoiceController {
       const isCoreAdmin = Boolean(
         req.auth?.isCoreAdmin ||
         req.user?.isCoreAdmin ||
-        req.user?.roles?.includes('CORE_ADMIN') ||
-        req.user?.role === 'CORE_ADMIN' ||
-        req.user?.role === 'SUPER_ADMIN'
+        req.auth?.roles?.includes('CORE_ADMIN')
       );
+      const verifiedVendorId = this._resolveAuthorizedVendorId(req);
 
       const invoice = await this.invoiceService.getInvoiceByVendorOrderId(id, {
         userId: req.auth?.userId || req.user?.id,
-        vendorId: req.headers['x-vendor-id'],
+        vendorId: verifiedVendorId,
         isCoreAdmin,
       });
 
@@ -51,7 +67,7 @@ class InvoiceController {
    */
   async listVendorInvoices(req, res, next) {
     try {
-      const vendorId = req.query.vendorId || req.headers['x-vendor-id'];
+      const vendorId = this._resolveAuthorizedVendorId(req);
       if (!vendorId) {
         throw new AppError('vendorId is required via query parameter or x-vendor-id header', 400, ErrorCodes.VALIDATION_ERROR);
       }
@@ -86,14 +102,13 @@ class InvoiceController {
       const isCoreAdmin = Boolean(
         req.auth?.isCoreAdmin ||
         req.user?.isCoreAdmin ||
-        req.user?.roles?.includes('CORE_ADMIN') ||
-        req.user?.role === 'CORE_ADMIN' ||
-        req.user?.role === 'SUPER_ADMIN'
+        req.auth?.roles?.includes('CORE_ADMIN')
       );
+      const verifiedVendorId = this._resolveAuthorizedVendorId(req);
 
       const creditNote = await this.invoiceService.getCreditNoteById(id, {
         userId: req.auth?.userId || req.user?.id,
-        vendorId: req.headers['x-vendor-id'],
+        vendorId: verifiedVendorId,
         isCoreAdmin,
       });
 

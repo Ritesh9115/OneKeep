@@ -118,6 +118,18 @@ class CatalogController {
       next(err);
     }
   }
+
+  async lookupByBarcode(req, res, next) {
+    try {
+      const result = await this.catalogService.lookupByBarcode(req.params.barcode);
+      return res.status(200).json({
+        status: 'success',
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 module.exports = CatalogController;
