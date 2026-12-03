@@ -20,12 +20,17 @@ const openShiftSchema = z.object({
   openingFloat: z.union([z.number(), z.string()]).refine((v) => Number(v) >= 0, 'openingFloat must be >= 0'),
 });
 
-const drawerMovementSchema = z.object({
-  movementType: z.enum(['CASH_DROP', 'ADJUSTMENT']),
-  amount: z.union([z.number(), z.string()]).refine((v) => Number(v) !== 0, 'amount cannot be zero'),
-  reason: z.string().trim().min(3).max(255),
-  idempotencyKey: z.string().trim().min(4).max(120),
-});
+const drawerMovementSchema = z
+  .object({
+    movementType: z.enum(['CASH_DROP', 'ADJUSTMENT']),
+    amount: z.union([z.number(), z.string()]).refine((v) => Number(v) !== 0, 'amount cannot be zero'),
+    reason: z.string().trim().min(3).max(255),
+    idempotencyKey: z.string().trim().min(4).max(120),
+  })
+  .refine((d) => (d.movementType === 'CASH_DROP' ? Number(d.amount) > 0 : true), {
+    message: 'CASH_DROP amount must be strictly positive',
+    path: ['amount'],
+  });
 
 const closeShiftSchema = z.object({
   actualCountedCash: z.union([z.number(), z.string()]).refine((v) => Number(v) >= 0, 'actualCountedCash must be >= 0'),
@@ -70,8 +75,10 @@ const createPosSaleSchema = z.object({
 
 const createPosReturnSchema = z.object({
   posSaleId: uuidSchema,
+  branchId: uuidSchema.optional(),
   shiftId: uuidSchema.optional().nullable(),
   refundMethod: z.enum(['CASH', 'UPI', 'CARD']),
+  externalRefundRef: z.string().trim().max(120).optional().nullable(),
   reason: z.string().trim().min(3).max(255),
   items: z
     .array(

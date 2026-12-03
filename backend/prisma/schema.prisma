@@ -2103,7 +2103,8 @@ model Invoice {
 model InvoiceLine {
   id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
   invoiceId         String   @map("invoice_id") @db.Uuid
-  orderItemId       String   @map("order_item_id") @db.Uuid
+  orderItemId       String?  @map("order_item_id") @db.Uuid
+  posSaleItemId     String?  @map("pos_sale_item_id") @db.Uuid
   lineIndex         Int      @map("line_index")
   itemTitleSnapshot String   @map("item_title_snapshot") @db.VarChar(255)
   quantity          Decimal  @map("quantity") @db.Decimal(12, 3)
@@ -2114,8 +2115,9 @@ model InvoiceLine {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
-  invoice   Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  invoice     Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  orderItem   OrderItem?   @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  posSaleItem PosSaleItem? @relation(fields: [posSaleItemId], references: [id], onDelete: Restrict)
 
   @@unique([invoiceId, lineIndex])
   @@index([invoiceId])
@@ -2161,6 +2163,7 @@ model CreditNoteLine {
   id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
   creditNoteId      String   @map("credit_note_id") @db.Uuid
   orderItemId       String?  @map("order_item_id") @db.Uuid
+  posReturnItemId   String?  @map("pos_return_item_id") @db.Uuid
   lineIndex         Int      @map("line_index")
   itemTitleSnapshot String   @map("item_title_snapshot") @db.VarChar(255)
   quantity          Decimal  @map("quantity") @db.Decimal(12, 3)
@@ -2171,8 +2174,9 @@ model CreditNoteLine {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
-  creditNote CreditNote @relation(fields: [creditNoteId], references: [id], onDelete: Cascade)
-  orderItem  OrderItem? @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  creditNote    CreditNote     @relation(fields: [creditNoteId], references: [id], onDelete: Cascade)
+  orderItem     OrderItem?     @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  posReturnItem PosReturnItem? @relation(fields: [posReturnItemId], references: [id], onDelete: Restrict)
 
   @@unique([creditNoteId, lineIndex])
   @@index([creditNoteId])
@@ -3829,8 +3833,9 @@ model PosSaleItem {
   totalAmount      Decimal @map("total_amount") @db.Decimal(12, 2)
   returnedQuantity Decimal @default(0.000) @map("returned_quantity") @db.Decimal(12, 3)
 
-  sale        PosSale         @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
-  returnItems PosReturnItem[]
+  sale         PosSale         @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
+  returnItems  PosReturnItem[]
+  invoiceLines InvoiceLine[]
 
   @@index([posSaleId])
   @@map("pos_sale_items")
@@ -3841,6 +3846,7 @@ model PosTender {
   posSaleId           String    @map("pos_sale_id") @db.Uuid
   paymentMethod       String    @map("payment_method") @db.VarChar(20)
   amount              Decimal   @map("amount") @db.Decimal(12, 2)
+  currency            String    @default("INR") @map("currency") @db.Char(3)
   cashReceived        Decimal?  @map("cash_received") @db.Decimal(12, 2)
   cashChangeGiven     Decimal?  @map("cash_change_given") @db.Decimal(12, 2)
   status              String    @default("PENDING") @map("status") @db.VarChar(30)
@@ -3848,6 +3854,7 @@ model PosTender {
   gatewayOrderId      String?   @map("gateway_order_id") @db.VarChar(120)
   gatewayPaymentId    String?   @map("gateway_payment_id") @db.VarChar(120)
   qrPayload           String?   @map("qr_payload") @db.Text
+  expiresAt           DateTime? @map("expires_at") @db.Timestamptz(6)
   externalTerminalRef String?   @map("external_terminal_ref") @db.VarChar(120)
   recordedByUserId    String?   @map("recorded_by_user_id") @db.Uuid
   verifiedAt          DateTime? @map("verified_at") @db.Timestamptz(6)
@@ -3893,6 +3900,8 @@ model PosReturn {
   totalAmount       Decimal  @map("total_amount") @db.Decimal(12, 2)
   reason            String   @map("reason") @db.VarChar(255)
   status            String   @default("COMPLETED") @map("status") @db.VarChar(30)
+  gatewayRefundId   String?  @map("gateway_refund_id") @db.VarChar(120)
+  externalRefundRef String?  @map("external_refund_ref") @db.VarChar(120)
   approvedByUserId  String?  @map("approved_by_user_id") @db.Uuid
   processedByUserId String   @map("processed_by_user_id") @db.Uuid
   idempotencyKey    String   @unique @map("idempotency_key") @db.VarChar(120)
@@ -3917,8 +3926,9 @@ model PosReturnItem {
   refundAmount     Decimal @map("refund_amount") @db.Decimal(12, 2)
   disposition      String  @map("disposition") @db.VarChar(30)
 
-  posReturn PosReturn   @relation(fields: [posReturnId], references: [id], onDelete: Cascade)
-  saleItem  PosSaleItem @relation(fields: [posSaleItemId], references: [id], onDelete: Restrict)
+  posReturn       PosReturn        @relation(fields: [posReturnId], references: [id], onDelete: Cascade)
+  saleItem        PosSaleItem      @relation(fields: [posSaleItemId], references: [id], onDelete: Restrict)
+  creditNoteLines CreditNoteLine[]
 
   @@index([posReturnId])
   @@map("pos_return_items")

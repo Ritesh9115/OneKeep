@@ -19,9 +19,20 @@ const controller = new PosController();
 const CASHIER_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF', 'CASHIER_POS'];
 const MANAGEMENT_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER'];
 
+const AppError = require('../../shared/errors/AppError');
+const { ErrorCodes } = require('../../shared/errors/constants');
+
+function requireMfaIfCoreAdmin(req, res, next) {
+  if (req.auth?.isCoreAdmin && req.auth?.aal !== 'aal2') {
+    return next(new AppError('CORE_ADMIN operations require AAL2 MFA verification', 403, ErrorCodes.FORBIDDEN));
+  }
+  return next();
+}
+
 const requirePosCashier = [
   authenticate,
   requireActiveUser,
+  requireMfaIfCoreAdmin,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireBranchScope('branchId'),
   requireVendorRole(...CASHIER_ROLES),
@@ -30,6 +41,7 @@ const requirePosCashier = [
 const requirePosManager = [
   authenticate,
   requireActiveUser,
+  requireMfaIfCoreAdmin,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...MANAGEMENT_ROLES),
 ];
@@ -41,12 +53,12 @@ router.post('/webhooks/cashfree-upi', controller.handleUpiWebhook);
 router.get('/products', ...requirePosCashier, generalRateLimiter, controller.lookupProducts);
 
 // Register Configuration (Manager / Owner)
-router.get('/registers', authenticate, requireActiveUser, requireVendorScope('vendorId', { allowImplicitSingleVendor: true }), requireVendorRole(...CASHIER_ROLES), controller.listRegisters);
+router.get('/registers', ...requirePosCashier, controller.listRegisters);
 router.post('/registers', ...requirePosManager, requireBranchScope('branchId'), sensitiveActionRateLimiter, controller.createRegister);
 
 // Shift & Drawer Lifecycle
 router.post('/shifts/open', ...requirePosCashier, sensitiveActionRateLimiter, controller.openShift);
-router.get('/shifts/:shiftId/summary', authenticate, requireActiveUser, requireVendorScope('vendorId', { allowImplicitSingleVendor: true }), requireVendorRole(...CASHIER_ROLES), controller.getShiftSummary);
+router.get('/shifts/:shiftId/summary', ...requirePosCashier, controller.getShiftSummary);
 router.post('/shifts/:shiftId/drawer-movements', ...requirePosCashier, sensitiveActionRateLimiter, controller.recordDrawerMovement);
 router.post('/shifts/:shiftId/close', ...requirePosCashier, sensitiveActionRateLimiter, controller.closeShift);
 
@@ -58,6 +70,6 @@ router.post('/returns', ...requirePosCashier, sensitiveActionRateLimiter, contro
 router.post('/exchanges', ...requirePosCashier, sensitiveActionRateLimiter, controller.processExchange);
 
 // Operational Reports (Manager / Owner)
-router.get('/reports', ...requirePosManager, generalRateLimiter, controller.getReports);
+router.get('/reports', ...requirePosManager, requireBranchScope('branchId'), generalRateLimiter, controller.getReports);
 
 module.exports = router;

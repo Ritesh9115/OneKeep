@@ -74,7 +74,10 @@ export const posService = {
   async processReturn(vendorId, payload) {
     const res = await apiRequest('/pos/returns', {
       method: 'POST',
-      headers: { 'x-vendor-id': vendorId },
+      headers: {
+        'x-vendor-id': vendorId,
+        ...(payload.branchId ? { 'x-branch-id': payload.branchId } : {}),
+      },
       body: payload,
     });
     return res?.data || res;

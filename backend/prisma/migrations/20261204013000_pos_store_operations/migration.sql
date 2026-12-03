@@ -14,6 +14,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "invoices_pos_sale_id_key"
   ON "invoices" ("pos_sale_id")
   WHERE "pos_sale_id" IS NOT NULL;
 
+ALTER TABLE "invoice_lines"
+  ALTER COLUMN "order_item_id" DROP NOT NULL,
+  ADD COLUMN IF NOT EXISTS "pos_sale_item_id" UUID;
+
 ALTER TABLE "credit_notes"
   ALTER COLUMN "vendor_order_id" DROP NOT NULL,
   ADD COLUMN IF NOT EXISTS "pos_return_id" UUID;
@@ -21,6 +25,9 @@ ALTER TABLE "credit_notes"
 CREATE UNIQUE INDEX IF NOT EXISTS "credit_notes_pos_return_id_key"
   ON "credit_notes" ("pos_return_id")
   WHERE "pos_return_id" IS NOT NULL;
+
+ALTER TABLE "credit_note_lines"
+  ADD COLUMN IF NOT EXISTS "pos_return_item_id" UUID;
 
 CREATE TABLE IF NOT EXISTS "pos_registers" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(),
@@ -124,6 +131,7 @@ CREATE TABLE IF NOT EXISTS "pos_tenders" (
   "pos_sale_id" UUID NOT NULL REFERENCES "pos_sales"("id") ON DELETE CASCADE,
   "payment_method" VARCHAR(20) NOT NULL,
   "amount" DECIMAL(12, 2) NOT NULL,
+  "currency" CHAR(3) NOT NULL DEFAULT 'INR',
   "cash_received" DECIMAL(12, 2),
   "cash_change_given" DECIMAL(12, 2),
   "status" VARCHAR(30) NOT NULL DEFAULT 'PENDING',
@@ -131,6 +139,7 @@ CREATE TABLE IF NOT EXISTS "pos_tenders" (
   "gateway_order_id" VARCHAR(120),
   "gateway_payment_id" VARCHAR(120),
   "qr_payload" TEXT,
+  "expires_at" TIMESTAMPTZ(6),
   "external_terminal_ref" VARCHAR(120),
   "recorded_by_user_id" UUID,
   "verified_at" TIMESTAMPTZ(6),
@@ -175,6 +184,8 @@ CREATE TABLE IF NOT EXISTS "pos_returns" (
   "total_amount" DECIMAL(12, 2) NOT NULL,
   "reason" VARCHAR(255) NOT NULL,
   "status" VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
+  "gateway_refund_id" VARCHAR(120),
+  "external_refund_ref" VARCHAR(120),
   "approved_by_user_id" UUID,
   "processed_by_user_id" UUID NOT NULL,
   "idempotency_key" VARCHAR(120) NOT NULL UNIQUE,

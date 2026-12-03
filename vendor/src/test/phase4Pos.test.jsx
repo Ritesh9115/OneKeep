@@ -55,4 +55,34 @@ describe('WYNKIE Vendor Hub — Phase 4 POS Terminal & Store Operations', () => 
     fireEvent.click(screen.getByRole('button', { name: /Reports/i }));
     await waitFor(() => expect(screen.getByText('₹2400.00')).toBeInTheDocument());
   });
+
+  it('submits return with required branchId context', async () => {
+    vi.spyOn(posService, 'listRegisters').mockResolvedValue({ registers: [] });
+    vi.spyOn(posService, 'lookupProducts').mockResolvedValue({ items: [] });
+    const returnSpy = vi.spyOn(posService, 'processReturn').mockResolvedValue({
+      posReturn: { returnNumber: 'POSRET-1' },
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <PosTerminalPage />
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Returns/i }));
+    fireEvent.change(screen.getByPlaceholderText('POS Sale UUID'), {
+      target: { value: '11111111-1111-4111-8111-111111111111' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('POS Sale Item UUID'), {
+      target: { value: '22222222-2222-4222-8222-222222222222' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Return reason'), {
+      target: { value: 'Damaged item' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Process Return/i }));
+
+    await waitFor(() => expect(returnSpy).toHaveBeenCalledTimes(1));
+    expect(returnSpy.mock.calls[0][1].branchId).toBe('22222222-2222-4222-8222-222222222222');
+  });
 });

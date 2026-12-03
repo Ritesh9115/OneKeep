@@ -41,6 +41,8 @@ class PosController {
       branchId: req.branchScopeId || req.body?.branchId || req.query?.branchId || null,
       userId: req.auth?.userId,
       role: req.vendorScope?.vendorRole || req.auth?.role || 'CASHIER_POS',
+      isCoreAdmin: Boolean(req.auth?.isCoreAdmin),
+      aal: req.auth?.aal || 'aal1',
     };
   }
 
@@ -73,7 +75,10 @@ class PosController {
 
   async listRegisters(req, res, next) {
     try {
-      const registers = await this.service.listRegisters(req.vendorScopeId, req.query.branchId || null);
+      const registers = await this.service.listRegisters(
+        req.vendorScopeId,
+        req.branchScopeId || req.query.branchId || null
+      );
       return res.status(200).json(formatSuccessResponse({ registers }, req.id));
     } catch (err) {
       next(err);
@@ -91,6 +96,7 @@ class PosController {
         branchId: parsed.data.branchId,
         registerId: parsed.data.registerId,
         cashierUserId: req.auth?.userId,
+        role: req.vendorScope?.vendorRole || req.auth?.role,
         openingFloat: parsed.data.openingFloat,
       });
       return res.status(201).json(formatSuccessResponse(shift, req.id));
@@ -114,6 +120,7 @@ class PosController {
         shiftId: req.params.shiftId,
         ...parsed.data,
         performedByUserId: req.auth?.userId,
+        actorRole: req.vendorScope?.vendorRole || req.auth?.role,
       });
       return res.status(201).json(formatSuccessResponse(movement, req.id));
     } catch (err) {
@@ -126,7 +133,11 @@ class PosController {
       if (!uuidSchema.safeParse(req.params.shiftId).success) {
         throw new AppError('Invalid shiftId', 400, ErrorCodes.VALIDATION_ERROR);
       }
-      const summary = await this.service.getShiftSummary(req.params.shiftId, req.vendorScopeId);
+      const summary = await this.service.getShiftSummary(
+        req.params.shiftId,
+        req.vendorScopeId,
+        req.branchScopeId || req.query.branchId || null
+      );
       return res.status(200).json(formatSuccessResponse(summary, req.id));
     } catch (err) {
       next(err);
@@ -180,10 +191,14 @@ class PosController {
       const orderId = req.body?.data?.order?.order_id || req.body?.order_id || req.body?.gatewayOrderId;
       const paymentId = req.body?.data?.payment?.cf_payment_id || req.body?.payment_id || null;
       const status = String(req.body?.data?.payment?.payment_status || req.body?.status || 'SUCCESS').toUpperCase();
+      const amount = req.body?.data?.payment?.payment_amount ?? req.body?.data?.order?.order_amount ?? req.body?.amount ?? null;
+      const currency = req.body?.data?.payment?.payment_currency || req.body?.data?.order?.order_currency || req.body?.currency || 'INR';
 
       const result = await this.service.verifyPosUpiWebhook({
         gatewayOrderId: orderId,
         gatewayPaymentId: paymentId ? String(paymentId) : null,
+        amount,
+        currency,
         rawBody: req.rawBody,
         signature,
         timestamp,
@@ -226,7 +241,9 @@ class PosController {
     try {
       const reports = await this.service.getOperationalReports({
         vendorId: req.vendorScopeId,
-        branchId: req.query.branchId || null,
+        branchId: req.branchScopeId || req.query.branchId || null,
+        startDate: req.query.startDate || null,
+        endDate: req.query.endDate || null,
       });
       return res.status(200).json(formatSuccessResponse(reports, req.id));
     } catch (err) {

@@ -40,6 +40,7 @@ export function PosTerminalPage() {
     quantity: '1',
     disposition: 'RESTOCKABLE',
     refundMethod: 'CASH',
+    externalRefundRef: '',
     reason: '',
   });
   const [completedReceipt, setCompletedReceipt] = useState(null);
@@ -238,8 +239,12 @@ export function PosTerminalPage() {
     try {
       const res = await posService.processReturn(activeVendorId, {
         posSaleId: returnForm.posSaleId,
+        branchId: effectiveBranchId,
         shiftId: activeShift?.id || null,
         refundMethod: returnForm.refundMethod,
+        ...(returnForm.refundMethod === 'CARD' && returnForm.externalRefundRef
+          ? { externalRefundRef: returnForm.externalRefundRef }
+          : {}),
         reason: returnForm.reason,
         items: [
           {
@@ -621,6 +626,15 @@ export function PosTerminalPage() {
               <option value="CARD">CARD</option>
             </select>
           </div>
+          {returnForm.refundMethod === 'CARD' && (
+            <input
+              required
+              placeholder="External Card Terminal Refund Ref"
+              value={returnForm.externalRefundRef}
+              onChange={(e) => setReturnForm({ ...returnForm, externalRefundRef: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            />
+          )}
           <input
             required
             placeholder="Return reason"

@@ -47,39 +47,62 @@ class InvoiceService {
 
   /**
    * Format sequential invoice number: PREFIX-FY-XXXXX
-   * Protected with PostgreSQL transactional advisory lock to prevent gaps or concurrency collisions.
+   * Protected with PostgreSQL transactional advisory lock to prevent concurrency collisions.
+   * Note: Uniqueness is guaranteed under concurrent transactions; strict gaplessness is not
+   * guaranteed if a caller transaction rolls back after sequence generation.
    */
   async _generateNextInvoiceNumber(vendorId, prefix = 'INV', financialYear = getFinancialYear(), tx = null) {
     const client = tx || this.prisma;
-    
+
     // Acquire advisory lock scoped to financial year and prefix
     const lockKey = `inv_seq_${financialYear}_${prefix}`;
-    try {
+    if (typeof client.$executeRaw === 'function') {
       await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-    } catch (_) {
-      // Fallback if advisory lock unavailable
     }
 
-    const latest = await client.invoice.findFirst({
-      where: {
-        invoiceNumber: {
-          startsWith: `${prefix}-${financialYear}-`,
-        },
-      },
-      orderBy: { invoiceNumber: 'desc' },
-      select: { invoiceNumber: true },
-    });
-
+    const prefixStr = `${prefix}-${financialYear}-`;
     let nextSeq = 1;
-    if (latest && latest.invoiceNumber) {
-      const match = latest.invoiceNumber.match(/-(\d+)$/);
-      if (match) {
-        nextSeq = parseInt(match[1], 10) + 1;
+
+    if (typeof client.$queryRaw === 'function') {
+      const likePattern = `${prefixStr}%`;
+      const rows = await client.$queryRaw`
+        SELECT invoice_number AS "invoiceNumber"
+        FROM invoices
+        WHERE invoice_number LIKE ${likePattern}
+        ORDER BY LENGTH(invoice_number) DESC, invoice_number DESC
+        LIMIT 1
+      `;
+      const latest = Array.isArray(rows) ? rows[0] : null;
+      if (latest?.invoiceNumber) {
+        const match = String(latest.invoiceNumber).match(/-(\d+)$/);
+        if (match) nextSeq = parseInt(match[1], 10) + 1;
+      }
+    } else if (typeof client.invoice?.findMany === 'function') {
+      const rows = await client.invoice.findMany({
+        where: { invoiceNumber: { startsWith: prefixStr } },
+        select: { invoiceNumber: true },
+      });
+      for (const row of rows) {
+        const match = String(row.invoiceNumber || '').match(/-(\d+)$/);
+        if (match) {
+          const parsed = parseInt(match[1], 10);
+          if (parsed >= nextSeq) nextSeq = parsed + 1;
+        }
+      }
+    } else if (typeof client.invoice?.findFirst === 'function') {
+      const latest = await client.invoice.findFirst({
+        where: { invoiceNumber: { startsWith: prefixStr } },
+        orderBy: { invoiceNumber: 'desc' },
+        select: { invoiceNumber: true },
+      });
+      if (latest?.invoiceNumber) {
+        const match = String(latest.invoiceNumber).match(/-(\d+)$/);
+        if (match) nextSeq = parseInt(match[1], 10) + 1;
       }
     }
 
     const sequence = String(nextSeq).padStart(5, '0');
-    return `${prefix}-${financialYear}-${sequence}`;
+    return `${prefixStr}${sequence}`;
   }
 
   /**
@@ -87,34 +110,55 @@ class InvoiceService {
    */
   async _generateNextCreditNoteNumber(vendorId, prefix = 'CRN', financialYear = getFinancialYear(), tx = null) {
     const client = tx || this.prisma;
-    
+
     const lockKey = `crn_seq_${financialYear}_${prefix}`;
-    try {
+    if (typeof client.$executeRaw === 'function') {
       await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-    } catch (_) {
-      // Fallback if advisory lock unavailable
     }
 
-    const latest = await client.creditNote.findFirst({
-      where: {
-        creditNoteNumber: {
-          startsWith: `${prefix}-${financialYear}-`,
-        },
-      },
-      orderBy: { creditNoteNumber: 'desc' },
-      select: { creditNoteNumber: true },
-    });
-
+    const prefixStr = `${prefix}-${financialYear}-`;
     let nextSeq = 1;
-    if (latest && latest.creditNoteNumber) {
-      const match = latest.creditNoteNumber.match(/-(\d+)$/);
-      if (match) {
-        nextSeq = parseInt(match[1], 10) + 1;
+
+    if (typeof client.$queryRaw === 'function') {
+      const likePattern = `${prefixStr}%`;
+      const rows = await client.$queryRaw`
+        SELECT credit_note_number AS "creditNoteNumber"
+        FROM credit_notes
+        WHERE credit_note_number LIKE ${likePattern}
+        ORDER BY LENGTH(credit_note_number) DESC, credit_note_number DESC
+        LIMIT 1
+      `;
+      const latest = Array.isArray(rows) ? rows[0] : null;
+      if (latest?.creditNoteNumber) {
+        const match = String(latest.creditNoteNumber).match(/-(\d+)$/);
+        if (match) nextSeq = parseInt(match[1], 10) + 1;
+      }
+    } else if (typeof client.creditNote?.findMany === 'function') {
+      const rows = await client.creditNote.findMany({
+        where: { creditNoteNumber: { startsWith: prefixStr } },
+        select: { creditNoteNumber: true },
+      });
+      for (const row of rows) {
+        const match = String(row.creditNoteNumber || '').match(/-(\d+)$/);
+        if (match) {
+          const parsed = parseInt(match[1], 10);
+          if (parsed >= nextSeq) nextSeq = parsed + 1;
+        }
+      }
+    } else if (typeof client.creditNote?.findFirst === 'function') {
+      const latest = await client.creditNote.findFirst({
+        where: { creditNoteNumber: { startsWith: prefixStr } },
+        orderBy: { creditNoteNumber: 'desc' },
+        select: { creditNoteNumber: true },
+      });
+      if (latest?.creditNoteNumber) {
+        const match = String(latest.creditNoteNumber).match(/-(\d+)$/);
+        if (match) nextSeq = parseInt(match[1], 10) + 1;
       }
     }
 
     const sequence = String(nextSeq).padStart(5, '0');
-    return `${prefix}-${financialYear}-${sequence}`;
+    return `${prefixStr}${sequence}`;
   }
 
   /**
