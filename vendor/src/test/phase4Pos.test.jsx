@@ -1,0 +1,58 @@
+import React from 'react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { PosTerminalPage } from '../pages/PosTerminalPage';
+import { posService } from '../services/api/posService';
+
+vi.mock('../context/VendorContext', () => ({
+  useVendor: () => ({
+    activeVendorId: '11111111-1111-4111-8111-111111111111',
+    activeBranchId: '22222222-2222-4222-8222-222222222222',
+    availableBranches: [{ id: '22222222-2222-4222-8222-222222222222', branchName: 'Main Branch' }],
+  }),
+}));
+
+describe('WYNKIE Vendor Hub — Phase 4 POS Terminal & Store Operations', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('renders POS Terminal, loads products, adds to bill, and switches to Reports tab', async () => {
+    vi.spyOn(posService, 'listRegisters').mockResolvedValue({
+      registers: [{ id: 'reg-1', registerCode: 'REG-01', registerName: 'Front Counter' }],
+    });
+    vi.spyOn(posService, 'lookupProducts').mockResolvedValue({
+      items: [
+        {
+          listingVariantId: 'var-1',
+          title: 'Basmati Rice 1kg',
+          variantTitle: '1kg',
+          sku: 'RICE-1KG',
+          sellingPrice: '120.00',
+          taxRate: 0.05,
+          sellableQty: 15,
+        },
+      ],
+    });
+    vi.spyOn(posService, 'getReports').mockResolvedValue({
+      totals: { grossSales: '2400.00', taxCollected: '120.00', discountsGiven: '0.00', refundsIssued: '0.00' },
+      byPaymentMethod: { CASH: '1400.00', UPI: '600.00', CARD: '400.00' },
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <PosTerminalPage />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText(/WYNKIE Store POS & Operations/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Basmati Rice 1kg')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Add to Bill/i }));
+    expect(screen.getByText(/Current POS Bill \(1 items\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Reports/i }));
+    await waitFor(() => expect(screen.getByText('₹2400.00')).toBeInTheDocument());
+  });
+});

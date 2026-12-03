@@ -2076,7 +2076,8 @@ model Invoice {
   documentType         String   @default("TAX_INVOICE") @map("document_type") @db.VarChar(30)
   financialYear        String?  @map("financial_year") @db.VarChar(10)
   isStatutoryEligible  Boolean  @default(true) @map("is_statutory_eligible")
-  vendorOrderId        String   @map("vendor_order_id") @db.Uuid
+  vendorOrderId        String?  @map("vendor_order_id") @db.Uuid
+  posSaleId            String?  @unique @map("pos_sale_id") @db.Uuid
   vendorId             String   @map("vendor_id") @db.Uuid
   customerNameSnapshot String   @map("customer_name_snapshot") @db.VarChar(150)
   vendorGstinSnapshot  String?  @map("vendor_gstin_snapshot") @db.VarChar(30)
@@ -2088,7 +2089,8 @@ model Invoice {
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   // Relations
-  vendorOrder VendorOrder   @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
+  vendorOrder VendorOrder?  @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
+  posSale     PosSale?      @relation(fields: [posSaleId], references: [id], onDelete: Restrict)
   vendor      Vendor        @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   lines       InvoiceLine[]
   creditNotes CreditNote[]
@@ -2126,7 +2128,8 @@ model CreditNote {
   documentType         String   @default("TAX_CREDIT_NOTE") @map("document_type") @db.VarChar(30)
   financialYear        String?  @map("financial_year") @db.VarChar(10)
   invoiceId            String?  @map("invoice_id") @db.Uuid
-  vendorOrderId        String   @map("vendor_order_id") @db.Uuid
+  vendorOrderId        String?  @map("vendor_order_id") @db.Uuid
+  posReturnId          String?  @unique @map("pos_return_id") @db.Uuid
   vendorId             String   @map("vendor_id") @db.Uuid
   refundId             String?  @map("refund_id") @db.Uuid
   customerNameSnapshot String   @map("customer_name_snapshot") @db.VarChar(150)
@@ -2142,7 +2145,8 @@ model CreditNote {
 
   // Relations
   invoice     Invoice?         @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
-  vendorOrder VendorOrder      @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
+  vendorOrder VendorOrder?     @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
+  posReturn   PosReturn?       @relation(fields: [posReturnId], references: [id], onDelete: SetNull)
   vendor      Vendor           @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   refund      Refund?          @relation(fields: [refundId], references: [id], onDelete: SetNull)
   lines       CreditNoteLine[]
@@ -3721,4 +3725,201 @@ model AdvertisingInquiry {
   @@index([userId, status])
   @@index([vendorId])
   @@map("advertising_inquiries")
+}
+
+
+// =========================================================================
+// DOMAIN 28: POS & ADVANCED STORE OPERATIONS (PHASE 4)
+// =========================================================================
+
+model PosRegister {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  vendorId            String   @map("vendor_id") @db.Uuid
+  branchId            String   @map("branch_id") @db.Uuid
+  registerCode        String   @map("register_code") @db.VarChar(50)
+  registerName        String   @map("register_name") @db.VarChar(120)
+  isActive            Boolean  @default(true) @map("is_active")
+  assignedUserIdsJson Json     @default("[]") @map("assigned_user_ids_json") @db.JsonB
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  shifts PosShift[]
+  sales  PosSale[]
+
+  @@unique([branchId, registerCode])
+  @@index([vendorId, branchId])
+  @@map("pos_registers")
+}
+
+model PosShift {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  vendorId            String    @map("vendor_id") @db.Uuid
+  branchId            String    @map("branch_id") @db.Uuid
+  registerId          String    @map("register_id") @db.Uuid
+  cashierUserId       String    @map("cashier_user_id") @db.Uuid
+  status              String    @default("OPEN") @map("status") @db.VarChar(30)
+  openingFloat        Decimal   @map("opening_float") @db.Decimal(12, 2)
+  expectedClosingCash Decimal?  @map("expected_closing_cash") @db.Decimal(12, 2)
+  actualCountedCash   Decimal?  @map("actual_counted_cash") @db.Decimal(12, 2)
+  cashVariance        Decimal?  @map("cash_variance") @db.Decimal(12, 2)
+  approvedByUserId    String?   @map("approved_by_user_id") @db.Uuid
+  approvalNotes       String?   @map("approval_notes") @db.Text
+  openedAt            DateTime  @default(now()) @map("opened_at") @db.Timestamptz(6)
+  closedAt            DateTime? @map("closed_at") @db.Timestamptz(6)
+
+  register        PosRegister         @relation(fields: [registerId], references: [id], onDelete: Restrict)
+  sales           PosSale[]
+  drawerMovements PosDrawerMovement[]
+  returns         PosReturn[]
+
+  @@index([registerId, status])
+  @@index([vendorId, branchId])
+  @@map("pos_shifts")
+}
+
+model PosSale {
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  saleNumber               String    @unique @map("sale_number") @db.VarChar(50)
+  vendorId                 String    @map("vendor_id") @db.Uuid
+  branchId                 String    @map("branch_id") @db.Uuid
+  registerId               String    @map("register_id") @db.Uuid
+  shiftId                  String    @map("shift_id") @db.Uuid
+  cashierUserId            String    @map("cashier_user_id") @db.Uuid
+  customerId               String?   @map("customer_id") @db.Uuid
+  walkInCustomerName       String?   @map("walk_in_customer_name") @db.VarChar(150)
+  walkInCustomerPhone      String?   @map("walk_in_customer_phone") @db.VarChar(20)
+  customerGstin            String?   @map("customer_gstin") @db.VarChar(30)
+  status                   String    @default("PENDING_PAYMENT") @map("status") @db.VarChar(30)
+  subtotalAmount           Decimal   @map("subtotal_amount") @db.Decimal(12, 2)
+  discountAmount           Decimal   @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  taxAmount                Decimal   @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount              Decimal   @map("total_amount") @db.Decimal(12, 2)
+  discountReason           String?   @map("discount_reason") @db.VarChar(255)
+  discountApprovedByUserId String?   @map("discount_approved_by_user_id") @db.Uuid
+  exchangeFromSaleId       String?   @map("exchange_from_sale_id") @db.Uuid
+  idempotencyKey           String    @unique @map("idempotency_key") @db.VarChar(120)
+  completedAt              DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  register PosRegister   @relation(fields: [registerId], references: [id], onDelete: Restrict)
+  shift    PosShift      @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  items    PosSaleItem[]
+  tenders  PosTender[]
+  returns  PosReturn[]
+  invoice  Invoice?
+
+  @@index([vendorId, branchId, createdAt])
+  @@index([shiftId])
+  @@map("pos_sales")
+}
+
+model PosSaleItem {
+  id               String  @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  posSaleId        String  @map("pos_sale_id") @db.Uuid
+  listingVariantId String  @map("listing_variant_id") @db.Uuid
+  itemTitleSnapshot String @map("item_title_snapshot") @db.VarChar(255)
+  skuSnapshot      String  @map("sku_snapshot") @db.VarChar(100)
+  hsnCodeSnapshot  String? @map("hsn_code_snapshot") @db.VarChar(30)
+  quantity         Decimal @map("quantity") @db.Decimal(12, 3)
+  unitPrice        Decimal @map("unit_price") @db.Decimal(12, 2)
+  discountAmount   Decimal @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  taxRate          Decimal @default(0.0000) @map("tax_rate") @db.Decimal(5, 4)
+  taxAmount        Decimal @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount      Decimal @map("total_amount") @db.Decimal(12, 2)
+  returnedQuantity Decimal @default(0.000) @map("returned_quantity") @db.Decimal(12, 3)
+
+  sale        PosSale         @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
+  returnItems PosReturnItem[]
+
+  @@index([posSaleId])
+  @@map("pos_sale_items")
+}
+
+model PosTender {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  posSaleId           String    @map("pos_sale_id") @db.Uuid
+  paymentMethod       String    @map("payment_method") @db.VarChar(20)
+  amount              Decimal   @map("amount") @db.Decimal(12, 2)
+  cashReceived        Decimal?  @map("cash_received") @db.Decimal(12, 2)
+  cashChangeGiven     Decimal?  @map("cash_change_given") @db.Decimal(12, 2)
+  status              String    @default("PENDING") @map("status") @db.VarChar(30)
+  gatewayProvider     String?   @map("gateway_provider") @db.VarChar(30)
+  gatewayOrderId      String?   @map("gateway_order_id") @db.VarChar(120)
+  gatewayPaymentId    String?   @map("gateway_payment_id") @db.VarChar(120)
+  qrPayload           String?   @map("qr_payload") @db.Text
+  externalTerminalRef String?   @map("external_terminal_ref") @db.VarChar(120)
+  recordedByUserId    String?   @map("recorded_by_user_id") @db.Uuid
+  verifiedAt          DateTime? @map("verified_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sale PosSale @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
+
+  @@index([posSaleId])
+  @@index([gatewayOrderId])
+  @@map("pos_tenders")
+}
+
+model PosDrawerMovement {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  shiftId           String   @map("shift_id") @db.Uuid
+  vendorId          String   @map("vendor_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
+  movementType      String   @map("movement_type") @db.VarChar(30)
+  amount            Decimal  @map("amount") @db.Decimal(12, 2)
+  reason            String   @map("reason") @db.VarChar(255)
+  performedByUserId String   @map("performed_by_user_id") @db.Uuid
+  posSaleId         String?  @map("pos_sale_id") @db.Uuid
+  posReturnId       String?  @map("pos_return_id") @db.Uuid
+  idempotencyKey    String   @unique @map("idempotency_key") @db.VarChar(120)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shift PosShift @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([shiftId, createdAt])
+  @@map("pos_drawer_movements")
+}
+
+model PosReturn {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  returnNumber      String   @unique @map("return_number") @db.VarChar(50)
+  posSaleId         String   @map("pos_sale_id") @db.Uuid
+  vendorId          String   @map("vendor_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
+  shiftId           String?  @map("shift_id") @db.Uuid
+  refundMethod      String   @map("refund_method") @db.VarChar(20)
+  subtotalAmount    Decimal  @map("subtotal_amount") @db.Decimal(12, 2)
+  taxAmount         Decimal  @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount       Decimal  @map("total_amount") @db.Decimal(12, 2)
+  reason            String   @map("reason") @db.VarChar(255)
+  status            String   @default("COMPLETED") @map("status") @db.VarChar(30)
+  approvedByUserId  String?  @map("approved_by_user_id") @db.Uuid
+  processedByUserId String   @map("processed_by_user_id") @db.Uuid
+  idempotencyKey    String   @unique @map("idempotency_key") @db.VarChar(120)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sale       PosSale         @relation(fields: [posSaleId], references: [id], onDelete: Restrict)
+  shift      PosShift?       @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  items      PosReturnItem[]
+  creditNote CreditNote?
+
+  @@index([posSaleId])
+  @@index([vendorId, branchId])
+  @@map("pos_returns")
+}
+
+model PosReturnItem {
+  id               String  @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  posReturnId      String  @map("pos_return_id") @db.Uuid
+  posSaleItemId    String  @map("pos_sale_item_id") @db.Uuid
+  listingVariantId String  @map("listing_variant_id") @db.Uuid
+  quantity         Decimal @map("quantity") @db.Decimal(12, 3)
+  refundAmount     Decimal @map("refund_amount") @db.Decimal(12, 2)
+  disposition      String  @map("disposition") @db.VarChar(30)
+
+  posReturn PosReturn   @relation(fields: [posReturnId], references: [id], onDelete: Cascade)
+  saleItem  PosSaleItem @relation(fields: [posSaleItemId], references: [id], onDelete: Restrict)
+
+  @@index([posReturnId])
+  @@map("pos_return_items")
 }

@@ -24,6 +24,7 @@ import {
   UtensilsCrossed,
   CalendarClock,
   KeyRound,
+  Monitor,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { useAuth } from '../context/AuthContext';
@@ -51,6 +52,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
 
   const navItems = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/pos', label: 'POS Terminal', icon: Monitor, disabled: !activeVendorId },
     { to: '/orders', label: 'Orders & POD', icon: ShoppingBag, disabled: !activeVendorId },
     { to: '/catalog', label: 'Catalog', icon: Package, disabled: !activeVendorId },
     { to: '/inventory', label: 'Inventory', icon: Boxes, disabled: !activeVendorId },

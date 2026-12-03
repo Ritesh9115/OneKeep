@@ -22,6 +22,7 @@ import { CouponsPage } from './pages/CouponsPage';
 import { FoodMenuPage } from './pages/FoodMenuPage';
 import { ServicesPage } from './pages/ServicesPage';
 import { RentalsPage } from './pages/RentalsPage';
+import { PosTerminalPage } from './pages/PosTerminalPage';
 
 export function AppRoutes({ theme, toggleTheme }) {
   const wrapProtected = (element) => (
@@ -53,6 +54,7 @@ export function AppRoutes({ theme, toggleTheme }) {
       <Route path="/food-menu" element={wrapProtected(<FoodMenuPage />)} />
       <Route path="/services" element={wrapProtected(<ServicesPage />)} />
       <Route path="/rentals" element={wrapProtected(<RentalsPage />)} />
+      <Route path="/pos" element={wrapProtected(<PosTerminalPage />)} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
