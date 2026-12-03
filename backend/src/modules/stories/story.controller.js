@@ -14,6 +14,13 @@ class StoryController {
     this.storyService = storyService;
   }
 
+  _isCoreAdmin(req) {
+    return Boolean(
+      req.auth?.roles?.includes('CORE_ADMIN') ||
+      req.auth?.platformRoles?.includes('CORE_ADMIN')
+    );
+  }
+
   async listStories(req, res, next) {
     try {
       const parsed = listStoriesQuerySchema.safeParse(req.query);
@@ -22,7 +29,7 @@ class StoryController {
       }
 
       const actorUserId = req.auth?.userId || null;
-      const isCoreAdmin = req.auth?.platformRoles?.includes('CORE_ADMIN') || false;
+      const isCoreAdmin = this._isCoreAdmin(req);
       const result = await this.storyService.listActiveStories(parsed.data, actorUserId, isCoreAdmin);
       return res.status(200).json({
         status: 'success',
@@ -37,7 +44,7 @@ class StoryController {
     try {
       const { id } = req.params;
       const actorUserId = req.auth?.userId || null;
-      const isCoreAdmin = req.auth?.platformRoles?.includes('CORE_ADMIN') || false;
+      const isCoreAdmin = this._isCoreAdmin(req);
       const story = await this.storyService.getStoryById(id, actorUserId, isCoreAdmin);
       return res.status(200).json({
         status: 'success',
@@ -100,7 +107,7 @@ class StoryController {
         throw AppError.unauthorized('Authentication required to delete story');
       }
 
-      const isCoreAdmin = req.auth?.platformRoles?.includes('CORE_ADMIN') || false;
+      const isCoreAdmin = this._isCoreAdmin(req);
       await this.storyService.deleteStory(id, userId, isCoreAdmin);
 
       return res.status(200).json({

@@ -12,11 +12,15 @@ import {
   broadcastAuthSync,
 } from './apiClient';
 import {
-  getSupabaseClient,
   isSupabaseConfigured,
   getSupabasePublicUrl,
   clearSupabaseEphemeralStorage,
-} from '../../lib/supabaseClient';
+} from '../../lib/supabaseStorage';
+
+async function loadSupabaseClient() {
+  const mod = await import('../../lib/supabaseClient');
+  return mod.getSupabaseClient();
+}
 
 const OAUTH_RETURN_TO_STORAGE_KEY = 'wynkie_oauth_return_to';
 const AUTH_LOOP_PREFIXES = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/callback'];
@@ -156,7 +160,7 @@ export const authService = {
    * Complete password reset directly from an active Supabase recovery session
    */
   async completeSupabasePasswordRecovery(newPassword) {
-    const supabase = getSupabaseClient();
+    const supabase = await loadSupabaseClient();
     if (!supabase) {
       throw new ApiError('Supabase client is not configured for link-based password recovery.', 'CONFIG_ERROR', 500);
     }
@@ -303,7 +307,7 @@ export const authService = {
     } catch {
       // Proceed to clear local client session even if token already expired
     } finally {
-      const supabase = getSupabaseClient();
+      const supabase = await loadSupabaseClient();
       if (supabase) {
         try {
           await supabase.auth.signOut({ scope: 'local' });
@@ -326,7 +330,7 @@ export const authService = {
       const res = await apiRequest('/auth/logout-all', { method: 'POST', skipAuthRefresh: true });
       return res.data;
     } finally {
-      const supabase = getSupabaseClient();
+      const supabase = await loadSupabaseClient();
       if (supabase) {
         try {
           await supabase.auth.signOut({ scope: 'global' });
@@ -415,7 +419,7 @@ export const authService = {
     } catch {}
 
     const callbackUrl = `${window.location.origin}/auth/callback?returnTo=${encodeURIComponent(safeReturnTo)}`;
-    const supabase = getSupabaseClient();
+    const supabase = await loadSupabaseClient();
 
     if (supabase) {
       const { data, error } = await supabase.auth.signInWithOAuth({

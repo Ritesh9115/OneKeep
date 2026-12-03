@@ -8,7 +8,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { storyService } from '../../../services/api/storyService';
 import { useAuth } from '../../../context/AuthContext';
-import { groupStoriesByCreator } from '../../stories/StoryViewerModal';
+import { groupStoriesByCreator } from '../../stories/storyGrouping';
 import { SafeImage } from '../../../components/ui/ProductPlaceholder';
 import { useSafeQuery } from '../../../lib/queryClient';
 

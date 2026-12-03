@@ -8,6 +8,8 @@ const helmet = require('helmet');
 const hpp = require('hpp');
 const corsMiddleware = require('./config/cors');
 const requestIdMiddleware = require('./middleware/request-id/requestId');
+const { serverTimingMiddleware } = require('./middleware/timing/serverTiming');
+const { responseCompressionMiddleware } = require('./middleware/http/responseCompression');
 const { generalRateLimiter } = require('./middleware/rate-limit/rateLimiter');
 const { errorHandler, notFoundHandler } = require('./middleware/error-handler/errorHandler');
 const AppError = require('./shared/errors/AppError');
@@ -102,8 +104,10 @@ function createApp() {
   // 3. CORS Policy
   app.use(corsMiddleware);
 
-  // 4. Request Correlation ID
+  // 4. Request Correlation ID, Sanitized Server-Timing & Response Compression
   app.use(requestIdMiddleware);
+  app.use(serverTimingMiddleware);
+  app.use(responseCompressionMiddleware);
 
   // 5. Body Parsers with limits & raw body capture for webhook signature verification
   const maxJsonLimit = process.env.MAX_JSON_BODY_SIZE || '2mb';

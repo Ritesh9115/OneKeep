@@ -132,29 +132,52 @@ class StoryRepository {
 
     let blockedUserIds = [];
     let blockedVendorIds = [];
-    if (actorUserId && typeof this.prisma.userBlock?.findMany === 'function') {
-      try {
-        const blocks = await this.prisma.userBlock.findMany({
-          where: {
-            OR: [{ blockerUserId: actorUserId }, { blockedUserId: actorUserId }],
-          },
-        });
-        blockedUserIds = [
-          ...new Set(
-            blocks
-              .map((b) => (b.blockerUserId === actorUserId ? b.blockedUserId : b.blockerUserId))
-              .filter(Boolean)
-          ),
-        ];
-        blockedVendorIds = [
-          ...new Set(
-            blocks
-              .filter((b) => b.blockerUserId === actorUserId && b.blockedVendorId)
-              .map((b) => b.blockedVendorId)
-          ),
-        ];
-      } catch {
-        // Ignore gracefully
+    const followedUserIds = new Set();
+    const followedVendorIds = new Set();
+
+    if (actorUserId) {
+      const blocksPromise =
+        typeof this.prisma.userBlock?.findMany === 'function'
+          ? this.prisma.userBlock
+              .findMany({
+                where: {
+                  OR: [{ blockerUserId: actorUserId }, { blockedUserId: actorUserId }],
+                },
+              })
+              .catch(() => [])
+          : Promise.resolve([]);
+
+      const followsPromise =
+        typeof this.prisma.userFollow?.findMany === 'function'
+          ? this.prisma.userFollow
+              .findMany({
+                where: { followerUserId: actorUserId },
+                select: { followingUserId: true, followingVendorId: true, status: true },
+              })
+              .catch(() => [])
+          : Promise.resolve([]);
+
+      const [blocks, follows] = await Promise.all([blocksPromise, followsPromise]);
+
+      blockedUserIds = [
+        ...new Set(
+          blocks
+            .map((b) => (b.blockerUserId === actorUserId ? b.blockedUserId : b.blockerUserId))
+            .filter(Boolean)
+        ),
+      ];
+      blockedVendorIds = [
+        ...new Set(
+          blocks
+            .filter((b) => b.blockerUserId === actorUserId && b.blockedVendorId)
+            .map((b) => b.blockedVendorId)
+        ),
+      ];
+
+      for (const f of follows) {
+        if (f.status && f.status !== 'ACCEPTED') continue;
+        if (f.followingUserId) followedUserIds.add(f.followingUserId);
+        if (f.followingVendorId) followedVendorIds.add(f.followingVendorId);
       }
     }
 
@@ -213,31 +236,10 @@ class StoryRepository {
               logoMedia: true,
             },
           },
-          _count: {
-            select: { views: true },
-          },
         },
       }),
       this.prisma.story.count({ where }),
     ]);
-
-    const followedUserIds = new Set();
-    const followedVendorIds = new Set();
-    if (actorUserId && typeof this.prisma.userFollow?.findMany === 'function') {
-      try {
-        const follows = await this.prisma.userFollow.findMany({
-          where: { followerUserId: actorUserId },
-          select: { followingUserId: true, followingVendorId: true, status: true },
-        });
-        for (const f of follows) {
-          if (f.status && f.status !== 'ACCEPTED') continue;
-          if (f.followingUserId) followedUserIds.add(f.followingUserId);
-          if (f.followingVendorId) followedVendorIds.add(f.followingVendorId);
-        }
-      } catch {
-        // Ignore gracefully
-      }
-    }
 
     const formattedStories = stories.map((s) => {
       const formatted = this._formatStory(s);

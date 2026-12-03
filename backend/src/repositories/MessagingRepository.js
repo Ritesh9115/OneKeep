@@ -432,19 +432,11 @@ class MessagingRepository {
   }
 
   /**
-   * Retrieve list of conversations for a user or vendor (API-MSG-02).
-   * Enforces strict branch-level scoping: Branch A staff cannot view Branch B conversations.
+   * Builds reusable tenant, branch-scope, and customer access filters for conversations.
+   *
+   * @private
    */
-  async getUserConversations({
-    userId,
-    vendorId = null,
-    scope = null,
-    userContext = {},
-    cursor = null,
-    limit = 20,
-  }) {
-    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
-
+  _buildConversationAccessWhere({ userId, vendorId = null, scope = null, userContext = {} }) {
     const buildVendorScopeFilter = (targetVendorId) => {
       const isCoreAdmin = Boolean(
         userContext.isCoreAdmin ||
@@ -482,37 +474,131 @@ class MessagingRepository {
       };
     };
 
-    let where;
+    const customerOr = [
+      { customerUserId: userId },
+      { participants: { some: { userId, isActive: true, role: 'CUSTOMER' } } },
+    ];
 
     if (scope === 'all' && Array.isArray(userContext.vendorScopes) && userContext.vendorScopes.length > 0) {
-      const customerOr = [
-        { customerUserId: userId },
-        { participants: { some: { userId, isActive: true, role: 'CUSTOMER' } } },
-      ];
       const vendorFilters = userContext.vendorScopes
         .map((vs) => buildVendorScopeFilter(vs.vendorId))
         .filter(Boolean);
 
-      where = {
-        status: { not: 'ARCHIVED' },
-        OR: [...customerOr, ...vendorFilters],
+      return {
+        where: {
+          status: { not: 'ARCHIVED' },
+          OR: [...customerOr, ...vendorFilters],
+        },
+        customerOr,
+        vendorFilters,
       };
-    } else if (vendorId) {
+    }
+
+    if (vendorId) {
       const vendorWhere = buildVendorScopeFilter(vendorId);
-      if (!vendorWhere) {
-        // User has no active membership with this vendor: return empty list immediately
-        return { items: [], nextCursor: null, hasMore: false };
-      }
-      where = vendorWhere;
-    } else {
-      // Customer context (no vendorId): only conversations initiated by the user or where user is customer participant
-      where = {
-        status: { not: 'ARCHIVED' },
-        OR: [
-          { customerUserId: userId },
-          { participants: { some: { userId, isActive: true, role: 'CUSTOMER' } } },
-        ],
+      return {
+        where: vendorWhere,
+        customerOr,
+        vendorFilters: vendorWhere ? [vendorWhere] : [],
       };
+    }
+
+    return {
+      where: {
+        status: { not: 'ARCHIVED' },
+        OR: customerOr,
+      },
+      customerOr,
+      vendorFilters: [],
+    };
+  }
+
+  /**
+   * Counts unread active conversations for a user (1 indexed COUNT query).
+   */
+  async getUnreadConversationCount({
+    userId,
+    vendorId = null,
+    scope = 'all',
+    userContext = {},
+  }) {
+    if (!userId) return 0;
+
+    if (typeof this.prisma.vendorConversation?.count !== 'function') {
+      const { items } = await this.getUserConversations({ userId, vendorId, scope, userContext, limit: 50 });
+      return (items || []).filter((c) => Number(c.unreadCount || 0) > 0).length;
+    }
+
+    const { where, customerOr, vendorFilters } = this._buildConversationAccessWhere({
+      userId,
+      vendorId,
+      scope,
+      userContext,
+    });
+
+    if (!where) {
+      return 0;
+    }
+
+    if (vendorId) {
+      return this.prisma.vendorConversation.count({
+        where: {
+          ...where,
+          customerUserId: { not: userId },
+          vendorUnreadCount: { gt: 0 },
+        },
+      });
+    }
+
+    const customerUnreadWhere = {
+      status: { not: 'ARCHIVED' },
+      customerUnreadCount: { gt: 0 },
+      OR: customerOr,
+    };
+
+    if (vendorFilters.length > 0) {
+      return this.prisma.vendorConversation.count({
+        where: {
+          status: { not: 'ARCHIVED' },
+          OR: [
+            customerUnreadWhere,
+            {
+              customerUserId: { not: userId },
+              vendorUnreadCount: { gt: 0 },
+              OR: vendorFilters,
+            },
+          ],
+        },
+      });
+    }
+
+    return this.prisma.vendorConversation.count({ where: customerUnreadWhere });
+  }
+
+  /**
+   * Retrieve list of conversations for a user or vendor (API-MSG-02).
+   * Enforces strict branch-level scoping: Branch A staff cannot view Branch B conversations.
+   */
+  async getUserConversations({
+    userId,
+    vendorId = null,
+    scope = null,
+    userContext = {},
+    cursor = null,
+    limit = 20,
+  }) {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
+
+    const { where } = this._buildConversationAccessWhere({
+      userId,
+      vendorId,
+      scope,
+      userContext,
+    });
+
+    if (!where) {
+      // User has no active membership with this vendor: return empty list immediately
+      return { items: [], nextCursor: null, hasMore: false };
     }
 
     const conversations = await this.prisma.vendorConversation.findMany({

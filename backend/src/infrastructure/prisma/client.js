@@ -9,9 +9,34 @@ const { PrismaPg } = require('@prisma/adapter-pg');
 const { logger } = require('../logger/logger');
 const config = require('../../config/env');
 const { resolvePoolConfig } = require('../database/databaseConfig');
+const { instrumentDriverAdapterFactory } = require('../../middleware/timing/serverTiming');
 
 let prismaInstance = null;
 let currentPoolConfig = null;
+let activeWarmupPromise = null;
+let warmupState = {
+  completed: false,
+  ok: false,
+  latencyMs: null,
+  lastAttemptAt: null,
+  error: null,
+};
+
+function resetWarmupState() {
+  activeWarmupPromise = null;
+  warmupState = {
+    completed: false,
+    ok: false,
+    latencyMs: null,
+    lastAttemptAt: null,
+    error: null,
+  };
+}
+
+function redactConnectionStrings(message) {
+  if (!message || typeof message !== 'string') return 'Database warm-up failed';
+  return message.replace(/(?:postgresql|postgres):\/\/[^\s]+/gi, '[REDACTED_DB_URL]');
+}
 
 /**
  * Manually set or override the PrismaClient instance (e.g. for testing with mocks)
@@ -20,6 +45,7 @@ let currentPoolConfig = null;
  */
 function setPrismaClient(client) {
   prismaInstance = client;
+  resetWarmupState();
 }
 
 /**
@@ -48,10 +74,11 @@ function getPrismaClient(options = {}) {
       });
 
       currentPoolConfig = poolConfig;
-      opts.adapter = new PrismaPg(poolConfig);
+      opts.adapter = instrumentDriverAdapterFactory(new PrismaPg(poolConfig));
 
       logger.info('Configured PostgreSQL connection pool with hardened TLS', {
         provider: poolConfig.provider,
+        minConnections: poolConfig.min,
         maxConnections: poolConfig.max,
         idleTimeoutMs: poolConfig.idleTimeoutMillis,
         connTimeoutMs: poolConfig.connectionTimeoutMillis,
@@ -67,6 +94,100 @@ function getPrismaClient(options = {}) {
     return client;
   }
   return prismaInstance;
+}
+
+/**
+ * Execute a single-flight awaited PostgreSQL warm-up query (`SELECT 1 AS ok`)
+ * using the shared PrismaClient so the underlying pg.Pool opens and retains a
+ * live TCP/TLS connection before traffic readiness is reported.
+ *
+ * @param {PrismaClient} [prismaOrOptions]
+ * @param {Object} [maybeOptions]
+ * @returns {Promise<{ ok: boolean, latencyMs: number }>}
+ */
+async function warmUpDatabase(prismaOrOptions = null, maybeOptions = {}) {
+  const isOptionsObj =
+    prismaOrOptions &&
+    typeof prismaOrOptions === 'object' &&
+    typeof prismaOrOptions.$queryRaw !== 'function' &&
+    !('prisma' in prismaOrOptions);
+  const options = isOptionsObj ? prismaOrOptions : maybeOptions || {};
+  const client =
+    (!isOptionsObj && prismaOrOptions) ||
+    options.prisma ||
+    getPrismaClient();
+
+  if (activeWarmupPromise) {
+    return activeWarmupPromise;
+  }
+
+  const maxAttempts = Math.max(1, parseInt(options.maxAttempts ?? 2, 10) || 2);
+  const retryDelayMs = Math.max(0, parseInt(options.retryDelayMs ?? 500, 10) || 0);
+
+  activeWarmupPromise = (async () => {
+    const start = Date.now();
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const rows = await client.$queryRaw`SELECT 1 AS ok`;
+        const firstRow = Array.isArray(rows) ? rows[0] : rows;
+        const okValue =
+          firstRow && typeof firstRow === 'object'
+            ? firstRow.ok ?? firstRow.ping ?? Object.values(firstRow)[0]
+            : firstRow;
+
+        if (Number(okValue) !== 1) {
+          throw new Error('Unexpected warm-up query response: SELECT 1 AS ok did not return 1');
+        }
+
+        const latencyMs = Date.now() - start;
+        warmupState = {
+          completed: true,
+          ok: true,
+          latencyMs,
+          lastAttemptAt: new Date().toISOString(),
+          error: null,
+        };
+        logger.info('PostgreSQL connection pool warmed up successfully', {
+          latencyMs,
+          attempt,
+        });
+        return { ok: true, latencyMs };
+      } catch (err) {
+        lastError = err;
+        const safeErr = redactConnectionStrings(err?.message);
+        logger.warn('PostgreSQL warm-up query attempt failed', {
+          attempt,
+          maxAttempts,
+          error: safeErr,
+        });
+
+        if (attempt < maxAttempts && retryDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+        }
+      }
+    }
+
+    const latencyMs = Date.now() - start;
+    const safeErrorMsg = redactConnectionStrings(lastError?.message);
+    warmupState = {
+      completed: true,
+      ok: false,
+      latencyMs,
+      lastAttemptAt: new Date().toISOString(),
+      error: safeErrorMsg,
+    };
+    throw new Error(`PostgreSQL warm-up failed after ${maxAttempts} attempt(s): ${safeErrorMsg}`);
+  })().finally(() => {
+    activeWarmupPromise = null;
+  });
+
+  return activeWarmupPromise;
+}
+
+function getDatabaseWarmupState() {
+  return { ...warmupState };
 }
 
 /**
@@ -93,6 +214,7 @@ async function pingDatabase(prisma = getPrismaClient()) {
  * Gracefully disconnect Prisma Client and drain the connection pool
  */
 async function disconnectPrisma() {
+  resetWarmupState();
   if (prismaInstance) {
     try {
       if (typeof prismaInstance.$disconnect === 'function') {
@@ -120,6 +242,8 @@ function getCurrentPoolConfig() {
 const exportsObject = {
   getPrismaClient,
   setPrismaClient,
+  warmUpDatabase,
+  getDatabaseWarmupState,
   pingDatabase,
   disconnectPrisma,
   getCurrentPoolConfig,

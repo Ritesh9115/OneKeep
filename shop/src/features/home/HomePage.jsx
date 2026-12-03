@@ -30,14 +30,15 @@ import { useSafeQuery } from '../../lib/queryClient';
 
 import { HomeStoriesRow } from './components/HomeStoriesRow';
 import { MobileTopBar } from '../../components/navigation/MobileTopBar';
-import { CreateModal } from '../../components/creation/CreateModal';
 import { UnifiedSearchBox } from './components/UnifiedSearchBox';
 import { DiscoveryCardsGrid } from './components/DiscoveryCardsGrid';
 import { SocialPostCard } from '../discovery/components/SocialPostCard';
-import { StoryViewerModal } from '../stories/StoryViewerModal';
-import { NotificationDrawer } from './components/NotificationDrawer';
-import { ProductDetailModal } from '../discovery/components/ProductDetailModal';
-import { VendorDetailModal } from '../discovery/components/VendorDetailModal';
+
+const CreateModal = React.lazy(() => import('../../components/creation/CreateModal').then((m) => ({ default: m.CreateModal || m.default })));
+const StoryViewerModal = React.lazy(() => import('../stories/StoryViewerModal').then((m) => ({ default: m.StoryViewerModal || m.default })));
+const NotificationDrawer = React.lazy(() => import('./components/NotificationDrawer').then((m) => ({ default: m.NotificationDrawer || m.default })));
+const ProductDetailModal = React.lazy(() => import('../discovery/components/ProductDetailModal').then((m) => ({ default: m.ProductDetailModal || m.default })));
+const VendorDetailModal = React.lazy(() => import('../discovery/components/VendorDetailModal').then((m) => ({ default: m.VendorDetailModal || m.default })));
 
 export const HomePage = () => {
   const navigate = useNavigate();
@@ -517,43 +518,55 @@ export const HomePage = () => {
       {/* ========================================================================= */}
 
       {/* 1. Full-Screen Story Viewer */}
-      <StoryViewerModal
-        isOpen={isStoryOpen}
-        initialCreatorIndex={selectedStoryIndex}
-        creatorGroups={activeStoriesList}
-        stories={activeStoriesList}
-        onClose={() => setIsStoryOpen(false)}
-        onSelectVendor={(vendorId, vendorName) => {
-          setSelectedVendorId(vendorId);
-          if (vendorName) setSelectedVendorName(vendorName);
-        }}
-      />
+      {isStoryOpen && (
+        <React.Suspense fallback={null}>
+          <StoryViewerModal
+            isOpen={isStoryOpen}
+            initialCreatorIndex={selectedStoryIndex}
+            creatorGroups={activeStoriesList}
+            stories={activeStoriesList}
+            onClose={() => setIsStoryOpen(false)}
+            onSelectVendor={(vendorId, vendorName) => {
+              setSelectedVendorId(vendorId);
+              if (vendorName) setSelectedVendorName(vendorName);
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* 2. Slide-over Notification Drawer */}
-      <NotificationDrawer
-        isOpen={isNotificationOpen}
-        onClose={() => setIsNotificationOpen(false)}
-      />
+      {isNotificationOpen && (
+        <React.Suspense fallback={null}>
+          <NotificationDrawer
+            isOpen={isNotificationOpen}
+            onClose={() => setIsNotificationOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       {/* 3. Product Quick Detail Modal */}
       {selectedProduct && (
-        <ProductDetailModal
-          item={selectedProduct}
-          isOpen={Boolean(selectedProduct)}
-          onClose={() => setSelectedProduct(null)}
-          onAddToCart={() => openCart()}
-        />
+        <React.Suspense fallback={null}>
+          <ProductDetailModal
+            item={selectedProduct}
+            isOpen={Boolean(selectedProduct)}
+            onClose={() => setSelectedProduct(null)}
+            onAddToCart={() => openCart()}
+          />
+        </React.Suspense>
       )}
 
       {/* 4. Merchant Storefront Detail Modal */}
       {selectedVendorId && (
-        <VendorDetailModal
-          vendorId={selectedVendorId}
-          vendorName={selectedVendorName}
-          isOpen={Boolean(selectedVendorId)}
-          onClose={() => setSelectedVendorId(null)}
-          onSelectProduct={(p) => setSelectedProduct(p)}
-        />
+        <React.Suspense fallback={null}>
+          <VendorDetailModal
+            vendorId={selectedVendorId}
+            vendorName={selectedVendorName}
+            isOpen={Boolean(selectedVendorId)}
+            onClose={() => setSelectedVendorId(null)}
+            onSelectProduct={(p) => setSelectedProduct(p)}
+          />
+        </React.Suspense>
       )}
 
       {/* 5. Hyperlocal Delivery Location Modal */}
@@ -646,12 +659,16 @@ export const HomePage = () => {
         </OverlayPortal>
       )}
       {/* 6. Post / Story Creator Modal */}
-      <CreateModal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onPostCreated={() => window.dispatchEvent(new CustomEvent('wynkie:posts-updated'))}
-        onStoryCreated={() => window.dispatchEvent(new CustomEvent('wynkie:stories-updated'))}
-      />
+      {isCreateModalOpen && (
+        <React.Suspense fallback={null}>
+          <CreateModal
+            isOpen={isCreateModalOpen}
+            onClose={() => setIsCreateModalOpen(false)}
+            onPostCreated={() => window.dispatchEvent(new CustomEvent('wynkie:posts-updated'))}
+            onStoryCreated={() => window.dispatchEvent(new CustomEvent('wynkie:stories-updated'))}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

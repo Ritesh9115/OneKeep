@@ -6,23 +6,50 @@
 const { app } = require('./app');
 const config = require('./config/env');
 const { logger } = require('./infrastructure/logger/logger');
-const { disconnectPrisma } = require('./infrastructure/prisma/client');
+const { getPrismaClient, warmUpDatabase, disconnectPrisma } = require('./infrastructure/prisma/client');
 
 let server = null;
+let startupPromise = null;
 
-function startServer(port = config.port) {
-  // Validate configuration before binding socket
-  config.validateEnv();
+async function startServer(port = config.port, options = {}) {
+  if (server && server.listening) {
+    return server;
+  }
+  if (startupPromise) {
+    return startupPromise;
+  }
 
-  server = app.listen(port, () => {
-    logger.info(`ONE KEEP Server listening on port ${port}`, {
-      port,
-      environment: config.env,
-      safeConfig: config.getSafeSummary(),
+  startupPromise = (async () => {
+    // Validate configuration before initializing pools or binding socket
+    config.validateEnv();
+
+    const prismaClient = options.prisma || getPrismaClient();
+    const warmupFn = options.warmUpDatabase || warmUpDatabase;
+    await warmupFn(prismaClient, options.warmupOptions || {});
+
+    const httpApp = options.app || app;
+    return await new Promise((resolve, reject) => {
+      let listeningServer = null;
+      listeningServer = httpApp.listen(port, () => {
+        queueMicrotask(() => {
+          server = listeningServer;
+          logger.info(`ONE KEEP Server listening on port ${port}`, {
+            port,
+            environment: config.env,
+            safeConfig: config.getSafeSummary(),
+          });
+          resolve(listeningServer);
+        });
+      });
+      if (listeningServer && typeof listeningServer.once === 'function') {
+        listeningServer.once('error', reject);
+      }
     });
+  })().finally(() => {
+    startupPromise = null;
   });
 
-  return server;
+  return startupPromise;
 }
 
 /**
@@ -72,7 +99,13 @@ process.on('uncaughtException', (err) => {
 });
 
 if (require.main === module) {
-  startServer();
+  startServer().catch(async (err) => {
+    logger.error('Server startup failed before readiness', {
+      error: err?.message || String(err),
+    });
+    await disconnectPrisma();
+    process.exit(1);
+  });
 }
 
 module.exports = {

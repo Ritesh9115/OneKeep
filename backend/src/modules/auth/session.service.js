@@ -6,11 +6,14 @@
 const crypto = require('crypto');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
+const { logger } = require('../../infrastructure/logger/logger');
 
 // Strict 30-day absolute application session lifetime (720 hours >= 7-day minimum requirement)
+// lastActivityAt is informational/sorting metadata only and NEVER extends expiresAt.
 const MIN_PERSISTENT_SESSION_DAYS = 7;
 const ABSOLUTE_SESSION_LIFETIME_HOURS = 720;
 const ABSOLUTE_SESSION_LIFETIME_MS = ABSOLUTE_SESSION_LIFETIME_HOURS * 60 * 60 * 1000;
+const LAST_ACTIVITY_DEBOUNCE_MS = 5 * 60 * 1000;
 
 class SessionService {
   /**
@@ -18,6 +21,81 @@ class SessionService {
    */
   constructor(prisma) {
     this.prisma = prisma;
+  }
+
+  _shouldTouchLastActivity(session, now = new Date()) {
+    if (!session?.lastActivityAt) return true;
+    const lastMs = new Date(session.lastActivityAt).getTime();
+    if (!Number.isFinite(lastMs)) return true;
+    return now.getTime() - lastMs >= LAST_ACTIVITY_DEBOUNCE_MS;
+  }
+
+  _touchSessionAsync(sessionId, data) {
+    if (!data || Object.keys(data).length === 0) return;
+    if (typeof this.prisma?.authSession?.update !== 'function') return;
+    this.prisma.authSession.update({
+      where: { id: sessionId },
+      data,
+    }).catch((err) => {
+      logger.warn('Non-blocking AuthSession activity update failed', {
+        sessionId,
+        error: err?.message,
+      });
+    });
+  }
+
+  /**
+   * Lookup an existing session mapped to a Supabase provider session ID (read-only).
+   */
+  async findByProviderSession(providerSessionId) {
+    if (!providerSessionId) return null;
+    return this.prisma.authSession.findFirst({
+      where: {
+        supabaseSessionId: providerSessionId,
+      },
+    });
+  }
+
+  /**
+   * Validate an already-fetched provider session and apply debounced metadata/activity touch.
+   */
+  validateExistingProviderSession(existing, {
+    userId = null,
+    deviceType = 'UNKNOWN',
+    deviceLabel = null,
+  } = {}) {
+    if (!existing) return null;
+
+    if (existing.isRevoked) {
+      throw new AppError('Session has been revoked', 401, ErrorCodes.SESSION_REVOKED);
+    }
+
+    // Enforce 30-day absolute ceiling: NEVER extend expiresAt upon token refresh or activity
+    const now = new Date();
+    if (existing.expiresAt <= now) {
+      throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
+    }
+
+    if (userId && existing.userId && existing.userId !== userId) {
+      throw new AppError('Session does not belong to authenticated user', 401, ErrorCodes.TOKEN_INVALID);
+    }
+
+    const updates = {};
+    if (this._shouldTouchLastActivity(existing, now)) {
+      updates.lastActivityAt = now;
+    }
+    if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
+      updates.deviceType = deviceType;
+      existing.deviceType = deviceType;
+    }
+    if (deviceLabel && !existing.deviceLabel) {
+      updates.deviceLabel = deviceLabel;
+      existing.deviceLabel = deviceLabel;
+    }
+
+    this._touchSessionAsync(existing.id, updates);
+
+    return existing;
   }
 
   /**
@@ -58,40 +136,14 @@ class SessionService {
     }
 
     // 1. Check for existing session mapped to this provider session (unique on supabaseSessionId)
-    const existing = await this.prisma.authSession.findFirst({
-      where: {
-        supabaseSessionId: providerSessionId,
-      },
-    });
+    const existing = await this.findByProviderSession(providerSessionId);
 
     if (existing) {
-      // Validate revocation
-      if (existing.isRevoked) {
-        throw new AppError('Session has been revoked', 401, ErrorCodes.SESSION_REVOKED);
-      }
-
-      // Enforce 30-day absolute ceiling: NEVER extend expiresAt upon token refresh or activity
-      if (existing.expiresAt <= new Date()) {
-        throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
-      }
-
-      // Record activity timestamp & update device metadata if client provided specific values
-      const updates = { lastActivityAt: new Date() };
-      if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
-        updates.deviceType = deviceType;
-        existing.deviceType = deviceType;
-      }
-      if (deviceLabel && !existing.deviceLabel) {
-        updates.deviceLabel = deviceLabel;
-        existing.deviceLabel = deviceLabel;
-      }
-
-      this.prisma.authSession.update({
-        where: { id: existing.id },
-        data: updates,
-      }).catch(() => {});
-
-      return existing;
+      return this.validateExistingProviderSession(existing, {
+        userId,
+        deviceType,
+        deviceLabel,
+      });
     }
 
     // 2. Create new application session with fixed 30-day absolute lifetime
@@ -314,15 +366,15 @@ class SessionService {
     }
 
     // 2. Strict 30-day absolute expiry check
-    if (session.expiresAt <= new Date()) {
+    const now = new Date();
+    if (session.expiresAt <= now) {
       throw new AppError('Session has expired', 401, ErrorCodes.SESSION_EXPIRED);
     }
 
-    // 3. Update activity timestamp (non-blocking) without extending expiresAt
-    this.prisma.authSession.update({
-      where: { id: session.id },
-      data: { lastActivityAt: new Date() },
-    }).catch(() => {});
+    // 3. Debounced non-blocking activity timestamp update without extending expiresAt
+    if (this._shouldTouchLastActivity(session, now)) {
+      this._touchSessionAsync(session.id, { lastActivityAt: now });
+    }
 
     return session;
   }
@@ -489,3 +541,4 @@ module.exports = SessionService;
 module.exports.MIN_PERSISTENT_SESSION_DAYS = MIN_PERSISTENT_SESSION_DAYS;
 module.exports.ABSOLUTE_SESSION_LIFETIME_HOURS = ABSOLUTE_SESSION_LIFETIME_HOURS;
 module.exports.ABSOLUTE_SESSION_LIFETIME_MS = ABSOLUTE_SESSION_LIFETIME_MS;
+module.exports.LAST_ACTIVITY_DEBOUNCE_MS = LAST_ACTIVITY_DEBOUNCE_MS;

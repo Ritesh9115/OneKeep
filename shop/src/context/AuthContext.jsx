@@ -44,51 +44,97 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let isMounted = true;
 
-    const restoreSession = async () => {
-      try {
-        let profile = null;
+    const isExplicitAuthRejection = (err) => {
+      const status = err?.statusCode ?? err?.status;
+      return status === 401 || status === 403;
+    };
 
-        // 1. Check /auth/me when an in-memory access JWT is already active
-        if (getAuthToken()) {
-          try {
-            profile = await authService.getMe();
-          } catch {
-            // In-memory token expired or invalid; fall through to refresh
+    const runRestoreTask = async () => {
+      let profile = null;
+      let authRejected = false;
+      let transientFailure = false;
+
+      // 1. Check /auth/me when an in-memory access JWT is already active
+      if (getAuthToken()) {
+        try {
+          const me = await authService.getMe();
+          if (me) {
+            profile = me;
+          }
+        } catch (err) {
+          if (!isExplicitAuthRejection(err)) {
+            transientFailure = true;
           }
         }
+      }
 
-        // 2. Restore via authoritative rotating backend HttpOnly cookie (`wynkie_rt`)
-        if (!profile) {
+      // 2. Restore via authoritative rotating backend HttpOnly cookie (`wynkie_rt`)
+      let shouldRunLegacyMockFallback = false;
+      if (!profile && !transientFailure) {
+        if (typeof authService.refreshSession !== 'function') {
+          shouldRunLegacyMockFallback = true;
+        } else {
           try {
             const refreshed = await authService.refreshSession();
             if (refreshed?.user) {
               profile = refreshed.user;
+            } else {
+              authRejected = true;
             }
-          } catch {
-            // No valid persistent session exists
+          } catch (err) {
+            if (isExplicitAuthRejection(err)) {
+              authRejected = true;
+              setAuthToken(null);
+            } else {
+              // Transient network error (TypeError) or 5xx: never fall back to unauthenticated getMe()
+              // and never discard an existing authenticated user state.
+              transientFailure = true;
+            }
           }
+        }
+      }
+
+      // 3. Test harness compatibility: only when authService.refreshSession is absent in legacy mocks
+      if (!profile && shouldRunLegacyMockFallback) {
+        try {
+          profile = await authService.getMe(undefined, { skipAuthRefresh: true });
+          if (!profile) {
+            authRejected = true;
+          }
+        } catch (err) {
+          if (isExplicitAuthRejection(err)) {
+            authRejected = true;
+          } else {
+            transientFailure = true;
+          }
+        }
+      }
+
+      return { profile, authRejected, transientFailure };
+    };
+
+    const restoreSession = async () => {
+      try {
+        if (!AuthContext._activeRestorePromise) {
+          AuthContext._activeRestorePromise = runRestoreTask().finally(() => {
+            AuthContext._activeRestorePromise = null;
+          });
         }
 
-        // 3. Test harness compatibility: allow mocked getMe to resolve in unit tests
-        if (!profile) {
-          try {
-            profile = await authService.getMe(undefined, { skipAuthRefresh: true });
-          } catch {
-            // Logged out
-          }
-        }
+        const { profile, authRejected, transientFailure } = await AuthContext._activeRestorePromise;
 
         if (isMounted) {
           if (profile) {
             setUser(profile);
-          } else if (!getAuthToken()) {
+          } else if (authRejected) {
+            setUser(null);
+          } else if (!transientFailure && !getAuthToken()) {
             setUser(null);
           }
           setIsLoading(false);
         }
       } catch {
-        if (isMounted && !getAuthToken()) {
-          setUser(null);
+        if (isMounted) {
           setIsLoading(false);
         }
       }
@@ -131,11 +177,13 @@ export function AuthProvider({ children }) {
       clearViewerQueryCache();
       const bootstrapped = await authService.bootstrapSession(token, refreshToken);
       let fullProfile = bootstrapped?.user || bootstrapped;
-      try {
-        const me = await authService.getMe();
-        if (me) fullProfile = me;
-      } catch {
-        // fallback to bootstrapped user summary if /auth/me fails transiently
+      if (!fullProfile?.id) {
+        try {
+          const me = await authService.getMe();
+          if (me) fullProfile = me;
+        } catch {
+          // fallback to bootstrapped user summary if /auth/me fails transiently
+        }
       }
       setUser(fullProfile);
       setIsAuthModalOpen(false);

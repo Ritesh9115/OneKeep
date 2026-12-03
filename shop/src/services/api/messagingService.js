@@ -33,12 +33,15 @@ export const messagingService = {
   },
 
   /**
-   * Calculate total unread conversations count
+   * Retrieve total unread conversations count via lightweight server COUNT endpoint
    */
   async getUnreadCount(signal) {
     try {
-      const list = await this.listConversations(signal, { limit: 50 });
-      return (list || []).filter((c) => Number(c.unreadCount || 0) > 0).length;
+      const res = await apiRequest('/messaging/unread-count', {
+        method: 'GET',
+        signal,
+      });
+      return Number(res.data?.unreadCount ?? res.data?.count ?? 0);
     } catch {
       return 0;
     }

@@ -17,6 +17,9 @@ class CategoryController {
         verticalType,
         onlyEnabled: onlyEnabled !== 'false',
       });
+      if (onlyEnabled !== 'false') {
+        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      }
       return res.status(200).json({
         status: 'success',
         data: tree,

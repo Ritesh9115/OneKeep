@@ -3,41 +3,42 @@
 // Floating pill capsule navigation for mobile devices
 // =========================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import { Home, Film, MessageCircle, ShoppingBag, User } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { messagingService } from '../../services/api/messagingService';
 import { SafeImage } from '../ui/ProductPlaceholder';
+import { useSafeQuery } from '../../lib/queryClient';
 
 export const MobileBottomNav = () => {
   const { cart } = useCart();
   const { isAuthenticated, user, openAuthModal } = useAuth();
-  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+  const viewerKey = user?.id || 'guest';
+
+  // Share React Query cache key ['messages', 'unreadCount', viewerKey] with SidebarNav
+  // so simultaneous mounts deduplicate to a single network call.
+  const {
+    data: unreadMessagesCount = 0,
+    refetch: refetchUnreadMessages,
+  } = useSafeQuery({
+    queryKey: ['messages', 'unreadCount', viewerKey],
+    queryFn: async () => Number((await messagingService.getUnreadCount?.()) || 0),
+    enabled: Boolean(isAuthenticated),
+    staleTime: 1000 * 30,
+  });
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      setUnreadMessagesCount(0);
-      return;
-    }
-    let mounted = true;
+    if (!isAuthenticated) return undefined;
     const refreshCount = () => {
-      messagingService
-        .getUnreadCount()
-        .then((count) => {
-          if (mounted) setUnreadMessagesCount(count);
-        })
-        .catch(() => {});
+      refetchUnreadMessages();
     };
-    refreshCount();
     window.addEventListener('wynkie:messages-updated', refreshCount);
-
     return () => {
-      mounted = false;
       window.removeEventListener('wynkie:messages-updated', refreshCount);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, refetchUnreadMessages]);
 
   const handleAuthGuardedClick = (e) => {
     if (!isAuthenticated) {

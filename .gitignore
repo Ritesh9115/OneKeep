@@ -7,10 +7,14 @@ node_modules/
 .env
 *.env
 .env.*
+.env.staging
 **/.env
 **/.env.*
+**/.env.staging
 !.env.example
 !**/.env.example
+!.env.staging.example
+!**/.env.staging.example
 !.env.production.example
 !**/.env.production.example
 !.env.docker.example
@@ -27,6 +31,7 @@ build/
 # Logs and databases
 *.log
 npm-debug.log*
+backend/prisma/backups/
 
 # OS and IDE files
 .DS_Store

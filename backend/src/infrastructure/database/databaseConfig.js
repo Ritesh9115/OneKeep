@@ -27,6 +27,10 @@ const DATABASE_PROVIDERS = {
  * Bounds and defaults for connection pooling
  */
 const POOL_BOUNDS = {
+  MIN_POOL_MIN: 0,
+  DEFAULT_API_POOL_MIN: 1,
+  DEFAULT_WORKER_POOL_MIN: 0,
+
   MIN_POOL_MAX: 1,
   MAX_POOL_MAX: 50,
   DEFAULT_LOCAL_MAX: 10,
@@ -384,6 +388,19 @@ function resolvePoolConfig(options = {}) {
     'DB_POOL_MAX'
   );
 
+  // Retain 1 warm connection on the primary API pool while keeping worker pools at min: 0
+  const defaultMin = isWorker
+    ? POOL_BOUNDS.DEFAULT_WORKER_POOL_MIN
+    : Math.min(POOL_BOUNDS.DEFAULT_API_POOL_MIN, max);
+
+  const min = clampInteger(
+    options.poolMin ?? process.env.DB_POOL_MIN,
+    POOL_BOUNDS.MIN_POOL_MIN,
+    max,
+    defaultMin,
+    'DB_POOL_MIN'
+  );
+
   const idleTimeoutMillis = clampInteger(
     options.idleTimeoutMillis ?? process.env.DB_POOL_IDLE_TIMEOUT_MS,
     POOL_BOUNDS.MIN_IDLE_TIMEOUT_MS,
@@ -410,6 +427,7 @@ function resolvePoolConfig(options = {}) {
 
   const poolConfig = {
     connectionString: sanitizedUrl,
+    min,
     max,
     idleTimeoutMillis,
     connectionTimeoutMillis,

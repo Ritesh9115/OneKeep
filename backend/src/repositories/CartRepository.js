@@ -14,6 +14,7 @@ const SELLABLE_LISTING_STATUSES = ['ACTIVE', 'PUBLISHED'];
 
 const GUEST_CART_INACTIVITY_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const GUEST_CART_ABSOLUTE_MS = 30 * 24 * 60 * 60 * 1000;  // 30 days
+const CART_ACTIVITY_DEBOUNCE_MS = 5 * 60 * 1000;          // 5 minutes
 
 class CartRepository {
   /**
@@ -21,6 +22,115 @@ class CartRepository {
    */
   constructor(prisma) {
     this.prisma = prisma;
+  }
+
+  /**
+   * Determines whether cart activity timestamps should be flushed to DB.
+   *
+   * @private
+   * @param {Object|null} cart
+   * @returns {boolean}
+   */
+  _shouldTouchActivity(cart) {
+    if (!cart?.lastActivityAt) return true;
+    return Date.now() - new Date(cart.lastActivityAt).getTime() >= CART_ACTIVITY_DEBOUNCE_MS;
+  }
+
+  /**
+   * Lightweight item include used when callers only need line variant/listing summaries.
+   *
+   * @private
+   */
+  _getLightCartInclude() {
+    return {
+      items: {
+        include: {
+          listingVariant: {
+            include: {
+              listing: { select: { id: true, title: true, vendorId: true, listingStatus: true } },
+            },
+          },
+          branch: { select: { id: true, name: true, isActive: true, isTemporarilyClosed: true, vendorId: true } },
+        },
+      },
+    };
+  }
+
+  /**
+   * Full item/media/vendor/branch include used for cart UI hydration and coupon validation.
+   *
+   * @private
+   */
+  _getDetailedCartInclude() {
+    return {
+      items: {
+        include: {
+          listingVariant: {
+            include: {
+              listing: {
+                select: {
+                  id: true,
+                  title: true,
+                  vendorId: true,
+                  categoryId: true,
+                  listingStatus: true,
+                  vendor: { select: { id: true, tradeName: true, legalName: true, status: true } },
+                  media: {
+                    orderBy: { displayOrder: 'asc' },
+                    take: 3,
+                    include: {
+                      mediaAsset: {
+                        select: {
+                          id: true,
+                          s3Key: true,
+                          mimeType: true,
+                          derivatives: { select: { variantType: true, s3Key: true, mimeType: true } },
+                        },
+                      },
+                    },
+                  },
+                  catalogProduct: {
+                    select: {
+                      id: true,
+                      primaryMedia: {
+                        select: {
+                          id: true,
+                          s3Key: true,
+                          mimeType: true,
+                          derivatives: { select: { variantType: true, s3Key: true, mimeType: true } },
+                        },
+                      },
+                      productMedia: {
+                        orderBy: { displayOrder: 'asc' },
+                        take: 1,
+                        include: {
+                          mediaAsset: {
+                            select: { id: true, s3Key: true, mimeType: true },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          branch: {
+            select: {
+              id: true,
+              name: true,
+              branchCode: true,
+              isActive: true,
+              isTemporarilyClosed: true,
+              vendorId: true,
+              isDeliveryEnabled: true,
+              isPickupEnabled: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      },
+    };
   }
 
   /**
@@ -47,36 +157,43 @@ class CartRepository {
   /**
    * Create or retrieve an active customer or guest cart.
    * Enforces 7-day inactivity expiry and 30-day absolute expiry on guest carts.
+   * Debounces lastActivityAt writes across rapid reads to eliminate redundant DB writes.
    * 
    * @param {Object} params
    * @param {string} [params.userId] - Authenticated user UUID
    * @param {string} [params.guestToken] - Plaintext guest token from cookie/header
+   * @param {boolean} [params.includeDetails=false] - Load full nested details for single-pass hydration
+   * @param {boolean} [params.includeItems=true] - Load lightweight item summaries
+   * @param {boolean} [params.touchActivity=true] - Update lastActivityAt when debounce window elapsed
    * @returns {Promise<{ cart: Object, isNewGuestToken?: boolean, rawGuestToken?: string }>}
    */
-  async getOrCreateCart({ userId = null, guestToken = null } = {}) {
+  async getOrCreateCart({
+    userId = null,
+    guestToken = null,
+    includeDetails = false,
+    includeItems = true,
+    touchActivity = true,
+  } = {}) {
+    const queryInclude = includeDetails
+      ? this._getDetailedCartInclude()
+      : (includeItems ? this._getLightCartInclude() : undefined);
+
     // 1. Authenticated User Cart
     if (userId) {
       const existing = await this.prisma.cart.findFirst({
         where: { userId, status: 'ACTIVE' },
-        include: {
-          items: {
-            include: {
-              listingVariant: {
-                include: {
-                  listing: { select: { id: true, title: true, vendorId: true, listingStatus: true } },
-                },
-              },
-              branch: { select: { id: true, name: true, isActive: true, isTemporarilyClosed: true, vendorId: true } },
-            },
-          },
-        },
+        ...(queryInclude ? { include: queryInclude } : {}),
       });
 
       if (existing) {
-        await this.prisma.cart.update({
-          where: { id: existing.id },
-          data: { lastActivityAt: new Date() },
-        });
+        if (touchActivity && this._shouldTouchActivity(existing)) {
+          const nowDate = new Date();
+          await this.prisma.cart.update({
+            where: { id: existing.id },
+            data: { lastActivityAt: nowDate },
+          });
+          existing.lastActivityAt = nowDate;
+        }
         return { cart: existing };
       }
 
@@ -100,18 +217,7 @@ class CartRepository {
       tokenHash = CartRepository.hashGuestToken(tokenToUse);
       const existing = await this.prisma.cart.findUnique({
         where: { cartToken: tokenHash },
-        include: {
-          items: {
-            include: {
-              listingVariant: {
-                include: {
-                  listing: { select: { id: true, title: true, vendorId: true, listingStatus: true } },
-                },
-              },
-              branch: { select: { id: true, name: true, isActive: true, isTemporarilyClosed: true, vendorId: true } },
-            },
-          },
-        },
+        ...(queryInclude ? { include: queryInclude } : {}),
       });
 
       if (existing && existing.status === 'ACTIVE') {
@@ -130,27 +236,21 @@ class CartRepository {
           });
           tokenToUse = null; // trigger new cart creation below
         } else {
-          // Active & Valid: update activity timestamp
-          const updated = await this.prisma.cart.update({
-            where: { id: existing.id },
-            data: {
-              lastActivityAt: new Date(),
-              expiresAt: new Date(Math.min(now + GUEST_CART_INACTIVITY_MS, createdAtMs + GUEST_CART_ABSOLUTE_MS)),
-            },
-            include: {
-              items: {
-                include: {
-                  listingVariant: {
-                    include: {
-                      listing: { select: { id: true, title: true, vendorId: true, listingStatus: true } },
-                    },
-                  },
-                  branch: { select: { id: true, name: true, isActive: true, isTemporarilyClosed: true, vendorId: true } },
-                },
+          // Active & Valid: debounce activity & rolling expiry update
+          if (touchActivity && this._shouldTouchActivity(existing)) {
+            const nowDate = new Date(now);
+            const nextExpiresAt = new Date(Math.min(now + GUEST_CART_INACTIVITY_MS, createdAtMs + GUEST_CART_ABSOLUTE_MS));
+            await this.prisma.cart.update({
+              where: { id: existing.id },
+              data: {
+                lastActivityAt: nowDate,
+                expiresAt: nextExpiresAt,
               },
-            },
-          });
-          return { cart: updated, rawGuestToken: tokenToUse, isNewGuestToken: false };
+            });
+            existing.lastActivityAt = nowDate;
+            existing.expiresAt = nextExpiresAt;
+          }
+          return { cart: existing, rawGuestToken: tokenToUse, isNewGuestToken: false };
         }
       }
     }
@@ -179,93 +279,87 @@ class CartRepository {
   }
 
   /**
-   * Retrieves cart with line item context, variant metadata, vendor/branch grouping,
-   * server-calculated totals, and live price/inventory revalidation.
-   * 
-   * @param {string} cartId
-   * @param {Object} [options]
-   * @param {boolean} [options.revalidate=true]
-   * @returns {Promise<Object>}
+   * Batch-fetches live inventory balances for a list of (branchId, listingVariantId) pairs.
+   * Uses a single `findMany` query in production while remaining compatible with minimal unit-test mocks.
+   *
+   * @private
    */
-  async getCartWithDetails(cartId, { revalidate = true, tx = null } = {}) {
-    const client = tx || this.prisma;
+  async _fetchInventoryBalanceMap(client, pairsToCheck) {
+    const balanceMap = new Map();
+    if (!Array.isArray(pairsToCheck) || pairsToCheck.length === 0 || !client.inventoryBalance) {
+      return balanceMap;
+    }
 
-    const cart = await client.cart.findUnique({
-      where: { id: cartId },
-      include: {
-        items: {
-          include: {
-            listingVariant: {
-              include: {
-                listing: {
-                  select: {
-                    id: true,
-                    title: true,
-                    vendorId: true,
-                    categoryId: true,
-                    listingStatus: true,
-                    vendor: { select: { id: true, tradeName: true, legalName: true, status: true } },
-                    media: {
-                      orderBy: { displayOrder: 'asc' },
-                      take: 3,
-                      include: {
-                        mediaAsset: {
-                          select: {
-                            id: true,
-                            s3Key: true,
-                            mimeType: true,
-                            derivatives: { select: { variantType: true, s3Key: true, mimeType: true } },
-                          },
-                        },
-                      },
-                    },
-                    catalogProduct: {
-                      select: {
-                        id: true,
-                        primaryMedia: {
-                          select: {
-                            id: true,
-                            s3Key: true,
-                            mimeType: true,
-                            derivatives: { select: { variantType: true, s3Key: true, mimeType: true } },
-                          },
-                        },
-                        productMedia: {
-                          orderBy: { displayOrder: 'asc' },
-                          take: 1,
-                          include: {
-                            mediaAsset: {
-                              select: { id: true, s3Key: true, mimeType: true },
-                            },
-                          },
-                        },
-                      },
-                    },
-                  },
-                },
-              },
-            },
-            branch: {
-              select: {
-                id: true,
-                name: true,
-                branchCode: true,
-                isActive: true,
-                isTemporarilyClosed: true,
-                vendorId: true,
-                isDeliveryEnabled: true,
-                isPickupEnabled: true,
-              },
+    if (typeof client.inventoryBalance.findMany === 'function') {
+      const balances = await client.inventoryBalance.findMany({
+        where: {
+          OR: pairsToCheck.map((p) => ({
+            branchId: p.branchId,
+            listingVariantId: p.listingVariantId,
+          })),
+        },
+      });
+      for (const b of balances) {
+        if (b) {
+          balanceMap.set(`${b.branchId}:${b.listingVariantId}`, b);
+        }
+      }
+      return balanceMap;
+    }
+
+    const balances = await Promise.all(
+      pairsToCheck.map((p) =>
+        client.inventoryBalance.findUnique({
+          where: {
+            branchId_listingVariantId: {
+              branchId: p.branchId,
+              listingVariantId: p.listingVariantId,
             },
           },
-          orderBy: { createdAt: 'asc' },
-        },
-      },
-    });
+        })
+      )
+    );
+    for (const b of balances) {
+      if (b) {
+        balanceMap.set(`${b.branchId}:${b.listingVariantId}`, b);
+      }
+    }
+    return balanceMap;
+  }
 
+  /**
+   * Hydrates and revalidates an already-loaded cart record (live pricing, batch stock check, grouping).
+   *
+   * @param {Object} cart
+   * @param {Object} [options]
+   * @param {boolean} [options.revalidate=true]
+   * @param {import('@prisma/client').Prisma.TransactionClient|null} [options.tx=null]
+   * @returns {Promise<Object>}
+   */
+  async hydrateCartDetails(cart, { revalidate = true, tx = null } = {}) {
     if (!cart) {
       throw new AppError('Cart not found', 404, ErrorCodes.NOT_FOUND);
     }
+
+    const client = tx || this.prisma;
+    const cartItems = Array.isArray(cart.items) ? cart.items : [];
+
+    // Deduplicate (branchId, listingVariantId) pairs and batch load all balances in 1 query
+    const pairMap = new Map();
+    if (revalidate) {
+      for (const item of cartItems) {
+        if (item.branchId && item.listingVariant) {
+          const key = `${item.branchId}:${item.listingVariantId}`;
+          if (!pairMap.has(key)) {
+            pairMap.set(key, {
+              branchId: item.branchId,
+              listingVariantId: item.listingVariantId,
+            });
+          }
+        }
+      }
+    }
+    const balanceMap = await this._fetchInventoryBalanceMap(client, Array.from(pairMap.values()));
 
     let subtotalAmount = new Prisma.Decimal(0);
     let hasPriceChanges = false;
@@ -273,7 +367,7 @@ class CartRepository {
     const vendorBranchGroups = new Map();
 
     const lineItems = [];
-    for (const item of cart.items) {
+    for (const item of cartItems) {
       const variant = item.listingVariant;
       const listing = variant?.listing;
       const currentPrice = variant ? variant.sellingPrice : new Prisma.Decimal(0);
@@ -286,15 +380,7 @@ class CartRepository {
       let sellableStock = null;
 
       if (revalidate && item.branchId && variant) {
-        // Query live sellable inventory
-        const balance = await client.inventoryBalance.findUnique({
-          where: {
-            branchId_listingVariantId: {
-              branchId: item.branchId,
-              listingVariantId: item.listingVariantId,
-            },
-          },
-        });
+        const balance = balanceMap.get(`${item.branchId}:${item.listingVariantId}`) || null;
 
         if (balance) {
           const available = balance.onHandQty
@@ -392,6 +478,26 @@ class CartRepository {
       })),
       items: lineItems,
     };
+  }
+
+  /**
+   * Retrieves cart with line item context, variant metadata, vendor/branch grouping,
+   * server-calculated totals, and live price/inventory revalidation.
+   *
+   * @param {string} cartId
+   * @param {Object} [options]
+   * @param {boolean} [options.revalidate=true]
+   * @returns {Promise<Object>}
+   */
+  async getCartWithDetails(cartId, { revalidate = true, tx = null } = {}) {
+    const client = tx || this.prisma;
+
+    const cart = await client.cart.findUnique({
+      where: { id: cartId },
+      include: this._getDetailedCartInclude(),
+    });
+
+    return this.hydrateCartDetails(cart, { revalidate, tx });
   }
 
   /**

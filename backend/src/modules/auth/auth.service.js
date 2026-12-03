@@ -96,18 +96,14 @@ class AuthService {
   }
 
   /**
-   * Get current authenticated user profile, roles, and active session summary
-   * 
-   * @param {string} userId
-   * @param {string} [currentSessionId]
-   * @returns {Promise<Object>}
+   * Format resolved user/RBAC context into the canonical profile payload
+   * without issuing duplicate database queries.
+   *
+   * @param {Object} context
+   * @param {string|null} [currentSessionId]
+   * @returns {Object}
    */
-  async getCurrentUserProfile(userId, currentSessionId = null) {
-    if (!userId) {
-      throw new AppError('userId required', 400, ErrorCodes.BAD_REQUEST);
-    }
-
-    const context = await this.userRepo.findUserWithRolesAndPermissions(userId);
+  formatUserProfileFromContext(context, currentSessionId = null) {
     if (!context || !context.user) {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
@@ -137,15 +133,35 @@ class AuthService {
       managedVendorSlug: verifiedVendorScope?.vendorCode || null,
       managedVendorName: verifiedVendorScope?.vendorName || null,
       profile: u.userProfile || null,
-      roles: context.platformRoles,
-      permissions: context.permissions,
-      districtCode: context.districtJurisdictionCode,
-      vendorScopes: context.vendorScopes,
+      roles: context.platformRoles || [],
+      permissions: context.permissions || [],
+      districtCode: context.districtJurisdictionCode ?? null,
+      vendorScopes: context.vendorScopes || [],
       currentSessionId,
       isActive: context.isActive,
       isSuspended: context.isSuspended,
       lastLoginAt: u.lastLoginAt,
     };
+  }
+
+  /**
+   * Get current authenticated user profile, roles, and active session summary
+   *
+   * @param {string} userId
+   * @param {string} [currentSessionId]
+   * @returns {Promise<Object>}
+   */
+  async getCurrentUserProfile(userId, currentSessionId = null) {
+    if (!userId) {
+      throw new AppError('userId required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const context = await this.userRepo.findUserWithRolesAndPermissions(userId);
+    if (!context || !context.user) {
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    return this.formatUserProfileFromContext(context, currentSessionId);
   }
 
   /**
@@ -341,11 +357,11 @@ class AuthService {
       await this._ensureWelcomeEmailSent(user, rawPayload.email_confirmed_at);
     }
 
-    // 4. Resolve permissions, scopes & full canonical user profile
-    const [userContext, userProfile] = await Promise.all([
-      this.userRepo.findUserWithRolesAndPermissions(user.id),
-      this.getCurrentUserProfile(user.id, sessionData.sessionId),
-    ]);
+    // 4. Resolve permissions, scopes & full canonical user profile once
+    const userContext = await this.userRepo.findUserWithRolesAndPermissions(user.id);
+    const userProfile = userContext
+      ? this.formatUserProfileFromContext(userContext, sessionData.sessionId)
+      : await this.getCurrentUserProfile(user.id, sessionData.sessionId);
 
     return {
       user: userProfile,
@@ -536,13 +552,11 @@ class AuthService {
       ipAddress,
     });
 
-    const userProfile = await this.getCurrentUserProfile(bootstrapped.user.id, bootstrapped.session.sessionId);
-
     return {
       success: true,
       token: accessToken,
       _refreshToken: refreshToken,
-      user: userProfile,
+      user: bootstrapped.user,
       session: {
         id: bootstrapped.session.sessionId,
         expiresAt: bootstrapped.session.expiresAt,
@@ -660,14 +674,12 @@ class AuthService {
       ipAddress,
     });
 
-    const userProfile = await this.getCurrentUserProfile(bootstrapped.user.id, bootstrapped.session.sessionId);
-
     return {
       success: true,
       requiresEmailVerification: false,
       token: accessToken,
       _refreshToken: refreshToken,
-      user: userProfile,
+      user: bootstrapped.user,
       session: {
         id: bootstrapped.session.sessionId,
         expiresAt: bootstrapped.session.expiresAt,
@@ -766,7 +778,7 @@ class AuthService {
         throw new AppError('Account is suspended', 403, ErrorCodes.FORBIDDEN);
       }
 
-      const userProfile = await this.getCurrentUserProfile(userId, session.id);
+      const userProfile = this.formatUserProfileFromContext(userContext, session.id);
 
       const payload = {
         success: true,

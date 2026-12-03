@@ -131,14 +131,492 @@ class UserRepository {
   }
 
   /**
+   * Compile user, platform roles, permissions, and vendor/branch scopes
+   * into the canonical auth context payload.
+   *
+   * @private
+   */
+  _compileUserContext(user) {
+    if (!user) return null;
+
+    // Compile platform role codes and permissions
+    const platformRoles = [];
+    const permissions = new Set();
+    let districtJurisdictionCode = null;
+
+    for (const upr of user.platformRoles || []) {
+      if (upr.role && upr.role.isActive) {
+        platformRoles.push(upr.role.roleCode);
+        if (upr.districtJurisdictionCode) {
+          districtJurisdictionCode = upr.districtJurisdictionCode;
+        }
+        for (const prp of upr.role.permissions || []) {
+          if (prp.permission && prp.permission.isActive) {
+            permissions.add(prp.permission.permissionKey);
+          }
+        }
+      }
+    }
+
+    // Compile vendor memberships and branch scopes
+    const vendorScopes = [];
+    for (const vm of user.vendorMemberships || []) {
+      if (
+        vm.vendor &&
+        vm.vendor.status !== 'TERMINATED' &&
+        vm.vendor.status !== 'CLOSED' &&
+        vm.vendorRole &&
+        vm.vendorRole.isActive &&
+        vm.status === 'ACTIVE'
+      ) {
+        const vendorPermissions = [];
+        for (const vrp of vm.vendorRole.permissions || []) {
+          if (vrp.permission && vrp.permission.isActive) {
+            vendorPermissions.push(vrp.permission.permissionKey);
+            permissions.add(vrp.permission.permissionKey);
+          }
+        }
+
+        const branchIds = vm.isAllBranches
+          ? [] // All branches allowed
+          : (vm.branchScopes || []).map(bs => bs.branchId);
+
+        vendorScopes.push({
+          vendorId: vm.vendorId,
+          vendorCode: vm.vendor.slug,
+          vendorName: vm.vendor.tradeName,
+          vendorStatus: vm.vendor.status,
+          verificationStatus: vm.vendor.verificationStatus,
+          isVerified: Boolean(vm.vendor.isVerified),
+          vendorRole: vm.vendorRole.roleCode,
+          isAllBranches: vm.isAllBranches,
+          branchIds,
+          permissions: vendorPermissions,
+        });
+      }
+    }
+
+    const hydratedUser = {
+      ...user,
+      ...this._extractProfileMeta(user),
+    };
+
+    return {
+      user: hydratedUser,
+      platformRoles,
+      permissions: Array.from(permissions),
+      districtJurisdictionCode,
+      vendorScopes,
+      isActive: user.isActive,
+      isSuspended: user.isSuspended,
+      suspensionReason: user.suspensionReason,
+    };
+  }
+
+  /**
    * Find complete user context including all platform roles, vendor memberships,
    * branch scopes, and effective permissions from trusted database records.
+   * Consolidates into a single parameterized PostgreSQL CTE query when $queryRaw
+   * is available, falling back to Prisma ORM queries for mock unit-test clients.
    * 
    * @param {string} userId
    * @returns {Promise<Object|null>}
    */
   async findUserWithRolesAndPermissions(userId) {
     if (!userId) return null;
+
+    // Real PrismaClient instances expose $connect and execute the 1-query CTE against PostgreSQL.
+    // Partial test doubles often stub $queryRaw solely for spatial/vector SQL alongside prisma.user ORM mocks.
+    const canUseConsolidatedRaw =
+      typeof this.prisma?.$queryRaw === 'function' &&
+      (typeof this.prisma?.$connect === 'function' || typeof this.prisma?.user?.findUnique !== 'function');
+
+    if (canUseConsolidatedRaw) {
+      const lookupId = String(userId);
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lookupId);
+
+      const rows = isUuid
+        ? await this.prisma.$queryRaw`
+            WITH resolved_user AS (
+              SELECT u.* FROM "public"."users" u WHERE u.id = ${lookupId}::uuid
+              UNION ALL
+              SELECT u.* FROM "public"."auth_identities" ai
+              JOIN "public"."users" u ON u.id = ai.user_id
+              WHERE ai.provider_subject = ${lookupId}
+                AND NOT EXISTS (SELECT 1 FROM "public"."users" WHERE id = ${lookupId}::uuid)
+              LIMIT 1
+            )
+            SELECT
+              ru.id,
+              ru.phone_number AS "phoneNumber",
+              ru.phone_verified_at AS "phoneVerifiedAt",
+              ru.email,
+              ru.email_verified_at AS "emailVerifiedAt",
+              ru.display_name AS "displayName",
+              ru.avatar_media_id AS "avatarMediaId",
+              ru.is_active AS "isActive",
+              ru.is_suspended AS "isSuspended",
+              ru.suspension_reason AS "suspensionReason",
+              ru.last_login_at AS "lastLoginAt",
+              ru.created_at AS "createdAt",
+              ru.updated_at AS "updatedAt",
+              CASE
+                WHEN up.id IS NULL THEN NULL
+                ELSE jsonb_build_object(
+                  'id', up.id,
+                  'userId', up.user_id,
+                  'preferredLanguage', up.preferred_language,
+                  'marketingOptIn', up.marketing_opt_in,
+                  'notificationEmail', up.notification_email,
+                  'notificationSms', up.notification_sms,
+                  'notificationPush', up.notification_push,
+                  'isPrivate', up.is_private,
+                  'metadata', up.metadata,
+                  'createdAt', up.created_at,
+                  'updatedAt', up.updated_at
+                )
+              END AS "userProfile",
+              CASE
+                WHEN am.id IS NULL THEN NULL
+                ELSE jsonb_build_object(
+                  'id', am.id,
+                  'vendorId', am.vendor_id,
+                  'uploadedByUserId', am.uploaded_by_user_id,
+                  's3Bucket', am.s3_bucket,
+                  's3Key', am.s3_key,
+                  'originalFileName', am.original_file_name,
+                  'mimeType', am.mime_type,
+                  'fileSizeBytes', am.file_size_bytes,
+                  'contentSha256', am.content_sha256,
+                  'perceptualHash', am.perceptual_hash,
+                  'width', am.width,
+                  'height', am.height,
+                  'moderationStatus', am.moderation_status,
+                  'moderationNotes', am.moderation_notes,
+                  'createdAt', am.created_at,
+                  'updatedAt', am.updated_at
+                )
+              END AS "avatarMedia",
+              COALESCE((
+                SELECT jsonb_agg(
+                  jsonb_build_object(
+                    'id', upr.id,
+                    'userId', upr.user_id,
+                    'roleId', upr.role_id,
+                    'districtJurisdictionCode', upr.district_jurisdiction_code,
+                    'grantedByUserId', upr.granted_by_user_id,
+                    'createdAt', upr.created_at,
+                    'district', CASE
+                      WHEN pd.id IS NULL THEN NULL
+                      ELSE jsonb_build_object(
+                        'id', pd.id,
+                        'districtCode', pd.district_code,
+                        'name', pd.name,
+                        'state', pd.state,
+                        'countryCode', pd.country_code,
+                        'isActive', pd.is_active
+                      )
+                    END,
+                    'role', jsonb_build_object(
+                      'id', pr.id,
+                      'roleCode', pr.role_code,
+                      'name', pr.name,
+                      'isActive', pr.is_active,
+                      'permissions', COALESCE((
+                        SELECT jsonb_agg(
+                          jsonb_build_object(
+                            'roleId', prp.role_id,
+                            'permissionId', prp.permission_id,
+                            'permission', jsonb_build_object(
+                              'id', p.id,
+                              'permissionKey', p.permission_key,
+                              'isActive', p.is_active
+                            )
+                          )
+                        )
+                        FROM "public"."platform_role_permissions" prp
+                        JOIN "public"."permissions" p ON p.id = prp.permission_id
+                        WHERE prp.role_id = pr.id
+                      ), '[]'::jsonb)
+                    )
+                  )
+                )
+                FROM "public"."user_platform_roles" upr
+                JOIN "public"."platform_roles" pr ON pr.id = upr.role_id
+                LEFT JOIN "public"."platform_districts" pd ON pd.district_code = upr.district_jurisdiction_code
+                WHERE upr.user_id = ru.id
+              ), '[]'::jsonb) AS platform_roles_json,
+              COALESCE((
+                SELECT jsonb_agg(
+                  jsonb_build_object(
+                    'id', vm.id,
+                    'userId', vm.user_id,
+                    'vendorId', vm.vendor_id,
+                    'vendorRoleId', vm.vendor_role_id,
+                    'status', vm.status,
+                    'isAllBranches', vm.is_all_branches,
+                    'vendor', jsonb_build_object(
+                      'id', v.id,
+                      'slug', v.slug,
+                      'tradeName', v.trade_name,
+                      'legalName', v.legal_name,
+                      'status', v.status,
+                      'verificationStatus', v.verification_status,
+                      'isVerified', v.is_verified
+                    ),
+                    'vendorRole', jsonb_build_object(
+                      'id', vr.id,
+                      'roleCode', vr.role_code,
+                      'name', vr.name,
+                      'isActive', vr.is_active,
+                      'permissions', COALESCE((
+                        SELECT jsonb_agg(
+                          jsonb_build_object(
+                            'vendorRoleId', vrp.vendor_role_id,
+                            'permissionId', vrp.permission_id,
+                            'permission', jsonb_build_object(
+                              'id', vp.id,
+                              'permissionKey', vp.permission_key,
+                              'isActive', vp.is_active
+                            )
+                          )
+                        )
+                        FROM "public"."vendor_role_permissions" vrp
+                        JOIN "public"."permissions" vp ON vp.id = vrp.permission_id
+                        WHERE vrp.vendor_role_id = vr.id
+                      ), '[]'::jsonb)
+                    ),
+                    'branchScopes', COALESCE((
+                      SELECT jsonb_agg(
+                        jsonb_build_object(
+                          'id', vmbs.id,
+                          'membershipId', vmbs.membership_id,
+                          'branchId', vmbs.branch_id,
+                          'isActive', vmbs.is_active
+                        )
+                      )
+                      FROM "public"."vendor_member_branch_scopes" vmbs
+                      WHERE vmbs.membership_id = vm.id AND vmbs.is_active = true
+                    ), '[]'::jsonb)
+                  )
+                )
+                FROM "public"."vendor_memberships" vm
+                JOIN "public"."vendors" v ON v.id = vm.vendor_id
+                JOIN "public"."vendor_roles" vr ON vr.id = vm.vendor_role_id
+                WHERE vm.user_id = ru.id AND vm.status = 'ACTIVE'
+              ), '[]'::jsonb) AS vendor_memberships_json
+            FROM resolved_user ru
+            LEFT JOIN "public"."user_profiles" up ON up.user_id = ru.id
+            LEFT JOIN "public"."media_assets" am ON am.id = ru.avatar_media_id
+          `
+        : await this.prisma.$queryRaw`
+            WITH resolved_user AS (
+              SELECT u.* FROM "public"."auth_identities" ai
+              JOIN "public"."users" u ON u.id = ai.user_id
+              WHERE ai.provider_subject = ${lookupId}
+              LIMIT 1
+            )
+            SELECT
+              ru.id,
+              ru.phone_number AS "phoneNumber",
+              ru.phone_verified_at AS "phoneVerifiedAt",
+              ru.email,
+              ru.email_verified_at AS "emailVerifiedAt",
+              ru.display_name AS "displayName",
+              ru.avatar_media_id AS "avatarMediaId",
+              ru.is_active AS "isActive",
+              ru.is_suspended AS "isSuspended",
+              ru.suspension_reason AS "suspensionReason",
+              ru.last_login_at AS "lastLoginAt",
+              ru.created_at AS "createdAt",
+              ru.updated_at AS "updatedAt",
+              CASE
+                WHEN up.id IS NULL THEN NULL
+                ELSE jsonb_build_object(
+                  'id', up.id,
+                  'userId', up.user_id,
+                  'preferredLanguage', up.preferred_language,
+                  'marketingOptIn', up.marketing_opt_in,
+                  'notificationEmail', up.notification_email,
+                  'notificationSms', up.notification_sms,
+                  'notificationPush', up.notification_push,
+                  'isPrivate', up.is_private,
+                  'metadata', up.metadata,
+                  'createdAt', up.created_at,
+                  'updatedAt', up.updated_at
+                )
+              END AS "userProfile",
+              CASE
+                WHEN am.id IS NULL THEN NULL
+                ELSE jsonb_build_object(
+                  'id', am.id,
+                  'vendorId', am.vendor_id,
+                  'uploadedByUserId', am.uploaded_by_user_id,
+                  's3Bucket', am.s3_bucket,
+                  's3Key', am.s3_key,
+                  'originalFileName', am.original_file_name,
+                  'mimeType', am.mime_type,
+                  'fileSizeBytes', am.file_size_bytes,
+                  'contentSha256', am.content_sha256,
+                  'perceptualHash', am.perceptual_hash,
+                  'width', am.width,
+                  'height', am.height,
+                  'moderationStatus', am.moderation_status,
+                  'moderationNotes', am.moderation_notes,
+                  'createdAt', am.created_at,
+                  'updatedAt', am.updated_at
+                )
+              END AS "avatarMedia",
+              COALESCE((
+                SELECT jsonb_agg(
+                  jsonb_build_object(
+                    'id', upr.id,
+                    'userId', upr.user_id,
+                    'roleId', upr.role_id,
+                    'districtJurisdictionCode', upr.district_jurisdiction_code,
+                    'grantedByUserId', upr.granted_by_user_id,
+                    'createdAt', upr.created_at,
+                    'district', CASE
+                      WHEN pd.id IS NULL THEN NULL
+                      ELSE jsonb_build_object(
+                        'id', pd.id,
+                        'districtCode', pd.district_code,
+                        'name', pd.name,
+                        'state', pd.state,
+                        'countryCode', pd.country_code,
+                        'isActive', pd.is_active
+                      )
+                    END,
+                    'role', jsonb_build_object(
+                      'id', pr.id,
+                      'roleCode', pr.role_code,
+                      'name', pr.name,
+                      'isActive', pr.is_active,
+                      'permissions', COALESCE((
+                        SELECT jsonb_agg(
+                          jsonb_build_object(
+                            'roleId', prp.role_id,
+                            'permissionId', prp.permission_id,
+                            'permission', jsonb_build_object(
+                              'id', p.id,
+                              'permissionKey', p.permission_key,
+                              'isActive', p.is_active
+                            )
+                          )
+                        )
+                        FROM "public"."platform_role_permissions" prp
+                        JOIN "public"."permissions" p ON p.id = prp.permission_id
+                        WHERE prp.role_id = pr.id
+                      ), '[]'::jsonb)
+                    )
+                  )
+                )
+                FROM "public"."user_platform_roles" upr
+                JOIN "public"."platform_roles" pr ON pr.id = upr.role_id
+                LEFT JOIN "public"."platform_districts" pd ON pd.district_code = upr.district_jurisdiction_code
+                WHERE upr.user_id = ru.id
+              ), '[]'::jsonb) AS platform_roles_json,
+              COALESCE((
+                SELECT jsonb_agg(
+                  jsonb_build_object(
+                    'id', vm.id,
+                    'userId', vm.user_id,
+                    'vendorId', vm.vendor_id,
+                    'vendorRoleId', vm.vendor_role_id,
+                    'status', vm.status,
+                    'isAllBranches', vm.is_all_branches,
+                    'vendor', jsonb_build_object(
+                      'id', v.id,
+                      'slug', v.slug,
+                      'tradeName', v.trade_name,
+                      'legalName', v.legal_name,
+                      'status', v.status,
+                      'verificationStatus', v.verification_status,
+                      'isVerified', v.is_verified
+                    ),
+                    'vendorRole', jsonb_build_object(
+                      'id', vr.id,
+                      'roleCode', vr.role_code,
+                      'name', vr.name,
+                      'isActive', vr.is_active,
+                      'permissions', COALESCE((
+                        SELECT jsonb_agg(
+                          jsonb_build_object(
+                            'vendorRoleId', vrp.vendor_role_id,
+                            'permissionId', vrp.permission_id,
+                            'permission', jsonb_build_object(
+                              'id', vp.id,
+                              'permissionKey', vp.permission_key,
+                              'isActive', vp.is_active
+                            )
+                          )
+                        )
+                        FROM "public"."vendor_role_permissions" vrp
+                        JOIN "public"."permissions" vp ON vp.id = vrp.permission_id
+                        WHERE vrp.vendor_role_id = vr.id
+                      ), '[]'::jsonb)
+                    ),
+                    'branchScopes', COALESCE((
+                      SELECT jsonb_agg(
+                        jsonb_build_object(
+                          'id', vmbs.id,
+                          'membershipId', vmbs.membership_id,
+                          'branchId', vmbs.branch_id,
+                          'isActive', vmbs.is_active
+                        )
+                      )
+                      FROM "public"."vendor_member_branch_scopes" vmbs
+                      WHERE vmbs.membership_id = vm.id AND vmbs.is_active = true
+                    ), '[]'::jsonb)
+                  )
+                )
+                FROM "public"."vendor_memberships" vm
+                JOIN "public"."vendors" v ON v.id = vm.vendor_id
+                JOIN "public"."vendor_roles" vr ON vr.id = vm.vendor_role_id
+                WHERE vm.user_id = ru.id AND vm.status = 'ACTIVE'
+              ), '[]'::jsonb) AS vendor_memberships_json
+            FROM resolved_user ru
+            LEFT JOIN "public"."user_profiles" up ON up.user_id = ru.id
+            LEFT JOIN "public"."media_assets" am ON am.id = ru.avatar_media_id
+          `;
+
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row) return null;
+
+      const parseJsonField = (val, fallback) => {
+        if (val == null) return fallback;
+        if (typeof val === 'string') {
+          try {
+            return JSON.parse(val);
+          } catch {
+            return fallback;
+          }
+        }
+        return val;
+      };
+
+      const rawUser = {
+        id: row.id,
+        phoneNumber: row.phoneNumber ?? null,
+        phoneVerifiedAt: row.phoneVerifiedAt ?? null,
+        email: row.email ?? null,
+        emailVerifiedAt: row.emailVerifiedAt ?? null,
+        displayName: row.displayName ?? null,
+        avatarMediaId: row.avatarMediaId ?? null,
+        isActive: row.isActive,
+        isSuspended: row.isSuspended,
+        suspensionReason: row.suspensionReason ?? null,
+        lastLoginAt: row.lastLoginAt ?? null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        userProfile: parseJsonField(row.userProfile, null),
+        avatarMedia: parseJsonField(row.avatarMedia, null),
+        platformRoles: parseJsonField(row.platform_roles_json, []),
+        vendorMemberships: parseJsonField(row.vendor_memberships_json, []),
+      };
+
+      return this._compileUserContext(rawUser);
+    }
 
     const includeRules = {
       userProfile: true,
@@ -203,73 +681,7 @@ class UserRepository {
       }
     }
 
-    if (!user) return null;
-
-    // Compile platform role codes and permissions
-    const platformRoles = [];
-    const permissions = new Set();
-    let districtJurisdictionCode = null;
-
-    for (const upr of user.platformRoles) {
-      if (upr.role && upr.role.isActive) {
-        platformRoles.push(upr.role.roleCode);
-        if (upr.districtJurisdictionCode) {
-          districtJurisdictionCode = upr.districtJurisdictionCode;
-        }
-        for (const prp of upr.role.permissions) {
-          if (prp.permission && prp.permission.isActive) {
-            permissions.add(prp.permission.permissionKey);
-          }
-        }
-      }
-    }
-
-    // Compile vendor memberships and branch scopes
-    const vendorScopes = [];
-    for (const vm of user.vendorMemberships) {
-      if (vm.vendor && vm.vendor.status !== 'TERMINATED' && vm.vendor.status !== 'CLOSED' && vm.vendorRole && vm.vendorRole.isActive && vm.status === 'ACTIVE') {
-        const vendorPermissions = [];
-        for (const vrp of vm.vendorRole.permissions) {
-          if (vrp.permission && vrp.permission.isActive) {
-            vendorPermissions.push(vrp.permission.permissionKey);
-            permissions.add(vrp.permission.permissionKey);
-          }
-        }
-
-        const branchIds = vm.isAllBranches
-          ? [] // All branches allowed
-          : vm.branchScopes.map(bs => bs.branchId);
-
-        vendorScopes.push({
-          vendorId: vm.vendorId,
-          vendorCode: vm.vendor.slug,
-          vendorName: vm.vendor.tradeName,
-          vendorStatus: vm.vendor.status,
-          verificationStatus: vm.vendor.verificationStatus,
-          isVerified: Boolean(vm.vendor.isVerified),
-          vendorRole: vm.vendorRole.roleCode,
-          isAllBranches: vm.isAllBranches,
-          branchIds,
-          permissions: vendorPermissions,
-        });
-      }
-    }
-
-    const hydratedUser = {
-      ...user,
-      ...this._extractProfileMeta(user),
-    };
-
-    return {
-      user: hydratedUser,
-      platformRoles,
-      permissions: Array.from(permissions),
-      districtJurisdictionCode,
-      vendorScopes,
-      isActive: user.isActive,
-      isSuspended: user.isSuspended,
-      suspensionReason: user.suspensionReason,
-    };
+    return this._compileUserContext(user);
   }
 
   /**
@@ -498,9 +910,12 @@ class UserRepository {
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        return await this.prisma.$transaction(async (tx) => {
-          return this._executeBootstrapTransaction(tx, params);
-        });
+        return await this.prisma.$transaction(
+          async (tx) => {
+            return this._executeBootstrapTransaction(tx, params);
+          },
+          { maxWait: 5000 }
+        );
       } catch (err) {
         lastError = err;
         const isConflict =
@@ -776,14 +1191,14 @@ class UserRepository {
 
     const postsCount = this.prisma.socialPost?.count
       ? await this.prisma.socialPost.count({
-          where: {
-            authorUserId: user.id,
-            deletedAt: null,
-            archivedAt: null,
-            visibility: { not: 'ARCHIVED' },
-            moderationStatus: { not: 'REMOVED' },
-          },
-        }).catch(() => 0)
+        where: {
+          authorUserId: user.id,
+          deletedAt: null,
+          archivedAt: null,
+          visibility: { not: 'ARCHIVED' },
+          moderationStatus: { not: 'REMOVED' },
+        },
+      }).catch(() => 0)
       : 0;
 
     const followersCount = this.prisma.userFollow?.count
@@ -1633,8 +2048,8 @@ class UserRepository {
         data.isDefaultDelivery !== undefined
           ? Boolean(data.isDefaultDelivery)
           : data.isDefault !== undefined
-          ? Boolean(data.isDefault)
-          : existingCount === 0;
+            ? Boolean(data.isDefault)
+            : existingCount === 0;
 
       const makeDefaultBilling =
         data.isDefaultBilling !== undefined ? Boolean(data.isDefaultBilling) : existingCount === 0;

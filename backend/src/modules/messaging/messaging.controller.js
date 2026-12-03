@@ -20,6 +20,7 @@ class MessagingController {
     this.messagingService = messagingService || new MessagingService();
 
     this.createConversation = this.createConversation.bind(this);
+    this.getUnreadCount = this.getUnreadCount.bind(this);
     this.listConversations = this.listConversations.bind(this);
     this.getMessages = this.getMessages.bind(this);
     this.sendMessage = this.sendMessage.bind(this);
@@ -44,6 +45,23 @@ class MessagingController {
       const result = await this.messagingService.createConversation(parsed.data, req.user || {});
       const statusCode = result.isNew ? 201 : 200;
       return res.status(statusCode).json(formatSuccessResponse(result, 'Conversation ready', req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/messaging/unread-count (API-MSG-02b)
+   */
+  async getUnreadCount(req, res, next) {
+    try {
+      const parsed = listConversationsQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const result = await this.messagingService.getUnreadCount(parsed.data, req.user || {});
+      return res.status(200).json(formatSuccessResponse(result, 'Unread count retrieved successfully', req.id));
     } catch (err) {
       next(err);
     }

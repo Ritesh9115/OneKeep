@@ -197,6 +197,86 @@ class MessagingService {
   }
 
   /**
+   * Count unread conversations for the authenticated user/vendor without hydrating full conversation rows.
+   */
+  async getUnreadCount(query = {}, userContext = {}) {
+    if (!userContext?.id) {
+      throw new AppError('Authentication required to check unread messages', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const safeQuery = query || {};
+    const rawScope = safeQuery.scope;
+    const rawVendorId = safeQuery.vendorId;
+    const hasVendorIdParam = rawVendorId !== undefined && rawVendorId !== null;
+    const asCustomer = safeQuery.asCustomer === true || safeQuery.asCustomer === 'true';
+
+    if (rawScope !== undefined && rawScope !== null) {
+      if (typeof rawScope !== 'string' || !['customer', 'vendor', 'all'].includes(rawScope)) {
+        throw new AppError('Invalid unread count scope parameter', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+    }
+
+    let explicitVendorId = null;
+    if (hasVendorIdParam) {
+      if (typeof rawVendorId !== 'string' || rawVendorId.trim().length === 0 || rawVendorId.trim().length > 128) {
+        throw new AppError('Invalid vendorId query parameter', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      explicitVendorId = rawVendorId.trim();
+    }
+
+    if (asCustomer && (explicitVendorId || rawScope === 'vendor' || rawScope === 'all')) {
+      throw new AppError('asCustomer cannot be combined with vendor scope or vendorId', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    if ((rawScope === 'customer' || rawScope === 'all') && explicitVendorId) {
+      throw new AppError(`vendorId cannot be combined with scope=${rawScope}`, 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const resolvedScope = rawScope
+      ? rawScope
+      : asCustomer
+      ? 'customer'
+      : explicitVendorId
+      ? 'vendor'
+      : 'all';
+
+    let resolvedVendorId = null;
+    if (resolvedScope === 'vendor') {
+      const authorizedScopes = Array.isArray(userContext.vendorScopes) ? userContext.vendorScopes : [];
+      const fallbackSingleVendorId =
+        authorizedScopes.length === 1 && authorizedScopes[0]?.vendorId
+          ? authorizedScopes[0].vendorId
+          : null;
+      resolvedVendorId = explicitVendorId || userContext.vendorId || fallbackSingleVendorId || null;
+
+      if (!resolvedVendorId) {
+        throw new AppError('vendorId is required when requesting vendor unread count scope', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const isCoreAdmin =
+        (Array.isArray(userContext.platformRoles) && userContext.platformRoles.includes('CORE_ADMIN')) ||
+        (Array.isArray(userContext.roles) && userContext.roles.includes('CORE_ADMIN'));
+      const hasVendorMembership = authorizedScopes.some((vs) => vs && vs.vendorId === resolvedVendorId);
+
+      if (!isCoreAdmin && !hasVendorMembership) {
+        throw new AppError(
+          'Forbidden: You are not authorized to access unread counts for this vendor',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+    }
+
+    const unreadCount = await this.messagingRepo.getUnreadConversationCount({
+      userId: userContext.id,
+      vendorId: resolvedVendorId,
+      scope: resolvedScope,
+      userContext,
+    });
+
+    return { unreadCount };
+  }
+
+  /**
    * List conversations for the authenticated user/vendor (API-MSG-02).
    */
   async listConversations(query = {}, userContext = {}) {

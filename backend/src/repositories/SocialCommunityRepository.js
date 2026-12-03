@@ -1103,20 +1103,12 @@ class SocialCommunityRepository {
                     mrp: true,
                     isActive: true,
                     inventoryBalances: {
+                      where: { branch: { isActive: true, isTemporarilyClosed: false } },
                       take: 2,
                       select: {
                         branchId: true,
                         onHandQty: true,
                         reservedQty: true,
-                        branch: {
-                          select: {
-                            id: true,
-                            name: true,
-                            city: true,
-                            isActive: true,
-                            isTemporarilyClosed: true,
-                          },
-                        },
                       },
                     },
                   },

@@ -48,10 +48,27 @@ class AuthController {
    */
   getMe = async (req, res, next) => {
     try {
-      const profile = await this.authService.getCurrentUserProfile(
-        req.auth.userId,
-        req.auth.sessionId
-      );
+      const profile =
+        req.auth?.user &&
+        Array.isArray(req.auth?.roles) &&
+        Array.isArray(req.auth?.permissions) &&
+        typeof this.authService.formatUserProfileFromContext === 'function'
+          ? this.authService.formatUserProfileFromContext(
+              {
+                user: req.auth.user,
+                platformRoles: req.auth.roles,
+                permissions: req.auth.permissions,
+                districtJurisdictionCode: req.auth.districtCode ?? null,
+                vendorScopes: req.auth.vendorScopes || [],
+                isActive: req.auth.user.isActive !== false,
+                isSuspended: Boolean(req.auth.user.isSuspended),
+              },
+              req.auth.sessionId
+            )
+          : await this.authService.getCurrentUserProfile(
+              req.auth.userId,
+              req.auth.sessionId
+            );
       return sendSuccess(res, profile, 200, { message: 'User profile retrieved successfully' });
     } catch (err) {
       return next(err);

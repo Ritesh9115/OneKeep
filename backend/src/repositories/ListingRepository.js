@@ -295,11 +295,17 @@ class ListingRepository {
     };
 
     let listing = null;
+    let reviewStatsMap = null;
     if (isUuid || typeof this.prisma.vendorListing.findFirst !== 'function') {
-      listing = await this.prisma.vendorListing.findUnique({
-        where: { id: idOrSlug },
-        include,
-      });
+      const [foundListing, fetchedStats] = await Promise.all([
+        this.prisma.vendorListing.findUnique({
+          where: { id: idOrSlug },
+          include,
+        }),
+        isUuid ? fetchListingReviewStatsMap(this.prisma, [idOrSlug]) : Promise.resolve(null),
+      ]);
+      listing = foundListing;
+      reviewStatsMap = fetchedStats;
     } else {
       listing = await this.prisma.vendorListing.findFirst({
         where: {
@@ -316,7 +322,9 @@ class ListingRepository {
       throw new AppError(`Listing not found: ${idOrSlug}`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    const reviewStatsMap = await fetchListingReviewStatsMap(this.prisma, [listing.id]);
+    if (!reviewStatsMap) {
+      reviewStatsMap = await fetchListingReviewStatsMap(this.prisma, [listing.id]);
+    }
     return hydrateListing(listing, {
       reviewStats: reviewStatsMap.get(listing.id) || null,
     });

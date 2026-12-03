@@ -149,12 +149,14 @@ class CartService {
     const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
       userId,
       guestToken,
+      includeDetails: true,
     });
 
-    const detailedCart = await this._attachCouponEvaluation(
-      await this.cartRepo.getCartWithDetails(cart.id),
-      userId
-    );
+    const hydratedCart = typeof this.cartRepo.hydrateCartDetails === 'function'
+      ? await this.cartRepo.hydrateCartDetails(cart)
+      : await this.cartRepo.getCartWithDetails(cart.id);
+
+    const detailedCart = await this._attachCouponEvaluation(hydratedCart, userId);
 
     return {
       cart: detailedCart,
@@ -187,6 +189,8 @@ class CartService {
     const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
       userId,
       guestToken,
+      includeItems: false,
+      touchActivity: false,
     });
 
     const item = await this.cartRepo.addItem({
@@ -232,16 +236,9 @@ class CartService {
     const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
       userId,
       guestToken,
+      includeItems: false,
+      touchActivity: false,
     });
-
-    // Verify item belongs to this cart
-    const existingItem = await this.prisma.cartItem.findFirst({
-      where: { id: itemId, cartId: cart.id },
-    });
-
-    if (!existingItem) {
-      throw new AppError('Cart item not found in current cart', 404, ErrorCodes.NOT_FOUND);
-    }
 
     if (Number(quantity) === 0) {
       await this.cartRepo.removeItem({ cartId: cart.id, itemId });
@@ -278,15 +275,9 @@ class CartService {
     const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
       userId,
       guestToken,
+      includeItems: false,
+      touchActivity: false,
     });
-
-    const existingItem = await this.prisma.cartItem.findFirst({
-      where: { id: itemId, cartId: cart.id },
-    });
-
-    if (!existingItem) {
-      throw new AppError('Cart item not found in current cart', 404, ErrorCodes.NOT_FOUND);
-    }
 
     await this.cartRepo.removeItem({ cartId: cart.id, itemId });
     const updatedCart = await this._attachCouponEvaluation(
@@ -312,6 +303,8 @@ class CartService {
     const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
       userId,
       guestToken,
+      includeItems: false,
+      touchActivity: false,
     });
 
     await this.cartRepo.clearCart(cart.id);
@@ -334,9 +327,13 @@ class CartService {
     const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
       userId,
       guestToken,
+      includeDetails: true,
+      touchActivity: false,
     });
 
-    const detailedCart = await this.cartRepo.getCartWithDetails(cart.id);
+    const detailedCart = typeof this.cartRepo.hydrateCartDetails === 'function'
+      ? await this.cartRepo.hydrateCartDetails(cart)
+      : await this.cartRepo.getCartWithDetails(cart.id);
     if (!detailedCart.items || detailedCart.items.length === 0) {
       throw new AppError('Add items to your cart before applying a coupon', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -383,6 +380,8 @@ class CartService {
     const { cart, isNewGuestToken, rawGuestToken } = await this.cartRepo.getOrCreateCart({
       userId,
       guestToken,
+      includeItems: false,
+      touchActivity: false,
     });
 
     await this.cartRepo.clearCoupon(cart.id);

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { cartService } from '../services/api/cartService';
+import { AuthContext } from './AuthContext';
 
 const CartContext = createContext(undefined);
 
@@ -24,6 +25,10 @@ const initialCart = {
 };
 
 export function CartProvider({ children }) {
+  const auth = useContext(AuthContext);
+  const isAuthLoading = auth ? auth.isLoading : false;
+  const authUserId = auth?.user?.id || null;
+
   const [cart, setCart] = useState(initialCart);
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -41,9 +46,12 @@ export function CartProvider({ children }) {
     }
   }, []);
 
+  // Wait for AuthContext session restoration before fetching cart to avoid unauthenticated
+  // guest cart creation/fetches on initial load, and automatically sync when auth user changes.
   useEffect(() => {
+    if (isAuthLoading) return;
     refreshCart();
-  }, [refreshCart]);
+  }, [isAuthLoading, authUserId, refreshCart]);
 
   const addItem = async (
     variantIdOrPayload,

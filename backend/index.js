@@ -7,7 +7,10 @@ const { app, createApp } = require('./src/app');
 const { startServer, gracefulShutdown } = require('./src/server');
 
 if (require.main === module) {
-  startServer();
+  startServer().catch(async (err) => {
+    console.error('[OneKeep] Server startup aborted:', err?.message || err);
+    await gracefulShutdown('startup_failure');
+  });
 }
 
 module.exports = {

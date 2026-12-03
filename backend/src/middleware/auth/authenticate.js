@@ -12,6 +12,7 @@ const { sseTicketStore } = require('../../infrastructure/realtime/sseTicketStore
 const { logger } = require('../../infrastructure/logger/logger');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
+const { setTimingMetric, hrMsSince } = require('../timing/serverTiming');
 
 const dynamicPrisma = new Proxy({}, {
   get(target, prop) {
@@ -50,6 +51,7 @@ function extractBearerToken(req) {
  */
 function createAuthMiddleware(options = { optional: false, allowSseTicket: false }) {
   return async function authenticate(req, res, next) {
+    const authStartNs = process.hrtime.bigint();
     try {
       const token = extractBearerToken(req);
       let authId = null;
@@ -69,26 +71,51 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
         if (options.optional) {
           req.auth = null;
           req.user = null;
+          setTimingMetric('authTotalMs', hrMsSince(authStartNs));
           return next();
         }
         throw new AppError('Authentication required: Bearer token missing', 401, ErrorCodes.AUTH_REQUIRED);
       } else {
         // 1. Verify token signature, issuer, audience, and expiry
+        const jwtStartNs = process.hrtime.bigint();
         try {
           tokenPayload = await verifyToken(token);
         } catch (tokenErr) {
+          setTimingMetric('jwtVerifyMs', hrMsSince(jwtStartNs));
           if (options.optional) {
             req.auth = null;
             req.user = null;
+            setTimingMetric('authTotalMs', hrMsSince(authStartNs));
             return next();
           }
           throw tokenErr;
         }
+        setTimingMetric('jwtVerifyMs', hrMsSince(jwtStartNs));
         authId = tokenPayload.userId;
       }
 
-      // 2. Resolve canonical internal user from database
-      let userContext = await userRepo.findUserWithRolesAndPermissions(authId);
+      // 2. Resolve canonical internal user + pre-fetch session in parallel when provider/client session ID is available
+      const providerSessionId = tokenPayload?.sessionId || null;
+      const clientSessionId = req.headers['x-session-id'] || req.headers['x-onekeep-session'] || null;
+
+      const rbacStartNs = process.hrtime.bigint();
+      let rbacDurationMs = 0;
+      const userPromise = userRepo.findUserWithRolesAndPermissions(authId).finally(() => {
+        rbacDurationMs = hrMsSince(rbacStartNs);
+      });
+
+      const sessionStartNs = process.hrtime.bigint();
+      let sessionDurationMs = 0;
+      const prefetchedSessionPromise = providerSessionId && typeof sessionService.findByProviderSession === 'function'
+        ? sessionService.findByProviderSession(providerSessionId).finally(() => {
+            sessionDurationMs = hrMsSince(sessionStartNs);
+          })
+        : Promise.resolve(null);
+
+      let [userContext, prefetchedProviderSession] = await Promise.all([
+        userPromise,
+        prefetchedSessionPromise,
+      ]);
 
       // If user does not exist in ONE KEEP database yet, bootstrap idempotently (Bearer JWT only)
       if (!userContext && tokenPayload) {
@@ -199,8 +226,10 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
       }
 
       if (!userContext) {
+        setTimingMetric('rbacLookupMs', rbacDurationMs || hrMsSince(rbacStartNs));
         throw new AppError('User identity could not be resolved', 401, ErrorCodes.AUTH_REQUIRED);
       }
+      setTimingMetric('rbacLookupMs', rbacDurationMs || hrMsSince(rbacStartNs));
 
       // 3. Check account lifecycle status
       if (userContext.isActive === false) {
@@ -213,26 +242,37 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
       }
 
       // 4. Resolve and validate ONE KEEP application session
-      const providerSessionId = tokenPayload?.sessionId || null;
-      const clientSessionId = req.headers['x-session-id'] || req.headers['x-onekeep-session'] || null;
       let session = null;
 
       if (providerSessionId) {
-        // Map verified Supabase JWT session_id to ONE KEEP application session
-        session = await sessionService.findOrCreateByProviderSession({
-          userId: userContext.user.id,
-          providerSessionId,
-          userAgent: req.headers['user-agent'] || null,
-          ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
-          deviceType: req.headers['x-device-type'] || 'UNKNOWN',
-          deviceLabel: req.headers['x-device-label'] || null,
-        });
+        if (prefetchedProviderSession && typeof sessionService.validateExistingProviderSession === 'function') {
+          session = sessionService.validateExistingProviderSession(prefetchedProviderSession, {
+            userId: userContext.user.id,
+            deviceType: req.headers['x-device-type'] || 'UNKNOWN',
+            deviceLabel: req.headers['x-device-label'] || null,
+          });
+        } else {
+          // Map verified Supabase JWT session_id to ONE KEEP application session (first-time creation)
+          const createSessStartNs = process.hrtime.bigint();
+          session = await sessionService.findOrCreateByProviderSession({
+            userId: userContext.user.id,
+            providerSessionId,
+            userAgent: req.headers['user-agent'] || null,
+            ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+            deviceType: req.headers['x-device-type'] || 'UNKNOWN',
+            deviceLabel: req.headers['x-device-label'] || null,
+          });
+          sessionDurationMs += hrMsSince(createSessStartNs);
+        }
       } else if (clientSessionId) {
+        const clientSessStartNs = process.hrtime.bigint();
         session = await sessionService.validateSession(clientSessionId);
+        sessionDurationMs = hrMsSince(clientSessStartNs);
         if (session.userId !== userContext.user.id && session.userId !== authId) {
           throw new AppError('Session does not belong to authenticated user', 401, ErrorCodes.TOKEN_INVALID);
         }
       }
+      setTimingMetric('sessionLookupMs', sessionDurationMs);
 
       // 5. Construct and freeze trusted authentication context
       const roles = userContext.platformRoles || [];
@@ -266,8 +306,10 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
         isDistrictAdmin,
       });
 
+      setTimingMetric('authTotalMs', hrMsSince(authStartNs));
       return next();
     } catch (err) {
+      setTimingMetric('authTotalMs', hrMsSince(authStartNs));
       if (options.optional) {
         req.auth = null;
         req.user = null;

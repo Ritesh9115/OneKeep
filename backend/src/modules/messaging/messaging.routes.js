@@ -22,6 +22,15 @@ router.post(
   controller.createConversation
 );
 
+// API-MSG-02b: Lightweight unread conversation badge count
+router.get(
+  '/unread-count',
+  authenticate,
+  requireActiveUser,
+  generalRateLimiter,
+  controller.getUnreadCount
+);
+
 // API-MSG-02: List conversations with participant metadata & unread counters
 router.get(
   '/conversations',
