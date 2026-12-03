@@ -170,6 +170,14 @@ class OutboxWorker {
           to: recipientEmail,
           displayName: payload.displayName || null,
         });
+      } else if (eventType === 'POS_LATE_UPI_REFUND') {
+        const PosService = require('../modules/pos/pos.service');
+        const posService = new PosService({ prisma: this.repo.prisma });
+        await posService.processLateUpiRefundOutbox(payload);
+      } else if (eventType === 'POS_REFUND_RECONCILE') {
+        const PosService = require('../modules/pos/pos.service');
+        const posService = new PosService({ prisma: this.repo.prisma });
+        await posService.reconcilePosRefundStatus(payload.posReturnId);
       } else {
         // A. Deliver In-App Notification if enabled or critical
         if (recipientUserId && inAppEnabled) {

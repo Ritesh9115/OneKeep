@@ -30,7 +30,10 @@ class PosController {
     this.closeShift = this.closeShift.bind(this);
     this.createSale = this.createSale.bind(this);
     this.handleUpiWebhook = this.handleUpiWebhook.bind(this);
+    this.handleRefundWebhook = this.handleRefundWebhook.bind(this);
     this.processReturn = this.processReturn.bind(this);
+    this.reconcileReturnRefund = this.reconcileReturnRefund.bind(this);
+    this.retryReturnRefund = this.retryReturnRefund.bind(this);
     this.processExchange = this.processExchange.bind(this);
     this.getReports = this.getReports.bind(this);
   }
@@ -219,6 +222,65 @@ class PosController {
       }
       const result = await this.service.processPosReturn(parsed.data, this._actorContext(req));
       return res.status(result.isDuplicate ? 200 : 201).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async handleRefundWebhook(req, res, next) {
+    try {
+      const signature = req.headers['x-webhook-signature'] || req.headers['X-Webhook-Signature'] || null;
+      const timestamp = req.headers['x-webhook-timestamp'] || req.headers['X-Webhook-Timestamp'] || null;
+      if (!req.rawBody || !signature || !timestamp) {
+        throw new AppError('Missing Cashfree refund webhook signature, timestamp, or raw body', 401, ErrorCodes.UNAUTHORIZED);
+      }
+      const refundObj = req.body?.data?.refund || req.body?.refund || req.body || {};
+      const refundId = refundObj.refund_id || req.body?.refundId;
+      const cfRefundId = refundObj.cf_refund_id || req.body?.cfRefundId || null;
+      const orderId = refundObj.order_id || req.body?.data?.order?.order_id || req.body?.orderId || null;
+      const amount = refundObj.refund_amount ?? req.body?.amount ?? null;
+      const currency = refundObj.refund_currency || req.body?.currency || 'INR';
+      const status = String(refundObj.refund_status || req.body?.status || 'SUCCESS').toUpperCase();
+      const failureReason = refundObj.status_description || refundObj.refund_note || req.body?.failureReason || null;
+
+      const result = await this.service.verifyPosRefundWebhook({
+        refundId,
+        cfRefundId: cfRefundId ? String(cfRefundId) : null,
+        orderId,
+        amount,
+        currency,
+        status,
+        failureReason,
+        rawBody: req.rawBody,
+        signature,
+        timestamp,
+        headers: req.headers,
+      });
+      return res.status(200).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async reconcileReturnRefund(req, res, next) {
+    try {
+      if (!uuidSchema.safeParse(req.params.returnId).success) {
+        throw new AppError('Invalid returnId', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.service.reconcilePosRefundStatus(req.params.returnId, this._actorContext(req));
+      return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async retryReturnRefund(req, res, next) {
+    try {
+      if (!uuidSchema.safeParse(req.params.returnId).success) {
+        throw new AppError('Invalid returnId', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const result = await this.service.retryPosReturnRefund(req.params.returnId, this._actorContext(req));
+      return res.status(200).json(formatSuccessResponse(result, req.id));
     } catch (err) {
       next(err);
     }

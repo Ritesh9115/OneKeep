@@ -655,6 +655,46 @@ class CashfreeAdapter extends PaymentProvider {
       simulated: false,
     };
   }
+
+  /**
+   * Fetch refund status from Cashfree PG API
+   * GET /orders/{order_id}/refunds/{refund_id}
+   */
+  async getRefundStatus({ orderId, refundId }) {
+    if (!orderId) throw new Error('orderId is required');
+    if (!refundId) throw new Error('refundId is required');
+
+    if (this.simulationMode) {
+      const rec = this._simulatedRefunds.get(refundId);
+      if (!rec) {
+        const err = new Error(`Refund ${refundId} not found`);
+        err.status = 404;
+        throw err;
+      }
+      return {
+        cfRefundId: rec.cf_refund_id,
+        refundId: rec.refund_id,
+        orderId: rec.order_id,
+        refundAmount: rec.refund_amount,
+        refundStatus: rec.refund_status,
+        currency: 'INR',
+        simulated: true,
+      };
+    }
+
+    const data = await this._request(
+      `/orders/${encodeURIComponent(orderId)}/refunds/${encodeURIComponent(refundId)}`
+    );
+    return {
+      cfRefundId: data.cf_refund_id,
+      refundId: data.refund_id,
+      orderId: data.order_id,
+      refundAmount: data.refund_amount,
+      refundStatus: data.refund_status,
+      currency: data.refund_currency || 'INR',
+      simulated: false,
+    };
+  }
 }
 
 module.exports = CashfreeAdapter;

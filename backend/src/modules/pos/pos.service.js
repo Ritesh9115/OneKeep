@@ -16,6 +16,7 @@ const CorePaymentService = require('../../services/PaymentService');
 const CashfreeAdapter = require('../../infrastructure/payments/cashfree.adapter');
 const InventoryRepository = require('../../repositories/InventoryRepository');
 const LedgerRepository = require('../../repositories/LedgerRepository');
+const { publishOutboxEvent } = require('../../shared/outbox/outboxPublisher');
 const { toPaise, formatPaise } = require('../../shared/utils/money');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
@@ -1054,6 +1055,12 @@ class PosService {
       if (tender.status === 'VERIFIED' || tender.sale?.status === 'COMPLETED') {
         return { isDuplicate: true, saleId: tender.posSaleId, status: tender.sale?.status };
       }
+      if (
+        ['LATE_REFUND_PENDING', 'REFUNDED'].includes(tender.status) ||
+        ['PAYMENT_LATE_REFUND_PENDING', 'PAYMENT_LATE_REFUND_FAILED', 'REFUNDED'].includes(tender.sale?.status)
+      ) {
+        return { isDuplicate: true, saleId: tender.posSaleId, status: tender.sale?.status };
+      }
 
       if (String(currency || 'INR').toUpperCase() !== String(tender.currency || 'INR').toUpperCase()) {
         throw new AppError('Webhook currency mismatch for POS UPI tender', 422, ErrorCodes.VALIDATION_ERROR);
@@ -1095,6 +1102,109 @@ class PosService {
         return { isDuplicate: false, saleId: tender.posSaleId, status: 'PAYMENT_FAILED' };
       }
 
+      // Check reservation validity (both status and expiresAt) before fulfilling!
+      const nowMs = Date.now();
+      let allReservations = [];
+      let isLateOrExpired =
+        tender.sale?.status === 'PAYMENT_FAILED' || tender.status === 'EXPIRED';
+
+      if (tx.stockReservation && typeof tx.stockReservation.findMany === 'function') {
+        allReservations = await tx.stockReservation.findMany({
+          where: { checkoutSessionId: `pos_sale_${tender.posSaleId}` },
+        });
+        if (allReservations.length === 0) {
+          isLateOrExpired = true;
+        } else {
+          for (const r of allReservations) {
+            const validStatus = r.reservationStatus === 'PENDING' || r.reservationStatus === 'ACTIVE';
+            const expired = r.expiresAt && new Date(r.expiresAt).getTime() < nowMs;
+            if (!validStatus || expired) {
+              isLateOrExpired = true;
+            }
+          }
+        }
+      }
+
+      // LATE PAYMENT RECOVERY: never fulfill expired reservation or deduct unreserved stock!
+      if (isLateOrExpired) {
+        for (const r of allReservations) {
+          if (r.reservationStatus === 'PENDING' || r.reservationStatus === 'ACTIVE') {
+            await this.inventoryRepo.cancelReservation({
+              reservationId: r.id,
+              reason: 'Late UPI payment captured after reservation expiry',
+              tx,
+            });
+          }
+        }
+
+        await tx.posTender.update({
+          where: { id: tender.id },
+          data: { status: 'LATE_REFUND_PENDING', gatewayPaymentId, verifiedAt: new Date() },
+        });
+
+        await tx.posSale.update({
+          where: { id: tender.posSaleId },
+          data: { status: 'PAYMENT_LATE_REFUND_PENDING' },
+        });
+
+        // Post clearing liability (NOT revenue, since sale was never fulfilled)
+        if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
+          await this.ledgerRepo.postBalancedJournalBatch({
+            vendorId: tender.sale.vendorId,
+            referenceType: 'POS_LATE_PAYMENT_CAPTURE',
+            referenceId: tender.id,
+            entries: [
+              {
+                accountType: 'ASSET_GATEWAY_CLEARING',
+                entryType: 'DEBIT',
+                amount: formatPaise(toPaise(tender.amount)),
+                currency: tender.currency || 'INR',
+                description: `Late POS UPI captured after reservation expiry (${gatewayOrderId})`,
+              },
+              {
+                accountType: 'LIABILITY_CUSTOMER_REFUND_PAYABLE',
+                entryType: 'CREDIT',
+                amount: formatPaise(toPaise(tender.amount)),
+                currency: tender.currency || 'INR',
+                description: `Refund liability for expired POS UPI sale ${tender.sale.saleNumber}`,
+              },
+            ],
+            tx,
+          });
+        }
+
+        const refundId = `POSLATE_${tender.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 18)}`;
+        const outboxPayload = {
+          posSaleId: tender.posSaleId,
+          posTenderId: tender.id,
+          vendorId: tender.sale.vendorId,
+          gatewayOrderId,
+          gatewayPaymentId,
+          amountPaise: toPaise(tender.amount),
+          currency: tender.currency || 'INR',
+          refundId,
+          reason: 'Late UPI payment captured after 5-minute stock reservation expiry',
+        };
+
+        if (tx.transactionalOutboxEvent && typeof tx.transactionalOutboxEvent.findUnique === 'function') {
+          await publishOutboxEvent(tx, {
+            aggregateType: 'POS_TENDER',
+            aggregateId: tender.id,
+            eventType: 'POS_LATE_UPI_REFUND',
+            idempotencyKey: `pos_late_upi_refund:${tender.id}`,
+            payload: outboxPayload,
+          });
+        }
+
+        return {
+          isDuplicate: false,
+          saleId: tender.posSaleId,
+          status: 'PAYMENT_LATE_REFUND_PENDING',
+          recoveryQueued: true,
+          refundId,
+        };
+      }
+
       await tx.posTender.update({
         where: { id: tender.id },
         data: { status: 'VERIFIED', gatewayPaymentId, verifiedAt: new Date() },
@@ -1127,20 +1237,115 @@ class PosService {
         include: { items: true, tenders: true },
       });
 
-      const hasReservations =
-        tx.stockReservation &&
-        typeof tx.stockReservation.findMany === 'function' &&
-        (await tx.stockReservation.findMany({
-          where: {
-            checkoutSessionId: `pos_sale_${updatedSale.id}`,
-            reservationStatus: { in: ['PENDING', 'ACTIVE'] },
-          },
-        })).length > 0;
-
       await this._finalizeSaleStockDrawerAndInvoice(updatedSale, tx, {
-        consumedFromReservation: hasReservations,
+        consumedFromReservation: allReservations.length > 0,
       });
       return { isDuplicate: false, saleId: updatedSale.id, status: 'COMPLETED' };
+    });
+  }
+
+  /**
+   * Durable outbox processor for Late UPI refunds (calls Cashfree OUTSIDE DB transaction).
+   */
+  async processLateUpiRefundOutbox({
+    posSaleId,
+    posTenderId,
+    vendorId,
+    gatewayOrderId,
+    amountPaise,
+    currency = 'INR',
+    refundId,
+    reason = 'Late UPI payment captured after stock reservation expiry',
+  }) {
+    const tender = await this.prisma.posTender.findUnique({
+      where: { id: posTenderId },
+      include: { sale: { include: { tenders: true } } },
+    });
+    if (!tender) {
+      throw new AppError(`POS tender ${posTenderId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (tender.status === 'REFUNDED') {
+      return { isDuplicate: true, status: 'REFUNDED' };
+    }
+
+    // Call Cashfree OUTSIDE any DB transaction; reconcile on timeout/uncertain response
+    let cfRefund;
+    try {
+      cfRefund = await this.cashfreeAdapter.createRefund({
+        refundId,
+        orderId: gatewayOrderId,
+        amountPaise,
+        reason,
+      });
+    } catch (err) {
+      try {
+        cfRefund = await this.cashfreeAdapter.getRefundStatus({
+          orderId: gatewayOrderId,
+          refundId,
+        });
+      } catch (_) {
+        throw err; // Let OutboxWorker retry safely with the same idempotent refundId
+      }
+    }
+
+    const cfStatus = String(cfRefund?.refundStatus || 'PENDING').toUpperCase();
+    if (cfStatus === 'PENDING') {
+      throw new Error(`Cashfree late UPI refund ${refundId} still PENDING; scheduling outbox retry`);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const fresh = await tx.posTender.findUnique({ where: { id: posTenderId } });
+      if (fresh?.status === 'REFUNDED') {
+        return { isDuplicate: true, status: 'REFUNDED' };
+      }
+
+      if (cfStatus === 'FAILED' || cfStatus === 'CANCELLED') {
+        await tx.posTender.update({
+          where: { id: posTenderId },
+          data: { status: 'LATE_REFUND_FAILED' },
+        });
+        await tx.posSale.update({
+          where: { id: posSaleId },
+          data: { status: 'PAYMENT_LATE_REFUND_FAILED' },
+        });
+        return { isDuplicate: false, status: 'PAYMENT_LATE_REFUND_FAILED' };
+      }
+
+      await tx.posTender.update({
+        where: { id: posTenderId },
+        data: { status: 'REFUNDED' },
+      });
+      await tx.posSale.update({
+        where: { id: posSaleId },
+        data: { status: 'REFUNDED' },
+      });
+
+      if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
+        await this.ledgerRepo.postBalancedJournalBatch({
+          vendorId: vendorId || tender.sale?.vendorId,
+          referenceType: 'POS_LATE_UPI_REFUND',
+          referenceId: posTenderId,
+          entries: [
+            {
+              accountType: 'LIABILITY_CUSTOMER_REFUND_PAYABLE',
+              entryType: 'DEBIT',
+              amount: formatPaise(amountPaise),
+              currency,
+              description: `Late POS UPI refund settled (${refundId})`,
+            },
+            {
+              accountType: 'ASSET_GATEWAY_CLEARING',
+              entryType: 'CREDIT',
+              amount: formatPaise(amountPaise),
+              currency,
+              description: `Cashfree refund disbursed for ${gatewayOrderId}`,
+            },
+          ],
+          tx,
+        });
+      }
+
+      return { isDuplicate: false, status: 'REFUNDED', cfRefundId: cfRefund?.cfRefundId || refundId };
     });
   }
 
@@ -1229,34 +1434,21 @@ class PosService {
 
       const returnNumber = `POSRET-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
 
-      let returnStatus = 'COMPLETED';
-      let gatewayRefundId = null;
-      let externalRefundRef = null;
+      if (payload.refundMethod === 'CARD' && (!payload.externalRefundRef || !String(payload.externalRefundRef).trim())) {
+        throw new AppError('External card terminal refund reference is required for CARD refund', 422, ErrorCodes.VALIDATION_ERROR);
+      }
 
+      let upiTender = null;
       if (payload.refundMethod === 'UPI') {
-        const upiTender = (sale.tenders || []).find(
+        upiTender = (sale.tenders || []).find(
           (t) => t.paymentMethod === 'UPI' && t.status === 'VERIFIED' && t.gatewayOrderId
         );
         if (!upiTender) {
           throw new AppError('Original sale has no verified UPI tender for provider refund', 422, ErrorCodes.VALIDATION_ERROR);
         }
-        const cfRefund = await this.cashfreeAdapter.createRefund({
-          refundId: returnNumber,
-          orderId: upiTender.gatewayOrderId,
-          amountPaise: totalRefundPaise,
-          reason: payload.reason,
-        });
-        gatewayRefundId = cfRefund.cfRefundId || cfRefund.refundId || returnNumber;
-        returnStatus = cfRefund.refundStatus === 'SUCCESS' ? 'COMPLETED' : 'PENDING_GATEWAY_REFUND';
-      } else if (payload.refundMethod === 'CARD') {
-        if (!payload.externalRefundRef || !String(payload.externalRefundRef).trim()) {
-          throw new AppError('External card terminal refund reference is required for CARD refund', 422, ErrorCodes.VALIDATION_ERROR);
-        }
-        externalRefundRef = String(payload.externalRefundRef).trim();
-        returnStatus = 'EXTERNALLY_CONFIRMED';
       }
 
-      // Atomic returnedQuantity increment preventing concurrent over-return
+      // Atomic returnedQuantity claim preventing concurrent over-return
       for (const reqItem of payload.items) {
         const reqQtyDecimal = new Prisma.Decimal(reqItem.quantity);
         if (typeof tx.$executeRaw === 'function') {
@@ -1277,6 +1469,13 @@ class PosService {
         }
       }
 
+      const initialStatus =
+        payload.refundMethod === 'UPI'
+          ? 'PENDING_GATEWAY_REFUND'
+          : payload.refundMethod === 'CARD'
+          ? 'EXTERNALLY_CONFIRMED'
+          : 'COMPLETED';
+
       const posReturn = await tx.posReturn.create({
         data: {
           returnNumber,
@@ -1289,9 +1488,8 @@ class PosService {
           taxAmount: new Prisma.Decimal(formatPaise(refundTaxPaise)),
           totalAmount: new Prisma.Decimal(formatPaise(totalRefundPaise)),
           reason: payload.reason,
-          status: returnStatus,
-          gatewayRefundId,
-          externalRefundRef,
+          status: initialStatus,
+          externalRefundRef: payload.refundMethod === 'CARD' ? String(payload.externalRefundRef).trim() : null,
           approvedByUserId: isSupervisorRole(role) ? userId : null,
           processedByUserId: userId,
           idempotencyKey: payload.idempotencyKey,
@@ -1300,214 +1498,27 @@ class PosService {
         include: { items: true },
       });
 
-      // Update sale status to RETURNED or PARTIALLY_RETURNED
-      if (typeof tx.posSale.update === 'function') {
-        const returnedMap = new Map(payload.items.map((i) => [i.posSaleItemId, Number(i.quantity)]));
-        const allReturned = sale.items.every((si) => {
-          const added = returnedMap.get(si.id) || 0;
-          return Number(si.returnedQuantity || 0) + added >= Number(si.quantity);
-        });
-        await tx.posSale.update({
-          where: { id: sale.id },
-          data: { status: allReturned ? 'RETURNED' : 'PARTIALLY_RETURNED' },
-        });
+      // CASH and CARD finalize synchronously inside this transaction;
+      // UPI waits for Cashfree confirmation outside TX before ledger/credit-note/restock!
+      if (payload.refundMethod !== 'UPI') {
+        await this._finalizeConfirmedPosReturn(posReturn, sale, lineDetailsForCn, { userId }, tx);
       }
 
-      // Inspection-aware atomic inventory update + immutable movement
-      for (const ri of posReturn.items) {
-        const qty = Number(ri.quantity);
-        const qtyDecimal = new Prisma.Decimal(qty);
-
-        if (ri.disposition === 'RESTOCKABLE') {
-          if (typeof tx.$executeRaw === 'function') {
-            await tx.$executeRaw`
-              UPDATE inventory_balances
-              SET on_hand_qty = on_hand_qty + ${qtyDecimal}, last_movement_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-              WHERE branch_id = ${sale.branchId}::uuid AND listing_variant_id = ${ri.listingVariantId}::uuid;
-            `;
-          } else {
-            await tx.inventoryBalance.update({
-              where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
-              data: { onHandQty: { increment: qtyDecimal } },
-            });
-          }
-          const balAfter = await tx.inventoryBalance.findUnique({
-            where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
-          });
-          await tx.inventoryMovement.create({
-            data: {
-              branchId: sale.branchId,
-              listingVariantId: ri.listingVariantId,
-              movementType: 'POS_RETURN_RESTOCK',
-              quantityDelta: qtyDecimal,
-              balanceAfterOnHand: balAfter ? balAfter.onHandQty : qtyDecimal,
-              balanceAfterReserved: balAfter ? balAfter.reservedQty : new Prisma.Decimal(0),
-              balanceAfterTransferReserved: balAfter ? balAfter.transferReservedQty : new Prisma.Decimal(0),
-              balanceAfterDamaged: balAfter ? balAfter.damagedQty : new Prisma.Decimal(0),
-              referenceDocumentType: 'POS_RETURN',
-              referenceDocumentId: posReturn.id,
-              performedByUserId: userId,
-              reason: `Restockable return ${returnNumber}`,
-              idempotencyKey: `pos_ret_stock_${posReturn.id}_${ri.id}`,
-            },
-          });
-        } else {
-          // DAMAGED or QUARANTINED: NEVER restore sellable stock!
-          if (typeof tx.$executeRaw === 'function') {
-            await tx.$executeRaw`
-              UPDATE inventory_balances
-              SET damaged_qty = damaged_qty + ${qtyDecimal}, last_movement_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-              WHERE branch_id = ${sale.branchId}::uuid AND listing_variant_id = ${ri.listingVariantId}::uuid;
-            `;
-          } else {
-            await tx.inventoryBalance.update({
-              where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
-              data: { damagedQty: { increment: qtyDecimal } },
-            });
-          }
-          const balAfter = await tx.inventoryBalance.findUnique({
-            where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
-          });
-          await tx.inventoryMovement.create({
-            data: {
-              branchId: sale.branchId,
-              listingVariantId: ri.listingVariantId,
-              movementType: ri.disposition === 'DAMAGED' ? 'DAMAGE_WRITE_OFF' : 'DAMAGED_QUARANTINE',
-              quantityDelta: new Prisma.Decimal(0),
-              balanceAfterOnHand: balAfter ? balAfter.onHandQty : new Prisma.Decimal(0),
-              balanceAfterReserved: balAfter ? balAfter.reservedQty : new Prisma.Decimal(0),
-              balanceAfterTransferReserved: balAfter ? balAfter.transferReservedQty : new Prisma.Decimal(0),
-              balanceAfterDamaged: balAfter ? balAfter.damagedQty : qtyDecimal,
-              referenceDocumentType: 'POS_RETURN',
-              referenceDocumentId: posReturn.id,
-              performedByUserId: userId,
-              reason: `${ri.disposition} return ${returnNumber}`,
-              idempotencyKey: `pos_ret_dmg_${posReturn.id}_${ri.id}`,
-            },
-          });
-        }
-      }
-
-      if (payload.refundMethod === 'CASH' && (payload.shiftId || sale.shiftId)) {
-        await tx.posDrawerMovement.create({
-          data: {
-            shiftId: payload.shiftId || sale.shiftId,
-            vendorId,
-            branchId: sale.branchId,
-            movementType: 'CASH_REFUND',
-            amount: new Prisma.Decimal(formatPaise(totalRefundPaise)),
-            reason: `Cash refund for ${returnNumber}`,
-            performedByUserId: userId,
-            posReturnId: posReturn.id,
-            idempotencyKey: `pos_ret_cash_${posReturn.id}`,
-          },
-        });
-      }
-
-      const vendorRec = tx.vendor && typeof tx.vendor.findUnique === 'function'
-        ? await tx.vendor.findUnique({ where: { id: vendorId }, select: { taxIdentifier: true } })
-        : null;
-      const isGstRegistered = isValidGstin(vendorRec?.taxIdentifier || sale.invoice?.vendorGstinSnapshot);
-      const financialYear = getFinancialYear();
-      const cnPrefix = isGstRegistered ? 'PCRN' : 'PCCN';
-      const creditNoteNumber = await this.invoiceService._generateNextCreditNoteNumber(
-        vendorId,
-        cnPrefix,
-        financialYear,
-        tx
-      );
-
-      const cnLinesData = posReturn.items.map((ri, idx) => {
-        const detail = lineDetailsForCn[idx];
-        return {
-          posReturnItemId: ri.id,
-          lineIndex: idx + 1,
-          itemTitleSnapshot: detail?.si?.itemTitleSnapshot || 'POS Returned Item',
-          quantity: ri.quantity,
-          unitPrice: detail?.si?.unitPrice || new Prisma.Decimal(0),
-          taxRate: detail?.si?.taxRate || new Prisma.Decimal(0),
-          taxAmount: new Prisma.Decimal(formatPaise(detail?.lineTaxPaise || 0)),
-          totalAmount: ri.refundAmount,
-        };
-      });
-
-      await tx.creditNote.create({
-        data: {
-          creditNoteNumber,
-          documentType: isGstRegistered ? 'TAX_CREDIT_NOTE' : 'COMMERCIAL_CREDIT_NOTE',
-          financialYear,
-          posReturnId: posReturn.id,
-          invoiceId: sale.invoice?.id || null,
-          vendorId,
-          customerNameSnapshot: sale.walkInCustomerName || 'Walk-in Customer',
-          vendorGstinSnapshot: isGstRegistered
-            ? (vendorRec?.taxIdentifier || sale.invoice?.vendorGstinSnapshot).trim().toUpperCase()
-            : 'UNREGISTERED',
-          subtotalAmount: posReturn.subtotalAmount,
-          taxAmount: posReturn.taxAmount,
-          totalAmount: posReturn.totalAmount,
-          currency: 'INR',
-          reason: payload.reason,
-          ...(cnLinesData.length > 0 ? { lines: { create: cnLinesData } } : {}),
-        },
-      });
-
-      // Double-Entry Ledger for Return / Refund
-      if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
-        const refundAssetAccount =
-          payload.refundMethod === 'CASH'
-            ? 'ASSET_POS_CASH_DRAWER'
-            : payload.refundMethod === 'UPI'
-            ? 'ASSET_GATEWAY_CLEARING'
-            : 'ASSET_POS_CARD_TERMINAL';
-
-        const ledgerEntries = [];
-        if (refundSubPaise > 0) {
-          ledgerEntries.push({
-            accountType: 'REVENUE_POS_SALES_RETURN',
-            entryType: 'DEBIT',
-            amount: formatPaise(refundSubPaise),
-            currency: 'INR',
-            description: `POS sales return ${returnNumber}`,
-          });
-        }
-        if (refundTaxPaise > 0) {
-          ledgerEntries.push({
-            accountType: 'LIABILITY_TAX_PAYABLE',
-            entryType: 'DEBIT',
-            amount: formatPaise(refundTaxPaise),
-            currency: 'INR',
-            description: `GST output tax reversed on ${returnNumber}`,
-          });
-        }
-        ledgerEntries.push({
-          accountType: refundAssetAccount,
-          entryType: 'CREDIT',
-          amount: formatPaise(totalRefundPaise),
-          currency: 'INR',
-          description: `POS refund (${payload.refundMethod}) for ${returnNumber}`,
-        });
-
-        await this.ledgerRepo.postBalancedJournalBatch({
-          vendorId,
-          referenceType: 'POS_RETURN',
-          referenceId: posReturn.id,
-          entries: ledgerEntries,
-          tx,
-        });
-      }
-
-      return tx.posReturn.findUnique({
-        where: { id: posReturn.id },
-        include: { items: true, creditNote: { include: { lines: true } } },
-      });
+      return {
+        posReturn: await tx.posReturn.findUnique({
+          where: { id: posReturn.id },
+          include: { items: true, creditNote: { include: { lines: true } } },
+        }),
+        upiOrderId: upiTender?.gatewayOrderId || null,
+        totalRefundPaise,
+      };
     };
 
+    let txResult;
     try {
-      const created = externalTx
+      txResult = externalTx
         ? await execute(externalTx)
         : await this.prisma.$transaction(execute, { maxWait: 10000, timeout: 20000 });
-      return { isDuplicate: false, posReturn: created };
     } catch (err) {
       if (err?.code === 'P2002') {
         const dup = await this.prisma.posReturn.findUnique({
@@ -1518,6 +1529,537 @@ class PosService {
       }
       throw err;
     }
+
+    // For UPI refunds, call Cashfree OUTSIDE any DB transaction
+    if (payload.refundMethod === 'UPI' && txResult?.upiOrderId) {
+      const pr = txResult.posReturn;
+      let cfRefund = null;
+      let uncertain = false;
+      try {
+        cfRefund = await this.cashfreeAdapter.createRefund({
+          refundId: pr.returnNumber,
+          orderId: txResult.upiOrderId,
+          amountPaise: txResult.totalRefundPaise,
+          reason: payload.reason,
+        });
+      } catch (err) {
+        try {
+          cfRefund = await this.cashfreeAdapter.getRefundStatus({
+            orderId: txResult.upiOrderId,
+            refundId: pr.returnNumber,
+          });
+        } catch (_) {
+          uncertain = true;
+        }
+      }
+
+      if (uncertain || !cfRefund) {
+        // Enqueue durable reconciliation if outbox exists; return PENDING_GATEWAY_REFUND cleanly
+        if (this.prisma.transactionalOutboxEvent && typeof this.prisma.transactionalOutboxEvent.findUnique === 'function') {
+          await this.prisma.$transaction(async (tx) => {
+            await publishOutboxEvent(tx, {
+              aggregateType: 'POS_RETURN',
+              aggregateId: pr.id,
+              eventType: 'POS_REFUND_RECONCILE',
+              idempotencyKey: `pos_refund_reconcile:${pr.id}`,
+              payload: { posReturnId: pr.id },
+            });
+          });
+        }
+        return { isDuplicate: false, posReturn: pr };
+      }
+
+      const cfStatus = String(cfRefund.refundStatus || 'PENDING').toUpperCase();
+      const cfRefundId = cfRefund.cfRefundId || cfRefund.refundId || pr.returnNumber;
+
+      if (cfStatus === 'SUCCESS') {
+        const finalized = await this._applyGatewayRefundDecision({
+          posReturnId: pr.id,
+          gatewayRefundId: cfRefundId,
+          outcome: 'SUCCESS',
+          actorUserId: userId,
+        });
+        return { isDuplicate: false, posReturn: finalized.posReturn };
+      }
+      if (cfStatus === 'FAILED' || cfStatus === 'CANCELLED') {
+        const failed = await this._applyGatewayRefundDecision({
+          posReturnId: pr.id,
+          gatewayRefundId: cfRefundId,
+          outcome: 'FAILED',
+          failureReason: 'Cashfree refund rejected',
+          actorUserId: userId,
+        });
+        return { isDuplicate: false, posReturn: failed.posReturn };
+      }
+
+      // Still PENDING: persist gatewayRefundId and await webhook / reconciliation
+      const pendingUpdated = await this.prisma.posReturn.update({
+        where: { id: pr.id },
+        data: { gatewayRefundId: cfRefundId },
+        include: { items: true, creditNote: { include: { lines: true } } },
+      });
+      return { isDuplicate: false, posReturn: pendingUpdated };
+    }
+
+    return { isDuplicate: false, posReturn: txResult.posReturn };
+  }
+
+  async _finalizeConfirmedPosReturn(posReturn, sale, lineDetailsForCn = [], { userId }, tx) {
+    // 1. Update sale status to RETURNED or PARTIALLY_RETURNED
+    if (typeof tx.posSale.update === 'function') {
+      const allReturned = (sale.items || []).every((si) => Number(si.returnedQuantity || 0) >= Number(si.quantity));
+      await tx.posSale.update({
+        where: { id: sale.id },
+        data: { status: allReturned ? 'RETURNED' : 'PARTIALLY_RETURNED' },
+      });
+    }
+
+    // 2. Inspection-aware atomic inventory update + immutable movement
+    for (const ri of posReturn.items || []) {
+      const qty = Number(ri.quantity);
+      const qtyDecimal = new Prisma.Decimal(qty);
+
+      if (ri.disposition === 'RESTOCKABLE') {
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`
+            UPDATE inventory_balances
+            SET on_hand_qty = on_hand_qty + ${qtyDecimal}, last_movement_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            WHERE branch_id = ${sale.branchId}::uuid AND listing_variant_id = ${ri.listingVariantId}::uuid;
+          `;
+        } else {
+          await tx.inventoryBalance.update({
+            where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
+            data: { onHandQty: { increment: qtyDecimal } },
+          });
+        }
+        const balAfter = await tx.inventoryBalance.findUnique({
+          where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
+        });
+        await tx.inventoryMovement.create({
+          data: {
+            branchId: sale.branchId,
+            listingVariantId: ri.listingVariantId,
+            movementType: 'POS_RETURN_RESTOCK',
+            quantityDelta: qtyDecimal,
+            balanceAfterOnHand: balAfter ? balAfter.onHandQty : qtyDecimal,
+            balanceAfterReserved: balAfter ? balAfter.reservedQty : new Prisma.Decimal(0),
+            balanceAfterTransferReserved: balAfter ? balAfter.transferReservedQty : new Prisma.Decimal(0),
+            balanceAfterDamaged: balAfter ? balAfter.damagedQty : new Prisma.Decimal(0),
+            referenceDocumentType: 'POS_RETURN',
+            referenceDocumentId: posReturn.id,
+            performedByUserId: userId,
+            reason: `Restockable return ${posReturn.returnNumber}`,
+            idempotencyKey: `pos_ret_stock_${posReturn.id}_${ri.id}`,
+          },
+        });
+      } else {
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`
+            UPDATE inventory_balances
+            SET damaged_qty = damaged_qty + ${qtyDecimal}, last_movement_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            WHERE branch_id = ${sale.branchId}::uuid AND listing_variant_id = ${ri.listingVariantId}::uuid;
+          `;
+        } else {
+          await tx.inventoryBalance.update({
+            where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
+            data: { damagedQty: { increment: qtyDecimal } },
+          });
+        }
+        const balAfter = await tx.inventoryBalance.findUnique({
+          where: { branchId_listingVariantId: { branchId: sale.branchId, listingVariantId: ri.listingVariantId } },
+        });
+        await tx.inventoryMovement.create({
+          data: {
+            branchId: sale.branchId,
+            listingVariantId: ri.listingVariantId,
+            movementType: ri.disposition === 'DAMAGED' ? 'DAMAGE_WRITE_OFF' : 'DAMAGED_QUARANTINE',
+            quantityDelta: new Prisma.Decimal(0),
+            balanceAfterOnHand: balAfter ? balAfter.onHandQty : new Prisma.Decimal(0),
+            balanceAfterReserved: balAfter ? balAfter.reservedQty : new Prisma.Decimal(0),
+            balanceAfterTransferReserved: balAfter ? balAfter.transferReservedQty : new Prisma.Decimal(0),
+            balanceAfterDamaged: balAfter ? balAfter.damagedQty : qtyDecimal,
+            referenceDocumentType: 'POS_RETURN',
+            referenceDocumentId: posReturn.id,
+            performedByUserId: userId,
+            reason: `${ri.disposition} return ${posReturn.returnNumber}`,
+            idempotencyKey: `pos_ret_dmg_${posReturn.id}_${ri.id}`,
+          },
+        });
+      }
+    }
+
+    const totalRefundPaise = toPaise(posReturn.totalAmount);
+    const refundTaxPaise = toPaise(posReturn.taxAmount);
+    const refundSubPaise = toPaise(posReturn.subtotalAmount);
+
+    if (posReturn.refundMethod === 'CASH' && posReturn.shiftId) {
+      await tx.posDrawerMovement.create({
+        data: {
+          shiftId: posReturn.shiftId,
+          vendorId: posReturn.vendorId,
+          branchId: sale.branchId,
+          movementType: 'CASH_REFUND',
+          amount: new Prisma.Decimal(formatPaise(totalRefundPaise)),
+          reason: `Cash refund for ${posReturn.returnNumber}`,
+          performedByUserId: userId,
+          posReturnId: posReturn.id,
+          idempotencyKey: `pos_ret_cash_${posReturn.id}`,
+        },
+      });
+    }
+
+    // 3. Finalize Credit Note + Lines
+    const vendorRec =
+      tx.vendor && typeof tx.vendor.findUnique === 'function'
+        ? await tx.vendor.findUnique({ where: { id: posReturn.vendorId }, select: { taxIdentifier: true } })
+        : null;
+    const isGstRegistered = isValidGstin(vendorRec?.taxIdentifier || sale.invoice?.vendorGstinSnapshot);
+    const financialYear = getFinancialYear();
+    const cnPrefix = isGstRegistered ? 'PCRN' : 'PCCN';
+    const creditNoteNumber = await this.invoiceService._generateNextCreditNoteNumber(
+      posReturn.vendorId,
+      cnPrefix,
+      financialYear,
+      tx
+    );
+
+    const saleItemById = new Map((sale.items || []).map((i) => [i.id, i]));
+    const cnLinesData = (posReturn.items || []).map((ri, idx) => {
+      const detail = lineDetailsForCn[idx];
+      const si = detail?.si || saleItemById.get(ri.posSaleItemId);
+      const ratio = si && Number(si.quantity) > 0 ? Number(ri.quantity) / Number(si.quantity) : 0;
+      const lineTaxPaise = detail?.lineTaxPaise ?? Math.round(toPaise(si?.taxAmount || 0) * ratio);
+      return {
+        posReturnItemId: ri.id,
+        lineIndex: idx + 1,
+        itemTitleSnapshot: si?.itemTitleSnapshot || 'POS Returned Item',
+        quantity: ri.quantity,
+        unitPrice: si?.unitPrice || new Prisma.Decimal(0),
+        taxRate: si?.taxRate || new Prisma.Decimal(0),
+        taxAmount: new Prisma.Decimal(formatPaise(lineTaxPaise)),
+        totalAmount: ri.refundAmount,
+      };
+    });
+
+    await tx.creditNote.create({
+      data: {
+        creditNoteNumber,
+        documentType: isGstRegistered ? 'TAX_CREDIT_NOTE' : 'COMMERCIAL_CREDIT_NOTE',
+        financialYear,
+        posReturnId: posReturn.id,
+        invoiceId: sale.invoice?.id || null,
+        vendorId: posReturn.vendorId,
+        customerNameSnapshot: sale.walkInCustomerName || 'Walk-in Customer',
+        vendorGstinSnapshot: isGstRegistered
+          ? (vendorRec?.taxIdentifier || sale.invoice?.vendorGstinSnapshot).trim().toUpperCase()
+          : 'UNREGISTERED',
+        subtotalAmount: posReturn.subtotalAmount,
+        taxAmount: posReturn.taxAmount,
+        totalAmount: posReturn.totalAmount,
+        currency: 'INR',
+        reason: posReturn.reason,
+        ...(cnLinesData.length > 0 ? { lines: { create: cnLinesData } } : {}),
+      },
+    });
+
+    // 4. Double-Entry Ledger Reversal
+    if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
+      const refundAssetAccount =
+        posReturn.refundMethod === 'CASH'
+          ? 'ASSET_POS_CASH_DRAWER'
+          : posReturn.refundMethod === 'UPI'
+          ? 'ASSET_GATEWAY_CLEARING'
+          : 'ASSET_POS_CARD_TERMINAL';
+
+      const ledgerEntries = [];
+      if (refundSubPaise > 0) {
+        ledgerEntries.push({
+          accountType: 'REVENUE_POS_SALES_RETURN',
+          entryType: 'DEBIT',
+          amount: formatPaise(refundSubPaise),
+          currency: 'INR',
+          description: `POS sales return ${posReturn.returnNumber}`,
+        });
+      }
+      if (refundTaxPaise > 0) {
+        ledgerEntries.push({
+          accountType: 'LIABILITY_TAX_PAYABLE',
+          entryType: 'DEBIT',
+          amount: formatPaise(refundTaxPaise),
+          currency: 'INR',
+          description: `GST output tax reversed on ${posReturn.returnNumber}`,
+        });
+      }
+      ledgerEntries.push({
+        accountType: refundAssetAccount,
+        entryType: 'CREDIT',
+        amount: formatPaise(totalRefundPaise),
+        currency: 'INR',
+        description: `POS refund (${posReturn.refundMethod}) for ${posReturn.returnNumber}`,
+      });
+
+      await this.ledgerRepo.postBalancedJournalBatch({
+        vendorId: posReturn.vendorId,
+        referenceType: 'POS_RETURN',
+        referenceId: posReturn.id,
+        entries: ledgerEntries,
+        tx,
+      });
+    }
+  }
+
+  async _applyGatewayRefundDecision({
+    posReturnId,
+    gatewayRefundId = null,
+    outcome,
+    failureReason = null,
+    actorUserId = null,
+  }) {
+    return this.prisma.$transaction(async (tx) => {
+      const posReturn = await tx.posReturn.findUnique({
+        where: { id: posReturnId },
+        include: { items: true, creditNote: { include: { lines: true } } },
+      });
+      if (!posReturn) {
+        throw new AppError(`POS return ${posReturnId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+      if (['COMPLETED', 'FAILED'].includes(posReturn.status)) {
+        return { isDuplicate: true, posReturn };
+      }
+
+      if (typeof tx.posReturn.updateMany === 'function') {
+        const claimed = await tx.posReturn.updateMany({
+          where: { id: posReturnId, status: { in: ['REQUESTED', 'PENDING_GATEWAY_REFUND'] } },
+          data: {
+            status: outcome === 'SUCCESS' ? 'COMPLETED' : 'FAILED',
+            gatewayRefundId: gatewayRefundId || posReturn.gatewayRefundId,
+            refundFailureReason: outcome === 'FAILED' ? failureReason || 'Gateway refund failed' : null,
+            refundConfirmedAt: outcome === 'SUCCESS' ? new Date() : null,
+          },
+        });
+        if (claimed && claimed.count === 0) {
+          const current = await tx.posReturn.findUnique({
+            where: { id: posReturnId },
+            include: { items: true, creditNote: { include: { lines: true } } },
+          });
+          return { isDuplicate: true, posReturn: current };
+        }
+      } else {
+        await tx.posReturn.update({
+          where: { id: posReturnId },
+          data: {
+            status: outcome === 'SUCCESS' ? 'COMPLETED' : 'FAILED',
+            gatewayRefundId: gatewayRefundId || posReturn.gatewayRefundId,
+            refundFailureReason: outcome === 'FAILED' ? failureReason || 'Gateway refund failed' : null,
+            refundConfirmedAt: outcome === 'SUCCESS' ? new Date() : null,
+          },
+        });
+      }
+
+      if (outcome === 'FAILED') {
+        // Release claimed returnedQuantity so customer can retry return
+        for (const ri of posReturn.items || []) {
+          const qtyDecimal = new Prisma.Decimal(ri.quantity);
+          if (typeof tx.$executeRaw === 'function') {
+            await tx.$executeRaw`
+              UPDATE pos_sale_items
+              SET returned_quantity = GREATEST(0, returned_quantity - ${qtyDecimal})
+              WHERE id = ${ri.posSaleItemId}::uuid;
+            `;
+          } else if (typeof tx.posSaleItem?.update === 'function') {
+            await tx.posSaleItem.update({
+              where: { id: ri.posSaleItemId },
+              data: { returnedQuantity: { decrement: qtyDecimal } },
+            });
+          }
+        }
+        const failed = await tx.posReturn.findUnique({
+          where: { id: posReturnId },
+          include: { items: true, creditNote: { include: { lines: true } } },
+        });
+        return { isDuplicate: false, posReturn: failed };
+      }
+
+      const sale = await tx.posSale.findUnique({
+        where: { id: posReturn.posSaleId },
+        include: { items: true, tenders: true, invoice: true },
+      });
+      await this._finalizeConfirmedPosReturn(
+        posReturn,
+        sale,
+        [],
+        { userId: actorUserId || posReturn.processedByUserId },
+        tx
+      );
+      const completed = await tx.posReturn.findUnique({
+        where: { id: posReturnId },
+        include: { items: true, creditNote: { include: { lines: true } } },
+      });
+      return { isDuplicate: false, posReturn: completed };
+    });
+  }
+
+  /**
+   * Fail-closed Cashfree refund webhook for async POS UPI refunds.
+   */
+  async verifyPosRefundWebhook({
+    refundId,
+    cfRefundId = null,
+    orderId = null,
+    amount = null,
+    currency = 'INR',
+    status = 'SUCCESS',
+    failureReason = null,
+    rawBody,
+    signature,
+    timestamp,
+    headers = {},
+  }) {
+    if (!signature || !timestamp || !rawBody) {
+      throw new AppError('Missing Cashfree refund webhook signature, timestamp, or raw body', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const secret = process.env.CASHFREE_SECRET_KEY || process.env.CASHFREE_WEBHOOK_SECRET;
+    if (!secret) {
+      throw new AppError('Cashfree webhook secret is not configured', 401, ErrorCodes.UNAUTHORIZED);
+    }
+    const isValid = this.corePaymentService.verifyWebhookSignature({
+      gatewayProvider: 'CASHFREE',
+      rawBody,
+      signature,
+      timestamp,
+      headers,
+    });
+    if (!isValid) {
+      throw new AppError('Invalid Cashfree refund webhook signature', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const posReturn = await this.prisma.posReturn.findFirst({
+      where: {
+        OR: [
+          ...(refundId ? [{ returnNumber: refundId }] : []),
+          ...(cfRefundId ? [{ gatewayRefundId: cfRefundId }] : []),
+        ],
+      },
+      include: { sale: { include: { tenders: true } } },
+    });
+    if (!posReturn) {
+      throw new AppError(`POS return not found for refund ${refundId || cfRefundId}`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (['COMPLETED', 'FAILED'].includes(posReturn.status)) {
+      return { isDuplicate: true, posReturnId: posReturn.id, status: posReturn.status };
+    }
+
+    if (String(currency || 'INR').toUpperCase() !== 'INR') {
+      throw new AppError('Refund webhook currency mismatch', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (amount !== null && amount !== undefined && toPaise(amount) !== toPaise(posReturn.totalAmount)) {
+      throw new AppError('Refund webhook amount mismatch', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (orderId) {
+      const matchesOrder = (posReturn.sale?.tenders || []).some((t) => t.gatewayOrderId === orderId);
+      if (!matchesOrder) {
+        throw new AppError('Refund webhook orderId does not match original POS UPI tender', 422, ErrorCodes.VALIDATION_ERROR);
+      }
+    }
+
+    const normalized = String(status).toUpperCase();
+    if (normalized === 'SUCCESS') {
+      const res = await this._applyGatewayRefundDecision({
+        posReturnId: posReturn.id,
+        gatewayRefundId: cfRefundId || refundId,
+        outcome: 'SUCCESS',
+      });
+      return { isDuplicate: res.isDuplicate, posReturnId: posReturn.id, status: res.posReturn.status };
+    }
+    if (normalized === 'FAILED' || normalized === 'CANCELLED') {
+      const res = await this._applyGatewayRefundDecision({
+        posReturnId: posReturn.id,
+        gatewayRefundId: cfRefundId || refundId,
+        outcome: 'FAILED',
+        failureReason: failureReason || `Cashfree refund ${normalized}`,
+      });
+      return { isDuplicate: res.isDuplicate, posReturnId: posReturn.id, status: res.posReturn.status };
+    }
+
+    return { isDuplicate: false, posReturnId: posReturn.id, status: posReturn.status };
+  }
+
+  /**
+   * Server-side reconciliation for a pending POS UPI refund when webhook is delayed/missed.
+   */
+  async reconcilePosRefundStatus(posReturnId, actorContext = null) {
+    const posReturn = await this.prisma.posReturn.findUnique({
+      where: { id: posReturnId },
+      include: { sale: { include: { tenders: true } } },
+    });
+    if (!posReturn || (actorContext?.vendorId && posReturn.vendorId !== actorContext.vendorId)) {
+      throw new AppError('POS return not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (['COMPLETED', 'FAILED'].includes(posReturn.status)) {
+      return { isDuplicate: true, posReturn };
+    }
+    const upiTender = (posReturn.sale?.tenders || []).find(
+      (t) => t.paymentMethod === 'UPI' && t.gatewayOrderId
+    );
+    if (!upiTender) {
+      throw new AppError('Original UPI tender orderId not found for reconciliation', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const cfStatusRes = await this.cashfreeAdapter.getRefundStatus({
+      orderId: upiTender.gatewayOrderId,
+      refundId: posReturn.returnNumber,
+    });
+    const st = String(cfStatusRes.refundStatus || 'PENDING').toUpperCase();
+    if (st === 'SUCCESS') {
+      return this._applyGatewayRefundDecision({
+        posReturnId: posReturn.id,
+        gatewayRefundId: cfStatusRes.cfRefundId || posReturn.returnNumber,
+        outcome: 'SUCCESS',
+        actorUserId: actorContext?.userId,
+      });
+    }
+    if (st === 'FAILED' || st === 'CANCELLED') {
+      return this._applyGatewayRefundDecision({
+        posReturnId: posReturn.id,
+        gatewayRefundId: cfStatusRes.cfRefundId || posReturn.returnNumber,
+        outcome: 'FAILED',
+        failureReason: 'Reconciled Cashfree refund FAILED',
+        actorUserId: actorContext?.userId,
+      });
+    }
+    return { isDuplicate: false, posReturn };
+  }
+
+  async retryPosReturnRefund(posReturnId, actorContext) {
+    if (!isSupervisorRole(actorContext?.role)) {
+      throw new AppError('Retrying a failed POS refund requires Supervisor/Manager authorization', 403, ErrorCodes.FORBIDDEN);
+    }
+    const failed = await this.prisma.posReturn.findUnique({
+      where: { id: posReturnId },
+      include: { items: true },
+    });
+    if (!failed || failed.vendorId !== actorContext.vendorId || (actorContext.branchId && failed.branchId !== actorContext.branchId)) {
+      throw new AppError('POS return not found in authorized branch', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (failed.status !== 'FAILED') {
+      throw new AppError(`Only FAILED POS returns can be retried (current: ${failed.status})`, 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    return this.processPosReturn(
+      {
+        posSaleId: failed.posSaleId,
+        branchId: failed.branchId,
+        shiftId: failed.shiftId,
+        refundMethod: failed.refundMethod,
+        reason: `Retry: ${failed.reason}`,
+        items: failed.items.map((i) => ({
+          posSaleItemId: i.posSaleItemId,
+          quantity: Number(i.quantity),
+          disposition: i.disposition,
+        })),
+        idempotencyKey: `${failed.idempotencyKey}_retry_${Date.now()}`,
+      },
+      actorContext
+    );
   }
 
   async processPosExchange({ returnData, replacementSale }, actorContext) {

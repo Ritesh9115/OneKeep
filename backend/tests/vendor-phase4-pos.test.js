@@ -311,7 +311,11 @@ test('Phase 4 Priority 2 & 3: Cashfree UPI QR, stock reservation, concurrent ove
       },
       stockReservation: {
         findMany: async ({ where }) =>
-          reservations.filter((r) => r.checkoutSessionId === where.checkoutSessionId && where.reservationStatus.in.includes(r.reservationStatus)),
+          reservations.filter(
+            (r) =>
+              r.checkoutSessionId === where.checkoutSessionId &&
+              (!where.reservationStatus?.in || where.reservationStatus.in.includes(r.reservationStatus))
+          ),
       },
       invoice: { findMany: async () => [], create: async ({ data }) => data },
       $transaction: async (fn) => fn(mockPrisma),
@@ -575,6 +579,11 @@ test('Phase 4 Priority 5: Returns (UPI/Card/Cash/Disposition/Excess) and Atomic 
         stateSnap.committedReturns.push(rec);
         return rec;
       },
+      update: async ({ where, data }) => {
+        const rec = stateSnap.committedReturns.find((r) => r.id === where.id);
+        if (rec) Object.assign(rec, data);
+        return rec;
+      },
     },
     inventoryBalance: {
       findUnique: async () => ({ onHandQty: stateSnap.onHand, reservedQty: 0, transferReservedQty: 0, damagedQty: stateSnap.damaged }),
@@ -708,4 +717,411 @@ test('Phase 4 Priority 5: Returns (UPI/Card/Cash/Disposition/Excess) and Atomic 
   assert.equal(liveState.committedReturns.length, 1);
   assert.equal(liveState.onHand.toString(), '8');
   assert.equal(liveState.drawerMovs.length, 0);
+});
+
+test('Phase 4 Final Payment Remediation: Late UPI Payment Recovery (after expiresAt, after reaper, replenished stock, timeout/retry, ledger)', async () => {
+  const prevSecret = process.env.CASHFREE_SECRET_KEY;
+  process.env.CASHFREE_SECRET_KEY = 'cf_late_secret_123';
+
+  try {
+    const runLateScenario = async ({ reservationStatus, expiresAt, onHandAfterReplenish = 10 }) => {
+      let onHand = onHandAfterReplenish;
+      let reserved = reservationStatus === 'PENDING' ? 2 : 0;
+      const outboxEvents = [];
+      const ledgerRows = [];
+      const tenderState = {
+        id: '11111111-aaaa-4111-8111-111111111111',
+        posSaleId: '22222222-bbbb-4222-8222-222222222222',
+        paymentMethod: 'UPI',
+        amount: '200.00',
+        currency: 'INR',
+        status: 'PENDING',
+        gatewayOrderId: 'POS_UPI_LATE_1',
+      };
+      const saleState = {
+        id: tenderState.posSaleId,
+        saleNumber: 'POS-LATE-1',
+        vendorId: VENDOR_1,
+        branchId: BRANCH_1,
+        status: 'PENDING_PAYMENT',
+        items: [{ id: 'si-1', listingVariantId: VAR_1, quantity: 2 }],
+        tenders: [tenderState],
+      };
+      const reservation = {
+        id: '33333333-cccc-4333-8333-333333333333',
+        checkoutSessionId: `pos_sale_${saleState.id}`,
+        reservationStatus,
+        expiresAt,
+        quantity: 2,
+      };
+
+      const mockInventoryRepo = {
+        cancelReservation: async () => {
+          if (reservation.reservationStatus === 'PENDING') {
+            reservation.reservationStatus = 'RELEASED_CANCELLED';
+            reserved = 0;
+          }
+          return { success: true };
+        },
+        consumeReservation: async () => {
+          throw new Error('consumeReservation must NEVER be called for expired/late UPI');
+        },
+      };
+
+      const mockPrisma = {
+        posTender: {
+          findFirst: async () => ({ ...tenderState, sale: saleState }),
+          findUnique: async () => ({ ...tenderState, sale: saleState }),
+          update: async ({ data }) => Object.assign(tenderState, data),
+        },
+        posSale: {
+          update: async ({ data }) => Object.assign(saleState, data),
+        },
+        stockReservation: {
+          findMany: async () => [reservation],
+        },
+        vendorLedgerEntry: {
+          findFirst: async ({ where }) =>
+            ledgerRows.find((r) => r.referenceType === where.referenceType && r.referenceId === where.referenceId) || null,
+          createMany: async ({ data }) => {
+            ledgerRows.push(...data);
+            return { count: data.length };
+          },
+        },
+        transactionalOutboxEvent: {
+          findUnique: async ({ where }) => outboxEvents.find((e) => e.idempotencyKey === where.idempotencyKey) || null,
+          create: async ({ data }) => {
+            const ev = { id: `ob-${outboxEvents.length + 1}`, ...data };
+            outboxEvents.push(ev);
+            return ev;
+          },
+        },
+        $transaction: async (fn) => fn(mockPrisma),
+      };
+
+      let refundCalls = 0;
+      let timeoutFirst = true;
+      const cfAdapter = {
+        createRefund: async ({ refundId, orderId, amountPaise }) => {
+          refundCalls += 1;
+          if (timeoutFirst) {
+            timeoutFirst = false;
+            throw new Error('Cashfree network timeout');
+          }
+          return { cfRefundId: `cf_${refundId}`, refundId, orderId, refundAmount: amountPaise / 100, refundStatus: 'SUCCESS' };
+        },
+        getRefundStatus: async () => {
+          const err = new Error('Not found');
+          err.status = 404;
+          throw err;
+        },
+      };
+
+      const service = new PosService({ prisma: mockPrisma, inventoryRepo: mockInventoryRepo, cashfreeAdapter: cfAdapter });
+      const rawBody = JSON.stringify({ order_id: 'POS_UPI_LATE_1' });
+      const ts = Math.floor(Date.now() / 1000).toString();
+      const sig = crypto.createHmac('sha256', 'cf_late_secret_123').update(`${ts}${rawBody}`).digest('base64');
+
+      // 1. Late webhook arrives -> does NOT complete sale, does NOT deduct unreserved stock!
+      const res = await service.verifyPosUpiWebhook({
+        gatewayOrderId: 'POS_UPI_LATE_1',
+        gatewayPaymentId: 'cf-late-pay-1',
+        amount: '200.00',
+        currency: 'INR',
+        rawBody,
+        signature: sig,
+        timestamp: ts,
+      });
+
+      assert.equal(res.status, 'PAYMENT_LATE_REFUND_PENDING');
+      assert.equal(res.recoveryQueued, true);
+      assert.equal(saleState.status, 'PAYMENT_LATE_REFUND_PENDING');
+      assert.equal(onHand, onHandAfterReplenish);
+      assert.equal(reserved, 0);
+      assert.equal(outboxEvents.length, 1);
+
+      // Clearing liability posted (NOT revenue)
+      assert.equal(ledgerRows.some((r) => r.accountType === 'REVENUE_POS_SALES'), false);
+      assert.equal(ledgerRows.some((r) => r.accountType === 'LIABILITY_CUSTOMER_REFUND_PAYABLE' && r.entryType === 'CREDIT'), true);
+
+      // 2. Duplicate late-success webhook is idempotent
+      const dupRes = await service.verifyPosUpiWebhook({
+        gatewayOrderId: 'POS_UPI_LATE_1',
+        gatewayPaymentId: 'cf-late-pay-1',
+        amount: '200.00',
+        currency: 'INR',
+        rawBody,
+        signature: sig,
+        timestamp: ts,
+      });
+      assert.equal(dupRes.isDuplicate, true);
+      assert.equal(outboxEvents.length, 1);
+
+      // 3. Outbox recovery: first attempt times out, retry with same refundId succeeds
+      const obPayload = outboxEvents[0].payload;
+      await assert.rejects(() => service.processLateUpiRefundOutbox(obPayload), /timeout/);
+      const okRefund = await service.processLateUpiRefundOutbox(obPayload);
+      assert.equal(okRefund.status, 'REFUNDED');
+      assert.equal(saleState.status, 'REFUNDED');
+      assert.equal(tenderState.status, 'REFUNDED');
+      assert.equal(refundCalls, 2);
+
+      // Ledger balanced after refund settlement
+      const debits = ledgerRows.filter((r) => r.entryType === 'DEBIT').reduce((s, r) => s + Number(r.amount), 0);
+      const credits = ledgerRows.filter((r) => r.entryType === 'CREDIT').reduce((s, r) => s + Number(r.amount), 0);
+      assert.equal(debits, credits);
+    };
+
+    // Expired by expiresAt before reaper ran
+    await runLateScenario({ reservationStatus: 'PENDING', expiresAt: new Date(Date.now() - 60000), onHandAfterReplenish: 10 });
+    // Released by reaper AND stock replenished to 50
+    await runLateScenario({ reservationStatus: 'RELEASED_CANCELLED', expiresAt: new Date(Date.now() - 120000), onHandAfterReplenish: 50 });
+    // Released by reaper AND insufficient stock (0)
+    await runLateScenario({ reservationStatus: 'RELEASED_CANCELLED', expiresAt: new Date(Date.now() - 120000), onHandAfterReplenish: 0 });
+  } finally {
+    if (prevSecret !== undefined) process.env.CASHFREE_SECRET_KEY = prevSecret;
+    else delete process.env.CASHFREE_SECRET_KEY;
+  }
+});
+
+test('Phase 4 Final Payment Remediation: Async Cashfree POS Refund Lifecycle (PENDING -> Webhook SUCCESS/FAILED, Security, Reconciliation)', async () => {
+  const prevSecret = process.env.CASHFREE_SECRET_KEY;
+  process.env.CASHFREE_SECRET_KEY = 'cf_ref_secret_123';
+
+  try {
+    const createHarness = ({ initialCfStatus = 'PENDING' } = {}) => {
+      let onHand = new Prisma.Decimal('8.000');
+      let returnedQty = 0;
+      let saleStatus = 'COMPLETED';
+      const returns = [];
+      const creditNotes = [];
+      const ledgerRows = [];
+      const movements = [];
+
+      const mockPrisma = {
+        posSale: {
+          findUnique: async () => ({
+            id: 'sale-async-1',
+            saleNumber: 'POS-ASYNC-1',
+            vendorId: VENDOR_1,
+            branchId: BRANCH_1,
+            shiftId: SHIFT_1,
+            status: saleStatus,
+            totalAmount: '100.00',
+            walkInCustomerName: 'Walk-in',
+            items: [{ id: 'si-1', listingVariantId: VAR_1, itemTitleSnapshot: 'Rice', unitPrice: '100.00', taxRate: '0.0000', quantity: 1, returnedQuantity: returnedQty, totalAmount: '100.00', taxAmount: '0.00' }],
+            tenders: [{ id: 'td-upi', paymentMethod: 'UPI', status: 'VERIFIED', gatewayOrderId: 'POS_UPI_REF_1', amount: '100.00' }],
+            invoice: { id: 'inv-1', vendorGstinSnapshot: 'UNREGISTERED' },
+            returns,
+          }),
+          update: async ({ data }) => {
+            saleStatus = data.status;
+            return { id: 'sale-async-1', status: saleStatus };
+          },
+        },
+        posSaleItem: {
+          update: async ({ data }) => {
+            if (data.returnedQuantity?.increment) returnedQty += Number(data.returnedQuantity.increment);
+            if (data.returnedQuantity?.decrement) returnedQty = Math.max(0, returnedQty - Number(data.returnedQuantity.decrement));
+            return {};
+          },
+        },
+        posReturn: {
+          findUnique: async ({ where }) => {
+            const ret = where.idempotencyKey
+              ? returns.find((r) => r.idempotencyKey === where.idempotencyKey) || null
+              : returns.find((r) => r.id === where.id) || null;
+            return ret ? { ...ret, sale: { tenders: [{ paymentMethod: 'UPI', gatewayOrderId: 'POS_UPI_REF_1' }] } } : null;
+          },
+          findFirst: async ({ where }) => {
+            const ret = returns.find((r) => where.OR.some((c) => (c.returnNumber && r.returnNumber === c.returnNumber) || (c.gatewayRefundId && r.gatewayRefundId === c.gatewayRefundId)));
+            return ret ? { ...ret, sale: { tenders: [{ gatewayOrderId: 'POS_UPI_REF_1' }] } } : null;
+          },
+          create: async ({ data }) => {
+            const rec = { id: `ret-${returns.length + 1}`, ...data, items: data.items.create.map((it, idx) => ({ id: `ri-${idx + 1}`, ...it })), creditNote: null };
+            returns.push(rec);
+            return rec;
+          },
+          updateMany: async ({ where, data }) => {
+            const r = returns.find((x) => x.id === where.id && where.status.in.includes(x.status));
+            if (!r) return { count: 0 };
+            Object.assign(r, data);
+            return { count: 1 };
+          },
+          update: async ({ where, data }) => {
+            const r = returns.find((x) => x.id === where.id);
+            Object.assign(r, data);
+            return r;
+          },
+        },
+        inventoryBalance: {
+          findUnique: async () => ({ onHandQty: onHand, reservedQty: 0, transferReservedQty: 0, damagedQty: 0 }),
+          update: async ({ data }) => {
+            if (data.onHandQty?.increment) onHand = onHand.add(data.onHandQty.increment);
+            return {};
+          },
+        },
+        inventoryMovement: {
+          create: async ({ data }) => {
+            movements.push(data);
+            return data;
+          },
+        },
+        vendor: { findUnique: async () => ({ id: VENDOR_1, taxIdentifier: null }) },
+        creditNote: {
+          findMany: async () => [],
+          create: async ({ data }) => {
+            creditNotes.push(data);
+            return data;
+          },
+        },
+        vendorLedgerEntry: {
+          findFirst: async ({ where }) =>
+            ledgerRows.find((r) => r.referenceType === where.referenceType && r.referenceId === where.referenceId) || null,
+          createMany: async ({ data }) => {
+            ledgerRows.push(...data);
+            return { count: data.length };
+          },
+        },
+        $transaction: async (fn) => fn(mockPrisma),
+      };
+
+      const cfAdapter = {
+        createRefund: async ({ refundId, orderId, amountPaise }) => ({
+          cfRefundId: `cf_${refundId}`,
+          refundId,
+          orderId,
+          refundAmount: amountPaise / 100,
+          refundStatus: initialCfStatus,
+        }),
+        getRefundStatus: async ({ refundId, orderId }) => ({
+          cfRefundId: `cf_${refundId}`,
+          refundId,
+          orderId,
+          refundAmount: 100,
+          refundStatus: 'SUCCESS',
+        }),
+      };
+
+      return {
+        service: new PosService({ prisma: mockPrisma, cashfreeAdapter: cfAdapter }),
+        state: () => ({ onHand, returnedQty, saleStatus, returns, creditNotes, ledgerRows, movements }),
+      };
+    };
+
+    // 1. PENDING refund: ZERO ledger reversal, ZERO credit note, ZERO restock until webhook confirms!
+    const h1 = createHarness({ initialCfStatus: 'PENDING' });
+    const pendingRes = await h1.service.processPosReturn(
+      {
+        posSaleId: 'sale-async-1',
+        refundMethod: 'UPI',
+        reason: 'Customer changed mind',
+        items: [{ posSaleItemId: 'si-1', quantity: 1, disposition: 'RESTOCKABLE' }],
+        idempotencyKey: 'async-ret-1',
+      },
+      { vendorId: VENDOR_1, branchId: BRANCH_1, userId: USER_1, role: 'CASHIER_POS' }
+    );
+    assert.equal(pendingRes.posReturn.status, 'PENDING_GATEWAY_REFUND');
+    assert.equal(h1.state().ledgerRows.length, 0);
+    assert.equal(h1.state().creditNotes.length, 0);
+    assert.equal(h1.state().onHand.toString(), '8');
+
+    // 2. Security checks: missing signature/rawBody -> 401; wrong amount/currency/orderId -> 422
+    const controller = new PosController(h1.service);
+    let err401 = null;
+    await controller.handleRefundWebhook({ headers: {}, rawBody: null, body: {} }, {}, (e) => { err401 = e; });
+    assert.equal(err401?.statusCode, 401);
+
+    const ts = Math.floor(Date.now() / 1000).toString();
+    const rawBody = JSON.stringify({ refund_id: pendingRes.posReturn.returnNumber });
+    const sig = crypto.createHmac('sha256', 'cf_ref_secret_123').update(`${ts}${rawBody}`).digest('base64');
+
+    await assert.rejects(
+      () => h1.service.verifyPosRefundWebhook({ refundId: pendingRes.posReturn.returnNumber, amount: '50.00', currency: 'INR', status: 'SUCCESS', rawBody, signature: sig, timestamp: ts }),
+      (e) => e.statusCode === 422
+    );
+    await assert.rejects(
+      () => h1.service.verifyPosRefundWebhook({ refundId: pendingRes.posReturn.returnNumber, amount: '100.00', currency: 'USD', status: 'SUCCESS', rawBody, signature: sig, timestamp: ts }),
+      (e) => e.statusCode === 422
+    );
+
+    // 3. Confirmed SUCCESS webhook: exactly one ledger reversal, one credit note, one restock!
+    const whOk = await h1.service.verifyPosRefundWebhook({
+      refundId: pendingRes.posReturn.returnNumber,
+      cfRefundId: `cf_${pendingRes.posReturn.returnNumber}`,
+      orderId: 'POS_UPI_REF_1',
+      amount: '100.00',
+      currency: 'INR',
+      status: 'SUCCESS',
+      rawBody,
+      signature: sig,
+      timestamp: ts,
+    });
+    assert.equal(whOk.status, 'COMPLETED');
+    assert.equal(h1.state().ledgerRows.length, 2);
+    assert.equal(h1.state().creditNotes.length, 1);
+    assert.equal(h1.state().onHand.toString(), '9');
+
+    // Duplicate SUCCESS webhook is idempotent
+    const whDup = await h1.service.verifyPosRefundWebhook({
+      refundId: pendingRes.posReturn.returnNumber,
+      amount: '100.00',
+      currency: 'INR',
+      status: 'SUCCESS',
+      rawBody,
+      signature: sig,
+      timestamp: ts,
+    });
+    assert.equal(whDup.isDuplicate, true);
+    assert.equal(h1.state().ledgerRows.length, 2);
+    assert.equal(h1.state().onHand.toString(), '9');
+
+    // 4. Later FAILED webhook: marks FAILED, releases returnedQty, zero ledger/restock
+    const h2 = createHarness({ initialCfStatus: 'PENDING' });
+    const p2 = await h2.service.processPosReturn(
+      {
+        posSaleId: 'sale-async-1',
+        refundMethod: 'UPI',
+        reason: 'Bank rejected',
+        items: [{ posSaleItemId: 'si-1', quantity: 1, disposition: 'RESTOCKABLE' }],
+        idempotencyKey: 'async-ret-2',
+      },
+      { vendorId: VENDOR_1, branchId: BRANCH_1, userId: USER_1, role: 'CASHIER_POS' }
+    );
+    const rawFail = JSON.stringify({ refund_id: p2.posReturn.returnNumber });
+    const sigFail = crypto.createHmac('sha256', 'cf_ref_secret_123').update(`${ts}${rawFail}`).digest('base64');
+    const whFail = await h2.service.verifyPosRefundWebhook({
+      refundId: p2.posReturn.returnNumber,
+      amount: '100.00',
+      currency: 'INR',
+      status: 'FAILED',
+      failureReason: 'NPCI timeout',
+      rawBody: rawFail,
+      signature: sigFail,
+      timestamp: ts,
+    });
+    assert.equal(whFail.status, 'FAILED');
+    assert.equal(h2.state().returnedQty, 0);
+    assert.equal(h2.state().ledgerRows.length, 0);
+    assert.equal(h2.state().onHand.toString(), '8');
+
+    // 5. Server-side reconciliation when webhook missed
+    const h3 = createHarness({ initialCfStatus: 'PENDING' });
+    const p3 = await h3.service.processPosReturn(
+      {
+        posSaleId: 'sale-async-1',
+        refundMethod: 'UPI',
+        reason: 'Missed webhook',
+        items: [{ posSaleItemId: 'si-1', quantity: 1, disposition: 'RESTOCKABLE' }],
+        idempotencyKey: 'async-ret-3',
+      },
+      { vendorId: VENDOR_1, branchId: BRANCH_1, userId: USER_1, role: 'CASHIER_POS' }
+    );
+    const rec = await h3.service.reconcilePosRefundStatus(p3.posReturn.id, { vendorId: VENDOR_1, userId: USER_1 });
+    assert.equal(rec.posReturn.status, 'COMPLETED');
+    assert.equal(h3.state().onHand.toString(), '9');
+  } finally {
+    if (prevSecret !== undefined) process.env.CASHFREE_SECRET_KEY = prevSecret;
+    else delete process.env.CASHFREE_SECRET_KEY;
+  }
 });

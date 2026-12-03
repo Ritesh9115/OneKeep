@@ -46,8 +46,9 @@ const requirePosManager = [
   requireVendorRole(...MANAGEMENT_ROLES),
 ];
 
-// Cashfree UPI POS Webhook (fail-closed signature verified in controller/service)
+// Cashfree UPI POS Webhooks (fail-closed signature verified in controller/service)
 router.post('/webhooks/cashfree-upi', controller.handleUpiWebhook);
+router.post('/webhooks/cashfree-refund', controller.handleRefundWebhook);
 
 // Product & Barcode Lookup
 router.get('/products', ...requirePosCashier, generalRateLimiter, controller.lookupProducts);
@@ -67,6 +68,8 @@ router.post('/sales', ...requirePosCashier, sensitiveActionRateLimiter, controll
 
 // Returns & Exchanges
 router.post('/returns', ...requirePosCashier, sensitiveActionRateLimiter, controller.processReturn);
+router.post('/returns/:returnId/reconcile', ...requirePosCashier, sensitiveActionRateLimiter, controller.reconcileReturnRefund);
+router.post('/returns/:returnId/retry', ...requirePosManager, requireBranchScope('branchId'), sensitiveActionRateLimiter, controller.retryReturnRefund);
 router.post('/exchanges', ...requirePosCashier, sensitiveActionRateLimiter, controller.processExchange);
 
 // Operational Reports (Manager / Owner)

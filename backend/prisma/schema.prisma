@@ -3898,11 +3898,13 @@ model PosReturn {
   subtotalAmount    Decimal  @map("subtotal_amount") @db.Decimal(12, 2)
   taxAmount         Decimal  @map("tax_amount") @db.Decimal(12, 2)
   totalAmount       Decimal  @map("total_amount") @db.Decimal(12, 2)
-  reason            String   @map("reason") @db.VarChar(255)
-  status            String   @default("COMPLETED") @map("status") @db.VarChar(30)
-  gatewayRefundId   String?  @map("gateway_refund_id") @db.VarChar(120)
-  externalRefundRef String?  @map("external_refund_ref") @db.VarChar(120)
-  approvedByUserId  String?  @map("approved_by_user_id") @db.Uuid
+  reason              String    @map("reason") @db.VarChar(255)
+  status              String    @default("COMPLETED") @map("status") @db.VarChar(30)
+  gatewayRefundId     String?   @map("gateway_refund_id") @db.VarChar(120)
+  externalRefundRef   String?   @map("external_refund_ref") @db.VarChar(120)
+  refundFailureReason String?   @map("refund_failure_reason") @db.VarChar(255)
+  refundConfirmedAt   DateTime? @map("refund_confirmed_at") @db.Timestamptz(6)
+  approvedByUserId    String?   @map("approved_by_user_id") @db.Uuid
   processedByUserId String   @map("processed_by_user_id") @db.Uuid
   idempotencyKey    String   @unique @map("idempotency_key") @db.VarChar(120)
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)

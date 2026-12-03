@@ -186,6 +186,8 @@ CREATE TABLE IF NOT EXISTS "pos_returns" (
   "status" VARCHAR(30) NOT NULL DEFAULT 'COMPLETED',
   "gateway_refund_id" VARCHAR(120),
   "external_refund_ref" VARCHAR(120),
+  "refund_failure_reason" VARCHAR(255),
+  "refund_confirmed_at" TIMESTAMPTZ(6),
   "approved_by_user_id" UUID,
   "processed_by_user_id" UUID NOT NULL,
   "idempotency_key" VARCHAR(120) NOT NULL UNIQUE,
