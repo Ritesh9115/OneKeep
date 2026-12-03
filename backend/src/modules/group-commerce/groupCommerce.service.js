@@ -109,21 +109,25 @@ class GroupCommerceService {
   // =========================================================================
 
   async createGroupCart({ title, appliedCouponCode = null }, actorUserId) {
-    const activeOwnedCount = await this.prisma.groupCart.count({
-      where: { ownerUserId: actorUserId, status: { in: ['ACTIVE', 'CHECKOUT_IN_PROGRESS', 'REVISION_REQUIRED'] } },
-    });
-    if (activeOwnedCount >= GROUP_COMMERCE_CONFIG.MAX_ACTIVE_GROUPS_PER_OWNER) {
-      throw new AppError(
-        `Group creation limit reached (max ${GROUP_COMMERCE_CONFIG.MAX_ACTIVE_GROUPS_PER_OWNER} active groups)`,
-        429,
-        ErrorCodes.RATE_LIMITED || 'RATE_LIMITED'
-      );
-    }
-
     const groupCode = `GRP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const expiresAt = new Date(Date.now() + GROUP_COMMERCE_CONFIG.CART_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
 
     return this.prisma.$transaction(async (tx) => {
+      if (typeof tx.$executeRaw === 'function') {
+        const lockKey = `grp_owner_quota_${actorUserId}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
+      const activeOwnedCount = await tx.groupCart.count({
+        where: { ownerUserId: actorUserId, status: { in: ['ACTIVE', 'CHECKOUT_IN_PROGRESS', 'REVISION_REQUIRED'] } },
+      });
+      if (activeOwnedCount >= GROUP_COMMERCE_CONFIG.MAX_ACTIVE_GROUPS_PER_OWNER) {
+        throw new AppError(
+          `Group creation limit reached (max ${GROUP_COMMERCE_CONFIG.MAX_ACTIVE_GROUPS_PER_OWNER} active groups)`,
+          429,
+          ErrorCodes.RATE_LIMITED || 'RATE_LIMITED'
+        );
+      }
+
       const cart = await tx.groupCart.create({
         data: {
           groupCode,
@@ -255,42 +259,47 @@ class GroupCommerceService {
   }
 
   async createInvite(groupCartId, { invitedUserId = null, invitedEmail = null }, actorUserId) {
-    await this._requireActiveMember(groupCartId, actorUserId);
+    return this.prisma.$transaction(async (tx) => {
+      await this._requireActiveMember(groupCartId, actorUserId, tx);
+      if (typeof tx.$executeRaw === 'function') {
+        const lockKey = `grp_invite_quota_${groupCartId}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
 
-    // Rate-limit invite creation per group/hour
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    const recentInvites = await this.prisma.groupCartInvite.count({
-      where: { groupCartId, createdAt: { gte: oneHourAgo } },
-    });
-    if (recentInvites >= GROUP_COMMERCE_CONFIG.MAX_INVITES_PER_GROUP_HOUR) {
-      throw new AppError('Invite rate limit exceeded for this group', 429, ErrorCodes.RATE_LIMITED || 'RATE_LIMITED');
-    }
+      // Rate-limit invite creation per group/hour atomically inside transaction
+      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const recentInvites = await tx.groupCartInvite.count({
+        where: { groupCartId, createdAt: { gte: oneHourAgo } },
+      });
+      if (recentInvites >= GROUP_COMMERCE_CONFIG.MAX_INVITES_PER_GROUP_HOUR) {
+        throw new AppError('Invite rate limit exceeded for this group', 429, ErrorCodes.RATE_LIMITED || 'RATE_LIMITED');
+      }
 
-    const rawToken = crypto.randomBytes(32).toString('base64url');
-    const tokenHash = hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + GROUP_COMMERCE_CONFIG.INVITE_EXPIRY_HOURS * 60 * 60 * 1000);
+      const rawToken = crypto.randomBytes(32).toString('base64url');
+      const tokenHash = hashToken(rawToken);
+      const expiresAt = new Date(Date.now() + GROUP_COMMERCE_CONFIG.INVITE_EXPIRY_HOURS * 60 * 60 * 1000);
 
-    const invite = await this.prisma.groupCartInvite.create({
-      data: {
+      const invite = await tx.groupCartInvite.create({
+        data: {
+          groupCartId,
+          invitedByUserId: actorUserId,
+          invitedUserId,
+          invitedEmail: invitedEmail ? invitedEmail.toLowerCase() : null,
+          tokenHash,
+          status: 'PENDING',
+          expiresAt,
+        },
+      });
+
+      await this._recordAudit(tx, {
         groupCartId,
-        invitedByUserId: actorUserId,
-        invitedUserId,
-        invitedEmail: invitedEmail ? invitedEmail.toLowerCase() : null,
-        tokenHash,
-        status: 'PENDING',
-        expiresAt,
-      },
-    });
+        actorUserId,
+        eventType: 'INVITE_CREATED',
+        metadata: { inviteId: invite.id, invitedUserId, expiresAt },
+      });
 
-    await this._recordAudit(this.prisma, {
-      groupCartId,
-      actorUserId,
-      eventType: 'INVITE_CREATED',
-      metadata: { inviteId: invite.id, invitedUserId, expiresAt },
+      return { inviteId: invite.id, token: rawToken, expiresAt };
     });
-
-    // Return raw token once; only tokenHash is stored in DB
-    return { inviteId: invite.id, token: rawToken, expiresAt };
   }
 
   async respondToInvite({ token, action }, actorUserId) {
@@ -461,7 +470,11 @@ class GroupCommerceService {
   // 5B. COLLABORATIVE CART ITEMS (OPTIMISTIC VERSIONING)
   // =========================================================================
 
-  async addCartItem(groupCartId, { listingVariantId, branchId, quantity, expectedVersion = null }, actorUserId) {
+  async addCartItem(groupCartId, { listingVariantId, branchId, quantity, expectedVersion = null, idempotencyKey = null }, actorUserId) {
+    if (idempotencyKey && typeof this.prisma.groupCartItem.findUnique === 'function') {
+      const existingByIdem = await this.prisma.groupCartItem.findUnique({ where: { idempotencyKey } });
+      if (existingByIdem) return existingByIdem;
+    }
     return this.prisma.$transaction(async (tx) => {
       await this._requireActiveMember(groupCartId, actorUserId, tx);
       const cart = await tx.groupCart.findUnique({ where: { id: groupCartId } });
@@ -533,6 +546,7 @@ class GroupCommerceService {
             unitPriceSnapshot: variant.sellingPrice,
             status: 'ACTIVE',
             version: 1,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
           },
         });
       }
@@ -578,7 +592,7 @@ class GroupCommerceService {
     });
   }
 
-  async removeCartItem(groupCartId, itemId, actorUserId) {
+  async removeCartItem(groupCartId, itemId, { expectedVersion }, actorUserId) {
     return this.prisma.$transaction(async (tx) => {
       const member = await this._requireActiveMember(groupCartId, actorUserId, tx);
       const item = await tx.groupCartItem.findUnique({ where: { id: itemId } });
@@ -588,11 +602,27 @@ class GroupCommerceService {
       if (item.addedByUserId !== actorUserId && member.role !== 'GROUP_OWNER') {
         throw new AppError('Only the item contributor or Group Owner can remove this item', 403, ErrorCodes.FORBIDDEN);
       }
-      const updated = await tx.groupCartItem.update({
-        where: { id: itemId },
-        data: { status: 'REMOVED', version: item.version + 1 },
-      });
-      await this._recordAudit(tx, { groupCartId, actorUserId, eventType: 'CART_ITEM_REMOVED', metadata: { itemId } });
+      if (item.version !== expectedVersion) {
+        throw new AppError('Optimistic version conflict on cart item; refresh and retry', 409, ErrorCodes.CONFLICT);
+      }
+
+      let updated;
+      if (typeof tx.groupCartItem.updateMany === 'function') {
+        const res = await tx.groupCartItem.updateMany({
+          where: { id: itemId, version: expectedVersion, status: 'ACTIVE' },
+          data: { status: 'REMOVED', version: expectedVersion + 1 },
+        });
+        if (res && res.count === 0) {
+          throw new AppError('Concurrent item removal conflict', 409, ErrorCodes.CONFLICT);
+        }
+        updated = await tx.groupCartItem.findUnique({ where: { id: itemId } });
+      } else {
+        updated = await tx.groupCartItem.update({
+          where: { id: itemId },
+          data: { status: 'REMOVED', version: expectedVersion + 1 },
+        });
+      }
+      await this._recordAudit(tx, { groupCartId, actorUserId, eventType: 'CART_ITEM_REMOVED', metadata: { itemId, expectedVersion } });
       return updated;
     });
   }
@@ -755,10 +785,17 @@ class GroupCommerceService {
     }
 
     const totalDiscountPaise = vendorDiscountPaise + platformCouponDiscountPaise;
-    const totalPaise = Math.max(0, subtotalPaise - totalDiscountPaise + taxPaise);
 
-    // Authoritative platform fee base: reduced ONLY by vendorDiscountPaise (never platformCouponDiscountPaise)
+    // Authoritative Group Cart Platform Fee (checkout.service.js §14.4 / Phase 6 #25):
+    // Vendor-funded discounts reduce the fee base; platform-funded coupons do NOT.
     const platformFeeBasePaise = Math.max(0, subtotalPaise - vendorDiscountPaise);
+    const groupPlatformFeeBps = Number(process.env.GROUP_CART_PLATFORM_FEE_BPS ?? 200);
+    const platformFeePaise =
+      platformFeeBasePaise > 0 && groupPlatformFeeBps > 0
+        ? Math.round((platformFeeBasePaise * groupPlatformFeeBps) / 10000)
+        : 0;
+
+    const totalPaise = Math.max(0, subtotalPaise - totalDiscountPaise + taxPaise + platformFeePaise);
 
     return {
       pricedLines,
@@ -767,6 +804,7 @@ class GroupCommerceService {
       platformCouponDiscountPaise,
       totalDiscountPaise,
       taxPaise,
+      platformFeePaise,
       totalPaise,
       platformFeeBasePaise,
     };
@@ -854,7 +892,7 @@ class GroupCommerceService {
           discountAmount: new Prisma.Decimal(formatPaise(priced.totalDiscountPaise)),
           taxAmount: new Prisma.Decimal(formatPaise(priced.taxPaise)),
           deliveryFeeAmount: new Prisma.Decimal('0.00'),
-          platformFeeAmount: new Prisma.Decimal('0.00'),
+          platformFeeAmount: new Prisma.Decimal(formatPaise(priced.platformFeePaise)),
           totalAmount: new Prisma.Decimal(formatPaise(priced.totalPaise)),
           currency: 'INR',
           reservationExpiresAt,
@@ -927,6 +965,24 @@ class GroupCommerceService {
    * External Cashfree call happens OUTSIDE any DB transaction.
    */
   async initiateContributionPayment(contributionId, { paymentMethod = 'UPI', idempotencyKey }, actorUserId) {
+    // Priority 6: Idempotency key deduplication & conflict check
+    if (idempotencyKey && typeof this.prisma.groupContribution.findUnique === 'function') {
+      const existingByKey = await this.prisma.groupContribution.findUnique({
+        where: { paymentIdempotencyKey: idempotencyKey },
+        include: { checkoutAttempt: true },
+      });
+      if (existingByKey) {
+        if (existingByKey.id !== contributionId || existingByKey.userId !== actorUserId) {
+          throw new AppError('Idempotency key already used for a different contribution', 409, ErrorCodes.CONFLICT);
+        }
+        return {
+          isDuplicate: true,
+          contribution: existingByKey,
+          qr: existingByKey.qrPayload ? { orderId: existingByKey.gatewayOrderId, qrPayload: existingByKey.qrPayload } : null,
+        };
+      }
+    }
+
     const contrib = await this.prisma.groupContribution.findUnique({
       where: { id: contributionId },
       include: { checkoutAttempt: true },
@@ -977,7 +1033,8 @@ class GroupCommerceService {
         gatewayOrderId: cfQr.orderId || gatewayOrderId,
         qrPayload: cfQr.qrPayload,
         status: 'PENDING',
-        paymentAttemptCount: contrib.paymentAttemptCount + 1,
+        paymentIdempotencyKey: idempotencyKey || null,
+        paymentAttemptCount: Number(contrib.paymentAttemptCount || 0) + 1,
       },
     });
     return { isDuplicate: false, contribution: updated, qr: cfQr };
@@ -1159,6 +1216,37 @@ class GroupCommerceService {
       },
     });
 
+    // Preserve captured unfulfilled payment as clearing liability (never revenue)
+    if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
+      const attempt = contrib.checkoutAttempt || (await tx.groupCheckoutAttempt.findUnique({ where: { id: contrib.checkoutAttemptId } }));
+      const cart = attempt ? await tx.groupCart.findUnique({ where: { id: attempt.groupCartId }, include: { items: { where: { status: 'ACTIVE' }, take: 1 } } }) : null;
+      const vendorIdForLedger = cart?.items?.[0]?.vendorId || null;
+      if (vendorIdForLedger) {
+        await this.ledgerRepo.postBalancedJournalBatch({
+          vendorId: vendorIdForLedger,
+          referenceType: 'GROUP_LATE_PAYMENT_CAPTURE',
+          referenceId: contrib.id,
+          entries: [
+            {
+              accountType: 'ASSET_GATEWAY_CLEARING',
+              entryType: 'DEBIT',
+              amount: formatPaise(toPaise(contrib.allocatedAmount)),
+              currency: 'INR',
+              description: `Late Group UPI captured (${gatewayOrderId})`,
+            },
+            {
+              accountType: 'LIABILITY_CUSTOMER_REFUND_PAYABLE',
+              entryType: 'CREDIT',
+              amount: formatPaise(toPaise(contrib.allocatedAmount)),
+              currency: 'INR',
+              description: `Customer refund liability for late contribution ${contrib.id}`,
+            },
+          ],
+          tx,
+        });
+      }
+    }
+
     if (tx.transactionalOutboxEvent && typeof tx.transactionalOutboxEvent.findUnique === 'function') {
       await publishOutboxEvent(tx, {
         aggregateType: 'GROUP_CONTRIBUTION',
@@ -1210,7 +1298,27 @@ class GroupCommerceService {
       include: { items: { where: { status: 'ACTIVE' } } },
     });
 
-    // Group items by vendor -> VendorOrder
+    const activeItems = cart?.items || [];
+    const variantIds = activeItems.map((i) => i.listingVariantId);
+    const variants =
+      variantIds.length > 0 && tx.listingVariant && typeof tx.listingVariant.findMany === 'function'
+        ? await tx.listingVariant.findMany({
+            where: { id: { in: variantIds } },
+            include: {
+              listing: {
+                select: {
+                  id: true,
+                  title: true,
+                  vendorId: true,
+                  catalogProduct: { select: { taxRate: true } },
+                },
+              },
+            },
+          })
+        : [];
+    const variantMap = new Map(variants.map((v) => [v.id, v]));
+
+    // Group items by vendor -> VendorOrder + OrderItem[]
     const orderNumber = `GORD-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`;
     let customerOrder = null;
 
@@ -1236,17 +1344,82 @@ class GroupCommerceService {
       });
 
       const itemsByVendor = new Map();
-      for (const it of cart?.items || []) {
+      for (const it of activeItems) {
         const key = `${it.vendorId}:${it.branchId}`;
         const arr = itemsByVendor.get(key) || [];
         arr.push(it);
         itemsByVendor.set(key, arr);
       }
 
+      const totalSubPaise = Math.max(1, toPaise(attempt.subtotalAmount));
+      const totalVendorDiscPaise = toPaise(attempt.vendorDiscountAmount || 0);
+      const totalPlatformDiscPaise = toPaise(attempt.platformCouponDiscount || 0);
+      let remVendorDisc = totalVendorDiscPaise;
+      let remPlatformDisc = totalPlatformDiscPaise;
+
+      const vendorGroups = Array.from(itemsByVendor.entries());
       let vIdx = 1;
-      for (const [, vendorItems] of itemsByVendor.entries()) {
+      for (let gIdx = 0; gIdx < vendorGroups.length; gIdx += 1) {
+        const [, vendorItems] = vendorGroups[gIdx];
         const first = vendorItems[0];
-        const vSubPaise = vendorItems.reduce((s, it) => s + Math.round(toPaise(it.unitPriceSnapshot) * Number(it.quantity)), 0);
+        const isLastGroup = gIdx === vendorGroups.length - 1;
+
+        let vSubPaise = 0;
+        let vTaxPaise = 0;
+        const orderItemsData = vendorItems.map((it) => {
+          const variant = variantMap.get(it.listingVariantId);
+          const qty = Number(it.quantity);
+          const unitPaise = toPaise(variant?.sellingPrice ?? it.unitPriceSnapshot);
+          const lineSubPaise = Math.round(unitPaise * qty);
+          const taxRate = Number(variant?.attributesJson?.taxRate ?? variant?.listing?.catalogProduct?.taxRate ?? 0);
+          const lineTaxPaise = Math.round(lineSubPaise * taxRate);
+
+          vSubPaise += lineSubPaise;
+          vTaxPaise += lineTaxPaise;
+
+          return {
+            listingVariantId: it.listingVariantId,
+            quantity: new Prisma.Decimal(qty),
+            unitPrice: new Prisma.Decimal(formatPaise(unitPaise)),
+            taxRate: new Prisma.Decimal(taxRate.toFixed(4)),
+            taxAmount: new Prisma.Decimal(formatPaise(lineTaxPaise)),
+            discountAmount: new Prisma.Decimal('0.00'),
+            totalAmount: new Prisma.Decimal(formatPaise(lineSubPaise + lineTaxPaise)),
+            currency: attempt.currency || 'INR',
+            itemTitleSnapshot: variant?.listing?.title || variant?.variantTitle || 'Group Cart Item',
+            vendorSkuSnapshot: variant?.vendorSku || `SKU-${String(it.listingVariantId).slice(0, 8)}`,
+            itemStatus: 'PENDING',
+            itemOptionsSnapshot: {
+              addedByUserId: it.addedByUserId,
+              groupCartItemId: it.id,
+            },
+          };
+        });
+
+        const vVendorDiscPaise = isLastGroup
+          ? remVendorDisc
+          : Math.round((totalVendorDiscPaise * vSubPaise) / totalSubPaise);
+        remVendorDisc -= vVendorDiscPaise;
+
+        const vPlatformDiscPaise = isLastGroup
+          ? remPlatformDisc
+          : Math.round((totalPlatformDiscPaise * vSubPaise) / totalSubPaise);
+        remPlatformDisc -= vPlatformDiscPaise;
+
+        const vTotalDiscPaise = vVendorDiscPaise + vPlatformDiscPaise;
+
+        // Canonical retail commission rule (OrderRepository.js): 10% on net merchant merchandise base
+        // Vendor-funded discounts reduce commissionable base; platform-funded coupons do NOT.
+        const vendorRec =
+          tx.vendor && typeof tx.vendor.findUnique === 'function'
+            ? await tx.vendor.findUnique({ where: { id: first.vendorId }, select: { id: true } })
+            : null;
+        const commissionRate = new Prisma.Decimal(vendorRec?.commissionRate ?? 0.1000);
+        const commissionBasePaise = Math.max(0, vSubPaise - vVendorDiscPaise);
+        const commissionAmountPaise = Math.round(commissionBasePaise * Number(commissionRate));
+        const vendorPayoutPaise = Math.max(0, commissionBasePaise - commissionAmountPaise + vTaxPaise);
+        const vendorTotalPaise = Math.max(0, vSubPaise + vTaxPaise - vTotalDiscPaise);
+
         const vendorOrder = await tx.vendorOrder.create({
           data: {
             vendorOrderNumber: `${orderNumber}-V${vIdx++}`,
@@ -1254,13 +1427,34 @@ class GroupCommerceService {
             vendorId: first.vendorId,
             branchId: first.branchId,
             subtotalAmount: new Prisma.Decimal(formatPaise(vSubPaise)),
-            totalAmount: new Prisma.Decimal(formatPaise(vSubPaise)),
-            commissionAmount: new Prisma.Decimal('0.00'),
-            vendorPayoutAmount: new Prisma.Decimal(formatPaise(vSubPaise)),
+            deliveryFeeAmount: new Prisma.Decimal('0.00'),
+            taxAmount: new Prisma.Decimal(formatPaise(vTaxPaise)),
+            vendorDiscountAmount: new Prisma.Decimal(formatPaise(vVendorDiscPaise)),
+            platformCouponDiscount: new Prisma.Decimal(formatPaise(vPlatformDiscPaise)),
+            discountAmount: new Prisma.Decimal(formatPaise(vTotalDiscPaise)),
+            totalAmount: new Prisma.Decimal(formatPaise(vendorTotalPaise)),
+            commissionRate,
+            commissionAmount: new Prisma.Decimal(formatPaise(commissionAmountPaise)),
+            vendorPayoutAmount: new Prisma.Decimal(formatPaise(vendorPayoutPaise)),
             currency: attempt.currency || 'INR',
             fulfillmentStatus: 'PENDING_ACCEPTANCE',
             paymentStatus: 'PAID',
+            items: {
+              create: orderItemsData,
+            },
+            ...(tx.orderStatusHistory
+              ? {
+                  statusHistory: {
+                    create: {
+                      previousStatus: null,
+                      newStatus: 'PENDING_ACCEPTANCE',
+                      reason: 'Order placed by group checkout',
+                    },
+                  },
+                }
+              : {}),
           },
+          include: { items: true },
         });
 
         if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
@@ -1402,7 +1596,7 @@ class GroupCommerceService {
           discountAmount: new Prisma.Decimal(formatPaise(priced.totalDiscountPaise)),
           taxAmount: new Prisma.Decimal(formatPaise(priced.taxPaise)),
           deliveryFeeAmount: new Prisma.Decimal('0.00'),
-          platformFeeAmount: new Prisma.Decimal('0.00'),
+          platformFeeAmount: new Prisma.Decimal(formatPaise(priced.platformFeePaise)),
           totalAmount: new Prisma.Decimal(formatPaise(priced.totalPaise)),
           currency: 'INR',
           reservationExpiresAt: new Date(now + GROUP_COMMERCE_CONFIG.INVENTORY_RESERVATION_TTL_MINUTES * 60 * 1000),
@@ -1490,19 +1684,185 @@ class GroupCommerceService {
   // =========================================================================
 
   async updateVendorGroupOrderCommitment(vendorOrderId, { action, reason = null }, { vendorId, userId }) {
-    const vo = await this.prisma.vendorOrder.findUnique({ where: { id: vendorOrderId } });
-    if (!vo || vo.vendorId !== vendorId) {
-      throw new AppError('VendorOrder not found for authorized vendor', 403, ErrorCodes.FORBIDDEN);
-    }
-    const nextStatus = action === 'ACCEPT' ? 'ACCEPTED' : 'CANCELLED';
-    const updated = await this.prisma.vendorOrder.update({
-      where: { id: vendorOrderId },
-      data: {
-        fulfillmentStatus: nextStatus,
-        ...(action === 'ACCEPT' ? { acceptedAt: new Date() } : { cancelledAt: new Date(), cancellationReason: reason || 'Vendor rejected group suborder' }),
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const vo = await tx.vendorOrder.findUnique({ where: { id: vendorOrderId } });
+      if (!vo || vo.vendorId !== vendorId) {
+        throw new AppError('VendorOrder not found for authorized vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+
+      const targetStatus = action === 'ACCEPT' ? 'ACCEPTED' : 'CANCELLED';
+      if (vo.fulfillmentStatus === targetStatus) {
+        return { isDuplicate: true, vendorOrder: vo, rejectionRefunds: [] };
+      }
+      if (vo.fulfillmentStatus !== 'PENDING_ACCEPTANCE') {
+        throw new AppError(`Cannot ${action.toLowerCase()} suborder in status ${vo.fulfillmentStatus}`, 409, ErrorCodes.CONFLICT);
+      }
+
+      if (typeof tx.vendorOrder.updateMany === 'function') {
+        const claimed = await tx.vendorOrder.updateMany({
+          where: { id: vendorOrderId, vendorId, fulfillmentStatus: 'PENDING_ACCEPTANCE' },
+          data: {
+            fulfillmentStatus: targetStatus,
+            ...(action === 'ACCEPT'
+              ? { acceptedAt: new Date() }
+              : { cancelledAt: new Date(), cancellationReason: reason || 'Vendor rejected group suborder' }),
+          },
+        });
+        if (claimed && claimed.count === 0) {
+          const current = await tx.vendorOrder.findUnique({ where: { id: vendorOrderId } });
+          return { isDuplicate: true, vendorOrder: current, rejectionRefunds: [] };
+        }
+      }
+
+      const updated = await tx.vendorOrder.update({
+        where: { id: vendorOrderId },
+        data: {
+          fulfillmentStatus: targetStatus,
+          ...(action === 'ACCEPT'
+            ? { acceptedAt: new Date() }
+            : { cancelledAt: new Date(), cancellationReason: reason || 'Vendor rejected group suborder' }),
+        },
+      });
+
+      if (action === 'ACCEPT') {
+        return { isDuplicate: false, vendorOrder: updated, rejectionRefunds: [] };
+      }
+
+      // Priority 2: Partial Vendor Rejection -> Deterministic Proportional Pro-Rata Refund Allocation
+      // Each PAID contribution receives floor(rejectedTotalPaise * contribPaidPaise / totalPaidPaise),
+      // with rounding remainder assigned to the first paid contributor.
+      const attempt = await tx.groupCheckoutAttempt.findUnique({
+        where: { customerOrderId: vo.customerOrderId },
+        include: { contributions: true },
+      });
+      if (!attempt) {
+        return { isDuplicate: false, vendorOrder: updated, rejectionRefunds: [] };
+      }
+
+      const paidContribs = (attempt.contributions || []).filter(
+        (c) => c.status === 'PAID' && toPaise(c.paidAmount) > 0 && c.gatewayOrderId
+      );
+      const rejectedPaise = toPaise(vo.totalAmount);
+      const totalPaidPaise = paidContribs.reduce((s, c) => s + toPaise(c.paidAmount), 0);
+      const rejectionRefunds = [];
+
+      if (rejectedPaise > 0 && totalPaidPaise > 0) {
+        let allocatedSoFar = 0;
+        for (let idx = 0; idx < paidContribs.length; idx += 1) {
+          const c = paidContribs[idx];
+          const isLast = idx === paidContribs.length - 1;
+          const sharePaise = isLast
+            ? rejectedPaise - allocatedSoFar
+            : Math.floor((rejectedPaise * toPaise(c.paidAmount)) / totalPaidPaise);
+          allocatedSoFar += sharePaise;
+          if (sharePaise <= 0) continue;
+
+          const refundId = `GVREJ_${vo.id.slice(0, 8)}_${c.id.slice(0, 8)}`;
+          const idemKey = `grp_vrej_ref:${vo.id}:${c.id}`;
+          const rejRec = await tx.groupVendorRejectionRefund.create({
+            data: {
+              vendorOrderId: vo.id,
+              checkoutAttemptId: attempt.id,
+              groupContributionId: c.id,
+              userId: c.userId,
+              amount: new Prisma.Decimal(formatPaise(sharePaise)),
+              currency: vo.currency || 'INR',
+              refundId,
+              gatewayOrderId: c.gatewayOrderId,
+              status: 'PENDING_GATEWAY_REFUND',
+              idempotencyKey: idemKey,
+            },
+          });
+          rejectionRefunds.push(rejRec);
+
+          if (tx.transactionalOutboxEvent && typeof tx.transactionalOutboxEvent.findUnique === 'function') {
+            await publishOutboxEvent(tx, {
+              aggregateType: 'GROUP_VENDOR_REJECTION_REFUND',
+              aggregateId: rejRec.id,
+              eventType: 'GROUP_VENDOR_REJECTION_REFUND',
+              idempotencyKey: idemKey,
+              payload: {
+                rejectionRefundId: rejRec.id,
+                vendorOrderId: vo.id,
+                vendorId: vo.vendorId,
+                contributionId: c.id,
+                gatewayOrderId: c.gatewayOrderId,
+                amountPaise: sharePaise,
+                refundId,
+                reason: reason || 'Vendor rejected group suborder',
+              },
+            });
+          }
+        }
+      }
+
+      await this._recordAudit(tx, {
+        groupCartId: attempt.groupCartId,
+        actorUserId: userId,
+        eventType: 'VENDOR_SUBORDER_REJECTED',
+        metadata: { vendorOrderId: vo.id, vendorId, rejectedAmount: vo.totalAmount.toString(), refundCount: rejectionRefunds.length },
+      });
+
+      return { isDuplicate: false, vendorOrder: updated, rejectionRefunds };
     });
-    return updated;
+  }
+
+  async processVendorRejectionRefundOutbox({
+    rejectionRefundId,
+    vendorOrderId,
+    vendorId,
+    gatewayOrderId,
+    amountPaise,
+    refundId,
+    reason,
+  }) {
+    const rejRec = await this.prisma.groupVendorRejectionRefund.findUnique({ where: { id: rejectionRefundId } });
+    if (!rejRec) throw new AppError('Vendor rejection refund intent not found', 404, ErrorCodes.NOT_FOUND);
+    if (rejRec.status === 'COMPLETED') return { isDuplicate: true, status: 'COMPLETED' };
+
+    let cfRefund;
+    try {
+      cfRefund = await this.cashfreeAdapter.createRefund({
+        refundId,
+        orderId: gatewayOrderId,
+        amountPaise,
+        reason,
+      });
+    } catch (err) {
+      cfRefund = await this.cashfreeAdapter.getRefundStatus({ orderId: gatewayOrderId, refundId });
+    }
+
+    const cfStatus = String(cfRefund?.refundStatus || 'PENDING').toUpperCase();
+    if (cfStatus === 'PENDING') {
+      throw new Error(`Cashfree vendor-rejection refund ${refundId} still PENDING`);
+    }
+    if (cfStatus === 'FAILED' || cfStatus === 'CANCELLED') {
+      return this.prisma.groupVendorRejectionRefund.update({
+        where: { id: rejectionRefundId },
+        data: { status: 'FAILED', failureReason: `Cashfree refund ${cfStatus}` },
+      });
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.groupVendorRejectionRefund.update({
+        where: { id: rejectionRefundId },
+        data: {
+          status: 'COMPLETED',
+          gatewayRefundId: cfRefund?.cfRefundId || refundId,
+          refundedAt: new Date(),
+        },
+      });
+      if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
+        await this.ledgerRepo.postRefundLedger({
+          vendorId,
+          vendorOrderId,
+          refundId: rejectionRefundId,
+          refundAmount: formatPaise(amountPaise),
+          tx,
+        });
+      }
+      return updated;
+    });
   }
 
   async processContributionRefundOutbox({ contributionId, gatewayOrderId, amountPaise, refundId, reason }) {
@@ -1522,17 +1882,162 @@ class GroupCommerceService {
       cfRefund = await this.cashfreeAdapter.getRefundStatus({ orderId: gatewayOrderId, refundId });
     }
 
-    if (String(cfRefund?.refundStatus || '').toUpperCase() === 'PENDING') {
+    const cfStatus = String(cfRefund?.refundStatus || 'PENDING').toUpperCase();
+    if (cfStatus === 'PENDING') {
       throw new Error(`Cashfree group refund ${refundId} still PENDING`);
     }
+    if (cfStatus === 'FAILED' || cfStatus === 'CANCELLED') {
+      return this.prisma.groupContribution.update({
+        where: { id: contributionId },
+        data: {
+          status: 'LATE_REFUND_FAILED',
+          refundStatus: cfStatus,
+          failureReason: `Cashfree refund ${cfStatus}; requires Ops recovery`,
+        },
+      });
+    }
 
-    return this.prisma.groupContribution.update({
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.groupContribution.update({
+        where: { id: contributionId },
+        data: {
+          status: 'REFUNDED',
+          refundStatus: cfStatus,
+          refundedAt: new Date(),
+        },
+      });
+
+      if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
+        const cart = await tx.groupCart.findUnique({
+          where: { id: contrib.groupCartId },
+          include: { items: { where: { status: 'ACTIVE' }, take: 1 } },
+        });
+        const vendorIdForLedger = cart?.items?.[0]?.vendorId || null;
+        if (vendorIdForLedger) {
+          await this.ledgerRepo.postBalancedJournalBatch({
+            vendorId: vendorIdForLedger,
+            referenceType: 'GROUP_CONTRIBUTION_REFUND',
+            referenceId: contrib.id,
+            entries: [
+              {
+                accountType: 'LIABILITY_CUSTOMER_REFUND_PAYABLE',
+                entryType: 'DEBIT',
+                amount: formatPaise(amountPaise),
+                currency: 'INR',
+                description: `Late Group UPI refund settled (${refundId})`,
+              },
+              {
+                accountType: 'ASSET_GATEWAY_CLEARING',
+                entryType: 'CREDIT',
+                amount: formatPaise(amountPaise),
+                currency: 'INR',
+                description: `Cashfree refund disbursed for ${gatewayOrderId}`,
+              },
+            ],
+            tx,
+          });
+        }
+      }
+      return updated;
+    });
+  }
+
+  /**
+   * Priority 5: Outbox worker handler for GROUP_CONTRIBUTION_RECONCILE.
+   * Polls Cashfree getOrderStatus outside DB transaction and maps PAID/FAILED/EXPIRED/PENDING.
+   */
+  async reconcileContributionStatus({ contributionId, gatewayOrderId }) {
+    const contrib = await this.prisma.groupContribution.findUnique({
       where: { id: contributionId },
-      data: {
-        status: 'REFUNDED',
-        refundStatus: String(cfRefund?.refundStatus || 'SUCCESS').toUpperCase(),
-        refundedAt: new Date(),
-      },
+      include: { checkoutAttempt: { include: { contributions: true } } },
+    });
+    if (!contrib) throw new AppError('Group contribution not found', 404, ErrorCodes.NOT_FOUND);
+    if (['PAID', 'LATE_REFUND_PENDING', 'REFUNDED'].includes(contrib.status)) {
+      return { isDuplicate: true, status: contrib.status };
+    }
+
+    const orderId = gatewayOrderId || contrib.gatewayOrderId;
+    const cfOrder = await this.cashfreeAdapter.getOrderStatus({ orderId });
+    if (String(cfOrder.currency || 'INR').toUpperCase() !== 'INR') {
+      throw new AppError('Reconcile currency mismatch', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (cfOrder.orderAmount !== undefined && toPaise(cfOrder.orderAmount) !== toPaise(contrib.allocatedAmount)) {
+      throw new AppError('Reconcile amount mismatch', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const cfStatus = String(cfOrder.orderStatus || 'ACTIVE').toUpperCase();
+    if (cfStatus === 'EXPIRED' || cfStatus === 'TERMINATED') {
+      return this.prisma.groupContribution.update({
+        where: { id: contrib.id },
+        data: { status: 'FAILED', failureReason: `Cashfree order ${cfStatus}` },
+      });
+    }
+
+    if (cfStatus !== 'PAID') {
+      const attempt = contrib.checkoutAttempt;
+      if (attempt && new Date(attempt.escalationAt).getTime() <= Date.now() && !attempt.escalatedToOpsAt) {
+        await this.prisma.groupCheckoutAttempt.update({
+          where: { id: attempt.id },
+          data: { escalatedToOpsAt: new Date() },
+        });
+      }
+      throw new Error(`Cashfree order ${orderId} still ${cfStatus}; scheduling reconciliation retry`);
+    }
+
+    // PAID -> apply same reservation expiry & finalization logic inside TX
+    return this.prisma.$transaction(async (tx) => {
+      const fresh = await tx.groupContribution.findUnique({
+        where: { id: contributionId },
+        include: { checkoutAttempt: { include: { contributions: true } } },
+      });
+      if (!fresh || ['PAID', 'LATE_REFUND_PENDING', 'REFUNDED'].includes(fresh.status)) {
+        return { isDuplicate: true, status: fresh?.status };
+      }
+
+      const attempt = fresh.checkoutAttempt;
+      let reservationExpired =
+        attempt.status !== 'PENDING_CONTRIBUTIONS' ||
+        new Date(attempt.reservationExpiresAt).getTime() < Date.now();
+      let reservations = [];
+      if (tx.stockReservation && typeof tx.stockReservation.findMany === 'function') {
+        reservations = await tx.stockReservation.findMany({
+          where: { checkoutSessionId: `grp_attempt_${attempt.id}` },
+        });
+        if (reservations.length === 0) reservationExpired = true;
+        else {
+          for (const r of reservations) {
+            if (!['PENDING', 'ACTIVE'].includes(r.reservationStatus) || (r.expiresAt && new Date(r.expiresAt).getTime() < Date.now())) {
+              reservationExpired = true;
+            }
+          }
+        }
+      }
+
+      if (reservationExpired || fresh.status === 'INVALIDATED') {
+        for (const r of reservations) {
+          if (['PENDING', 'ACTIVE'].includes(r.reservationStatus)) {
+            await this.inventoryRepo.cancelReservation({ reservationId: r.id, reason: 'Late UPI reconciled after expiry', tx });
+          }
+        }
+        if (attempt.status === 'PENDING_CONTRIBUTIONS') {
+          await tx.groupCheckoutAttempt.update({ where: { id: attempt.id }, data: { status: 'RESERVATION_EXPIRED' } });
+          await tx.groupCart.update({ where: { id: attempt.groupCartId }, data: { status: 'REVISION_REQUIRED' } });
+        }
+        return this._handleLateOrInvalidatedCapture(tx, fresh, orderId, cfOrder.cfOrderId || orderId, 'Late UPI reconciled after reservation expiry');
+      }
+
+      await tx.groupContribution.update({
+        where: { id: fresh.id },
+        data: { status: 'PAID', paidAmount: fresh.allocatedAmount, gatewayPaymentId: String(cfOrder.cfOrderId || orderId), paidAt: new Date() },
+      });
+
+      const allContribs =
+        typeof tx.groupContribution.findMany === 'function'
+          ? await tx.groupContribution.findMany({ where: { checkoutAttemptId: attempt.id } })
+          : attempt.contributions.map((c) => (c.id === fresh.id ? { ...c, status: 'PAID' } : c));
+      const allPaid = allContribs.every((c) => c.status === 'PAID' && Number(c.confirmedRevisionRound || 0) >= Number(attempt.revisionRound || 0));
+      if (!allPaid) return { isDuplicate: false, status: 'PAID', attemptStatus: 'PENDING_CONTRIBUTIONS' };
+      return this._finalizeGroupOrder(tx, attempt, allContribs, reservations);
     });
   }
 

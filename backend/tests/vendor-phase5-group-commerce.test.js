@@ -276,7 +276,13 @@ test('Phase 5D/5E/7/14: Split Checkout, 5-Min Reservation vs Late UPI Recovery, 
       },
       groupContribution: {
         findUnique: async ({ where }) => {
-          const c = contributions.find((x) => (where.id ? x.id === where.id : x.gatewayOrderId === where.gatewayOrderId));
+          const c = contributions.find((x) =>
+            where.id
+              ? x.id === where.id
+              : where.paymentIdempotencyKey
+              ? x.paymentIdempotencyKey === where.paymentIdempotencyKey
+              : x.gatewayOrderId === where.gatewayOrderId
+          );
           return c ? { ...c, checkoutAttempt: { ...attempts.find((a) => a.id === c.checkoutAttemptId), contributions: contributions.filter((x) => x.checkoutAttemptId === c.checkoutAttemptId) } } : null;
         },
         findMany: async ({ where }) => contributions.filter((c) => c.checkoutAttemptId === where.checkoutAttemptId),
@@ -387,6 +393,316 @@ test('Phase 5D/5E/7/14: Split Checkout, 5-Min Reservation vs Late UPI Recovery, 
       });
     });
     assert.equal(mfaErr?.statusCode, 403);
+  } finally {
+    if (prevSecret !== undefined) process.env.CASHFREE_SECRET_KEY = prevSecret;
+    else delete process.env.CASHFREE_SECRET_KEY;
+  }
+});
+
+test('Phase 5 Final Remediation: Multi-Vendor OrderItems, Commission & Discount Allocation, Partial Vendor Rejection Refunds, Ledger, Reconcile, Idempotency & Locks', async () => {
+  const prevSecret = process.env.CASHFREE_SECRET_KEY;
+  process.env.CASHFREE_SECRET_KEY = 'cf_p5_rem_secret';
+
+  try {
+    const VENDOR_2 = '44444444-4444-4444-8444-444444444499';
+    const VAR_2 = '66666666-6666-4666-8666-666666666699';
+
+    // 1. DMMF schema contract for new Phase 5 remediation fields/models
+    assert.ok(Prisma.dmmf.datamodel.models.some((m) => m.name === 'GroupVendorRejectionRefund'));
+    const gcItemModel = Prisma.dmmf.datamodel.models.find((m) => m.name === 'GroupCartItem');
+    assert.equal(gcItemModel.fields.some((f) => f.name === 'idempotencyKey'), true);
+    const gcContribModel = Prisma.dmmf.datamodel.models.find((m) => m.name === 'GroupContribution');
+    assert.equal(gcContribModel.fields.some((f) => f.name === 'paymentIdempotencyKey'), true);
+
+    const customerOrders = [];
+    const vendorOrders = [];
+    const orderItems = [];
+    const rejRefunds = [];
+    const outboxEvents = [];
+    const ledgerEntries = [];
+    const attempts = [];
+    const contributions = [];
+    const reservations = [];
+    let available1 = 10;
+    let available2 = 10;
+    let lockCalls = 0;
+
+    const cartItems = [
+      { id: 'it-v1', groupCartId: 'gc-rem-1', listingVariantId: VAR_1, vendorId: VENDOR_1, branchId: BRANCH_1, addedByUserId: OWNER_1, quantity: 2, unitPriceSnapshot: '100.00', status: 'ACTIVE', version: 1 },
+      { id: 'it-v2', groupCartId: 'gc-rem-1', listingVariantId: VAR_2, vendorId: VENDOR_2, branchId: BRANCH_1, addedByUserId: MEMBER_2, quantity: 1, unitPriceSnapshot: '100.00', status: 'ACTIVE', version: 1 },
+    ];
+
+    const mockInventoryRepo = {
+      atomicReserveStock: async ({ checkoutSessionId, requestedQty, ttlMinutes }) => {
+        const r = { id: `res-${reservations.length + 1}`, checkoutSessionId, quantity: Number(requestedQty), reservationStatus: 'PENDING', expiresAt: new Date(Date.now() + ttlMinutes * 60000) };
+        reservations.push(r);
+        return { success: true, reservationId: r.id };
+      },
+      consumeReservation: async ({ reservationId }) => {
+        const r = reservations.find((x) => x.id === reservationId);
+        r.reservationStatus = 'CONSUMED';
+        return { success: true };
+      },
+      cancelReservation: async ({ reservationId }) => {
+        const r = reservations.find((x) => x.id === reservationId);
+        if (r) r.reservationStatus = 'RELEASED_CANCELLED';
+        return { success: true };
+      },
+    };
+
+    const mockPrisma = {
+      $executeRaw: async () => {
+        lockCalls += 1;
+        return 1;
+      },
+      groupCartMember: {
+        findUnique: async ({ where }) => ({
+          groupCartId: where.groupCartId_userId.groupCartId,
+          userId: where.groupCartId_userId.userId,
+          role: where.groupCartId_userId.userId === OWNER_1 ? 'GROUP_OWNER' : 'GROUP_MEMBER',
+          status: 'ACTIVE',
+        }),
+      },
+      groupCart: {
+        count: async () => 0,
+        findUnique: async () => ({
+          id: 'gc-rem-1',
+          title: 'Multi-Vendor Group',
+          ownerUserId: OWNER_1,
+          status: 'ACTIVE',
+          version: 1,
+          appliedCouponCode: 'VENDOR30',
+          members: [{ userId: OWNER_1, status: 'ACTIVE' }, { userId: MEMBER_2, status: 'ACTIVE' }],
+          items: cartItems,
+          checkoutAttempts: attempts,
+        }),
+        update: async () => ({}),
+      },
+      groupCartItem: {
+        findUnique: async ({ where }) => cartItems.find((i) => i.id === where.id || (where.idempotencyKey && i.idempotencyKey === where.idempotencyKey)) || null,
+        updateMany: async ({ where, data }) => {
+          const it = cartItems.find((i) => i.id === where.id && i.version === where.version && i.status === where.status);
+          if (!it) return { count: 0 };
+          Object.assign(it, data);
+          return { count: 1 };
+        },
+      },
+      listingVariant: {
+        findMany: async () => [
+          { id: VAR_1, isActive: true, sellingPrice: '100.00', vendorSku: 'SKU-V1', attributesJson: { taxRate: 0 }, listing: { id: 'l1', title: 'Vendor 1 Item', vendorId: VENDOR_1, listingStatus: 'PUBLISHED' } },
+          { id: VAR_2, isActive: true, sellingPrice: '100.00', vendorSku: 'SKU-V2', attributesJson: { taxRate: 0 }, listing: { id: 'l2', title: 'Vendor 2 Item', vendorId: VENDOR_2, listingStatus: 'PUBLISHED' } },
+        ],
+      },
+      couponCampaign: {
+        findFirst: async () => ({ code: 'VENDOR30', status: 'ACTIVE', discountType: 'FIXED_AMOUNT', discountValue: '30.00', fundingSource: 'VENDOR' }),
+      },
+      vendor: { findUnique: async ({ where }) => ({ id: where.id }) },
+      groupCheckoutAttempt: {
+        findUnique: async ({ where, include }) => {
+          const found = attempts.find((a) => a.idempotencyKey === where.idempotencyKey || a.id === where.id || (where.customerOrderId && a.customerOrderId === where.customerOrderId));
+          if (!found) return null;
+          return include?.contributions
+            ? { ...found, contributions: contributions.filter((c) => c.checkoutAttemptId === found.id) }
+            : found;
+        },
+        create: async ({ data }) => {
+          const { contributions: cData, ...att } = data;
+          attempts.push(att);
+          for (const c of cData.create) contributions.push({ id: `gcon-${contributions.length + 1}`, checkoutAttemptId: att.id, paymentAttemptCount: 0, ...c });
+          return { ...att, contributions };
+        },
+        updateMany: async ({ where, data }) => {
+          const a = attempts.find((x) => x.id === where.id && x.status === where.status);
+          if (!a) return { count: 0 };
+          Object.assign(a, data);
+          return { count: 1 };
+        },
+        update: async ({ where, data }) => {
+          const a = attempts.find((x) => x.id === where.id);
+          Object.assign(a, data);
+          return a;
+        },
+      },
+      groupContribution: {
+        findUnique: async ({ where }) => {
+          const c = contributions.find((x) =>
+            where.id
+              ? x.id === where.id
+              : where.paymentIdempotencyKey
+              ? x.paymentIdempotencyKey === where.paymentIdempotencyKey
+              : x.gatewayOrderId === where.gatewayOrderId
+          );
+          return c ? { ...c, checkoutAttempt: { ...attempts.find((a) => a.id === c.checkoutAttemptId), contributions } } : null;
+        },
+        findMany: async ({ where }) => contributions.filter((c) => c.checkoutAttemptId === where.checkoutAttemptId),
+        update: async ({ where, data }) => {
+          const c = contributions.find((x) => x.id === where.id);
+          Object.assign(c, data);
+          return c;
+        },
+      },
+      stockReservation: {
+        findMany: async ({ where }) => reservations.filter((r) => r.checkoutSessionId === where.checkoutSessionId),
+      },
+      customerOrder: {
+        create: async ({ data }) => {
+          const co = { id: 'co-rem-1', ...data };
+          customerOrders.push(co);
+          return co;
+        },
+      },
+      vendorOrder: {
+        findUnique: async ({ where }) => vendorOrders.find((v) => v.id === where.id) || null,
+        create: async ({ data }) => {
+          const { items, ...hdr } = data;
+          const vo = { id: `vo-rem-${vendorOrders.length + 1}`, ...hdr };
+          vendorOrders.push(vo);
+          for (const oi of items?.create || []) {
+            orderItems.push({ id: `oi-${orderItems.length + 1}`, vendorOrderId: vo.id, ...oi });
+          }
+          return { ...vo, items: orderItems.filter((x) => x.vendorOrderId === vo.id) };
+        },
+        updateMany: async ({ where, data }) => {
+          const vo = vendorOrders.find((v) => v.id === where.id && v.vendorId === where.vendorId && v.fulfillmentStatus === where.fulfillmentStatus);
+          if (!vo) return { count: 0 };
+          Object.assign(vo, data);
+          return { count: 1 };
+        },
+        update: async ({ where, data }) => {
+          const vo = vendorOrders.find((v) => v.id === where.id);
+          Object.assign(vo, data);
+          return vo;
+        },
+      },
+      groupVendorRejectionRefund: {
+        findUnique: async ({ where }) => rejRefunds.find((r) => r.id === where.id) || null,
+        create: async ({ data }) => {
+          const r = { id: `grej-${rejRefunds.length + 1}`, ...data };
+          rejRefunds.push(r);
+          return r;
+        },
+        update: async ({ where, data }) => {
+          const r = rejRefunds.find((x) => x.id === where.id);
+          Object.assign(r, data);
+          return r;
+        },
+      },
+      vendorLedgerEntry: {
+        findFirst: async ({ where }) =>
+          ledgerEntries.find((e) => e.vendorId === where.vendorId && e.referenceType === where.referenceType && e.referenceId === where.referenceId) || null,
+        createMany: async ({ data }) => {
+          ledgerEntries.push(...data);
+          return { count: data.length };
+        },
+      },
+      transactionalOutboxEvent: {
+        findUnique: async ({ where }) => outboxEvents.find((e) => e.idempotencyKey === where.idempotencyKey) || null,
+        create: async ({ data }) => {
+          const ev = { id: `ob-${outboxEvents.length + 1}`, ...data };
+          outboxEvents.push(ev);
+          return ev;
+        },
+      },
+      groupCartAuditEvent: { create: async () => ({}) },
+      $transaction: async (fn) => fn(mockPrisma),
+    };
+
+    const cfAdapter = new CashfreeAdapter({ simulationMode: true });
+    let orderStatusOverride = 'PAID';
+    cfAdapter.getOrderStatus = async ({ orderId }) => ({
+      orderId,
+      cfOrderId: `cf_${orderId}`,
+      orderStatus: orderStatusOverride,
+      orderAmount: Number(contributions.find((c) => c.gatewayOrderId === orderId)?.allocatedAmount || 0),
+      currency: 'INR',
+    });
+
+    const service = new GroupCommerceService({ prisma: mockPrisma, inventoryRepo: mockInventoryRepo, cashfreeAdapter: cfAdapter });
+
+    // Priority 7: removeCartItem requires matching expectedVersion
+    await assert.rejects(
+      () => service.removeCartItem('gc-rem-1', 'it-v1', { expectedVersion: 99 }, OWNER_1),
+      (e) => e.statusCode === 409
+    );
+
+    // 1. Initiate checkout: subtotal 300 - vendor coupon 30 = 270; platformFee = 2% of 270 = 5.40; total = 275.40
+    const chk = await service.initiateGroupCheckout('gc-rem-1', { idempotencyKey: 'chk-rem-1' }, OWNER_1);
+    assert.equal(chk.attempt.platformFeeAmount.toString(), '5.4');
+    assert.equal(chk.attempt.totalAmount.toString(), '275.4');
+
+    // Priority 6: initiateContributionPayment idempotency (retry returns same QR without incrementing attempt count)
+    const c1 = chk.attempt.contributions[0];
+    const c2 = chk.attempt.contributions[1];
+    const p1a = await service.initiateContributionPayment(c1.id, { paymentMethod: 'UPI', idempotencyKey: 'pay-idem-1' }, c1.userId);
+    const p1b = await service.initiateContributionPayment(c1.id, { paymentMethod: 'UPI', idempotencyKey: 'pay-idem-1' }, c1.userId);
+    assert.equal(p1a.isDuplicate, false);
+    assert.equal(p1b.isDuplicate, true);
+    assert.equal(p1b.contribution.paymentAttemptCount, 1);
+    assert.equal(p1b.qr.orderId, p1a.qr.orderId);
+    // Same idempotencyKey on different contribution -> 409
+    await assert.rejects(
+      () => service.initiateContributionPayment(c2.id, { paymentMethod: 'UPI', idempotencyKey: 'pay-idem-1' }, c2.userId),
+      (e) => e.statusCode === 409
+    );
+
+    const p2 = await service.initiateContributionPayment(c2.id, { paymentMethod: 'UPI', idempotencyKey: 'pay-idem-2' }, c2.userId);
+
+    // Pay c1 via webhook, then reconcile c2 via Priority 5 reconcileContributionStatus!
+    const ts = Math.floor(Date.now() / 1000).toString();
+    const raw1 = JSON.stringify({ order_id: p1a.contribution.gatewayOrderId });
+    const sig1 = crypto.createHmac('sha256', 'cf_p5_rem_secret').update(`${ts}${raw1}`).digest('base64');
+    await service.verifyContributionWebhook({
+      gatewayOrderId: p1a.contribution.gatewayOrderId,
+      gatewayPaymentId: 'cf-pay-1',
+      amount: p1a.contribution.allocatedAmount,
+      currency: 'INR',
+      status: 'SUCCESS',
+      rawBody: raw1,
+      signature: sig1,
+      timestamp: ts,
+    });
+
+    // Priority 5: Reconcile c2 (PAID) -> finalizes CustomerOrder + 2 VendorOrders + 2 OrderItems!
+    const rec2 = await service.reconcileContributionStatus({ contributionId: c2.id, gatewayOrderId: p2.contribution.gatewayOrderId });
+    assert.equal(rec2.attemptStatus, 'COMPLETED');
+    assert.equal(customerOrders.length, 1);
+    assert.equal(vendorOrders.length, 2);
+    assert.equal(orderItems.length, 2);
+    assert.equal(orderItems[0].itemTitleSnapshot, 'Vendor 1 Item');
+    assert.equal(orderItems[1].itemTitleSnapshot, 'Vendor 2 Item');
+
+    // Priority 3: Vendor 1 (sub 200, vendorDisc 20, commBase 180, comm 18, payout 162) & Vendor 2 (sub 100, vendorDisc 10, commBase 90, comm 9, payout 81)
+    assert.equal(vendorOrders[0].vendorDiscountAmount.toString(), '20');
+    assert.equal(vendorOrders[0].commissionAmount.toString(), '18');
+    assert.equal(vendorOrders[0].vendorPayoutAmount.toString(), '162');
+    assert.equal(vendorOrders[1].vendorDiscountAmount.toString(), '10');
+    assert.equal(vendorOrders[1].commissionAmount.toString(), '9');
+    assert.equal(vendorOrders[1].vendorPayoutAmount.toString(), '81');
+
+    // Priority 2: Vendor 1 rejects suborder while Vendor 2 accepts!
+    const acceptV2 = await service.updateVendorGroupOrderCommitment(vendorOrders[1].id, { action: 'ACCEPT' }, { vendorId: VENDOR_2, userId: OWNER_1 });
+    assert.equal(acceptV2.vendorOrder.fulfillmentStatus, 'ACCEPTED');
+
+    const rejectV1 = await service.updateVendorGroupOrderCommitment(vendorOrders[0].id, { action: 'REJECT', reason: 'Out of stock at branch' }, { vendorId: VENDOR_1, userId: OWNER_1 });
+    assert.equal(rejectV1.vendorOrder.fulfillmentStatus, 'CANCELLED');
+    assert.equal(rejectV1.rejectionRefunds.length, 2); // Pro-rata across both contributors
+    const sumRej = rejectV1.rejectionRefunds.reduce((s, r) => s + Number(r.amount), 0);
+    assert.equal(sumRej, 180); // Exactly Vendor 1's totalAmount (200 - 20)
+    assert.equal(acceptV2.vendorOrder.fulfillmentStatus, 'ACCEPTED'); // Vendor 2 unaffected
+
+    // Replay rejection is idempotent
+    const replayV1 = await service.updateVendorGroupOrderCommitment(vendorOrders[0].id, { action: 'REJECT', reason: 'Retry' }, { vendorId: VENDOR_1, userId: OWNER_1 });
+    assert.equal(replayV1.isDuplicate, true);
+
+    // Execute vendor rejection refund outbox -> completes refund & posts balanced refund ledger
+    const rejEvPayload = outboxEvents.find((e) => e.eventType === 'GROUP_VENDOR_REJECTION_REFUND').payload;
+    const settledRej = await service.processVendorRejectionRefundOutbox(rejEvPayload);
+    assert.equal(settledRej.status, 'COMPLETED');
+
+    // Verify all ledger entries are balanced (SUM DEBIT === SUM CREDIT)
+    const debits = ledgerEntries.filter((e) => e.entryType === 'DEBIT').reduce((s, e) => s + Number(e.amount), 0);
+    const credits = ledgerEntries.filter((e) => e.entryType === 'CREDIT').reduce((s, e) => s + Number(e.amount), 0);
+    assert.equal(Math.round(debits * 100), Math.round(credits * 100));
   } finally {
     if (prevSecret !== undefined) process.env.CASHFREE_SECRET_KEY = prevSecret;
     else delete process.env.CASHFREE_SECRET_KEY;

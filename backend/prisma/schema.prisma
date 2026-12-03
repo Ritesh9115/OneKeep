@@ -4020,6 +4020,7 @@ model GroupCartItem {
   unitPriceSnapshot Decimal  @map("unit_price_snapshot") @db.Decimal(12, 2)
   status            String   @default("ACTIVE") @map("status") @db.VarChar(20)
   version           Int      @default(1) @map("version")
+  idempotencyKey    String?  @unique @map("idempotency_key") @db.VarChar(120)
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -4089,6 +4090,7 @@ model GroupContribution {
   refundStatus           String?   @map("refund_status") @db.VarChar(30)
   refundedAt             DateTime? @map("refunded_at") @db.Timestamptz(6)
   failureReason          String?   @map("failure_reason") @db.VarChar(255)
+  paymentIdempotencyKey  String?   @unique @map("payment_idempotency_key") @db.VarChar(120)
   idempotencyKey         String    @unique @map("idempotency_key") @db.VarChar(120)
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -4134,4 +4136,28 @@ model GroupModerationReport {
   @@index([groupCartId, status])
   @@index([status, createdAt])
   @@map("group_moderation_reports")
+}
+
+model GroupVendorRejectionRefund {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  vendorOrderId       String    @map("vendor_order_id") @db.Uuid
+  checkoutAttemptId   String    @map("checkout_attempt_id") @db.Uuid
+  groupContributionId String    @map("group_contribution_id") @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  amount              Decimal   @map("amount") @db.Decimal(12, 2)
+  currency            String    @default("INR") @map("currency") @db.Char(3)
+  refundId            String    @unique @map("refund_id") @db.VarChar(120)
+  gatewayOrderId      String    @map("gateway_order_id") @db.VarChar(120)
+  gatewayRefundId     String?   @map("gateway_refund_id") @db.VarChar(120)
+  status              String    @default("PENDING_GATEWAY_REFUND") @map("status") @db.VarChar(35)
+  failureReason       String?   @map("failure_reason") @db.VarChar(255)
+  idempotencyKey      String    @unique @map("idempotency_key") @db.VarChar(120)
+  refundedAt          DateTime? @map("refunded_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([vendorOrderId, groupContributionId])
+  @@index([vendorOrderId, status])
+  @@index([groupContributionId])
+  @@map("group_vendor_rejection_refunds")
 }

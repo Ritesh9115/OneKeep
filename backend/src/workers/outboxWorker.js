@@ -182,6 +182,14 @@ class OutboxWorker {
         const GroupCommerceService = require('../modules/group-commerce/groupCommerce.service');
         const gcService = new GroupCommerceService({ prisma: this.repo.prisma });
         await gcService.processContributionRefundOutbox(payload);
+      } else if (eventType === 'GROUP_CONTRIBUTION_RECONCILE') {
+        const GroupCommerceService = require('../modules/group-commerce/groupCommerce.service');
+        const gcService = new GroupCommerceService({ prisma: this.repo.prisma });
+        await gcService.reconcileContributionStatus(payload);
+      } else if (eventType === 'GROUP_VENDOR_REJECTION_REFUND') {
+        const GroupCommerceService = require('../modules/group-commerce/groupCommerce.service');
+        const gcService = new GroupCommerceService({ prisma: this.repo.prisma });
+        await gcService.processVendorRejectionRefundOutbox(payload);
       } else {
         // A. Deliver In-App Notification if enabled or critical
         if (recipientUserId && inAppEnabled) {

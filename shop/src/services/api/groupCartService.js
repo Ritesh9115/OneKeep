@@ -31,8 +31,11 @@ export const groupCartService = {
     return res?.data || res;
   },
 
-  async removeCartItem(groupCartId, itemId) {
-    const res = await apiRequest(`/group-carts/${groupCartId}/items/${itemId}`, { method: 'DELETE' });
+  async removeCartItem(groupCartId, itemId, expectedVersion) {
+    const res = await apiRequest(`/group-carts/${groupCartId}/items/${itemId}`, {
+      method: 'DELETE',
+      body: { expectedVersion },
+    });
     return res?.data || res;
   },
 

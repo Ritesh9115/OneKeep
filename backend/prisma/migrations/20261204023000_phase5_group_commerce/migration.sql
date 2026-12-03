@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS "group_cart_items" (
   "unit_price_snapshot" DECIMAL(12, 2) NOT NULL,
   "status" VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
   "version" INTEGER NOT NULL DEFAULT 1,
+  "idempotency_key" VARCHAR(120) UNIQUE,
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   CONSTRAINT "group_cart_items_pkey" PRIMARY KEY ("id")
@@ -153,6 +154,7 @@ CREATE TABLE IF NOT EXISTS "group_contributions" (
   "refund_status" VARCHAR(30),
   "refunded_at" TIMESTAMPTZ(6),
   "failure_reason" VARCHAR(255),
+  "payment_idempotency_key" VARCHAR(120) UNIQUE,
   "idempotency_key" VARCHAR(120) NOT NULL UNIQUE,
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
@@ -200,3 +202,30 @@ CREATE INDEX IF NOT EXISTS "group_moderation_reports_group_cart_id_status_idx"
   ON "group_moderation_reports" ("group_cart_id", "status");
 CREATE INDEX IF NOT EXISTS "group_moderation_reports_status_created_at_idx"
   ON "group_moderation_reports" ("status", "created_at");
+
+CREATE TABLE IF NOT EXISTS "group_vendor_rejection_refunds" (
+  "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+  "vendor_order_id" UUID NOT NULL,
+  "checkout_attempt_id" UUID NOT NULL,
+  "group_contribution_id" UUID NOT NULL,
+  "user_id" UUID NOT NULL,
+  "amount" DECIMAL(12, 2) NOT NULL,
+  "currency" CHAR(3) NOT NULL DEFAULT 'INR',
+  "refund_id" VARCHAR(120) NOT NULL UNIQUE,
+  "gateway_order_id" VARCHAR(120) NOT NULL,
+  "gateway_refund_id" VARCHAR(120),
+  "status" VARCHAR(35) NOT NULL DEFAULT 'PENDING_GATEWAY_REFUND',
+  "failure_reason" VARCHAR(255),
+  "idempotency_key" VARCHAR(120) NOT NULL UNIQUE,
+  "refunded_at" TIMESTAMPTZ(6),
+  "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
+  "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
+  CONSTRAINT "group_vendor_rejection_refunds_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "group_vendor_rejection_refunds_vendor_order_id_group_contribution_id_key"
+  ON "group_vendor_rejection_refunds" ("vendor_order_id", "group_contribution_id");
+CREATE INDEX IF NOT EXISTS "group_vendor_rejection_refunds_vendor_order_id_status_idx"
+  ON "group_vendor_rejection_refunds" ("vendor_order_id", "status");
+CREATE INDEX IF NOT EXISTS "group_vendor_rejection_refunds_group_contribution_id_idx"
+  ON "group_vendor_rejection_refunds" ("group_contribution_id");

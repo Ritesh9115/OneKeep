@@ -31,11 +31,17 @@ const addGroupCartItemSchema = z.object({
   branchId: uuidSchema,
   quantity: z.union([z.number(), z.string()]).refine((v) => Number(v) > 0, 'Quantity must be positive'),
   expectedVersion: z.number().int().min(1).optional(),
+  idempotencyKey: z.string().trim().min(4).max(120).optional().nullable(),
 });
 
 const updateGroupCartItemSchema = z.object({
   quantity: z.union([z.number(), z.string()]).refine((v) => Number(v) > 0, 'Quantity must be positive'),
   expectedVersion: z.number().int().min(1),
+  idempotencyKey: z.string().trim().min(4).max(120).optional().nullable(),
+});
+
+const removeGroupCartItemSchema = z.object({
+  expectedVersion: z.coerce.number().int().min(1),
 });
 
 const sendGroupMessageSchema = z.object({
@@ -115,6 +121,7 @@ module.exports = {
   removeMemberSchema,
   addGroupCartItemSchema,
   updateGroupCartItemSchema,
+  removeGroupCartItemSchema,
   sendGroupMessageSchema,
   reportGroupContentSchema,
   initiateGroupCheckoutSchema,

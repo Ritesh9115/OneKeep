@@ -11,6 +11,7 @@ const {
   removeMemberSchema,
   addGroupCartItemSchema,
   updateGroupCartItemSchema,
+  removeGroupCartItemSchema,
   sendGroupMessageSchema,
   reportGroupContentSchema,
   initiateGroupCheckoutSchema,
@@ -165,7 +166,11 @@ class GroupCommerceController {
     try {
       this._validateUuid(req.params.groupCartId, 'groupCartId');
       this._validateUuid(req.params.itemId, 'itemId');
-      const data = await this.service.removeCartItem(req.params.groupCartId, req.params.itemId, req.auth.userId);
+      const parsed = removeGroupCartItemSchema.safeParse({
+        expectedVersion: req.body?.expectedVersion ?? req.query?.expectedVersion,
+      });
+      if (!parsed.success) throw new AppError('expectedVersion is required to remove cart item', 422, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      const data = await this.service.removeCartItem(req.params.groupCartId, req.params.itemId, parsed.data, req.auth.userId);
       return res.status(200).json(formatSuccessResponse(data, req.id));
     } catch (err) {
       next(err);
