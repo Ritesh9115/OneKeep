@@ -45,8 +45,45 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'package-lock.json'
 
+      - name: Print Node/npm environment diagnostics
+        run: |
+          node --version
+          npm --version
+          npm config get registry
+          npm config get install-strategy
+          npm config get legacy-peer-deps
+          npm config get package-lock
+          node -e "console.log('lockfileVersion:', require('./package-lock.json').lockfileVersion)"
+          pwd
+          ls -la package.json package-lock.json
+
       - name: Install dependencies (npm ci)
-        run: npm ci
+        shell: bash
+        run: |
+          set -o pipefail
+          npm ci 2>&1 | tee /tmp/npm-ci.log
+
+      - name: Print npm failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          echo "=== FIRST 80 LINES OF npm ci OUTPUT ==="
+          head -n 80 /tmp/npm-ci.log || true
+          echo "=== npm error LINES ==="
+          grep -n "npm error" /tmp/npm-ci.log | head -n 40 || true
+          echo "=== npm DEBUG LOG (ERROR/WARN TAIL) ==="
+          for f in /home/runner/.npm/_logs/*-debug-*.log; do
+            echo "--- $f ---"
+            grep -n -E "error|warn|Invalid|Missing|Unsupported|EUSAGE|ERESOLVE" "$f" | head -n 60 || true
+          done
+
+      - name: Upload npm debug logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.job }}-npm-debug-logs-node-${{ matrix.node-version }}
+          path: /home/runner/.npm/_logs
+          if-no-files-found: ignore
 
       - name: Generate Prisma Client
         run: npm run prisma:generate
@@ -104,8 +141,45 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'package-lock.json'
 
+      - name: Print Node/npm environment diagnostics
+        run: |
+          node --version
+          npm --version
+          npm config get registry
+          npm config get install-strategy
+          npm config get legacy-peer-deps
+          npm config get package-lock
+          node -e "console.log('lockfileVersion:', require('./package-lock.json').lockfileVersion)"
+          pwd
+          ls -la package.json package-lock.json
+
       - name: Install dependencies (npm ci)
-        run: npm ci
+        shell: bash
+        run: |
+          set -o pipefail
+          npm ci 2>&1 | tee /tmp/npm-ci.log
+
+      - name: Print npm failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          echo "=== FIRST 80 LINES OF npm ci OUTPUT ==="
+          head -n 80 /tmp/npm-ci.log || true
+          echo "=== npm error LINES ==="
+          grep -n "npm error" /tmp/npm-ci.log | head -n 40 || true
+          echo "=== npm DEBUG LOG (ERROR/WARN TAIL) ==="
+          for f in /home/runner/.npm/_logs/*-debug-*.log; do
+            echo "--- $f ---"
+            grep -n -E "error|warn|Invalid|Missing|Unsupported|EUSAGE|ERESOLVE" "$f" | head -n 60 || true
+          done
+
+      - name: Upload npm debug logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.job }}-npm-debug-logs-node-${{ matrix.node-version }}
+          path: /home/runner/.npm/_logs
+          if-no-files-found: ignore
 
       - name: Test Shop Application (shop.wynkie.in)
         run: npm run test:shop
