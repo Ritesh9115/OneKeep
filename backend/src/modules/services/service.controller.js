@@ -22,6 +22,8 @@ class ServiceController {
     this.serviceBookingService = serviceBookingService || new ServiceBookingService();
 
     this.createOffering = this.createOffering.bind(this);
+    this.listOfferings = this.listOfferings.bind(this);
+    this.updateOffering = this.updateOffering.bind(this);
     this.getOffering = this.getOffering.bind(this);
     this.createSlot = this.createSlot.bind(this);
     this.getAvailability = this.getAvailability.bind(this);
@@ -275,6 +277,38 @@ class ServiceController {
       );
 
       return res.status(200).json(formatSuccessResponse(accepted, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async listOfferings(req, res, next) {
+    try {
+      const result = await this.serviceBookingService.listServiceOfferings({
+        vendorId: req.query.vendorId || null,
+        branchId: req.query.branchId || null,
+        categoryId: req.query.categoryId || null,
+        limit: req.query.limit || 30,
+        offset: req.query.offset || 0,
+      });
+      return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async updateOffering(req, res, next) {
+    try {
+      const paramCheck = uuidSchema.safeParse(req.params.id);
+      if (!paramCheck.success) {
+        throw new AppError('Invalid offering ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const updated = await this.serviceBookingService.updateServiceOffering(
+        req.params.id,
+        req.body || {},
+        this._buildUserContext(req)
+      );
+      return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
       next(err);
     }

@@ -10,6 +10,7 @@ const {
   requireVendorScope,
   requireVendorRole,
   requireBranchScope,
+  requireVerticalCapability,
 } = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
@@ -24,6 +25,7 @@ const requireRestaurantManage = [
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...MANAGEMENT_ROLES),
+  requireVerticalCapability('FOOD_BEVERAGE'),
 ];
 
 const requireRestaurantStaff = [
@@ -31,6 +33,7 @@ const requireRestaurantStaff = [
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...STAFF_ROLES),
+  requireVerticalCapability('FOOD_BEVERAGE'),
 ];
 
 // 1. Digital Menu Management
@@ -42,6 +45,12 @@ router.post(
 );
 router.get('/menus', generalRateLimiter, controller.listMenus);
 router.get('/menus/:id', generalRateLimiter, controller.getMenu);
+router.patch(
+  '/menus/:id/status',
+  ...requireRestaurantManage,
+  sensitiveActionRateLimiter,
+  controller.updateMenuStatus
+);
 
 // 2. Menu Item Management & Instant 86ing
 router.post(

@@ -261,6 +261,25 @@ class RestaurantService {
   }
 
   /**
+   * Pause or resume a branch menu (Phase 3C).
+   */
+  async updateMenuStatus(menuId, isActive) {
+    if (!menuId || typeof isActive !== 'boolean') {
+      throw new AppError('menuId and boolean isActive are required', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    const existing = await this.prisma.restaurantMenu.findUnique({ where: { id: menuId } });
+    if (!existing) {
+      throw new AppError(`Menu ${menuId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    const updated = await this.prisma.restaurantMenu.update({
+      where: { id: menuId },
+      data: { isActive },
+    });
+    await this._invalidateBranchMenusCache(existing.branchId);
+    return updated;
+  }
+
+  /**
    * Update KOT preparation status.
    * When all KOTs for a suborder reach READY_FOR_HANDOVER, seamlessly transitions
    * the VendorOrder to READY_FOR_PICKUP to unlock Part 8 delivery instructions!

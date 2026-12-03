@@ -1,0 +1,42 @@
+import { apiRequest } from './apiClient';
+
+export const adminGovernanceService = {
+  async listCapabilities(status = '') {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const res = await apiRequest(`/vendors/admin/capabilities${qs}`);
+    return res?.data || res;
+  },
+
+  async adjudicateCapability(capabilityId, { status, rejectionReason = null }) {
+    const res = await apiRequest(`/vendors/admin/capabilities/${capabilityId}`, {
+      method: 'PATCH',
+      body: { status, rejectionReason },
+    });
+    return res?.data || res;
+  },
+
+  async listCoupons(params = {}) {
+    const search = new URLSearchParams();
+    if (params.status) search.set('status', params.status);
+    if (params.fundingSource) search.set('fundingSource', params.fundingSource);
+    const qs = search.toString() ? `?${search.toString()}` : '';
+    const res = await apiRequest(`/coupons/admin/campaigns${qs}`);
+    return res?.data || res;
+  },
+
+  async createPlatformCoupon(payload) {
+    const res = await apiRequest('/coupons/admin/campaigns', {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
+
+  async updateCouponStatus(campaignId, status) {
+    const res = await apiRequest(`/coupons/admin/campaigns/${campaignId}/status`, {
+      method: 'PATCH',
+      body: { status },
+    });
+    return res?.data || res;
+  },
+};

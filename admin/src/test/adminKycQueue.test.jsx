@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KycQueuePage } from '../pages/KycQueuePage';
 import { adminKycService } from '../services/api/adminKycService';
@@ -32,7 +33,9 @@ describe('Admin KYC Queue & Approval Enforcement', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <KycQueuePage />
+        <MemoryRouter>
+          <KycQueuePage />
+        </MemoryRouter>
       </QueryClientProvider>
     );
     expect(screen.getByText('CORE_ADMIN Access Required')).toBeInTheDocument();
@@ -77,7 +80,9 @@ describe('Admin KYC Queue & Approval Enforcement', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
-        <KycQueuePage />
+        <MemoryRouter>
+          <KycQueuePage />
+        </MemoryRouter>
       </QueryClientProvider>
     );
 

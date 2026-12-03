@@ -9,6 +9,7 @@ const {
   requireActiveUser,
   requireVendorScope,
   requireVendorRole,
+  requireVerticalCapability,
 } = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
@@ -18,13 +19,16 @@ const controller = new RentalController();
 const VENDOR_STAFF_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF'];
 const MANAGEMENT_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER'];
 
-// 1. Rental Offering Management
+// 1. Rental Offering Management & Discovery
+router.get('/offerings', generalRateLimiter, controller.listOfferings);
+
 router.post(
   '/offerings',
   authenticate,
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...MANAGEMENT_ROLES),
+  requireVerticalCapability('RENTAL'),
   sensitiveActionRateLimiter,
   controller.createOffering
 );
@@ -38,6 +42,7 @@ router.post(
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...MANAGEMENT_ROLES),
+  requireVerticalCapability('RENTAL'),
   sensitiveActionRateLimiter,
   controller.registerAsset
 );
@@ -62,6 +67,17 @@ router.get(
   controller.listBookings
 );
 
+router.patch(
+  '/bookings/:id/status',
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...VENDOR_STAFF_ROLES),
+  requireVerticalCapability('RENTAL'),
+  sensitiveActionRateLimiter,
+  controller.updateBookingStatus
+);
+
 // 5. Pre-Handover & Post-Return Inspections
 router.post(
   '/bookings/:id/inspections',
@@ -69,6 +85,7 @@ router.post(
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...VENDOR_STAFF_ROLES),
+  requireVerticalCapability('RENTAL'),
   sensitiveActionRateLimiter,
   controller.recordInspection
 );
@@ -80,6 +97,7 @@ router.post(
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...MANAGEMENT_ROLES),
+  requireVerticalCapability('RENTAL'),
   sensitiveActionRateLimiter,
   controller.settleDeposit
 );

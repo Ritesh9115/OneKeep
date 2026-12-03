@@ -18,6 +18,10 @@ import { CatalogPage } from './pages/CatalogPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { FinancePage } from './pages/FinancePage';
+import { CouponsPage } from './pages/CouponsPage';
+import { FoodMenuPage } from './pages/FoodMenuPage';
+import { ServicesPage } from './pages/ServicesPage';
+import { RentalsPage } from './pages/RentalsPage';
 
 export function AppRoutes({ theme, toggleTheme }) {
   const wrapProtected = (element) => (
@@ -45,6 +49,10 @@ export function AppRoutes({ theme, toggleTheme }) {
       <Route path="/inventory" element={wrapProtected(<InventoryPage />)} />
       <Route path="/orders" element={wrapProtected(<OrdersPage />)} />
       <Route path="/finance" element={wrapProtected(<FinancePage />)} />
+      <Route path="/coupons" element={wrapProtected(<CouponsPage />)} />
+      <Route path="/food-menu" element={wrapProtected(<FoodMenuPage />)} />
+      <Route path="/services" element={wrapProtected(<ServicesPage />)} />
+      <Route path="/rentals" element={wrapProtected(<RentalsPage />)} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

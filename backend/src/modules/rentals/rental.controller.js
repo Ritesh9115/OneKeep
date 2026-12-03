@@ -22,11 +22,13 @@ class RentalController {
     this.rentalService = rentalService || new RentalService();
 
     this.createOffering = this.createOffering.bind(this);
+    this.listOfferings = this.listOfferings.bind(this);
     this.getOffering = this.getOffering.bind(this);
     this.registerAsset = this.registerAsset.bind(this);
     this.getAvailability = this.getAvailability.bind(this);
     this.createBooking = this.createBooking.bind(this);
     this.listBookings = this.listBookings.bind(this);
+    this.updateBookingStatus = this.updateBookingStatus.bind(this);
     this.recordInspection = this.recordInspection.bind(this);
     this.settleDeposit = this.settleDeposit.bind(this);
   }
@@ -257,6 +259,37 @@ class RentalController {
       );
 
       return res.status(200).json(formatSuccessResponse(settled, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async listOfferings(req, res, next) {
+    try {
+      const result = await this.rentalService.listRentalOfferings({
+        vendorId: req.query.vendorId || null,
+        branchId: req.query.branchId || null,
+        limit: req.query.limit || 30,
+        offset: req.query.offset || 0,
+      });
+      return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async updateBookingStatus(req, res, next) {
+    try {
+      const paramCheck = uuidSchema.safeParse(req.params.id);
+      if (!paramCheck.success) {
+        throw new AppError('Invalid booking ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const updated = await this.rentalService.updateRentalBookingStatus(
+        req.params.id,
+        req.body || {},
+        this._buildUserContext(req)
+      );
+      return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
       next(err);
     }

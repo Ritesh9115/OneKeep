@@ -486,14 +486,36 @@ model Vendor {
   kitchenOrderTickets KitchenOrderTicket[]
 
   // Phase 6 Relations
-  blockedByUsers       UserBlock[]          @relation("VendorBlockedByUsers")
+  blockedByUsers       UserBlock[]                @relation("VendorBlockedByUsers")
   couponCampaigns      CouponCampaign[]
   advertisingInquiries AdvertisingInquiry[]
+  verticalCapabilities VendorVerticalCapability[]
 
   @@index([status])
   @@index([businessType])
   @@index([primaryContactPhone])
   @@map("vendors")
+}
+
+model VendorVerticalCapability {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  vendorId         String    @map("vendor_id") @db.Uuid
+  vertical         String    @map("vertical") @db.VarChar(50)
+  status           String    @default("PENDING_REVIEW") @map("status") @db.VarChar(30)
+  branchIdsJson    Json      @default("[]") @map("branch_ids_json") @db.JsonB
+  approvedByUserId String?   @map("approved_by_user_id") @db.Uuid
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(6)
+  rejectionReason  String?   @map("rejection_reason") @db.Text
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([vendorId, vertical])
+  @@index([vendorId, status])
+  @@index([vertical, status])
+  @@map("vendor_vertical_capabilities")
 }
 
 model VendorBranch {

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, Save, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
 import { vendorService } from '../services/api/vendorService';
+import { verticalService } from '../services/api/verticalService';
 import { getBusinessTypeMeta } from '../constants/businessTypes';
 import { StatusBadge } from '../components/ui/StatusBadge';
 
@@ -24,6 +25,12 @@ export function StoreSettingsPage() {
   const vendorQuery = useQuery({
     queryKey: ['vendor-detail', activeVendorId],
     queryFn: ({ signal }) => vendorService.getVendor(activeVendorId, { signal }),
+    enabled: Boolean(activeVendorId),
+  });
+
+  const capabilitiesQuery = useQuery({
+    queryKey: ['vendor-capabilities', activeVendorId],
+    queryFn: () => verticalService.getCapabilities(activeVendorId),
     enabled: Boolean(activeVendorId),
   });
 
@@ -204,6 +211,42 @@ export function StoreSettingsPage() {
           </button>
         </div>
       </form>
+
+      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4">
+        <div>
+          <h2 className="text-base font-bold">Multi-Vertical Capabilities</h2>
+          <p className="text-xs text-[var(--text-muted)]">
+            Request additional verticals (Food & Beverage, Services, Rentals). New verticals require Admin approval before activation.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {(capabilitiesQuery.data?.capabilities || []).map((cap) => (
+            <div
+              key={cap.vertical}
+              className="p-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] flex items-center justify-between gap-2"
+            >
+              <div>
+                <p className="text-xs font-bold">{cap.vertical}</p>
+                <p className="text-[11px] text-[var(--text-muted)]">{cap.status}</p>
+              </div>
+              {cap.status === 'NOT_ENABLED' || cap.status === 'REJECTED' ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await verticalService.requestCapability(activeVendorId, { vertical: cap.vertical });
+                    await queryClient.invalidateQueries({ queryKey: ['vendor-capabilities', activeVendorId] });
+                  }}
+                  className="px-2.5 py-1 rounded-xl bg-[#FF5722] text-white text-[11px] font-bold"
+                >
+                  Request
+                </button>
+              ) : (
+                <StatusBadge status={cap.status} />
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

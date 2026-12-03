@@ -33,6 +33,7 @@ const MessagesPage = React.lazy(() => import('./features/messaging/MessagesPage'
 const ProfilePage = React.lazy(() => import('./features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage || m.default })));
 const ProductDetailPage = React.lazy(() => import('./features/products/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage || m.default })));
 const ShopDetailPage = React.lazy(() => import('./features/shops/ShopDetailPage').then((m) => ({ default: m.ShopDetailPage || m.default })));
+const VerticalMarketplacePage = React.lazy(() => import('./features/verticals/VerticalMarketplacePage').then((m) => ({ default: m.VerticalMarketplacePage || m.default })));
 const SettingsPage = React.lazy(() => import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage || m.default })));
 const SecuritySettingsPage = React.lazy(() => import('./features/settings/SecuritySettingsPage').then((m) => ({ default: m.SecuritySettingsPage || m.default })));
 
@@ -122,6 +123,14 @@ function AppLayout() {
                 element={
                   <ProtectedRoute>
                     <DiscoveryPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/verticals"
+                element={
+                  <ProtectedRoute>
+                    <VerticalMarketplacePage />
                   </ProtectedRoute>
                 }
               />

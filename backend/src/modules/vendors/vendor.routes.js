@@ -31,6 +31,10 @@ router.post('/onboard', authenticate, requireActiveUser, sensitiveActionRateLimi
 router.get('/admin/applications', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, controller.listAdminApplications);
 router.get('/admin/applications/:vendorId', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, controller.getAdminApplication);
 
+// 1c. CORE_ADMIN Multi-Vertical Capability Governance (AAL2 MFA enforced)
+router.get('/admin/capabilities', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, controller.listAdminCapabilities);
+router.patch('/admin/capabilities/:capabilityId', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.adjudicateCapability);
+
 // 2. Accept Staff Invitation (Any authenticated user with token)
 router.post('/staff/accept-invite', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.acceptInvite);
 
@@ -109,6 +113,25 @@ router.get(
   requireVendorScope('vendorId'),
   requireVendorRole('VENDOR_OWNER', 'VENDOR_MANAGER'),
   controller.listStaff
+);
+
+// 11. Multi-Vertical Vendor Capabilities (Phase 3B)
+router.get(
+  '/:vendorId/capabilities',
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId'),
+  controller.listCapabilities
+);
+
+router.post(
+  '/:vendorId/capabilities',
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId'),
+  requireVendorRole('VENDOR_OWNER', 'VENDOR_MANAGER'),
+  sensitiveActionRateLimiter,
+  controller.requestCapability
 );
 
 module.exports = router;

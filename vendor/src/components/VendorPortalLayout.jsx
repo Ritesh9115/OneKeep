@@ -20,6 +20,10 @@ import {
   Boxes,
   ShoppingBag,
   IndianRupee,
+  Ticket,
+  UtensilsCrossed,
+  CalendarClock,
+  KeyRound,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { useAuth } from '../context/AuthContext';
@@ -51,6 +55,10 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
     { to: '/catalog', label: 'Catalog', icon: Package, disabled: !activeVendorId },
     { to: '/inventory', label: 'Inventory', icon: Boxes, disabled: !activeVendorId },
     { to: '/finance', label: 'Finance', icon: IndianRupee, disabled: !activeVendorId },
+    { to: '/coupons', label: 'Coupons', icon: Ticket, disabled: !activeVendorId },
+    { to: '/food-menu', label: 'Food & Menus', icon: UtensilsCrossed, disabled: !activeVendorId },
+    { to: '/services', label: 'Services', icon: CalendarClock, disabled: !activeVendorId },
+    { to: '/rentals', label: 'Rentals', icon: KeyRound, disabled: !activeVendorId },
     {
       to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}` : '/onboarding',
       label: 'Onboarding',

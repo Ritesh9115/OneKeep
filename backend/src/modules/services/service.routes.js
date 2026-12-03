@@ -9,6 +9,7 @@ const {
   requireActiveUser,
   requireVendorScope,
   requireVendorRole,
+  requireVerticalCapability,
 } = require('../../middleware/auth/authorize');
 const { sensitiveActionRateLimiter, generalRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
@@ -18,15 +19,29 @@ const controller = new ServiceController();
 const VENDOR_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER', 'VENDOR_STAFF'];
 const MANAGEMENT_ROLES = ['VENDOR_OWNER', 'VENDOR_MANAGER'];
 
-// 1. Service Offering Management
+// 1. Service Offering Management & Discovery
+router.get('/offerings', generalRateLimiter, controller.listOfferings);
+
 router.post(
   '/offerings',
   authenticate,
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...MANAGEMENT_ROLES),
+  requireVerticalCapability('SERVICE'),
   sensitiveActionRateLimiter,
   controller.createOffering
+);
+
+router.patch(
+  '/offerings/:id',
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
+  requireVendorRole(...MANAGEMENT_ROLES),
+  requireVerticalCapability('SERVICE'),
+  sensitiveActionRateLimiter,
+  controller.updateOffering
 );
 
 router.get('/offerings/:id', generalRateLimiter, controller.getOffering);
@@ -41,6 +56,7 @@ router.post(
   requireActiveUser,
   requireVendorScope('vendorId', { allowImplicitSingleVendor: true }),
   requireVendorRole(...MANAGEMENT_ROLES),
+  requireVerticalCapability('SERVICE'),
   sensitiveActionRateLimiter,
   controller.createSlot
 );

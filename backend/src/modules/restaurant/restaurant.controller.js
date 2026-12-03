@@ -28,6 +28,7 @@ class RestaurantController {
 
     this.createMenu = this.createMenu.bind(this);
     this.listMenus = this.listMenus.bind(this);
+    this.updateMenuStatus = this.updateMenuStatus.bind(this);
     this.getMenu = this.getMenu.bind(this);
     this.addMenuItem = this.addMenuItem.bind(this);
     this.updateItemAvailability = this.updateItemAvailability.bind(this);
@@ -426,6 +427,27 @@ class RestaurantController {
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * PATCH /api/v1/restaurants/menus/:id/status (Phase 3C)
+   * Pause or resume a branch menu
+   */
+  async updateMenuStatus(req, res, next) {
+    try {
+      const paramCheck = uuidSchema.safeParse(req.params.id);
+      if (!paramCheck.success) {
+        throw new AppError('Invalid menu ID format', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      if (typeof req.body?.isActive !== 'boolean') {
+        throw new AppError('isActive boolean is required', 422, ErrorCodes.VALIDATION_ERROR);
+      }
+      await this._assertEntityOwnership(req, { menuId: req.params.id });
+      const updated = await this.restaurantService.updateMenuStatus(req.params.id, req.body.isActive);
+      return res.status(200).json(formatSuccessResponse(updated, req.id));
     } catch (err) {
       next(err);
     }

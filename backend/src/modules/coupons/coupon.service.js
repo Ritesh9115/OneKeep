@@ -755,6 +755,222 @@ class CouponService {
       minEligibleSubtotalAmount: result.minEligibleSubtotalAmount || null,
     };
   }
+
+  // =========================================================================
+  // VENDOR COUPON MANAGEMENT (Phase 3A — Strict VENDOR Funding Isolation)
+  // =========================================================================
+
+  async listVendorCoupons(vendorId, { status = null, limit = 50, offset = 0 } = {}) {
+    const where = { vendorId, fundingSource: 'VENDOR' };
+    if (status) where.status = String(status).toUpperCase();
+
+    const [items, total] = await Promise.all([
+      this.prisma.couponCampaign.findMany({
+        where,
+        take: Number(limit) || 50,
+        skip: Number(offset) || 0,
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.couponCampaign.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
+  async createVendorCoupon(vendorId, data, actorUserId) {
+    if (data.fundingSource && String(data.fundingSource).toUpperCase() !== 'VENDOR') {
+      throw new AppError(
+        'Vendors cannot create platform-funded coupons; fundingSource must be VENDOR.',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
+    const startsAt = new Date(data.startsAt);
+    const endsAt = new Date(data.endsAt);
+    if (endsAt <= startsAt) {
+      throw new AppError('Coupon endsAt must be after startsAt', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const normalizedCode = String(data.code).trim().toUpperCase();
+    const existing = await this.prisma.couponCampaign.findUnique({ where: { code: normalizedCode } });
+    if (existing) {
+      throw new AppError(`Coupon code ${normalizedCode} already exists`, 409, ErrorCodes.CONFLICT);
+    }
+
+    const campaign = await this.prisma.couponCampaign.create({
+      data: {
+        code: normalizedCode,
+        name: data.name,
+        description: data.description || null,
+        status: data.status || 'ACTIVE',
+        fundingSource: 'VENDOR',
+        distributionMode: 'PROMO_CODE',
+        discountType: data.discountType,
+        fixedAmountPaise: data.discountType === 'FIXED_AMOUNT' ? data.fixedAmountPaise : null,
+        percentageBasisPoints: data.discountType === 'PERCENTAGE' ? data.percentageBasisPoints : null,
+        maxDiscountPaise: data.maxDiscountPaise,
+        minEligibleSubtotalPaise: data.minEligibleSubtotalPaise ?? 0,
+        maxRedemptions: data.maxRedemptions ?? null,
+        perCustomerLimit: data.perCustomerLimit ?? 1,
+        stackWithVendorDiscount: false,
+        eligibilityScopeType: 'EXPLICIT',
+        vendorId,
+        eligibleVendorIds: [vendorId],
+        eligibleCategoryIds: data.eligibleCategoryIds || [],
+        eligibleListingIds: data.eligibleListingIds || [],
+        startsAt,
+        endsAt,
+        createdByUserId: actorUserId || null,
+      },
+    });
+
+    return campaign;
+  }
+
+  async updateVendorCouponStatus(vendorId, campaignId, { status }, actorUserId = null) {
+    const campaign = await this.prisma.couponCampaign.findUnique({ where: { id: campaignId } });
+    if (!campaign) {
+      throw new AppError(`Coupon campaign ${campaignId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (campaign.vendorId !== vendorId || campaign.fundingSource !== 'VENDOR') {
+      throw new AppError('Unauthorized: coupon does not belong to this vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (status === 'SUSPENDED') {
+      throw new AppError('Only platform administrators can suspend a coupon', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    return this.prisma.couponCampaign.update({
+      where: { id: campaignId },
+      data: { status },
+    });
+  }
+
+  async getVendorCouponRedemptions(vendorId, campaignId, { limit = 50, offset = 0 } = {}) {
+    const campaign = await this.prisma.couponCampaign.findUnique({ where: { id: campaignId } });
+    if (!campaign) {
+      throw new AppError(`Coupon campaign ${campaignId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (campaign.vendorId !== vendorId) {
+      throw new AppError('Unauthorized: coupon does not belong to this vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.couponRedemption.findMany({
+        where: { campaignId },
+        take: Number(limit) || 50,
+        skip: Number(offset) || 0,
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.couponRedemption.count({ where: { campaignId } }),
+    ]);
+
+    return {
+      campaign: {
+        id: campaign.id,
+        code: campaign.code,
+        name: campaign.name,
+        status: campaign.status,
+        redemptionCount: campaign.redemptionCount,
+        maxRedemptions: campaign.maxRedemptions,
+      },
+      items,
+      total,
+    };
+  }
+
+  // =========================================================================
+  // ADMIN PLATFORM COUPON & GOVERNANCE (CORE_ADMIN + MFA)
+  // =========================================================================
+
+  async listAdminCoupons({ status = null, fundingSource = null, limit = 50, offset = 0 } = {}) {
+    const where = {};
+    if (status) where.status = String(status).toUpperCase();
+    if (fundingSource) where.fundingSource = String(fundingSource).toUpperCase();
+
+    const [campaigns, total] = await Promise.all([
+      this.prisma.couponCampaign.findMany({
+        where,
+        take: Number(limit) || 50,
+        skip: Number(offset) || 0,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          vendor: { select: { id: true, businessName: true } },
+        },
+      }),
+      this.prisma.couponCampaign.count({ where }),
+    ]);
+
+    const items = campaigns.map((c) => {
+      const ratio = c.maxRedemptions ? c.redemptionCount / c.maxRedemptions : 0;
+      return {
+        ...c,
+        abuseSignals: {
+          highVelocity: c.redemptionCount >= 50,
+          nearExhaustion: Boolean(c.maxRedemptions && ratio >= 0.8),
+          utilizationPercent: c.maxRedemptions ? Math.round(ratio * 100) : null,
+        },
+      };
+    });
+
+    return { items, total };
+  }
+
+  async createAdminPlatformCoupon(data, adminUserId) {
+    const startsAt = new Date(data.startsAt);
+    const endsAt = new Date(data.endsAt);
+    if (endsAt <= startsAt) {
+      throw new AppError('Coupon endsAt must be after startsAt', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const normalizedCode = String(data.code).trim().toUpperCase();
+    const existing = await this.prisma.couponCampaign.findUnique({ where: { code: normalizedCode } });
+    if (existing) {
+      throw new AppError(`Coupon code ${normalizedCode} already exists`, 409, ErrorCodes.CONFLICT);
+    }
+
+    return this.prisma.couponCampaign.create({
+      data: {
+        code: normalizedCode,
+        name: data.name,
+        description: data.description || null,
+        status: data.status || 'ACTIVE',
+        fundingSource: 'ONE_KEEP',
+        distributionMode: 'PROMO_CODE',
+        discountType: data.discountType,
+        fixedAmountPaise: data.discountType === 'FIXED_AMOUNT' ? data.fixedAmountPaise : null,
+        percentageBasisPoints: data.discountType === 'PERCENTAGE' ? data.percentageBasisPoints : null,
+        maxDiscountPaise: data.maxDiscountPaise,
+        minEligibleSubtotalPaise: data.minEligibleSubtotalPaise ?? 0,
+        totalBudgetPaise: data.totalBudgetPaise ?? null,
+        maxRedemptions: data.maxRedemptions ?? null,
+        perCustomerLimit: data.perCustomerLimit ?? 1,
+        stackWithVendorDiscount: false,
+        eligibilityScopeType: 'EXPLICIT',
+        vendorId: null,
+        eligibleVendorIds: data.eligibleVendorIds || [],
+        eligibleCategoryIds: data.eligibleCategoryIds || [],
+        eligibleListingIds: data.eligibleListingIds || [],
+        startsAt,
+        endsAt,
+        createdByUserId: adminUserId,
+        approvedByUserId: adminUserId,
+        approvedAt: new Date(),
+      },
+    });
+  }
+
+  async updateAdminCouponStatus(campaignId, { status }) {
+    const campaign = await this.prisma.couponCampaign.findUnique({ where: { id: campaignId } });
+    if (!campaign) {
+      throw new AppError(`Coupon campaign ${campaignId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    return this.prisma.couponCampaign.update({
+      where: { id: campaignId },
+      data: { status },
+    });
+  }
 }
 
 module.exports = {

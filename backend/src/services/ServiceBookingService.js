@@ -32,6 +32,81 @@ class ServiceBookingService {
   // =========================================================================
 
   /**
+   * List service offerings for discovery or vendor hub (Phase 3D).
+   */
+  async listServiceOfferings({ vendorId = null, branchId = null, categoryId = null, limit = 30, offset = 0 } = {}) {
+    const where = {};
+    if (vendorId || categoryId) {
+      where.listing = {};
+      if (vendorId) where.listing.vendorId = vendorId;
+      if (categoryId) where.listing.categoryId = categoryId;
+    }
+    if (branchId) {
+      where.availabilitySlots = { some: { branchId, isActive: true } };
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.serviceOffering.findMany({
+        where,
+        take: Number(limit) || 30,
+        skip: Number(offset) || 0,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          listing: {
+            select: {
+              id: true,
+              vendorId: true,
+              title: true,
+              description: true,
+              listingStatus: true,
+              categoryId: true,
+              variants: {
+                where: { isActive: true },
+                take: 3,
+                select: { id: true, variantTitle: true, sellingPrice: true, mrp: true },
+              },
+            },
+          },
+          availabilitySlots: {
+            where: { isActive: true },
+            select: { id: true, branchId: true, dayOfWeek: true, startTime: true, endTime: true, maxConcurrentBookings: true },
+          },
+        },
+      }),
+      this.prisma.serviceOffering.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
+  /**
+   * Update service offering metadata/duration/pricing (Phase 3D).
+   */
+  async updateServiceOffering(offeringId, data, userContext = {}) {
+    const offering = await this.serviceBookingRepo.getServiceOfferingById(offeringId);
+    if (!offering) {
+      throw new AppError(`Service offering ${offeringId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (userContext.vendorId && offering.listing?.vendorId !== userContext.vendorId) {
+      throw new AppError('Unauthorized: cannot update another vendor service offering', 403, ErrorCodes.FORBIDDEN);
+    }
+    const updateData = {};
+    if (data.durationMinutes !== undefined) updateData.durationMinutes = Number(data.durationMinutes);
+    if (data.pricingModel !== undefined) updateData.pricingModel = data.pricingModel;
+    if (data.bufferMinutes !== undefined) updateData.bufferMinutes = Number(data.bufferMinutes);
+    if (data.serviceRadiusKm !== undefined) updateData.serviceRadiusKm = data.serviceRadiusKm;
+    if (data.isHomeService !== undefined) updateData.isHomeService = Boolean(data.isHomeService);
+    if (data.isBranchService !== undefined) updateData.isBranchService = Boolean(data.isBranchService);
+
+    const updated = await this.prisma.serviceOffering.update({
+      where: { id: offeringId },
+      data: updateData,
+    });
+    await this._invalidateOfferingCache(offeringId);
+    return updated;
+  }
+
+  /**
    * Create or extend an existing vendor listing with a service offering.
    */
   async createServiceOffering(data, userContext = {}) {

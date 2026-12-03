@@ -4,13 +4,15 @@
 // =========================================================================
 
 const VendorService = require('./vendor.service');
+const VendorCapabilityService = require('../../services/VendorCapabilityService');
 
 class VendorController {
   /**
    * @param {VendorService} [vendorService]
    */
-  constructor(vendorService = null) {
+  constructor(vendorService = null, capabilityService = null) {
     this.service = vendorService || new VendorService();
+    this.capabilityService = capabilityService || new VendorCapabilityService();
     this.onboard = this.onboard.bind(this);
     this.listMyApplications = this.listMyApplications.bind(this);
     this.listAdminApplications = this.listAdminApplications.bind(this);
@@ -28,6 +30,10 @@ class VendorController {
     this.revokeInvite = this.revokeInvite.bind(this);
     this.removeStaff = this.removeStaff.bind(this);
     this.listStaff = this.listStaff.bind(this);
+    this.listCapabilities = this.listCapabilities.bind(this);
+    this.requestCapability = this.requestCapability.bind(this);
+    this.listAdminCapabilities = this.listAdminCapabilities.bind(this);
+    this.adjudicateCapability = this.adjudicateCapability.bind(this);
   }
 
   async onboard(req, res, next) {
@@ -266,6 +272,57 @@ class VendorController {
     try {
       const staff = await this.service.listStaff(req.params.vendorId);
       return res.status(200).json({ status: 'success', data: staff });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listCapabilities(req, res, next) {
+    try {
+      const result = await this.capabilityService.listVendorCapabilities(req.params.vendorId);
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async requestCapability(req, res, next) {
+    try {
+      const { vertical, branchIds } = req.body || {};
+      const result = await this.capabilityService.requestVerticalCapability(
+        req.params.vendorId,
+        { vertical, branchIds },
+        req.auth?.userId
+      );
+      return res.status(202).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listAdminCapabilities(req, res, next) {
+    try {
+      const result = await this.capabilityService.listAdminCapabilities({
+        status: req.query.status || null,
+        vertical: req.query.vertical || null,
+        limit: req.query.limit || 50,
+        offset: req.query.offset || 0,
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async adjudicateCapability(req, res, next) {
+    try {
+      const { status, rejectionReason } = req.body || {};
+      const result = await this.capabilityService.adjudicateCapability(req.params.capabilityId, {
+        status,
+        rejectionReason,
+        adminUserId: req.auth?.userId,
+      });
+      return res.status(200).json({ status: 'success', data: result });
     } catch (err) {
       return next(err);
     }

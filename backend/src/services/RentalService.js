@@ -37,6 +37,128 @@ class RentalService {
   // =========================================================================
 
   /**
+   * List rental offerings for discovery or vendor hub (Phase 3E).
+   */
+  async listRentalOfferings({ vendorId = null, branchId = null, limit = 30, offset = 0 } = {}) {
+    const where = {};
+    if (vendorId) {
+      where.listing = { vendorId };
+    }
+    if (branchId) {
+      where.assets = { some: { branchId } };
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.rentalOffering.findMany({
+        where,
+        take: Number(limit) || 30,
+        skip: Number(offset) || 0,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          listing: {
+            select: {
+              id: true,
+              vendorId: true,
+              title: true,
+              description: true,
+              listingStatus: true,
+              categoryId: true,
+            },
+          },
+          assets: {
+            select: {
+              id: true,
+              branchId: true,
+              assetTag: true,
+              assetName: true,
+              assetCondition: true,
+              status: true,
+            },
+          },
+        },
+      }),
+      this.prisma.rentalOffering.count({ where }),
+    ]);
+
+    return { items, total };
+  }
+
+  /**
+   * Transition rental booking lifecycle: CONFIRMED -> ACTIVE_RENTAL (dispatch/handover) -> RETURNED / CANCELLED.
+   * Updates RentalAsset status atomically and records audit event.
+   */
+  async updateRentalBookingStatus(bookingId, { status, notes = null }, userContext = {}) {
+    const allowedTransitions = {
+      PENDING: ['CONFIRMED', 'CANCELLED'],
+      CONFIRMED: ['ACTIVE_RENTAL', 'CANCELLED'],
+      ACTIVE_RENTAL: ['RETURNED'],
+    };
+
+    const nextStatus = String(status || '').toUpperCase();
+    const booking = await this.prisma.rentalBooking.findUnique({
+      where: { id: bookingId },
+      include: { asset: true },
+    });
+    if (!booking) {
+      throw new AppError(`Rental booking ${bookingId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (userContext.vendorId && booking.vendorId !== userContext.vendorId) {
+      throw new AppError('Unauthorized: rental booking belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const allowedNext = allowedTransitions[String(booking.bookingStatus || '').toUpperCase()] || [];
+    if (!allowedNext.includes(nextStatus)) {
+      throw new AppError(
+        `Invalid rental booking transition from ${booking.bookingStatus} to ${nextStatus}`,
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const b = await tx.rentalBooking.update({
+        where: { id: bookingId },
+        data: { bookingStatus: nextStatus },
+      });
+
+      if (booking.assetId) {
+        const assetStatus =
+          nextStatus === 'ACTIVE_RENTAL'
+            ? 'RENTED'
+            : nextStatus === 'RETURNED' || nextStatus === 'CANCELLED'
+            ? 'AVAILABLE'
+            : null;
+        if (assetStatus) {
+          await tx.rentalAsset.update({
+            where: { id: booking.assetId },
+            data: { status: assetStatus },
+          });
+        }
+      }
+
+      if (typeof tx.auditLog?.create === 'function') {
+        await tx.auditLog
+          .create({
+            data: {
+              actorUserId: userContext.userId || null,
+              action: `RENTAL_BOOKING_${nextStatus}`,
+              entityType: 'RentalBooking',
+              entityId: bookingId,
+              oldValuesJson: { bookingStatus: booking.bookingStatus },
+              newValuesJson: { bookingStatus: nextStatus, notes },
+            },
+          })
+          .catch(() => {});
+      }
+
+      return b;
+    });
+
+    await this._invalidateOfferingCache(booking.rentalOfferingId);
+    return updated;
+  }
+
+  /**
    * Create or extend an existing vendor listing with a rental offering.
    */
   async createRentalOffering(data, userContext = {}) {

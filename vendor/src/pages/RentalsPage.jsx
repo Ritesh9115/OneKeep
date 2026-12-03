@@ -1,0 +1,199 @@
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { KeyRound, Plus } from 'lucide-react';
+import { useVendor } from '../context/VendorContext';
+import { verticalService } from '../services/api/verticalService';
+import { StatusBadge } from '../components/ui/StatusBadge';
+
+export function RentalsPage() {
+  const { activeVendorId, activeBranchId, availableBranches } = useVendor();
+  const effectiveBranchId = activeBranchId || availableBranches?.[0]?.id || '';
+  const queryClient = useQueryClient();
+
+  const [error, setError] = useState('');
+  const [offeringForm, setOfferingForm] = useState({ listingId: '', billingCycle: 'DAILY', ratePerCycle: '500.00' });
+  const [assetForm, setAssetForm] = useState({ offeringId: '', assetTag: '', assetName: '', assetCondition: 'EXCELLENT' });
+
+  const { data: offeringsData } = useQuery({
+    queryKey: ['vendor-rental-offerings', activeVendorId],
+    enabled: Boolean(activeVendorId),
+    queryFn: () => verticalService.listRentalOfferings(activeVendorId),
+  });
+
+  const { data: bookingsData } = useQuery({
+    queryKey: ['vendor-rental-bookings', activeVendorId],
+    enabled: Boolean(activeVendorId),
+    queryFn: () => verticalService.listRentalBookings(activeVendorId),
+  });
+
+  const offerings = offeringsData?.items || [];
+  const bookings = Array.isArray(bookingsData) ? bookingsData : bookingsData?.bookings || bookingsData?.items || [];
+
+  const handleCreateOffering = async (e) => {
+    e.preventDefault();
+    setError('');
+    try {
+      await verticalService.createRentalOffering(activeVendorId, {
+        listingId: offeringForm.listingId.trim(),
+        billingCycle: offeringForm.billingCycle,
+        ratePerCycle: offeringForm.ratePerCycle,
+      });
+      setOfferingForm((p) => ({ ...p, listingId: '' }));
+      await queryClient.invalidateQueries({ queryKey: ['vendor-rental-offerings', activeVendorId] });
+    } catch (err) {
+      setError(err?.message || 'Unable to create rental offering.');
+    }
+  };
+
+  const handleRegisterAsset = async (e) => {
+    e.preventDefault();
+    setError('');
+    try {
+      await verticalService.registerRentalAsset(activeVendorId, assetForm.offeringId, {
+        branchId: effectiveBranchId,
+        assetTag: assetForm.assetTag.trim(),
+        assetName: assetForm.assetName.trim(),
+        assetCondition: assetForm.assetCondition,
+      });
+      setAssetForm((p) => ({ ...p, assetTag: '', assetName: '' }));
+      await queryClient.invalidateQueries({ queryKey: ['vendor-rental-offerings', activeVendorId] });
+    } catch (err) {
+      setError(err?.message || 'Unable to register rental asset.');
+    }
+  };
+
+  const handleBookingTransition = async (bookingId, status) => {
+    setError('');
+    try {
+      await verticalService.updateRentalBookingStatus(activeVendorId, bookingId, status);
+      await queryClient.invalidateQueries({ queryKey: ['vendor-rental-bookings', activeVendorId] });
+    } catch (err) {
+      setError(err?.message || 'Unable to update rental booking status.');
+    }
+  };
+
+  if (!activeVendorId) {
+    return <div className="p-6 text-sm text-[var(--text-muted)]">Select an active store to manage Rentals.</div>;
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-black flex items-center gap-2">
+          <KeyRound className="w-5 h-5 text-[#FF5722]" /> Rental Catalog & Serialized Assets
+        </h1>
+        <p className="text-xs text-[var(--text-muted)]">
+          Manage rentable units, branch asset allocation, handover dispatch, returns, and inspections.
+        </p>
+      </div>
+
+      {error && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600">{error}</div>}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <form onSubmit={handleCreateOffering} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3">
+          <h2 className="text-sm font-bold flex items-center gap-1.5">
+            <Plus className="w-4 h-4 text-[#FF5722]" /> Create Rental Offering
+          </h2>
+          <input
+            required
+            placeholder="Listing UUID"
+            value={offeringForm.listingId}
+            onChange={(e) => setOfferingForm({ ...offeringForm, listingId: e.target.value })}
+            className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={offeringForm.billingCycle}
+              onChange={(e) => setOfferingForm({ ...offeringForm, billingCycle: e.target.value })}
+              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            >
+              <option value="HOURLY">HOURLY</option>
+              <option value="DAILY">DAILY</option>
+              <option value="WEEKLY">WEEKLY</option>
+            </select>
+            <input
+              required
+              placeholder="Rate (INR)"
+              value={offeringForm.ratePerCycle}
+              onChange={(e) => setOfferingForm({ ...offeringForm, ratePerCycle: e.target.value })}
+              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            />
+          </div>
+          <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
+            Save Rental Offering
+          </button>
+        </form>
+
+        <form onSubmit={handleRegisterAsset} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3">
+          <h2 className="text-sm font-bold">Register Physical Rental Asset</h2>
+          <select
+            required
+            value={assetForm.offeringId}
+            onChange={(e) => setAssetForm({ ...assetForm, offeringId: e.target.value })}
+            className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+          >
+            <option value="">Select Rental Offering...</option>
+            {offerings.map((o) => (
+              <option key={o.id} value={o.id}>{o.listing?.title || o.id}</option>
+            ))}
+          </select>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              required
+              placeholder="Asset Tag (e.g. CAM-01)"
+              value={assetForm.assetTag}
+              onChange={(e) => setAssetForm({ ...assetForm, assetTag: e.target.value })}
+              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            />
+            <input
+              required
+              placeholder="Unit Name"
+              value={assetForm.assetName}
+              onChange={(e) => setAssetForm({ ...assetForm, assetName: e.target.value })}
+              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            />
+          </div>
+          <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
+            Register Asset
+          </button>
+        </form>
+      </div>
+
+      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+        <h2 className="text-sm font-bold">Rental Reservations & Handovers</h2>
+        {bookings.length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">No rental reservations yet.</p>
+        ) : (
+          bookings.map((b) => (
+            <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs">
+              <div>
+                <span className="font-bold">{b.bookingNumber || b.id}</span>
+                <span className="ml-2"><StatusBadge status={b.bookingStatus} /></span>
+              </div>
+              <div className="flex gap-2">
+                {b.bookingStatus === 'CONFIRMED' && (
+                  <button
+                    type="button"
+                    onClick={() => handleBookingTransition(b.id, 'ACTIVE_RENTAL')}
+                    className="px-2.5 py-1 rounded-lg bg-[#FF5722] text-white font-semibold"
+                  >
+                    Handover / Dispatch
+                  </button>
+                )}
+                {b.bookingStatus === 'ACTIVE_RENTAL' && (
+                  <button
+                    type="button"
+                    onClick={() => handleBookingTransition(b.id, 'RETURNED')}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold"
+                  >
+                    Process Return
+                  </button>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import { queryClient } from './lib/queryClient';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { KycQueuePage } from './pages/KycQueuePage';
+import { GovernancePage } from './pages/GovernancePage';
 
 function ProtectedAdminRoute({ children }) {
   const { isAuthenticated, isBootstrapping } = useAdminAuth();
@@ -30,6 +31,14 @@ export function AdminRoutes() {
         element={
           <ProtectedAdminRoute>
             <KycQueuePage />
+          </ProtectedAdminRoute>
+        }
+      />
+      <Route
+        path="/governance"
+        element={
+          <ProtectedAdminRoute>
+            <GovernancePage />
           </ProtectedAdminRoute>
         }
       />

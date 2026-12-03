@@ -545,6 +545,38 @@ function requireDistrictScope(paramName = 'districtCode') {
  * @param {Function} callback
  * @returns {Promise<any>}
  */
+/**
+ * Middleware factory enforcing an approved/active vertical capability for a vendor.
+ * Allows CORE_ADMIN bypass. Checks VendorVerticalCapability + legacy Vendor.businessType.
+ */
+function requireVerticalCapability(vertical, capabilityService = null) {
+  return async (req, res, next) => {
+    try {
+      if (req.auth?.isCoreAdmin) return next();
+
+      const vendorId =
+        req.vendorScopeId ||
+        req.params?.vendorId ||
+        req.body?.vendorId ||
+        req.query?.vendorId ||
+        req.headers?.['x-vendor-id'] ||
+        null;
+
+      if (!vendorId) {
+        return next(new AppError('Vendor context is required for vertical capability verification', 403, ErrorCodes.FORBIDDEN));
+      }
+
+      const branchId = req.params?.branchId || req.body?.branchId || req.query?.branchId || null;
+      const VendorCapabilityService = require('../../services/VendorCapabilityService');
+      const service = capabilityService || new VendorCapabilityService();
+      req.verticalCapability = await service.assertVendorHasVerticalCapability(vendorId, vertical, branchId);
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
 async function withRlsContext(client, context, callback) {
   try {
     await client.query('BEGIN');
@@ -580,6 +612,7 @@ module.exports = {
   requireBranchScope,
   requireDistrictScope,
   requireInternalOrAdmin,
+  requireVerticalCapability,
   withRlsContext,
   resolveVendorContext,
   matchesVendorRole,
