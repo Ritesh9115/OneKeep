@@ -4,6 +4,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { AdminLoginPage } from './pages/AdminLoginPage';
+import { AdminForgotPasswordPage } from './pages/AdminForgotPasswordPage';
+import { AdminResetPasswordPage } from './pages/AdminResetPasswordPage';
 import { KycQueuePage } from './pages/KycQueuePage';
 import { GovernancePage } from './pages/GovernancePage';
 
@@ -26,6 +28,8 @@ export function AdminRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<AdminLoginPage />} />
+      <Route path="/forgot-password" element={<AdminForgotPasswordPage />} />
+      <Route path="/reset-password" element={<AdminResetPasswordPage />} />
       <Route
         path="/kyc"
         element={

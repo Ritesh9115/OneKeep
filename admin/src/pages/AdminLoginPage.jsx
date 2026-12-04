@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { Shield, Lock, Mail, ArrowRight, AlertCircle } from 'lucide-react';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { Logo } from '../components/Logo';
@@ -71,9 +71,14 @@ export function AdminLoginPage() {
           </div>
 
           <div>
-            <label htmlFor="admin-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="admin-password" className="block text-xs font-bold text-[var(--text-muted)]">
+                Password
+              </label>
+              <Link to="/forgot-password" className="text-xs font-bold text-[#FF5722] hover:underline">
+                Forgot Password?
+              </Link>
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-3" />
               <input

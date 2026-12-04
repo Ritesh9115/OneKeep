@@ -8,6 +8,7 @@ import { Logo } from '../../components/common/Logo';
 export const ResetPasswordPage = () => {
   const [searchParams] = useSearchParams();
   const initialEmail = searchParams.get('email') || '';
+  const recoveryLinkToken = searchParams.get('token') || '';
   const initialMode = searchParams.get('mode') === 'recovery';
 
   const [isLinkRecoveryMode, setIsLinkRecoveryMode] = useState(initialMode);
@@ -59,8 +60,8 @@ export const ResetPasswordPage = () => {
   const handleConfirmReset = async (e) => {
     if (e) e.preventDefault();
 
-    if (newPassword.length < 8) {
-      setErrorMessage('New password must be at least 8 characters long');
+    if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setErrorMessage('New password must be at least 8 characters and include uppercase, lowercase, and a number');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -68,7 +69,7 @@ export const ResetPasswordPage = () => {
       return;
     }
 
-    if (!isLinkRecoveryMode && (!email || !otpCode)) {
+    if (!isLinkRecoveryMode && !recoveryLinkToken && (!email || !otpCode)) {
       setErrorMessage('Please enter your email address and 6-digit recovery code');
       return;
     }
@@ -79,7 +80,7 @@ export const ResetPasswordPage = () => {
     try {
       const res = isLinkRecoveryMode
         ? await authService.completeSupabasePasswordRecovery(newPassword)
-        : await authService.confirmPasswordReset(email.trim(), otpCode.trim(), newPassword);
+        : await authService.confirmPasswordReset(email.trim(), otpCode.trim() || null, newPassword, recoveryLinkToken || null);
 
       setSuccessMessage(res.message || 'Password reset successfully! Redirecting to login...');
       setTimeout(() => {
@@ -130,7 +131,7 @@ export const ResetPasswordPage = () => {
         )}
 
         <form onSubmit={handleConfirmReset} className="space-y-3.5">
-          {!isLinkRecoveryMode && (
+          {!isLinkRecoveryMode && !recoveryLinkToken && (
             <>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[var(--text-main)] dark:text-neutral-300 block">

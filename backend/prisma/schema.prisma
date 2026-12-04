@@ -4161,3 +4161,41 @@ model GroupVendorRejectionRefund {
   @@index([groupContributionId])
   @@map("group_vendor_rejection_refunds")
 }
+
+// =========================================================================
+// DOMAIN 21: UNIFIED IDENTITY LIFECYCLE, ACCOUNT MERGE & AUTH AUDIT (PHASE 6A)
+// =========================================================================
+
+model AccountMergeAudit {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  canonicalUserId  String   @map("canonical_user_id") @db.Uuid
+  mergedUserId     String   @map("merged_user_id") @db.Uuid
+  verifiedEmail    String   @map("verified_email") @db.VarChar(255)
+  classification   String   @map("classification") @db.VarChar(60)
+  reassignedTables Json     @default("{}") @map("reassigned_tables") @db.JsonB
+  status           String   @default("COMPLETED") @map("status") @db.VarChar(30)
+  executedByUserId String?  @map("executed_by_user_id") @db.Uuid
+  notes            String?  @map("notes") @db.Text
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([canonicalUserId, mergedUserId])
+  @@index([canonicalUserId, createdAt])
+  @@index([mergedUserId])
+  @@map("account_merge_audits")
+}
+
+model AuthAuditEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  eventType String   @map("event_type") @db.VarChar(60)
+  portal    String   @default("SHOP") @map("portal") @db.VarChar(30)
+  status    String   @default("SUCCESS") @map("status") @db.VarChar(30)
+  ipAddress String?  @map("ip_address") @db.VarChar(64)
+  userAgent String?  @map("user_agent") @db.VarChar(255)
+  metadata  Json     @default("{}") @map("metadata") @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, eventType, createdAt])
+  @@index([eventType, createdAt])
+  @@map("auth_audit_events")
+}

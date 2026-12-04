@@ -434,5 +434,53 @@ export const deliveryApi = {
     const json = await deliveryFetch('/api/v1/delivery/rider/availability');
     return json?.data;
   },
+
+  async loginWithPassword({ email, password }) {
+    const res = await fetch('/api/v1/auth/login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email, password, deviceType: 'WEB' }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(json?.message || json?.error?.message || 'Sign in failed');
+      err.status = res.status;
+      throw err;
+    }
+    const data = json?.data || json;
+    if (data?.token) setDeliveryAccessToken(data.token);
+    return data;
+  },
+
+  async requestPasswordReset({ email }) {
+    const res = await fetch('/api/v1/auth/password/reset-request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email, portal: 'DELIVERY' }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(json?.message || json?.error?.message || 'Recovery request failed');
+      err.status = res.status;
+      throw err;
+    }
+    return json?.data || json;
+  },
+
+  async confirmPasswordReset({ email, otp = null, token = null, newPassword }) {
+    const res = await fetch('/api/v1/auth/password/reset-confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email, otp, token, newPassword, portal: 'DELIVERY' }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(json?.message || json?.error?.message || 'Password reset failed');
+      err.status = res.status;
+      throw err;
+    }
+    return json?.data || json;
+  },
 };
 

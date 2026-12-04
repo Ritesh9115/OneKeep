@@ -438,9 +438,11 @@ class AuthController {
    */
   requestPasswordReset = async (req, res, next) => {
     try {
-      const { email } = req.body || {};
+      const { email, portal, redirectTo } = req.body || {};
       const result = await this.authService.requestPasswordReset({
         email,
+        portal: portal || 'SHOP',
+        redirectTo: redirectTo || null,
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
         userAgent: req.headers['user-agent'] || null,
       });
@@ -455,11 +457,13 @@ class AuthController {
    */
   confirmPasswordReset = async (req, res, next) => {
     try {
-      const { email, otp, newPassword } = req.body || {};
+      const { email, otp, token, newPassword, portal } = req.body || {};
       const result = await this.authService.confirmPasswordReset({
         email,
-        otp,
+        otp: otp || null,
+        token: token || null,
         newPassword,
+        portal: portal || 'SHOP',
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
         userAgent: req.headers['user-agent'] || null,
       });

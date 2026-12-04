@@ -7,6 +7,8 @@ import { VendorProvider } from './context/VendorContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { VendorPortalLayout } from './components/VendorPortalLayout';
 import { LoginPage } from './pages/LoginPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { AccessDeniedPage } from './pages/AccessDeniedPage';
 import { DashboardHomePage } from './pages/DashboardHomePage';
@@ -36,6 +38,8 @@ export function AppRoutes({ theme, toggleTheme }) {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/access-denied" element={<AccessDeniedPage />} />
 

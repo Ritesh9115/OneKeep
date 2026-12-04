@@ -153,4 +153,24 @@ export const authService = {
       setVendorScopeHeaders({ vendorId: null, branchId: null });
     }
   },
+
+  async requestPasswordReset({ email }) {
+    const res = await apiRequest('/auth/password/reset-request', {
+      method: 'POST',
+      body: { email, portal: 'VENDOR' },
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
+
+  async confirmPasswordReset({ email, otp = null, token = null, newPassword }) {
+    const res = await apiRequest('/auth/password/reset-confirm', {
+      method: 'POST',
+      body: { email, otp, token, newPassword, portal: 'VENDOR' },
+      skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
 };

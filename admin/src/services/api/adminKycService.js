@@ -29,6 +29,24 @@ export const adminKycService = {
     }
   },
 
+  async requestPasswordReset({ email }) {
+    const res = await apiRequest('/auth/password/reset-request', {
+      method: 'POST',
+      body: { email, portal: 'ADMIN' },
+      skipAuthRefresh: true,
+    });
+    return res?.data || res;
+  },
+
+  async confirmPasswordReset({ email, otp = null, token = null, newPassword }) {
+    const res = await apiRequest('/auth/password/reset-confirm', {
+      method: 'POST',
+      body: { email, otp, token, newPassword, portal: 'ADMIN' },
+      skipAuthRefresh: true,
+    });
+    return res?.data || res;
+  },
+
   async listApplications({ status, verificationStatus, search, signal } = {}) {
     const params = new URLSearchParams();
     if (status) params.set('status', status);

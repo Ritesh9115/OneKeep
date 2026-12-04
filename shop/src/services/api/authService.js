@@ -139,19 +139,19 @@ export const authService = {
     const res = await apiRequest('/auth/password/reset-request', {
       method: 'POST',
       skipAuthRefresh: true,
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, portal: 'SHOP' }),
     });
     return res.data;
   },
 
   /**
-   * Confirm password reset using 6-digit email verification code
+   * Confirm password reset using 6-digit email verification code or single-use recovery token
    */
-  async confirmPasswordReset(email, otp, newPassword) {
+  async confirmPasswordReset(email, otp, newPassword, token = null) {
     const res = await apiRequest('/auth/password/reset-confirm', {
       method: 'POST',
       skipAuthRefresh: true,
-      body: JSON.stringify({ email, otp, newPassword }),
+      body: JSON.stringify({ email, otp, token, newPassword, portal: 'SHOP' }),
     });
     return res.data;
   },

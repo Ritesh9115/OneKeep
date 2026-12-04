@@ -11,6 +11,7 @@ import {
   ListOrdered 
 } from 'lucide-react';
 import { Navbar } from './components/Navbar';
+import { DeliveryAuthPanel } from './components/DeliveryAuthPanel';
 import { DeliveryDashboard } from './features/dashboard/DeliveryDashboard';
 import { RouteMapPanel } from './features/routes/RouteMapPanel';
 import { DeliveryHistory } from './features/history/DeliveryHistory';
@@ -223,26 +224,10 @@ export function App() {
 
   if (authStatus === 'unauthenticated') {
     return (
-      <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-6">
-        <div className="max-w-sm w-full rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 text-center space-y-4">
-          <div className="w-10 h-10 rounded-full bg-[#FF5722]/10 text-[#FF5722] flex items-center justify-center mx-auto">
-            <User className="w-5 h-5" />
-          </div>
-          <div className="space-y-1">
-            <h1 className="text-base font-extrabold">Delivery Partner Sign-In Required</h1>
-            <p className="text-xs text-[var(--text-muted)]">
-              Your session is not active or has expired. Sign in via WYNKIE Auth to access Rider Ops.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={runAuthBootstrap}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold hover:opacity-95 transition-opacity"
-          >
-            Retry Session Verification
-          </button>
-        </div>
-      </div>
+      <DeliveryAuthPanel
+        onAuthenticated={runAuthBootstrap}
+        onRetryBootstrap={runAuthBootstrap}
+      />
     );
   }
 

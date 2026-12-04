@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Mail, Lock, KeyRound, ArrowRight, AlertCircle, Store, Sparkles } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../context/AuthContext';
@@ -261,9 +261,16 @@ export function LoginPage() {
             </div>
 
             <div>
-              <label htmlFor="auth-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="auth-password" className="block text-xs font-bold text-[var(--text-muted)]">
+                  Password
+                </label>
+                {mode === 'PASSWORD' && (
+                  <Link to="/forgot-password" className="text-xs font-bold text-[#FF5722] hover:underline">
+                    Forgot Password?
+                  </Link>
+                )}
+              </div>
               <div className="relative">
                 <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-3" />
                 <input

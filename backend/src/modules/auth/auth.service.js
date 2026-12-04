@@ -1512,18 +1512,121 @@ class AuthService {
   }
 
   /**
-   * Request password reset code via email
+   * Resolve and validate password recovery redirect URL against strict portal allowlist.
+   * Prevents open redirects across Shop, Vendor, Admin, and Delivery portals.
    */
-  async requestPasswordReset({ email, ipAddress = null, userAgent = null }) {
-    if (!email || !email.includes('@')) {
+  _resolvePortalRecoveryRedirect({ portal = 'SHOP', redirectTo = null } = {}) {
+    const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
+    const defaults = {
+      SHOP: (process.env.SHOP_PORTAL_URL || 'https://shop.wynkie.in').replace(/\/+$/, ''),
+      VENDOR: (process.env.VENDOR_PORTAL_URL || 'https://vendor.wynkie.in').replace(/\/+$/, ''),
+      ADMIN: (process.env.ADMIN_PORTAL_URL || 'https://admin.wynkie.in').replace(/\/+$/, ''),
+      DELIVERY: (process.env.DELIVERY_PORTAL_URL || 'https://delivery.wynkie.in').replace(/\/+$/, ''),
+    };
+    if (!defaults[normalizedPortal]) {
+      throw new AppError('Unsupported recovery portal', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const allowlistedOrigins = new Set([
+      'https://wynkie.in',
+      'https://shop.wynkie.in',
+      'https://vendor.wynkie.in',
+      'https://admin.wynkie.in',
+      'https://delivery.wynkie.in',
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:3002',
+      'http://localhost:3003',
+      'http://localhost:3004',
+      'http://localhost:5173',
+      defaults.SHOP,
+      defaults.VENDOR,
+      defaults.ADMIN,
+      defaults.DELIVERY,
+    ].map((u) => {
+      try {
+        return new URL(u).origin;
+      } catch {
+        return null;
+      }
+    }).filter(Boolean));
+
+    if (redirectTo) {
+      let parsed;
+      try {
+        parsed = new URL(String(redirectTo));
+      } catch {
+        throw new AppError('Invalid password recovery redirect URL', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      if (!allowlistedOrigins.has(parsed.origin) || !parsed.pathname.endsWith('/reset-password')) {
+        throw new AppError('Unallowlisted password recovery redirect URL', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      return {
+        portal: normalizedPortal,
+        resetUrl: `${parsed.origin}${parsed.pathname}`,
+      };
+    }
+
+    return {
+      portal: normalizedPortal,
+      resetUrl: `${defaults[normalizedPortal]}/reset-password`,
+    };
+  }
+
+  _validatePasswordPolicy(password) {
+    const val = String(password || '');
+    if (val.length < 8) {
+      throw new AppError('New password must be at least 8 characters in length', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (!/[A-Z]/.test(val) || !/[a-z]/.test(val) || !/[0-9]/.test(val)) {
+      throw new AppError(
+        'New password must contain at least one uppercase letter, one lowercase letter, and one number',
+        400,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+  }
+
+  async _recordAuthAudit({ userId = null, eventType, portal = 'SHOP', status = 'SUCCESS', ipAddress = null, userAgent = null, metadata = {} }) {
+    try {
+      if (this.prisma?.authAuditEvent && typeof this.prisma.authAuditEvent.create === 'function') {
+        await this.prisma.authAuditEvent.create({
+          data: {
+            userId,
+            eventType,
+            portal,
+            status,
+            ipAddress: ipAddress ? String(ipAddress).slice(0, 64) : null,
+            userAgent: userAgent ? String(userAgent).slice(0, 255) : null,
+            metadata,
+          },
+        });
+      }
+    } catch {
+      // Non-blocking audit trail
+    }
+  }
+
+  /**
+   * Request password reset code and single-use allowlisted recovery link via email.
+   * Returns identical generic response for existing and unknown emails.
+   */
+  async requestPasswordReset({ email, portal = 'SHOP', redirectTo = null, ipAddress = null, userAgent = null }) {
+    const { portal: normalizedPortal, resetUrl } = this._resolvePortalRecoveryRedirect({ portal, redirectTo });
+
+    if (!email || !String(email).includes('@')) {
       throw new AppError('Valid email address is required', 400, ErrorCodes.BAD_REQUEST);
     }
-    const normalized = email.trim().toLowerCase();
+    const normalized = String(email).trim().toLowerCase();
     const user = await this.userRepo.findUserByEmail(normalized);
 
     if (user) {
-      const lookupKey = 'e_' + crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 18);
+      const emailDigest = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 18);
+      const lookupKey = 'e_' + emailDigest;
+      const linkLookupKey = 'l_' + emailDigest;
       const numericCode = crypto.randomInt(100000, 999999).toString();
+      const recoveryToken = crypto.randomBytes(32).toString('hex');
+
       await this.userRepo.createOtpChallenge({
         phoneNumber: lookupKey,
         plaintextOtp: numericCode,
@@ -1533,45 +1636,76 @@ class AuthService {
         userAgent,
       });
 
+      await this.userRepo.createOtpChallenge({
+        phoneNumber: linkLookupKey,
+        plaintextOtp: recoveryToken,
+        purpose: 'PASSWORD_RESET_LINK',
+        ttlMinutes: 15,
+        ipAddress,
+        userAgent,
+      });
+
+      const recoveryUrl = `${resetUrl}?token=${encodeURIComponent(recoveryToken)}&email=${encodeURIComponent(normalized)}&portal=${normalizedPortal}`;
+
       try {
         await this.emailService.sendAuthenticationEmail({
           to: normalized,
           actionType: 'recovery',
           token: numericCode,
+          redirectTo: recoveryUrl,
         });
       } catch (err) {
-        // Safe logging
+        // Safe logging without exposing tokens
       }
+
+      await this._recordAuthAudit({
+        userId: user.id,
+        eventType: 'PASSWORD_RESET_REQUESTED',
+        portal: normalizedPortal,
+        status: 'SUCCESS',
+        ipAddress,
+        userAgent,
+        metadata: { deliveryChannel: 'EMAIL_OTP_AND_LINK' },
+      });
     }
 
     return {
       success: true,
-      message: 'If an account exists with this email, a verification code has been sent.',
+      message: 'If an account exists with this email, a verification code and recovery link have been sent.',
     };
   }
 
   /**
-   * Verify reset code and update credentials
+   * Verify single-use reset code or recovery link token and update credentials in Supabase Auth.
+   * Revokes all active sessions and never mutates vendor/admin/delivery roles or approval state.
    */
-  async confirmPasswordReset({ email, otp, newPassword, ipAddress = null, userAgent = null }) {
-    if (!email || !otp || !newPassword) {
-      throw new AppError('Email, verification code, and new password are required', 400, ErrorCodes.BAD_REQUEST);
+  async confirmPasswordReset({ email, otp = null, token = null, newPassword, portal = 'SHOP', ipAddress = null, userAgent = null }) {
+    const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
+    if (!email || (!otp && !token) || !newPassword) {
+      throw new AppError('Email, recovery verification, and new password are required', 400, ErrorCodes.BAD_REQUEST);
     }
-    if (newPassword.length < 8) {
-      throw new AppError('New password must be at least 8 characters in length', 400, ErrorCodes.VALIDATION_ERROR);
-    }
+    this._validatePasswordPolicy(newPassword);
 
-    const normalized = email.trim().toLowerCase();
-    const lookupKey = 'e_' + crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 18);
+    const normalized = String(email).trim().toLowerCase();
+    const emailDigest = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 18);
+    const useLinkToken = Boolean(token);
 
     const verifyResult = await this.userRepo.verifyOtp({
-      phoneNumber: lookupKey,
-      plaintextOtp: otp.trim(),
-      purpose: 'PASSWORD_RESET',
+      phoneNumber: (useLinkToken ? 'l_' : 'e_') + emailDigest,
+      plaintextOtp: String(useLinkToken ? token : otp).trim(),
+      purpose: useLinkToken ? 'PASSWORD_RESET_LINK' : 'PASSWORD_RESET',
     });
 
     if (!verifyResult.verified) {
-      throw new AppError('Invalid or expired verification code.', 400, ErrorCodes.VALIDATION_ERROR);
+      await this._recordAuthAudit({
+        eventType: 'PASSWORD_RESET_REJECTED',
+        portal: normalizedPortal,
+        status: 'FAILED',
+        ipAddress,
+        userAgent,
+        metadata: { reason: verifyResult.reason || 'INVALID_OR_EXPIRED_CHALLENGE' },
+      });
+      throw new AppError('Invalid or expired recovery token or verification code.', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
     const user = await this.userRepo.findUserByEmail(normalized);
@@ -1610,6 +1744,16 @@ class AuthService {
     if (typeof this.sessionService.revokeAllUserSessions === 'function') {
       await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET').catch(() => {});
     }
+
+    await this._recordAuthAudit({
+      userId: user.id,
+      eventType: 'PASSWORD_RESET_COMPLETED',
+      portal: normalizedPortal,
+      status: 'SUCCESS',
+      ipAddress,
+      userAgent,
+      metadata: { method: useLinkToken ? 'RECOVERY_LINK' : 'EMAIL_OTP', sessionsRevoked: true },
+    });
 
     // Send security notification email
     try {
