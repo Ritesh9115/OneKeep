@@ -401,7 +401,9 @@ test('Phase 5D/5E/7/14: Split Checkout, 5-Min Reservation vs Late UPI Recovery, 
 
 test('Phase 5 Final Remediation: Multi-Vendor OrderItems, Commission & Discount Allocation, Partial Vendor Rejection Refunds, Ledger, Reconcile, Idempotency & Locks', async () => {
   const prevSecret = process.env.CASHFREE_SECRET_KEY;
+  const prevFeeBps = process.env.GROUP_CART_PLATFORM_FEE_BPS;
   process.env.CASHFREE_SECRET_KEY = 'cf_p5_rem_secret';
+  process.env.GROUP_CART_PLATFORM_FEE_BPS = '200';
 
   try {
     const VENDOR_2 = '44444444-4444-4444-8444-444444444499';
@@ -496,7 +498,7 @@ test('Phase 5 Final Remediation: Multi-Vendor OrderItems, Commission & Discount 
       couponCampaign: {
         findFirst: async () => ({ code: 'VENDOR30', status: 'ACTIVE', discountType: 'FIXED_AMOUNT', discountValue: '30.00', fundingSource: 'VENDOR' }),
       },
-      vendor: { findUnique: async ({ where }) => ({ id: where.id }) },
+      vendor: { findUnique: async ({ where }) => ({ id: where.id, commissionRateOverride: '10.00' }) },
       groupCheckoutAttempt: {
         findUnique: async ({ where, include }) => {
           const found = attempts.find((a) => a.idempotencyKey === where.idempotencyKey || a.id === where.id || (where.customerOrderId && a.customerOrderId === where.customerOrderId));
@@ -576,6 +578,7 @@ test('Phase 5 Final Remediation: Multi-Vendor OrderItems, Commission & Discount 
       },
       groupVendorRejectionRefund: {
         findUnique: async ({ where }) => rejRefunds.find((r) => r.id === where.id) || null,
+        findMany: async ({ where }) => rejRefunds.filter((r) => r.checkoutAttemptId === where.checkoutAttemptId && (!where.status?.not || r.status !== where.status.not)),
         create: async ({ data }) => {
           const r = { id: `grej-${rejRefunds.length + 1}`, ...data };
           rejRefunds.push(r);
@@ -706,5 +709,322 @@ test('Phase 5 Final Remediation: Multi-Vendor OrderItems, Commission & Discount 
   } finally {
     if (prevSecret !== undefined) process.env.CASHFREE_SECRET_KEY = prevSecret;
     else delete process.env.CASHFREE_SECRET_KEY;
+    if (prevFeeBps !== undefined) process.env.GROUP_CART_PLATFORM_FEE_BPS = prevFeeBps;
+    else delete process.env.GROUP_CART_PLATFORM_FEE_BPS;
+  }
+});
+
+test('Phase 5 Financial Rules Verification: Dynamic Vendor Commission, Unconfigured Rejection, Platform Fee Config & Funding Bases, Pro-Rata Rejection Rounding, Retry & Full Reconciliation', async () => {
+  const prevSecret = process.env.CASHFREE_SECRET_KEY;
+  const prevFeeBps = process.env.GROUP_CART_PLATFORM_FEE_BPS;
+  process.env.CASHFREE_SECRET_KEY = 'cf_p5_fin_secret';
+  const VENDOR_2 = '77777777-7777-4777-8777-777777777777';
+  const VAR_2 = '88888888-8888-4888-8888-888888888888';
+
+  try {
+    // 1. Platform Fee Config: unconfigured GROUP_CART_PLATFORM_FEE_BPS -> 0 (no invented 2% default)
+    delete process.env.GROUP_CART_PLATFORM_FEE_BPS;
+    const baseMockVariants = [
+      { id: VAR_1, isActive: true, sellingPrice: '100.00', vendorSku: 'SKU-V1', attributesJson: { taxRate: 0.05 }, listing: { id: 'l1', title: 'Vendor 1 Item', vendorId: VENDOR_1, listingStatus: 'PUBLISHED' } },
+      { id: VAR_2, isActive: true, sellingPrice: '100.00', vendorSku: 'SKU-V2', attributesJson: { taxRate: 0.1 }, listing: { id: 'l2', title: 'Vendor 2 Item', vendorId: VENDOR_2, listingStatus: 'PUBLISHED' } },
+    ];
+    let activeCoupon = null;
+    const pricingTx = {
+      listingVariant: { findMany: async () => baseMockVariants },
+      couponCampaign: { findFirst: async () => activeCoupon },
+    };
+    const svcBase = new GroupCommerceService({ prisma: {} });
+
+    const uncfg = await svcBase._authoritativelyPriceItems(pricingTx, [
+      { listingVariantId: VAR_1, quantity: 2 },
+      { listingVariantId: VAR_2, quantity: 1 },
+    ]);
+    assert.equal(uncfg.platformFeePaise, 0);
+    assert.equal(uncfg.platformFeeBasePaise, 30000);
+
+    // Configured GROUP_CART_PLATFORM_FEE_BPS = 200 -> test all funding combinations
+    process.env.GROUP_CART_PLATFORM_FEE_BPS = '200';
+    // (a) No coupon: fee base = 300.00, fee = 6.00
+    const noCpn = await svcBase._authoritativelyPriceItems(pricingTx, [
+      { listingVariantId: VAR_1, quantity: 2 },
+      { listingVariantId: VAR_2, quantity: 1 },
+    ]);
+    assert.equal(noCpn.platformFeeBasePaise, 30000);
+    assert.equal(noCpn.platformFeePaise, 600);
+
+    // (b) Vendor-funded coupon (30.00): reduces fee base to 270.00, fee = 5.40
+    activeCoupon = { code: 'VND30', status: 'ACTIVE', discountType: 'FIXED_AMOUNT', discountValue: '30.00', fundingSource: 'VENDOR' };
+    const vndCpn = await svcBase._authoritativelyPriceItems(pricingTx, [
+      { listingVariantId: VAR_1, quantity: 2 },
+      { listingVariantId: VAR_2, quantity: 1 },
+    ], 'VND30');
+    assert.equal(vndCpn.platformFeeBasePaise, 27000);
+    assert.equal(vndCpn.platformFeePaise, 540);
+
+    // (c) Platform-funded coupon (30.00): does NOT reduce fee base (still 300.00), fee = 6.00
+    activeCoupon = { code: 'PLT30', status: 'ACTIVE', discountType: 'FIXED_AMOUNT', discountValue: '30.00', fundingSource: 'PLATFORM' };
+    const pltCpn = await svcBase._authoritativelyPriceItems(pricingTx, [
+      { listingVariantId: VAR_1, quantity: 2 },
+      { listingVariantId: VAR_2, quantity: 1 },
+    ], 'PLT30');
+    assert.equal(pltCpn.platformFeeBasePaise, 30000);
+    assert.equal(pltCpn.platformFeePaise, 600);
+
+    // 2. Unconfigured vendor commission rate MUST throw 422 (never silently default to 10%)
+    const unconfiguredVendorTx = {
+      vendor: { findUnique: async () => ({ id: VENDOR_1, commissionRateOverride: null }) },
+    };
+    await assert.rejects(
+      () => svcBase._resolveVendorCommissionRate(unconfiguredVendorTx, VENDOR_1),
+      (e) => e.statusCode === 422
+    );
+
+    // 3. Full multi-vendor, multi-member reconciliation with DIFFERENT configured commission rates:
+    // VENDOR_1 = 12.00% override minus 2.00% active subscription discount = 0.1000 (10%)
+    // VENDOR_2 = 15.00% override (no subscription discount) = 0.1500 (15%)
+    activeCoupon = { code: 'VND30', status: 'ACTIVE', discountType: 'FIXED_AMOUNT', discountValue: '30.00', fundingSource: 'VENDOR' };
+    const attempts = [];
+    const contributions = [];
+    const reservations = [];
+    const customerOrders = [];
+    const vendorOrders = [];
+    const orderItems = [];
+    const rejRefunds = [];
+    const outboxEvents = [];
+    const ledgerEntries = [];
+    const cartState = { id: 'gc-fin-1', title: 'Fin Cart', ownerUserId: OWNER_1, status: 'ACTIVE', version: 1, appliedCouponCode: 'VND30' };
+
+    const mockPrisma = {
+      groupCartMember: {
+        findUnique: async ({ where }) => ({
+          groupCartId: where.groupCartId_userId.groupCartId,
+          userId: where.groupCartId_userId.userId,
+          role: where.groupCartId_userId.userId === OWNER_1 ? 'GROUP_OWNER' : 'GROUP_MEMBER',
+          status: 'ACTIVE',
+        }),
+      },
+      groupCart: {
+        findUnique: async () => ({
+          ...cartState,
+          members: [{ userId: OWNER_1, status: 'ACTIVE' }, { userId: MEMBER_2, status: 'ACTIVE' }],
+          items: [
+            { id: 'fi-1', listingVariantId: VAR_1, vendorId: VENDOR_1, branchId: BRANCH_1, addedByUserId: OWNER_1, quantity: 2, unitPriceSnapshot: '100.00', status: 'ACTIVE' },
+            { id: 'fi-2', listingVariantId: VAR_2, vendorId: VENDOR_2, branchId: 'branch-2', addedByUserId: MEMBER_2, quantity: 1, unitPriceSnapshot: '100.00', status: 'ACTIVE' },
+          ],
+          checkoutAttempts: attempts.slice().reverse().map((a) => ({ ...a, contributions: contributions.filter((c) => c.checkoutAttemptId === a.id) })),
+        }),
+        update: async ({ data }) => Object.assign(cartState, data),
+      },
+      listingVariant: { findMany: async () => baseMockVariants },
+      couponCampaign: { findFirst: async () => activeCoupon },
+      vendor: {
+        findUnique: async ({ where }) => ({
+          id: where.id,
+          commissionRateOverride: where.id === VENDOR_1 ? '12.00' : '15.00',
+        }),
+      },
+      vendorSubscription: {
+        findFirst: async ({ where }) =>
+          where.vendorId === VENDOR_1
+            ? { plan: { commissionDiscountRate: '0.0200' } }
+            : null,
+      },
+      groupCheckoutAttempt: {
+        findUnique: async ({ where, include }) => {
+          const found = attempts.find((a) => a.idempotencyKey === where.idempotencyKey || a.id === where.id || (where.customerOrderId && a.customerOrderId === where.customerOrderId));
+          if (!found) return null;
+          return include?.contributions ? { ...found, contributions: contributions.filter((c) => c.checkoutAttemptId === found.id) } : found;
+        },
+        create: async ({ data }) => {
+          const { contributions: cData, ...att } = data;
+          attempts.push(att);
+          for (const c of cData.create) contributions.push({ id: `fcon-${contributions.length + 1}`, checkoutAttemptId: att.id, paymentAttemptCount: 0, ...c });
+          return { ...att, contributions };
+        },
+        updateMany: async ({ where, data }) => {
+          const a = attempts.find((x) => x.id === where.id && x.status === where.status);
+          if (!a) return { count: 0 };
+          Object.assign(a, data);
+          return { count: 1 };
+        },
+        update: async ({ where, data }) => {
+          const a = attempts.find((x) => x.id === where.id);
+          Object.assign(a, data);
+          return a;
+        },
+      },
+      groupContribution: {
+        findUnique: async ({ where }) => {
+          const c = contributions.find((x) =>
+            where.id ? x.id === where.id : where.paymentIdempotencyKey ? x.paymentIdempotencyKey === where.paymentIdempotencyKey : x.gatewayOrderId === where.gatewayOrderId
+          );
+          return c ? { ...c, checkoutAttempt: { ...attempts.find((a) => a.id === c.checkoutAttemptId), contributions } } : null;
+        },
+        findMany: async ({ where }) => contributions.filter((c) => c.checkoutAttemptId === where.checkoutAttemptId),
+        update: async ({ where, data }) => {
+          const c = contributions.find((x) => x.id === where.id);
+          Object.assign(c, data);
+          return c;
+        },
+      },
+      stockReservation: {
+        findMany: async ({ where }) => reservations.filter((r) => r.checkoutSessionId === where.checkoutSessionId),
+      },
+      customerOrder: {
+        create: async ({ data }) => {
+          const co = { id: 'co-fin-1', ...data };
+          customerOrders.push(co);
+          return co;
+        },
+      },
+      vendorOrder: {
+        findUnique: async ({ where }) => vendorOrders.find((v) => v.id === where.id) || null,
+        create: async ({ data }) => {
+          const { items, ...hdr } = data;
+          const vo = { id: `vo-fin-${vendorOrders.length + 1}`, ...hdr };
+          vendorOrders.push(vo);
+          for (const oi of items?.create || []) orderItems.push({ id: `foi-${orderItems.length + 1}`, vendorOrderId: vo.id, ...oi });
+          return { ...vo, items: orderItems.filter((x) => x.vendorOrderId === vo.id) };
+        },
+        updateMany: async ({ where, data }) => {
+          const vo = vendorOrders.find((v) => v.id === where.id && v.vendorId === where.vendorId && v.fulfillmentStatus === where.fulfillmentStatus);
+          if (!vo) return { count: 0 };
+          Object.assign(vo, data);
+          return { count: 1 };
+        },
+        update: async ({ where, data }) => {
+          const vo = vendorOrders.find((v) => v.id === where.id);
+          Object.assign(vo, data);
+          return vo;
+        },
+      },
+      groupVendorRejectionRefund: {
+        findUnique: async ({ where }) => rejRefunds.find((r) => r.id === where.id) || null,
+        findMany: async ({ where }) => rejRefunds.filter((r) => r.checkoutAttemptId === where.checkoutAttemptId && (!where.status?.not || r.status !== where.status.not)),
+        create: async ({ data }) => {
+          const r = { id: `fgrej-${rejRefunds.length + 1}`, ...data };
+          rejRefunds.push(r);
+          return r;
+        },
+        update: async ({ where, data }) => {
+          const r = rejRefunds.find((x) => x.id === where.id);
+          Object.assign(r, data);
+          return r;
+        },
+      },
+      vendorLedgerEntry: {
+        findFirst: async ({ where }) =>
+          ledgerEntries.find((e) => e.vendorId === where.vendorId && e.referenceType === where.referenceType && e.referenceId === where.referenceId) || null,
+        createMany: async ({ data }) => {
+          ledgerEntries.push(...data);
+          return { count: data.length };
+        },
+      },
+      transactionalOutboxEvent: {
+        findUnique: async ({ where }) => outboxEvents.find((e) => e.idempotencyKey === where.idempotencyKey) || null,
+        create: async ({ data }) => {
+          const ev = { id: `fob-${outboxEvents.length + 1}`, ...data };
+          outboxEvents.push(ev);
+          return ev;
+        },
+      },
+      groupCartAuditEvent: { create: async () => ({}) },
+      $transaction: async (fn) => fn(mockPrisma),
+    };
+
+    const mockInventoryRepo = {
+      atomicReserveStock: async ({ requestedQty, checkoutSessionId }) => {
+        const r = { id: `fres-${reservations.length + 1}`, checkoutSessionId, quantity: Number(requestedQty), reservationStatus: 'PENDING', expiresAt: new Date(Date.now() + 300000) };
+        reservations.push(r);
+        return { success: true, reservationId: r.id };
+      },
+      consumeReservation: async () => ({ success: true }),
+    };
+
+    // Custom Cashfree adapter wrapping simulationMode to test FAILED -> COMPLETED refund retry
+    let refundStage = 'FAILED';
+    const customCf = new CashfreeAdapter({ simulationMode: true });
+    customCf.getOrderStatus = async () => ({ orderStatus: 'PAID', cfOrderId: 'cf_paid' });
+    customCf.createRefund = async ({ refundId }) => ({
+      cfRefundId: `cf_${refundId}`,
+      refundStatus: refundStage === 'FAILED' ? 'FAILED' : 'SUCCESS',
+    });
+    customCf.getRefundStatus = async ({ refundId }) => ({
+      cfRefundId: `cf_${refundId}`,
+      refundStatus: refundStage === 'FAILED' ? 'FAILED' : 'SUCCESS',
+    });
+
+    const service = new GroupCommerceService({
+      prisma: mockPrisma,
+      inventoryRepo: mockInventoryRepo,
+      cashfreeAdapter: customCf,
+    });
+
+    // Subtotal = 300.00, VendorDisc = 30.00, Tax = 10.00 (V1: 200*0.05) + 10.00 (V2: 100*0.10) = 20.00, PlatformFee = 5.40 -> Total = 295.40
+    // Unequal partial contributions: OWNER_1 pays 200.00, MEMBER_2 pays 95.40 (sum = 295.40)
+    const chk = await service.initiateGroupCheckout('gc-fin-1', {
+      idempotencyKey: 'chk-fin-1',
+      allocations: [
+        { userId: OWNER_1, allocatedAmount: '200.00' },
+        { userId: MEMBER_2, allocatedAmount: '95.40' },
+      ],
+    }, OWNER_1);
+    assert.equal(chk.attempt.totalAmount.toString(), '295.4');
+
+    const c1 = chk.attempt.contributions[0];
+    const c2 = chk.attempt.contributions[1];
+    const p1 = await service.initiateContributionPayment(c1.id, { paymentMethod: 'UPI', idempotencyKey: 'fp-1' }, OWNER_1);
+    const p2 = await service.initiateContributionPayment(c2.id, { paymentMethod: 'UPI', idempotencyKey: 'fp-2' }, MEMBER_2);
+
+    await service.reconcileContributionStatus({ contributionId: c1.id, gatewayOrderId: p1.contribution.gatewayOrderId });
+    const fin = await service.reconcileContributionStatus({ contributionId: c2.id, gatewayOrderId: p2.contribution.gatewayOrderId });
+    assert.equal(fin.attemptStatus, 'COMPLETED');
+
+    // Verify Vendor 1 (10% net: base=180, comm=18, tax=10, payout=172, total=190)
+    assert.equal(vendorOrders[0].commissionRate.toString(), '0.1');
+    assert.equal(vendorOrders[0].commissionAmount.toString(), '18');
+    assert.equal(vendorOrders[0].vendorPayoutAmount.toString(), '172');
+    assert.equal(vendorOrders[0].totalAmount.toString(), '190');
+
+    // Verify Vendor 2 (15% net: base=90, comm=13.5, tax=10, payout=86.5, total=100)
+    assert.equal(vendorOrders[1].commissionRate.toString(), '0.15');
+    assert.equal(vendorOrders[1].commissionAmount.toString(), '13.5');
+    assert.equal(vendorOrders[1].vendorPayoutAmount.toString(), '86.5');
+    assert.equal(vendorOrders[1].totalAmount.toString(), '100');
+
+    // Group-level integer-paise reconciliation:
+    // sum(VO.totalAmount) + platformFee = 190.00 + 100.00 + 5.40 = 295.40 === sum(contributions.paidAmount)
+    const sumVoTotalsPaise = vendorOrders.reduce((s, v) => s + Math.round(Number(v.totalAmount) * 100), 0);
+    const sumContribsPaise = contributions.reduce((s, c) => s + Math.round(Number(c.paidAmount) * 100), 0);
+    assert.equal(sumVoTotalsPaise + Math.round(Number(chk.attempt.platformFeeAmount) * 100), sumContribsPaise);
+
+    // Vendor 2 accepts, Vendor 1 rejects (190.00 rejected across 200.00 + 95.40 contributions -> non-divisible rounding!)
+    await service.updateVendorGroupOrderCommitment(vendorOrders[1].id, { action: 'ACCEPT' }, { vendorId: VENDOR_2, userId: OWNER_1 });
+    const rej1 = await service.updateVendorGroupOrderCommitment(vendorOrders[0].id, { action: 'REJECT', reason: 'OOS' }, { vendorId: VENDOR_1, userId: OWNER_1 });
+    assert.equal(rej1.rejectionRefunds.length, 2);
+    const sumRejPaise = rej1.rejectionRefunds.reduce((s, r) => s + Math.round(Number(r.amount) * 100), 0);
+    assert.equal(sumRejPaise, 19000); // Exact 190.00 with Hamilton remainder preserved
+
+    // Refund failure -> FAILED, then retry -> COMPLETED with exact commissionRate (0.1000) + duplicate idempotency
+    const rejPayloads = outboxEvents.filter((e) => e.eventType === 'GROUP_VENDOR_REJECTION_REFUND').map((e) => e.payload);
+    const failedTry = await service.processVendorRejectionRefundOutbox(rejPayloads[0]);
+    assert.equal(failedTry.status, 'FAILED');
+
+    refundStage = 'SUCCESS';
+    const retried = await service.processVendorRejectionRefundOutbox(rejPayloads[0]);
+    assert.equal(retried.status, 'COMPLETED');
+    const dupOutbox = await service.processVendorRejectionRefundOutbox(rejPayloads[0]);
+    assert.equal(dupOutbox.isDuplicate, true);
+    await service.processVendorRejectionRefundOutbox(rejPayloads[1]);
+
+    // All ledger entries remain strictly balanced (SUM DEBIT === SUM CREDIT)
+    const debitsPaise = ledgerEntries.filter((e) => e.entryType === 'DEBIT').reduce((s, e) => s + Math.round(Number(e.amount) * 100), 0);
+    const creditsPaise = ledgerEntries.filter((e) => e.entryType === 'CREDIT').reduce((s, e) => s + Math.round(Number(e.amount) * 100), 0);
+    assert.equal(debitsPaise, creditsPaise);
+  } finally {
+    if (prevSecret !== undefined) process.env.CASHFREE_SECRET_KEY = prevSecret;
+    else delete process.env.CASHFREE_SECRET_KEY;
+    if (prevFeeBps !== undefined) process.env.GROUP_CART_PLATFORM_FEE_BPS = prevFeeBps;
+    else delete process.env.GROUP_CART_PLATFORM_FEE_BPS;
   }
 });

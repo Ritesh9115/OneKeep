@@ -716,6 +716,62 @@ class GroupCommerceService {
   // 5D & 7. SPLIT-PAYMENT CHECKOUT, 5-MIN RESERVATION vs 15-MIN PAYMENT WINDOW
   // =========================================================================
 
+  /**
+   * Resolve the authoritative effective commission rate (fraction 0..1) for a vendor.
+   * Source of truth:
+   *   1. Vendor.commissionRateOverride (percentage 0..100, e.g. 12.50 -> 0.1250)
+   *   2. Active VendorSubscription -> SubscriptionPlan.commissionDiscountRate (fraction 0..1)
+   * Throws 422 if no commission rate is configured for the vendor (never silently defaults to 10%).
+   */
+  async _resolveVendorCommissionRate(tx, vendorId, now = new Date()) {
+    const vendorRec =
+      tx.vendor && typeof tx.vendor.findUnique === 'function'
+        ? await tx.vendor.findUnique({
+            where: { id: vendorId },
+            select: { id: true, commissionRateOverride: true },
+          })
+        : null;
+
+    if (!vendorRec || vendorRec.commissionRateOverride === null || vendorRec.commissionRateOverride === undefined) {
+      throw new AppError(
+        `Commission rate is not configured for vendor ${vendorId}`,
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    const baseRate = new Prisma.Decimal(vendorRec.commissionRateOverride).div(100);
+    if (baseRate.lt(0) || baseRate.gt(1)) {
+      throw new AppError(
+        `Invalid commission rate configured for vendor ${vendorId}`,
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    let discountRate = new Prisma.Decimal('0.0000');
+    if (tx.vendorSubscription && typeof tx.vendorSubscription.findFirst === 'function') {
+      const activeSub = await tx.vendorSubscription.findFirst({
+        where: {
+          vendorId,
+          status: 'ACTIVE',
+          currentPeriodStart: { lte: now },
+          currentPeriodEnd: { gte: now },
+          plan: { isActive: true },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { plan: { select: { commissionDiscountRate: true } } },
+      });
+      if (activeSub?.plan?.commissionDiscountRate != null) {
+        discountRate = new Prisma.Decimal(activeSub.plan.commissionDiscountRate);
+      }
+    }
+
+    const effective = baseRate.sub(discountRate);
+    const clamped = effective.lt(0) ? new Prisma.Decimal('0.0000') : effective;
+    return new Prisma.Decimal(clamped.toFixed(4));
+  }
+
   async _authoritativelyPriceItems(tx, items, couponCode = null) {
     const variantIds = items.map((i) => i.listingVariantId);
     const variants = await tx.listingVariant.findMany({
@@ -786,10 +842,15 @@ class GroupCommerceService {
 
     const totalDiscountPaise = vendorDiscountPaise + platformCouponDiscountPaise;
 
-    // Authoritative Group Cart Platform Fee (checkout.service.js §14.4 / Phase 6 #25):
+    // Authoritative Group Cart Platform Fee:
+    // Fee rate comes strictly from central/env config (0 BPS if unconfigured; never invent a commercial rate).
     // Vendor-funded discounts reduce the fee base; platform-funded coupons do NOT.
     const platformFeeBasePaise = Math.max(0, subtotalPaise - vendorDiscountPaise);
-    const groupPlatformFeeBps = Number(process.env.GROUP_CART_PLATFORM_FEE_BPS ?? 200);
+    const rawFeeBps = process.env.GROUP_CART_PLATFORM_FEE_BPS ?? 0;
+    const groupPlatformFeeBps = Number(rawFeeBps);
+    if (!Number.isFinite(groupPlatformFeeBps) || groupPlatformFeeBps < 0 || groupPlatformFeeBps > 10000) {
+      throw new AppError('Invalid GROUP_CART_PLATFORM_FEE_BPS configuration', 500, ErrorCodes.INTERNAL_ERROR);
+    }
     const platformFeePaise =
       platformFeeBasePaise > 0 && groupPlatformFeeBps > 0
         ? Math.round((platformFeeBasePaise * groupPlatformFeeBps) / 10000)
@@ -1408,15 +1469,13 @@ class GroupCommerceService {
 
         const vTotalDiscPaise = vVendorDiscPaise + vPlatformDiscPaise;
 
-        // Canonical retail commission rule (OrderRepository.js): 10% on net merchant merchandise base
-        // Vendor-funded discounts reduce commissionable base; platform-funded coupons do NOT.
-        const vendorRec =
-          tx.vendor && typeof tx.vendor.findUnique === 'function'
-            ? await tx.vendor.findUnique({ where: { id: first.vendorId }, select: { id: true } })
-            : null;
-        const commissionRate = new Prisma.Decimal(vendorRec?.commissionRate ?? 0.1000);
+        // Authoritative vendor commission rate resolution:
+        // Never silently default an unconfigured vendor to 10%.
+        // Uses Vendor.commissionRateOverride (percentage 0..100) minus active VendorSubscription plan discount.
+        const commissionRate = await this._resolveVendorCommissionRate(tx, first.vendorId);
+        const commissionRateBps = Math.round(Number(commissionRate) * 10000);
         const commissionBasePaise = Math.max(0, vSubPaise - vVendorDiscPaise);
-        const commissionAmountPaise = Math.round(commissionBasePaise * Number(commissionRate));
+        const commissionAmountPaise = Math.round((commissionBasePaise * commissionRateBps) / 10000);
         const vendorPayoutPaise = Math.max(0, commissionBasePaise - commissionAmountPaise + vTaxPaise);
         const vendorTotalPaise = Math.max(0, vSubPaise + vTaxPaise - vTotalDiscPaise);
 
@@ -1739,22 +1798,62 @@ class GroupCommerceService {
         return { isDuplicate: false, vendorOrder: updated, rejectionRefunds: [] };
       }
 
-      const paidContribs = (attempt.contributions || []).filter(
-        (c) => c.status === 'PAID' && toPaise(c.paidAmount) > 0 && c.gatewayOrderId
-      );
+      const paidContribs = (attempt.contributions || [])
+        .filter((c) => c.status === 'PAID' && toPaise(c.paidAmount) > 0 && c.gatewayOrderId)
+        .slice()
+        .sort((a, b) => String(a.id).localeCompare(String(b.id)));
       const rejectedPaise = toPaise(vo.totalAmount);
-      const totalPaidPaise = paidContribs.reduce((s, c) => s + toPaise(c.paidAmount), 0);
       const rejectionRefunds = [];
 
-      if (rejectedPaise > 0 && totalPaidPaise > 0) {
+      // Account for any prior vendor rejection refunds on this attempt so no contributor is refunded > paidAmount
+      const priorRefunds =
+        tx.groupVendorRejectionRefund && typeof tx.groupVendorRejectionRefund.findMany === 'function'
+          ? await tx.groupVendorRejectionRefund.findMany({
+              where: { checkoutAttemptId: attempt.id, status: { not: 'CANCELLED' } },
+            })
+          : [];
+      const alreadyRefundedByContrib = new Map();
+      for (const pr of priorRefunds) {
+        alreadyRefundedByContrib.set(
+          pr.groupContributionId,
+          (alreadyRefundedByContrib.get(pr.groupContributionId) || 0) + toPaise(pr.amount)
+        );
+      }
+
+      const eligible = paidContribs
+        .map((c, idx) => {
+          const paidPaise = toPaise(c.paidAmount);
+          const remainingPaise = Math.max(0, paidPaise - (alreadyRefundedByContrib.get(c.id) || 0));
+          return { c, idx, weightPaise: paidPaise, remainingPaise, allocPaise: 0, remainder: 0 };
+        })
+        .filter((e) => e.remainingPaise > 0);
+      const totalWeightPaise = eligible.reduce((s, e) => s + e.weightPaise, 0);
+
+      if (rejectedPaise > 0 && totalWeightPaise > 0) {
         let allocatedSoFar = 0;
-        for (let idx = 0; idx < paidContribs.length; idx += 1) {
-          const c = paidContribs[idx];
-          const isLast = idx === paidContribs.length - 1;
-          const sharePaise = isLast
-            ? rejectedPaise - allocatedSoFar
-            : Math.floor((rejectedPaise * toPaise(c.paidAmount)) / totalPaidPaise);
-          allocatedSoFar += sharePaise;
+        for (const e of eligible) {
+          const numerator = rejectedPaise * e.weightPaise;
+          e.allocPaise = Math.min(e.remainingPaise, Math.floor(numerator / totalWeightPaise));
+          e.remainder = numerator % totalWeightPaise;
+          allocatedSoFar += e.allocPaise;
+        }
+        let leftPaise = rejectedPaise - allocatedSoFar;
+        if (leftPaise > 0) {
+          const byRemainder = eligible
+            .slice()
+            .sort((a, b) => (b.remainder !== a.remainder ? b.remainder - a.remainder : a.idx - b.idx));
+          for (const e of byRemainder) {
+            if (leftPaise <= 0) break;
+            if (e.allocPaise < e.remainingPaise) {
+              e.allocPaise += 1;
+              leftPaise -= 1;
+            }
+          }
+        }
+
+        for (const e of eligible) {
+          const c = e.c;
+          const sharePaise = e.allocPaise;
           if (sharePaise <= 0) continue;
 
           const refundId = `GVREJ_${vo.id.slice(0, 8)}_${c.id.slice(0, 8)}`;
@@ -1853,11 +1952,18 @@ class GroupCommerceService {
         },
       });
       if (tx.vendorLedgerEntry && typeof tx.vendorLedgerEntry.createMany === 'function') {
+        const vendorOrder =
+          tx.vendorOrder && typeof tx.vendorOrder.findUnique === 'function'
+            ? await tx.vendorOrder.findUnique({ where: { id: vendorOrderId }, select: { id: true, commissionRate: true } })
+            : null;
         await this.ledgerRepo.postRefundLedger({
           vendorId,
           vendorOrderId,
           refundId: rejectionRefundId,
           refundAmount: formatPaise(amountPaise),
+          ...(vendorOrder?.commissionRate !== undefined && vendorOrder?.commissionRate !== null
+            ? { commissionRate: vendorOrder.commissionRate }
+            : {}),
           tx,
         });
       }
