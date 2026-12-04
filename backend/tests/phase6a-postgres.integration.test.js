@@ -106,7 +106,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     assert.equal(claimed.claimed, true);
     const begun = await userRepo.beginProviderPasswordUpdate(claimed.challengeId, claimed.claimToken, {
       userId: canonId,
-      providerOperationId: `op_${suffix}`,
+      providerOperationId: crypto.randomUUID(),
     });
     assert.equal(begun.started, true);
     await prisma.otpChallenge.update({
@@ -133,7 +133,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     assert.equal(secondClaim.claimed, true);
     const secondBegin = await userRepo.beginProviderPasswordUpdate(secondClaim.challengeId, secondClaim.claimToken, {
       userId: canonId,
-      providerOperationId: `op2_${suffix}`,
+      providerOperationId: crypto.randomUUID(),
     });
     assert.equal(secondBegin.started, false);
     assert.equal(secondBegin.conflict, true);
@@ -154,7 +154,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     // 8. Cross-instance SessionService revocation against real PostgreSQL
     const sess = await sessionA.findOrCreateByProviderSession({
       userId: canonId,
-      providerSessionId: `pg_sess_${suffix}`,
+      providerSessionId: crypto.randomUUID(),
     });
     const validatedA = await sessionA.validateSession(sess.id);
     assert.equal(validatedA.id, sess.id);
