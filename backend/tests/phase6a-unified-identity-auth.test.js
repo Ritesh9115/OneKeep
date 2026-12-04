@@ -1,8 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const AuthService = require('../src/modules/auth/auth.service');
+const UserRepository = require('../src/repositories/UserRepository');
 const AccountReconciliationService = require('../src/services/AccountReconciliationService');
 
 test('Phase 6A: Unified Identity Provisioning, Role Separation, and Password Recovery Security', async () => {
@@ -248,14 +251,23 @@ test('Phase 6A: Unified Identity Provisioning, Role Separation, and Password Rec
 test('Phase 6A: Account Inventory Dry-Run Classification, Vendor->Shop Provisioning, and Transactional Duplicate Merge', async () => {
   const uShopOnly = { id: 'u-shop-1', email: 'shoponly@wynkie.in', emailVerifiedAt: new Date(), userProfile: { userId: 'u-shop-1' }, vendorMemberships: [], userRoles: [], authIdentities: [], isActive: true };
   const uVendorOnly = { id: 'u-vend-1', email: 'vendoronly@wynkie.in', emailVerifiedAt: new Date(), userProfile: null, vendorMemberships: [{ id: 'vm-1', vendorId: 'v-1' }], userRoles: [], authIdentities: [], isActive: true };
-  const uDupVendor = { id: 'u-dup-v', email: 'dual@wynkie.in', emailVerifiedAt: new Date(), userProfile: null, vendorMemberships: [{ id: 'vm-2', vendorId: 'v-2' }], userRoles: [], authIdentities: [], isActive: true };
-  const uDupShop = { id: 'u-dup-s', email: 'dual@wynkie.in', emailVerifiedAt: new Date(), userProfile: { userId: 'u-dup-s' }, vendorMemberships: [], userRoles: [], authIdentities: [], isActive: true };
+  const uDupVendor = { id: 'u-dup-v', email: 'dual@wynkie.in', emailVerifiedAt: new Date(), userProfile: null, vendorMemberships: [{ id: 'vm-2', vendorId: 'v-2' }], userRoles: [], authIdentities: [{ provider: 'email', providerSubject: 'u-dup-v' }], isActive: true };
+  const uDupShop = { id: 'u-dup-s', email: 'dual@wynkie.in', emailVerifiedAt: new Date(), userProfile: { userId: 'u-dup-s' }, vendorMemberships: [], userRoles: [], authIdentities: [{ provider: 'google', providerSubject: 'g-sub-1' }], isActive: true };
   const uUnver1 = { id: 'u-unv-1', email: 'unverified@wynkie.in', emailVerifiedAt: new Date(), userProfile: { userId: 'u-unv-1' }, vendorMemberships: [], userRoles: [], authIdentities: [], isActive: true };
   const uUnver2 = { id: 'u-unv-2', email: 'unverified@wynkie.in', emailVerifiedAt: null, userProfile: null, vendorMemberships: [{ id: 'vm-3', vendorId: 'v-3' }], userRoles: [], authIdentities: [], isActive: true };
   const uAdmin = { id: 'u-adm-1', email: 'admin@wynkie.in', emailVerifiedAt: new Date(), userProfile: null, vendorMemberships: [], userRoles: [{ role: { code: 'CORE_ADMIN' } }], authIdentities: [], isActive: true };
 
   const allUsers = [uShopOnly, uVendorOnly, uDupVendor, uDupShop, uUnver1, uUnver2, uAdmin];
-  const orders = [{ id: 'ord-1', customerUserId: 'u-dup-s' }];
+  const orders = [{ id: 'ord-1', userId: 'u-dup-s' }];
+  const reviews = [{ id: 'rev-1', reviewerUserId: 'u-dup-s' }];
+  const authIdentities = [
+    { id: 'ai-1', userId: 'u-dup-v', provider: 'email', providerSubject: 'u-dup-v' },
+    { id: 'ai-2', userId: 'u-dup-s', provider: 'google', providerSubject: 'g-sub-1' },
+  ];
+  const gcMembers = [
+    { id: 'gcm-1', groupCartId: 'gc-1', userId: 'u-dup-v', status: 'ACTIVE' },
+    { id: 'gcm-2', groupCartId: 'gc-1', userId: 'u-dup-s', status: 'ACTIVE' },
+  ];
   const mergeAudits = [];
 
   const mockPrisma = {
@@ -266,6 +278,18 @@ test('Phase 6A: Account Inventory Dry-Run Classification, Vendor->Shop Provision
         const u = allUsers.find((x) => x.id === where.id);
         Object.assign(u, data);
         return u;
+      },
+    },
+    authIdentity: {
+      updateMany: async ({ where, data }) => {
+        let count = 0;
+        for (const ai of authIdentities) {
+          if (ai.userId === where.userId) {
+            ai.userId = data.userId;
+            count += 1;
+          }
+        }
+        return { count };
       },
     },
     userProfile: {
@@ -287,12 +311,33 @@ test('Phase 6A: Account Inventory Dry-Run Classification, Vendor->Shop Provision
       updateMany: async ({ where, data }) => {
         let count = 0;
         for (const o of orders) {
-          if (o.customerUserId === where.customerUserId) {
-            o.customerUserId = data.customerUserId;
+          if (o.userId === where.userId) {
+            o.userId = data.userId;
             count += 1;
           }
         }
         return { count };
+      },
+    },
+    verifiedReview: {
+      updateMany: async ({ where, data }) => {
+        let count = 0;
+        for (const r of reviews) {
+          if (r.reviewerUserId === where.reviewerUserId) {
+            r.reviewerUserId = data.reviewerUserId;
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
+    groupCartMember: {
+      findMany: async ({ where }) => gcMembers.filter((m) => m.userId === where.userId),
+      findFirst: async ({ where }) => gcMembers.find((m) => m.groupCartId === where.groupCartId && m.userId === where.userId) || null,
+      update: async ({ where, data }) => {
+        const m = gcMembers.find((x) => x.id === where.id);
+        Object.assign(m, data);
+        return m;
       },
     },
     accountMergeAudit: {
@@ -325,15 +370,183 @@ test('Phase 6A: Account Inventory Dry-Run Classification, Vendor->Shop Provision
     (e) => e.statusCode === 409
   );
 
-  // 4. Verified Shop + Vendor duplicate merges safely, preserving historical order FK and recording audit
+  // 4. Verified Shop + Vendor duplicate merges safely, preserving AuthIdentity, historical FKs & collision handling
   const merged = await recon.reconcileDuplicateShopVendorUsers({
     canonicalUserId: 'u-dup-v',
     duplicateUserId: 'u-dup-s',
     executedByUserId: 'u-adm-1',
   });
-  assert.equal(merged.reassignedCounts['customerOrder.customerUserId'], 1);
-  assert.equal(orders[0].customerUserId, 'u-dup-v');
+  assert.equal(merged.reassignedCounts['customerOrder.userId'], 1);
+  assert.equal(merged.reassignedCounts['verifiedReview.reviewerUserId'], 1);
+  assert.equal(merged.reassignedCounts['authIdentity.userId'], 1);
+  assert.equal(orders[0].userId, 'u-dup-v');
+  assert.equal(reviews[0].reviewerUserId, 'u-dup-v');
+  assert.equal(authIdentities[1].userId, 'u-dup-v');
+  assert.equal(gcMembers[1].status, 'REMOVED'); // Collision safely resolved without P2002
   assert.equal(uDupShop.isActive, false);
   assert.equal(mergeAudits.length, 1);
   assert.equal(mergeAudits[0].classification, 'SHOP_VENDOR_DUPLICATE');
+});
+
+test('Phase 6A Remediation: Schema Relation Matrix Integrity, Collision Blocking, Atomic OTP Concurrency, and Supabase Session Revocation', async () => {
+  // 1. Validate EVERY model & FK in AccountReconciliationService.getRelationMatrix() against schema.prisma
+  const schemaText = fs.readFileSync(path.resolve(__dirname, '../prisma/schema.prisma'), 'utf8');
+  const modelMap = new Map();
+  for (const block of schemaText.split(/^model /m).slice(1)) {
+    const name = block.split(/\s+/)[0];
+    const camel = name.charAt(0).toLowerCase() + name.slice(1);
+    const fields = new Set();
+    for (const line of block.split('\n')) {
+      const m = line.trim().match(/^([a-zA-Z0-9_]+)\s+/);
+      if (m && !m[1].startsWith('@@')) fields.add(m[1]);
+    }
+    modelMap.set(camel, fields);
+  }
+
+  const matrix = AccountReconciliationService.getRelationMatrix();
+  for (const entry of [...matrix.identityOwnership, ...matrix.customerAndContent, ...matrix.uniqueOrPrivileged]) {
+    const fields = modelMap.get(entry.model);
+    assert.ok(fields, `Model ${entry.model} missing in schema.prisma`);
+    assert.equal(fields.has(entry.field), true, `Field ${entry.model}.${entry.field} missing in schema.prisma`);
+  }
+
+  // 2. VendorMembership collision & privileged role escalation MUST block automatic merge
+  const uC = { id: 'uc-1', email: 'c@wynkie.in', emailVerifiedAt: new Date(), userProfile: { userId: 'uc-1' }, vendorMemberships: [{ vendorId: 'v-shared' }], userRoles: [], authIdentities: [], isActive: true };
+  const uD = { id: 'ud-1', email: 'c@wynkie.in', emailVerifiedAt: new Date(), userProfile: null, vendorMemberships: [{ vendorId: 'v-shared' }], userRoles: [{ role: { code: 'CORE_ADMIN' } }], authIdentities: [], isActive: true };
+  const collisionRecon = new AccountReconciliationService({
+    prisma: {
+      user: { findUnique: async ({ where }) => (where.id === 'uc-1' ? uC : uD) },
+      $transaction: async (fn) => fn({ user: { findUnique: async ({ where }) => (where.id === 'uc-1' ? uC : uD) } }),
+    },
+  });
+  const preflight = await collisionRecon.preflightDuplicateMerge({ canonicalUserId: 'uc-1', duplicateUserId: 'ud-1' });
+  assert.equal(preflight.eligible, false);
+  assert.equal(preflight.manualResolutionReasons.includes('VENDOR_MEMBERSHIP_COLLISION:v-shared'), true);
+  assert.equal(preflight.manualResolutionReasons.includes('PRIVILEGED_ROLE_ESCALATION_BLOCKED:CORE_ADMIN'), true);
+  await assert.rejects(
+    () => collisionRecon.reconcileDuplicateShopVendorUsers({ canonicalUserId: 'uc-1', duplicateUserId: 'ud-1' }),
+    (e) => e.statusCode === 409
+  );
+
+  // 3. Atomic OTP consumption under concurrent verifyOtp calls (UserRepository)
+  const challengeRows = [];
+  const atomicPrisma = {
+    otpChallenge: {
+      create: async ({ data }) => {
+        const row = { id: `ch-${challengeRows.length + 1}`, consumedAt: null, ...data };
+        challengeRows.push(row);
+        return row;
+      },
+      findFirst: async ({ where }) =>
+        challengeRows.find(
+          (r) => r.phoneNumber === where.phoneNumber && r.purpose === where.purpose && r.consumedAt === null && r.expiresAt > where.expiresAt.gt
+        ) || null,
+      updateMany: async ({ where, data }) => {
+        let count = 0;
+        for (const r of challengeRows) {
+          const matchId = !where.id || r.id === where.id;
+          const matchHash = !where.otpCodeHash || r.otpCodeHash === where.otpCodeHash;
+          const matchConsumed = where.consumedAt !== null || r.consumedAt === null;
+          const matchAttempts = !where.attemptCount?.lt || r.attemptCount < where.attemptCount.lt;
+          const matchExp = !where.expiresAt?.gt || r.expiresAt > where.expiresAt.gt;
+          if (matchId && matchHash && matchConsumed && matchAttempts && matchExp) {
+            if (data.consumedAt) r.consumedAt = data.consumedAt;
+            if (data.attemptCount?.increment) r.attemptCount += data.attemptCount.increment;
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
+    $transaction: async (fn) => fn(atomicPrisma),
+  };
+  const realUserRepo = new UserRepository(atomicPrisma);
+  await realUserRepo.createOtpChallenge({ phoneNumber: 'e_testatomic', plaintextOtp: '654321', purpose: 'PASSWORD_RESET', ttlMinutes: 15 });
+
+  // Fire two concurrent verifyOtp calls with the exact same OTP -> only ONE may succeed
+  const [resA, resB] = await Promise.all([
+    realUserRepo.verifyOtp({ phoneNumber: 'e_testatomic', plaintextOtp: '654321', purpose: 'PASSWORD_RESET' }),
+    realUserRepo.verifyOtp({ phoneNumber: 'e_testatomic', plaintextOtp: '654321', purpose: 'PASSWORD_RESET' }),
+  ]);
+  const passCount = [resA, resB].filter((r) => r.verified).length;
+  assert.equal(passCount, 1);
+
+  // Concurrent brute-force attempts cannot exceed maxAttempts (5)
+  await realUserRepo.createOtpChallenge({ phoneNumber: 'e_bruteforce', plaintextOtp: '999999', purpose: 'PASSWORD_RESET', ttlMinutes: 15 });
+  await Promise.all(
+    Array.from({ length: 8 }, () =>
+      realUserRepo.verifyOtp({ phoneNumber: 'e_bruteforce', plaintextOtp: '000000', purpose: 'PASSWORD_RESET' })
+    )
+  );
+  const bfRow = challengeRows.find((r) => r.phoneNumber === 'e_bruteforce');
+  assert.equal(bfRow.attemptCount <= 5, true);
+
+  // 4. Supabase global session revocation ONLY with valid JWT (never user.id) + provider timeout fail-safe
+  const signOutCalls = [];
+  let failSignOut = false;
+  let failUpdate = false;
+  const jwt = 'hdr.payload.sig';
+  const revUser = { id: 'u-rev-1', email: 'rev@wynkie.in', isActive: true, isSuspended: false };
+  const revRepo = {
+    findUserByEmail: async () => revUser,
+    verifyOtp: async () => ({ verified: true }),
+  };
+  const revAuth = new AuthService({
+    userRepository: revRepo,
+    sessionService: { revokeAllUserSessions: async () => {} },
+    emailService: { sendAccountSecurityNotification: async () => {} },
+    supabaseAdmin: {
+      auth: {
+        admin: {
+          updateUserById: async () => {
+            if (failUpdate) throw new Error('ETIMEDOUT');
+            return { data: { user: revUser }, error: null };
+          },
+          signOut: async (token, scope) => {
+            signOutCalls.push({ token, scope });
+            if (failSignOut) return { error: { message: 'upstream error' } };
+            return { data: null, error: null };
+          },
+        },
+      },
+    },
+    prisma: atomicPrisma,
+  });
+
+  // (a) Valid recoveryAccessToken calls signOut(jwt, 'global')
+  const okRev = await revAuth.confirmPasswordReset({
+    email: 'rev@wynkie.in',
+    otp: '123456',
+    newPassword: 'StrongPassword@2026',
+    recoveryAccessToken: jwt,
+  });
+  assert.equal(okRev.supabaseSessionRevoked, true);
+  assert.equal(signOutCalls.length, 1);
+  assert.equal(signOutCalls[0].token, jwt);
+  assert.equal(signOutCalls[0].scope, 'global');
+
+  // (b) Missing recoveryAccessToken does NOT call signOut(user.id)
+  const noJwtRev = await revAuth.confirmPasswordReset({
+    email: 'rev@wynkie.in',
+    otp: '123456',
+    newPassword: 'StrongPassword@2026',
+  });
+  assert.equal(noJwtRev.supabaseSessionRevoked, false);
+  assert.equal(noJwtRev.wynkieSessionsRevoked, true);
+  assert.equal(signOutCalls.length, 1);
+
+  // (c) Supabase signOut failure fails safely (503)
+  failSignOut = true;
+  await assert.rejects(
+    () => revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '123456', newPassword: 'StrongPassword@2026', recoveryAccessToken: jwt }),
+    (e) => e.statusCode === 503
+  );
+  failSignOut = false;
+
+  // (d) Provider timeout on updateUserById fails safely (503)
+  failUpdate = true;
+  await assert.rejects(
+    () => revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '123456', newPassword: 'StrongPassword@2026' }),
+    (e) => e.statusCode === 503
+  );
 });

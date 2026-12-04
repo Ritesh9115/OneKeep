@@ -457,12 +457,13 @@ class AuthController {
    */
   confirmPasswordReset = async (req, res, next) => {
     try {
-      const { email, otp, token, newPassword, portal } = req.body || {};
+      const { email, otp, token, newPassword, recoveryAccessToken, portal } = req.body || {};
       const result = await this.authService.confirmPasswordReset({
         email,
         otp: otp || null,
         token: token || null,
         newPassword,
+        recoveryAccessToken: recoveryAccessToken || null,
         portal: portal || 'SHOP',
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
         userAgent: req.headers['user-agent'] || null,

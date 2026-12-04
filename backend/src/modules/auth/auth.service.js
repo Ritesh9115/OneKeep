@@ -1677,9 +1677,20 @@ class AuthService {
 
   /**
    * Verify single-use reset code or recovery link token and update credentials in Supabase Auth.
-   * Revokes all active sessions and never mutates vendor/admin/delivery roles or approval state.
+   * Revokes all active WYNKIE sessions and, when a valid Supabase recovery JWT is present,
+   * revokes upstream Supabase refresh sessions globally via supabaseAdmin.auth.admin.signOut(jwt, 'global').
+   * Never mutates vendor/admin/delivery roles or approval state.
    */
-  async confirmPasswordReset({ email, otp = null, token = null, newPassword, portal = 'SHOP', ipAddress = null, userAgent = null }) {
+  async confirmPasswordReset({
+    email,
+    otp = null,
+    token = null,
+    newPassword,
+    recoveryAccessToken = null,
+    portal = 'SHOP',
+    ipAddress = null,
+    userAgent = null,
+  }) {
     const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
     if (!email || (!otp && !token) || !newPassword) {
       throw new AppError('Email, recovery verification, and new password are required', 400, ErrorCodes.BAD_REQUEST);
@@ -1703,9 +1714,21 @@ class AuthService {
         status: 'FAILED',
         ipAddress,
         userAgent,
-        metadata: { reason: verifyResult.reason || 'INVALID_OR_EXPIRED_CHALLENGE' },
+        metadata: { reason: verifyResult.reason || verifyResult.error || 'INVALID_OR_EXPIRED_CHALLENGE' },
       });
       throw new AppError('Invalid or expired recovery token or verification code.', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    // Consume sibling unused challenge (OTP or link token) so neither can be replayed
+    if (this.prisma?.otpChallenge && typeof this.prisma.otpChallenge.updateMany === 'function') {
+      await this.prisma.otpChallenge.updateMany({
+        where: {
+          phoneNumber: (useLinkToken ? 'e_' : 'l_') + emailDigest,
+          purpose: useLinkToken ? 'PASSWORD_RESET' : 'PASSWORD_RESET_LINK',
+          consumedAt: null,
+        },
+        data: { consumedAt: new Date() },
+      }).catch(() => {});
     }
 
     const user = await this.userRepo.findUserByEmail(normalized);
@@ -1714,21 +1737,30 @@ class AuthService {
     }
 
     if (this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.updateUserById === 'function') {
-      let updateRes = await this.supabaseAdmin.auth.admin.updateUserById(user.id, {
-        password: newPassword,
-      });
-      if (
-        updateRes?.error &&
-        /not found/i.test(String(updateRes.error.message || '')) &&
-        typeof this.supabaseAdmin.auth.admin.createUser === 'function'
-      ) {
-        updateRes = await this.supabaseAdmin.auth.admin.createUser({
-          id: user.id,
-          email: user.email || normalized,
-          email_confirm: true,
+      let updateRes;
+      try {
+        updateRes = await this.supabaseAdmin.auth.admin.updateUserById(user.id, {
           password: newPassword,
-          user_metadata: { display_name: user.displayName || normalized.split('@')[0] },
         });
+        if (
+          updateRes?.error &&
+          /not found/i.test(String(updateRes.error.message || '')) &&
+          typeof this.supabaseAdmin.auth.admin.createUser === 'function'
+        ) {
+          updateRes = await this.supabaseAdmin.auth.admin.createUser({
+            id: user.id,
+            email: user.email || normalized,
+            email_confirm: true,
+            password: newPassword,
+            user_metadata: { display_name: user.displayName || normalized.split('@')[0] },
+          });
+        }
+      } catch {
+        throw new AppError(
+          'Identity provider timed out or failed while updating password. Please try again.',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
       }
       if (updateRes?.error) {
         throw new AppError(
@@ -1739,7 +1771,37 @@ class AuthService {
       }
     }
 
-    // Revoke all active application sessions on password reset so stale cookies/tokens fail immediately
+    // Revoke upstream Supabase sessions globally ONLY when a valid Supabase recovery-session JWT is provided.
+    // Never pass user.id to supabaseAdmin.auth.admin.signOut(jwt, 'global').
+    let supabaseSessionRevoked = false;
+    if (
+      recoveryAccessToken &&
+      typeof recoveryAccessToken === 'string' &&
+      recoveryAccessToken.split('.').length === 3 &&
+      this._isSupabaseAdminConfigured() &&
+      typeof this.supabaseAdmin?.auth?.admin?.signOut === 'function'
+    ) {
+      let signOutRes;
+      try {
+        signOutRes = await this.supabaseAdmin.auth.admin.signOut(recoveryAccessToken, 'global');
+      } catch {
+        throw new AppError(
+          'Unable to verify upstream Supabase session revocation after password reset',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
+      if (signOutRes?.error) {
+        throw new AppError(
+          'Unable to revoke upstream Supabase sessions after password reset',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
+      supabaseSessionRevoked = true;
+    }
+
+    // Revoke all active WYNKIE application sessions on password reset so stale cookies/sessions fail immediately
     this._clearRefreshCacheForSession(null, user.id);
     if (typeof this.sessionService.revokeAllUserSessions === 'function') {
       await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET').catch(() => {});
@@ -1752,7 +1814,11 @@ class AuthService {
       status: 'SUCCESS',
       ipAddress,
       userAgent,
-      metadata: { method: useLinkToken ? 'RECOVERY_LINK' : 'EMAIL_OTP', sessionsRevoked: true },
+      metadata: {
+        method: useLinkToken ? 'RECOVERY_LINK' : 'EMAIL_OTP',
+        wynkieSessionsRevoked: true,
+        supabaseSessionRevoked,
+      },
     });
 
     // Send security notification email
@@ -1767,6 +1833,8 @@ class AuthService {
 
     return {
       success: true,
+      wynkieSessionsRevoked: true,
+      supabaseSessionRevoked,
       message: 'Password has been reset successfully. You can now log in with your new credentials.',
     };
   }

@@ -723,6 +723,18 @@ class UserRepository {
       where: { id: authId },
     });
 
+    // Priority A.1: If authId matches a deactivated merged duplicate user, follow AuthIdentity to canonical User
+    if (existingUser && !existingUser.isActive && tx.authIdentity) {
+      const linked = await tx.authIdentity.findFirst({
+        where: { provider, providerSubject: authId },
+        select: { userId: true },
+      });
+      if (linked?.userId && linked.userId !== existingUser.id) {
+        const canonical = await tx.user.findUnique({ where: { id: linked.userId } });
+        if (canonical) existingUser = canonical;
+      }
+    }
+
     // Priority B: Check if auth_identities maps this providerSubject to a user
     if (!existingUser && tx.authIdentity) {
       const identity = await tx.authIdentity.findFirst({
@@ -1065,18 +1077,48 @@ class UserRepository {
     );
 
     if (!isMatch) {
-      await this.prisma.otpChallenge.update({
-        where: { id: challenge.id },
-        data: { attemptCount: challenge.attemptCount + 1 },
-      });
+      if (typeof this.prisma.otpChallenge.updateMany === 'function') {
+        const inc = await this.prisma.otpChallenge.updateMany({
+          where: {
+            id: challenge.id,
+            consumedAt: null,
+            attemptCount: { lt: challenge.maxAttempts },
+          },
+          data: { attemptCount: { increment: 1 } },
+        });
+        if (inc.count === 0) {
+          return { verified: false, error: 'MAX_ATTEMPTS_EXCEEDED' };
+        }
+      } else {
+        await this.prisma.otpChallenge.update({
+          where: { id: challenge.id },
+          data: { attemptCount: challenge.attemptCount + 1 },
+        });
+      }
       return { verified: false, error: 'INVALID_OTP' };
     }
 
-    // Mark successfully consumed
-    await this.prisma.otpChallenge.update({
-      where: { id: challenge.id },
-      data: { consumedAt: new Date() },
-    });
+    // Atomically claim/consume challenge (single-use CAS under concurrency)
+    if (typeof this.prisma.otpChallenge.updateMany === 'function') {
+      const claimed = await this.prisma.otpChallenge.updateMany({
+        where: {
+          id: challenge.id,
+          otpCodeHash: calculatedHash,
+          consumedAt: null,
+          expiresAt: { gt: new Date() },
+          attemptCount: { lt: challenge.maxAttempts },
+        },
+        data: { consumedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        return { verified: false, error: 'CHALLENGE_ALREADY_CONSUMED_OR_EXPIRED' };
+      }
+    } else {
+      await this.prisma.otpChallenge.update({
+        where: { id: challenge.id },
+        data: { consumedAt: new Date() },
+      });
+    }
 
     return { verified: true };
   }

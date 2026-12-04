@@ -169,7 +169,7 @@ export const authService = {
       throw new ApiError(error.message || 'Unable to update password', 'VALIDATION_ERROR', 400);
     }
     try {
-      await supabase.auth.signOut({ scope: 'local' });
+      await supabase.auth.signOut({ scope: 'global' });
     } catch {}
     clearSupabaseEphemeralStorage();
     setAuthToken(null);

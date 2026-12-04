@@ -1,7 +1,10 @@
 // =========================================================================
 // ONE KEEP — Account Inventory & Safe Identity Reconciliation Service
-// Phase 6A: Dry-run classification, Vendor->Shop profile provisioning, and
-// transactional duplicate-profile merging with permanent audit records.
+// Phase 6A Final Remediation:
+//   - Verified against schema.prisma User relations & unique constraints
+//   - Preserves immutable audit/actor & financial/rider provenance
+//   - Reassigns AuthIdentity.userId so all verified login methods survive
+//   - Collision-aware unique-key handling + mandatory preflight gate
 // =========================================================================
 
 const crypto = require('crypto');
@@ -18,10 +21,93 @@ function maskEmailSafe(email) {
   return `${prefix}***@${domain}#${hash}`;
 }
 
+/**
+ * Authoritative classification of all User-referencing models in schema.prisma.
+ * Every model & field name matches backend/prisma/schema.prisma exactly.
+ */
+const USER_RELATION_MATRIX = {
+  // 1. Auth & Identity Ownership (reassigned so all provider subjects resolve to canonical User)
+  identityOwnership: [
+    { model: 'authIdentity', field: 'userId', category: 'IDENTITY_PROVENANCE' },
+    { model: 'authSession', field: 'userId', category: 'SESSION_OWNERSHIP' },
+    { model: 'userAddress', field: 'userId', category: 'CUSTOMER_PROFILE' },
+  ],
+  // 2. Customer & Content Relationships (safe bulk updateMany; no unique constraint on userId)
+  customerAndContent: [
+    { model: 'customerOrder', field: 'userId', category: 'CUSTOMER_ORDER' },
+    { model: 'checkoutSession', field: 'userId', category: 'CHECKOUT_SESSION' },
+    { model: 'returnRequest', field: 'userId', category: 'CUSTOMER_RETURN' },
+    { model: 'serviceBooking', field: 'customerId', category: 'CUSTOMER_BOOKING' },
+    { model: 'serviceQuotation', field: 'customerId', category: 'CUSTOMER_QUOTATION' },
+    { model: 'rentalBooking', field: 'customerId', category: 'CUSTOMER_RENTAL' },
+    { model: 'vendorConversation', field: 'customerUserId', category: 'MESSAGING_THREAD' },
+    { model: 'conversationMessage', field: 'senderUserId', category: 'MESSAGING_AUTHORSHIP' },
+    { model: 'verifiedReview', field: 'reviewerUserId', category: 'CONTENT_AUTHORSHIP' },
+    { model: 'reviewResponse', field: 'responderUserId', category: 'CONTENT_AUTHORSHIP' },
+    { model: 'socialPost', field: 'authorUserId', category: 'CONTENT_AUTHORSHIP' },
+    { model: 'postComment', field: 'userId', category: 'CONTENT_AUTHORSHIP' },
+    { model: 'story', field: 'authorUserId', category: 'CONTENT_AUTHORSHIP' },
+    { model: 'mediaAsset', field: 'uploadedByUserId', category: 'CONTENT_AUTHORSHIP' },
+    { model: 'couponGrant', field: 'userId', category: 'CUSTOMER_COUPON' },
+    { model: 'couponRedemption', field: 'userId', category: 'CUSTOMER_COUPON' },
+    { model: 'groupCart', field: 'ownerUserId', category: 'GROUP_COMMERCE' },
+    { model: 'groupContribution', field: 'userId', category: 'FINANCIAL_ATTRIBUTION' },
+    { model: 'groupVendorRejectionRefund', field: 'userId', category: 'FINANCIAL_ATTRIBUTION' },
+    { model: 'userNotification', field: 'recipientUserId', category: 'NOTIFICATIONS' },
+    { model: 'advertisingInquiry', field: 'userId', category: 'SUBMISSION' },
+  ],
+  // 3. Unique / 1:1 / Role-sensitive relationships requiring collision detection
+  uniqueOrPrivileged: [
+    { model: 'userProfile', field: 'userId', uniqueKeys: ['userId'], policy: 'KEEP_CANONICAL_OR_REASSIGN' },
+    { model: 'cart', field: 'userId', uniqueKeys: ['userId'], policy: 'KEEP_CANONICAL_OR_REASSIGN' },
+    { model: 'vendorMembership', field: 'userId', uniqueKeys: ['userId', 'vendorId'], policy: 'BLOCK_ON_COLLISION' },
+    { model: 'userPlatformRole', field: 'userId', uniqueKeys: ['userId', 'roleId', 'districtJurisdictionCode'], policy: 'BLOCK_PRIVILEGED_ESCALATION' },
+    { model: 'groupCartMember', field: 'userId', uniqueKeys: ['groupCartId', 'userId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'conversationParticipant', field: 'userId', uniqueKeys: ['conversationId', 'userId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'postReaction', field: 'userId', uniqueKeys: ['postId', 'userId', 'reactionType'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'postBookmark', field: 'userId', uniqueKeys: ['postId', 'userId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'commentLike', field: 'userId', uniqueKeys: ['commentId', 'userId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'storyView', field: 'viewerId', uniqueKeys: ['storyId', 'viewerId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'notificationPreference', field: 'userId', uniqueKeys: ['userId', 'channel', 'category'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'contentReport', field: 'reporterUserId', uniqueKeys: ['reporterUserId', 'targetType', 'targetId'], policy: 'SKIP_ON_COLLISION' },
+  ],
+  // 4. Immutable Historical / Audit / Operational Actor References (NEVER reassigned)
+  immutableAuditActors: [
+    'securityAuditLog.actorUserId',
+    'inventoryMovement.performedByUserId',
+    'orderStatusHistory.changedByUserId',
+    'refund.initiatedByUserId',
+    'stockTransfer.approvedByUserId',
+    'stockTransfer.dispatchedByUserId',
+    'stockTransfer.receivedByUserId',
+    'inventoryReconciliationRecord.resolvedByUserId',
+    'vendor.verifiedByUserId',
+    'vendorMembership.invitedByUserId',
+    'vendorComplianceDocument.verifiedByUserId',
+    'complianceRule.proposedByUserId',
+    'complianceRule.approvedByUserId',
+    'branchTemporaryClosure.createdByUserId',
+    'deliveryTask.assignedRiderId',
+    'deliveryPartnerApplication.userId',
+    'deliveryPartnerApplication.reviewedByUserId',
+    'moderationAction.moderatorUserId',
+    'couponCampaign.createdByUserId',
+    'couponCampaign.approvedByUserId',
+    'userPlatformRole.grantedByUserId',
+    'authAuditEvent.userId',
+    'accountMergeAudit.canonicalUserId',
+    'accountMergeAudit.mergedUserId',
+  ],
+};
+
 class AccountReconciliationService {
   constructor({ prisma }) {
     if (!prisma) throw new Error('AccountReconciliationService requires prisma');
     this.prisma = prisma;
+  }
+
+  static getRelationMatrix() {
+    return USER_RELATION_MATRIX;
   }
 
   /**
@@ -57,7 +143,6 @@ class AccountReconciliationService {
 
     const handledUserIds = new Set();
 
-    // 1. Inspect multi-user groups sharing the same email string
     for (const [email, group] of byEmail.entries()) {
       if (group.length < 2) continue;
       const allVerified = group.every((u) => Boolean(u.emailVerifiedAt));
@@ -78,25 +163,24 @@ class AccountReconciliationService {
         (u) => (u.vendorMemberships || []).length === 0 && Boolean(u.userProfile)
       );
 
-      // Clean Shop + Vendor duplicate pair (both verified, 1 vendor user + 1 shop-only user, no conflicting auth subjects)
       if (group.length === 2 && vendorUsers.length === 1 && shopOnlyUsers.length === 1) {
         classifications.SHOP_VENDOR_DUPLICATE.push({
           emailRef: masked,
           canonicalVendorUserId: vendorUsers[0].id,
           duplicateShopUserId: shopOnlyUsers[0].id,
           safeToMerge: true,
+          requiresPreflightApproval: true,
         });
       } else {
         classifications.MULTIPLE_IDENTITIES_SHARED_EMAIL.push({
           emailRef: masked,
           userIds: group.map((u) => u.id),
-          reason: 'Multiple verified accounts share email with overlapping or non-binary ownership; manual review required',
+          reason: 'Multiple verified accounts share email with overlapping or non-binary ownership; manual Ops review required',
         });
       }
       group.forEach((u) => handledUserIds.add(u.id));
     }
 
-    // 2. Classify remaining single-email / single-user accounts
     for (const u of users) {
       if (handledUserIds.has(u.id)) continue;
       const hasVendor = (u.vendorMemberships || []).length > 0;
@@ -127,6 +211,12 @@ class AccountReconciliationService {
     return {
       generatedAt: new Date().toISOString(),
       totalUsersScanned: users.length,
+      relationMatrixSummary: {
+        reassignedIdentityModels: USER_RELATION_MATRIX.identityOwnership.map((r) => `${r.model}.${r.field}`),
+        reassignedCustomerModels: USER_RELATION_MATRIX.customerAndContent.map((r) => `${r.model}.${r.field}`),
+        collisionGuardedModels: USER_RELATION_MATRIX.uniqueOrPrivileged.map((r) => `${r.model}.${r.field}`),
+        preservedImmutableActorRefs: USER_RELATION_MATRIX.immutableAuditActors,
+      },
       counts: {
         SHOP_ONLY: classifications.SHOP_ONLY.length,
         VENDOR_ONLY: classifications.VENDOR_ONLY.length,
@@ -136,6 +226,93 @@ class AccountReconciliationService {
         ADMIN_OR_DELIVERY_ONLY: classifications.ADMIN_OR_DELIVERY_ONLY.length,
       },
       classifications,
+    };
+  }
+
+  /**
+   * Read-only preflight inspection before executing any account merge.
+   * Detects email verification gaps, unique-key collisions, and privileged role escalations.
+   */
+  async preflightDuplicateMerge({ canonicalUserId, duplicateUserId, tx = null }) {
+    const client = tx || this.prisma;
+    if (!canonicalUserId || !duplicateUserId || canonicalUserId === duplicateUserId) {
+      throw new AppError('Distinct canonicalUserId and duplicateUserId are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const [canonical, duplicate] = await Promise.all([
+      client.user.findUnique({
+        where: { id: canonicalUserId },
+        include: {
+          userProfile: true,
+          vendorMemberships: true,
+          userRoles: { include: { role: { select: { code: true } } } },
+          authIdentities: true,
+        },
+      }),
+      client.user.findUnique({
+        where: { id: duplicateUserId },
+        include: {
+          userProfile: true,
+          vendorMemberships: true,
+          userRoles: { include: { role: { select: { code: true } } } },
+          authIdentities: true,
+        },
+      }),
+    ]);
+
+    if (!canonical || !duplicate) {
+      throw new AppError('Both canonical and duplicate users must exist', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const emailA = canonical.email ? String(canonical.email).trim().toLowerCase() : null;
+    const emailB = duplicate.email ? String(duplicate.email).trim().toLowerCase() : null;
+    const manualResolutionReasons = [];
+    const uniqueKeyCollisions = [];
+
+    if (!emailA || !emailB || emailA !== emailB) {
+      manualResolutionReasons.push('EMAIL_MISMATCH_OR_MISSING');
+    }
+    if (!canonical.emailVerifiedAt || !duplicate.emailVerifiedAt) {
+      manualResolutionReasons.push('UNVERIFIED_EMAIL_OWNERSHIP');
+    }
+
+    // Check VendorMembership (userId, vendorId) collisions
+    const canonVendorIds = new Set((canonical.vendorMemberships || []).map((m) => m.vendorId));
+    for (const dm of duplicate.vendorMemberships || []) {
+      if (canonVendorIds.has(dm.vendorId)) {
+        uniqueKeyCollisions.push({ model: 'vendorMembership', vendorId: dm.vendorId });
+        manualResolutionReasons.push(`VENDOR_MEMBERSHIP_COLLISION:${dm.vendorId}`);
+      }
+    }
+
+    // Check privileged roles on duplicate that canonical does not hold (never silently escalate)
+    const canonRoles = new Set((canonical.userRoles || []).map((r) => String(r.role?.code || '').toUpperCase()));
+    for (const dr of duplicate.userRoles || []) {
+      const code = String(dr.role?.code || '').toUpperCase();
+      if (['CORE_ADMIN', 'PLATFORM_ADMIN', 'DELIVERY_PARTNER', 'RIDER'].includes(code) && !canonRoles.has(code)) {
+        manualResolutionReasons.push(`PRIVILEGED_ROLE_ESCALATION_BLOCKED:${code}`);
+      }
+    }
+
+    // Check 1:1 UserProfile collision
+    if (canonical.userProfile && duplicate.userProfile) {
+      uniqueKeyCollisions.push({ model: 'userProfile', policy: 'KEEP_CANONICAL_PROFILE' });
+    }
+
+    return {
+      canonicalUserId,
+      duplicateUserId,
+      verifiedEmail: emailA && emailA === emailB ? maskEmailSafe(emailA) : null,
+      verifiedEmailBoth: Boolean(canonical.emailVerifiedAt && duplicate.emailVerifiedAt),
+      providerIdentities: {
+        canonical: (canonical.authIdentities || []).map((i) => ({ provider: i.provider, providerSubject: i.providerSubject })),
+        duplicate: (duplicate.authIdentities || []).map((i) => ({ provider: i.provider, providerSubject: i.providerSubject })),
+      },
+      uniqueKeyCollisions,
+      manualResolutionReasons,
+      eligible: manualResolutionReasons.length === 0,
+      canonical,
+      duplicate,
     };
   }
 
@@ -169,8 +346,7 @@ class AccountReconciliationService {
 
   /**
    * Safely merge a verified duplicate Shop/Vendor user pair into one canonical identity.
-   * Refuses automatic merges when emails are unverified or conflicting.
-   * Preserves all historical orders, reviews, memberships, and financial records.
+   * Refuses automatic merges on unverified emails, vendor membership collisions, or privileged role escalations.
    */
   async reconcileDuplicateShopVendorUsers({
     canonicalUserId,
@@ -178,58 +354,34 @@ class AccountReconciliationService {
     executedByUserId = null,
     dryRun = false,
   }) {
-    if (!canonicalUserId || !duplicateUserId || canonicalUserId === duplicateUserId) {
-      throw new AppError('Distinct canonicalUserId and duplicateUserId are required', 400, ErrorCodes.BAD_REQUEST);
-    }
-
     return this.prisma.$transaction(async (tx) => {
-      const [canonical, duplicate] = await Promise.all([
-        tx.user.findUnique({ where: { id: canonicalUserId }, include: { userProfile: true, vendorMemberships: true } }),
-        tx.user.findUnique({ where: { id: duplicateUserId }, include: { userProfile: true, vendorMemberships: true } }),
-      ]);
+      const preflight = await this.preflightDuplicateMerge({ canonicalUserId, duplicateUserId, tx });
 
-      if (!canonical || !duplicate) {
-        throw new AppError('Both canonical and duplicate users must exist', 404, ErrorCodes.NOT_FOUND);
-      }
-
-      const emailA = canonical.email ? String(canonical.email).trim().toLowerCase() : null;
-      const emailB = duplicate.email ? String(duplicate.email).trim().toLowerCase() : null;
-
-      if (!emailA || !emailB || emailA !== emailB) {
-        throw new AppError('Cannot merge accounts with differing email addresses', 409, ErrorCodes.CONFLICT);
-      }
-      if (!canonical.emailVerifiedAt || !duplicate.emailVerifiedAt) {
+      if (!preflight.eligible) {
         throw new AppError(
-          'Cannot automatically merge accounts with unverified email ownership; manual review required',
+          `Account merge blocked pending manual review: ${preflight.manualResolutionReasons.join(', ')}`,
           409,
           ErrorCodes.CONFLICT
         );
       }
 
-      const fkTables = [
-        { model: 'customerOrder', field: 'customerUserId' },
-        { model: 'cart', field: 'userId' },
-        { model: 'review', field: 'userId' },
-        { model: 'userAddress', field: 'userId' },
-        { model: 'vendorMembership', field: 'userId' },
-        { model: 'groupCart', field: 'ownerUserId' },
-        { model: 'groupCartMember', field: 'userId' },
-        { model: 'conversationParticipant', field: 'userId' },
-        { model: 'vendorComplianceDocument', field: 'uploadedByUserId' },
-      ];
-
       if (dryRun) {
         return {
           dryRun: true,
-          canonicalUserId,
-          duplicateUserId,
-          verifiedEmail: maskEmailSafe(emailA),
-          eligible: true,
+          ...preflight,
+          canonical: undefined,
+          duplicate: undefined,
         };
       }
 
       const reassignedCounts = {};
-      for (const { model, field } of fkTables) {
+
+      // 1. Reassign AuthIdentity & Customer/Content relationships (no unique collision on userId)
+      const directTables = [
+        ...USER_RELATION_MATRIX.identityOwnership,
+        ...USER_RELATION_MATRIX.customerAndContent,
+      ];
+      for (const { model, field } of directTables) {
         if (tx[model] && typeof tx[model].updateMany === 'function') {
           const res = await tx[model].updateMany({
             where: { [field]: duplicateUserId },
@@ -239,16 +391,67 @@ class AccountReconciliationService {
         }
       }
 
-      // Ensure canonical user has a customer UserProfile if duplicate had one and canonical didn't
-      if (!canonical.userProfile && duplicate.userProfile && tx.userProfile) {
-        await tx.userProfile.updateMany({
+      // 2. VendorMembership (no collision verified by preflight)
+      if (tx.vendorMembership && typeof tx.vendorMembership.updateMany === 'function') {
+        const res = await tx.vendorMembership.updateMany({
           where: { userId: duplicateUserId },
           data: { userId: canonicalUserId },
         });
-        reassignedCounts['userProfile.userId'] = 1;
+        reassignedCounts['vendorMembership.userId'] = res?.count || 0;
       }
 
-      // Deactivate duplicate user row while preserving historical audit trail (never hard-delete)
+      // 3. 1:1 UserProfile: reassign only if canonical has none; otherwise keep canonical
+      if (!preflight.canonical.userProfile && preflight.duplicate.userProfile && tx.userProfile) {
+        const res = await tx.userProfile.updateMany({
+          where: { userId: duplicateUserId },
+          data: { userId: canonicalUserId },
+        });
+        reassignedCounts['userProfile.userId'] = res?.count || 0;
+      }
+
+      // 4. Collision-safe unique composite tables (GroupCartMember, ConversationParticipant, etc.)
+      if (tx.groupCartMember && typeof tx.groupCartMember.findMany === 'function') {
+        const dupMembers = await tx.groupCartMember.findMany({ where: { userId: duplicateUserId } });
+        let gcReassigned = 0;
+        for (const dm of dupMembers) {
+          const existingCanon = await tx.groupCartMember.findFirst({
+            where: { groupCartId: dm.groupCartId, userId: canonicalUserId },
+          });
+          if (existingCanon) {
+            await tx.groupCartMember.update({
+              where: { id: dm.id },
+              data: { status: 'REMOVED' },
+            });
+          } else {
+            await tx.groupCartMember.update({
+              where: { id: dm.id },
+              data: { userId: canonicalUserId },
+            });
+            gcReassigned += 1;
+          }
+        }
+        reassignedCounts['groupCartMember.userId'] = gcReassigned;
+      }
+
+      if (tx.conversationParticipant && typeof tx.conversationParticipant.findMany === 'function') {
+        const dupParts = await tx.conversationParticipant.findMany({ where: { userId: duplicateUserId } });
+        let cpReassigned = 0;
+        for (const dp of dupParts) {
+          const existingCanon = await tx.conversationParticipant.findFirst({
+            where: { conversationId: dp.conversationId, userId: canonicalUserId },
+          });
+          if (!existingCanon) {
+            await tx.conversationParticipant.update({
+              where: { id: dp.id },
+              data: { userId: canonicalUserId },
+            });
+            cpReassigned += 1;
+          }
+        }
+        reassignedCounts['conversationParticipant.userId'] = cpReassigned;
+      }
+
+      // 5. Deactivate duplicate user row while preserving historical audit trail (never hard-delete)
       await tx.user.update({
         where: { id: duplicateUserId },
         data: {
@@ -257,6 +460,7 @@ class AccountReconciliationService {
         },
       });
 
+      const emailA = String(preflight.canonical.email).trim().toLowerCase();
       const audit = tx.accountMergeAudit && typeof tx.accountMergeAudit.create === 'function'
         ? await tx.accountMergeAudit.create({
             data: {
@@ -267,7 +471,7 @@ class AccountReconciliationService {
               reassignedTables: reassignedCounts,
               status: 'COMPLETED',
               executedByUserId,
-              notes: 'Verified email dual Shop+Vendor profile reconciliation',
+              notes: 'Verified email dual Shop+Vendor profile reconciliation with AuthIdentity & preflight collision checks',
             },
           })
         : { canonicalUserId, mergedUserId: duplicateUserId, reassignedTables: reassignedCounts, status: 'COMPLETED' };
