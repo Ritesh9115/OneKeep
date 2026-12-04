@@ -389,9 +389,10 @@ test('Phase 6A: Account Inventory Dry-Run Classification, Vendor->Shop Provision
 });
 
 test('Phase 6A Remediation: Schema Relation Matrix Integrity, Collision Blocking, Atomic OTP Concurrency, and Supabase Session Revocation', async () => {
-  // 1. Validate EVERY model & FK in AccountReconciliationService.getRelationMatrix() against schema.prisma
+  // 1. Exhaustive programmatic validation of ALL 68 direct User relations & ALL matrix entries against schema.prisma
   const schemaText = fs.readFileSync(path.resolve(__dirname, '../prisma/schema.prisma'), 'utf8');
   const modelMap = new Map();
+  const discoveredDirectUserRelations = [];
   for (const block of schemaText.split(/^model /m).slice(1)) {
     const name = block.split(/\s+/)[0];
     const camel = name.charAt(0).toLowerCase() + name.slice(1);
@@ -399,16 +400,41 @@ test('Phase 6A Remediation: Schema Relation Matrix Integrity, Collision Blocking
     for (const line of block.split('\n')) {
       const m = line.trim().match(/^([a-zA-Z0-9_]+)\s+/);
       if (m && !m[1].startsWith('@@')) fields.add(m[1]);
+      if (line.includes('@relation') && /\bUser[?\s]/.test(line)) {
+        const fm = line.match(/fields:\s*\[([^\]]+)\]/);
+        if (fm) discoveredDirectUserRelations.push(`${camel}.${fm[1].trim()}`);
+      }
     }
     modelMap.set(camel, fields);
   }
 
   const matrix = AccountReconciliationService.getRelationMatrix();
+  const supportedPolicies = new Set([
+    'KEEP_CANONICAL_OR_REASSIGN',
+    'BLOCK_ON_COLLISION',
+    'BLOCK_PRIVILEGED_ESCALATION',
+    'SKIP_ON_COLLISION',
+    'DEDUP_AND_PREVENT_SELF_FOLLOW',
+    'DEDUP_AND_PREVENT_SELF_BLOCK',
+  ]);
+  const coveredSet = new Set();
   for (const entry of [...matrix.identityOwnership, ...matrix.customerAndContent, ...matrix.uniqueOrPrivileged]) {
     const fields = modelMap.get(entry.model);
     assert.ok(fields, `Model ${entry.model} missing in schema.prisma`);
     assert.equal(fields.has(entry.field), true, `Field ${entry.model}.${entry.field} missing in schema.prisma`);
+    if (entry.policy) assert.equal(supportedPolicies.has(entry.policy), true, `Unsupported policy ${entry.policy}`);
+    coveredSet.add(`${entry.model}.${entry.field}`);
   }
+  for (const imm of matrix.immutableAuditActors) {
+    const [m, f] = imm.split('.');
+    const fields = modelMap.get(m);
+    assert.ok(fields, `Immutable model ${m} missing in schema.prisma`);
+    assert.equal(fields.has(f), true, `Immutable field ${imm} missing in schema.prisma`);
+    coveredSet.add(imm);
+  }
+  const missingDirect = discoveredDirectUserRelations.filter((rel) => !coveredSet.has(rel));
+  assert.deepEqual(missingDirect, [], `Direct User relations missing from USER_RELATION_MATRIX: ${missingDirect.join(', ')}`);
+  assert.equal(discoveredDirectUserRelations.length, 68);
 
   // 2. VendorMembership collision & privileged role escalation MUST block automatic merge
   const uC = { id: 'uc-1', email: 'c@wynkie.in', emailVerifiedAt: new Date(), userProfile: { userId: 'uc-1' }, vendorMemberships: [{ vendorId: 'v-shared' }], userRoles: [], authIdentities: [], isActive: true };
@@ -481,20 +507,61 @@ test('Phase 6A Remediation: Schema Relation Matrix Integrity, Collision Blocking
   const bfRow = challengeRows.find((r) => r.phoneNumber === 'e_bruteforce');
   assert.equal(bfRow.attemptCount <= 5, true);
 
-  // 4. Supabase global session revocation ONLY with valid JWT (never user.id) + provider timeout fail-safe
+  // 4. Verified Recovery JWT ownership binding, crash-safe claim/lease, & Supabase global sign-out
   const signOutCalls = [];
+  const revokedLocalUsers = [];
   let failSignOut = false;
   let failUpdate = false;
-  const jwt = 'hdr.payload.sig';
+  const ownerJwt = 'owner.jwt.token';
+  const attackerJwt = 'attacker.jwt.token';
   const revUser = { id: 'u-rev-1', email: 'rev@wynkie.in', isActive: true, isSuspended: false };
-  const revRepo = {
-    findUserByEmail: async () => revUser,
-    verifyOtp: async () => ({ verified: true }),
+  const challengeStore = [];
+
+  const leasePrisma = {
+    otpChallenge: {
+      create: async ({ data }) => {
+        const row = { id: `lch-${challengeStore.length + 1}`, claimedAt: null, consumedAt: null, ...data };
+        challengeStore.push(row);
+        return row;
+      },
+      findFirst: async ({ where }) =>
+        challengeStore.find((r) => r.phoneNumber === where.phoneNumber && r.purpose === where.purpose && r.consumedAt === null && r.expiresAt > where.expiresAt.gt) || null,
+      updateMany: async ({ where, data }) => {
+        let count = 0;
+        for (const r of challengeStore) {
+          const matchId = !where.id || r.id === where.id;
+          const matchHash = !where.otpCodeHash || r.otpCodeHash === where.otpCodeHash;
+          const matchConsumed = where.consumedAt !== null || r.consumedAt === null;
+          const matchAttempts = !where.attemptCount?.lt || r.attemptCount < where.attemptCount.lt;
+          const matchExp = !where.expiresAt?.gt || r.expiresAt > where.expiresAt.gt;
+          const matchLease = !where.OR || r.claimedAt === null || r.claimedAt < where.OR[1].claimedAt.lt;
+          if (matchId && matchHash && matchConsumed && matchAttempts && matchExp && matchLease) {
+            if (data.claimedAt !== undefined) r.claimedAt = data.claimedAt;
+            if (data.consumedAt !== undefined) r.consumedAt = data.consumedAt;
+            if (data.attemptCount?.increment) r.attemptCount += data.attemptCount.increment;
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
   };
+  const leaseUserRepo = new UserRepository(leasePrisma);
+  leaseUserRepo.findUserByEmail = async () => revUser;
+
   const revAuth = new AuthService({
-    userRepository: revRepo,
-    sessionService: { revokeAllUserSessions: async () => {} },
+    userRepository: leaseUserRepo,
+    sessionService: { revokeAllUserSessions: async (uid) => { revokedLocalUsers.push(uid); } },
     emailService: { sendAccountSecurityNotification: async () => {} },
+    supabaseAnon: {
+      auth: {
+        getUser: async (tok) => {
+          if (tok === ownerJwt) return { data: { user: { id: 'u-rev-1', email: 'rev@wynkie.in' } }, error: null };
+          if (tok === attackerJwt) return { data: { user: { id: 'u-other-999', email: 'other@wynkie.in' } }, error: null };
+          return { data: { user: null }, error: { message: 'Invalid JWT' } };
+        },
+      },
+    },
     supabaseAdmin: {
       auth: {
         admin: {
@@ -510,43 +577,59 @@ test('Phase 6A Remediation: Schema Relation Matrix Integrity, Collision Blocking
         },
       },
     },
-    prisma: atomicPrisma,
+    prisma: leasePrisma,
   });
 
-  // (a) Valid recoveryAccessToken calls signOut(jwt, 'global')
+  await leaseUserRepo.createOtpChallenge({ phoneNumber: 'e_' + crypto.createHash('sha256').update('rev@wynkie.in').digest('hex').slice(0, 18), plaintextOtp: '123456', purpose: 'PASSWORD_RESET', ttlMinutes: 15 });
+
+  // (a) Invalid JWT rejected (401) BEFORE claiming OTP
+  await assert.rejects(
+    () => revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '123456', newPassword: 'StrongPassword@2026', recoveryAccessToken: 'bad.jwt' }),
+    (e) => e.statusCode === 401
+  );
+  assert.equal(challengeStore[0].claimedAt, null);
+
+  // (b) Valid JWT belonging to ANOTHER user rejected (403) BEFORE claiming OTP
+  await assert.rejects(
+    () => revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '123456', newPassword: 'StrongPassword@2026', recoveryAccessToken: attackerJwt }),
+    (e) => e.statusCode === 403
+  );
+  assert.equal(challengeStore[0].claimedAt, null);
+
+  // (c) Provider timeout releases claim so legitimate retry still succeeds (not burned)
+  failUpdate = true;
+  await assert.rejects(
+    () => revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '123456', newPassword: 'StrongPassword@2026', recoveryAccessToken: ownerJwt }),
+    (e) => e.statusCode === 503
+  );
+  assert.equal(challengeStore[0].claimedAt, null);
+  assert.equal(challengeStore[0].consumedAt, null);
+  failUpdate = false;
+
+  // (d) Valid owner JWT succeeds, revokes Wynkie sessions & calls signOut(ownerJwt, 'global')
   const okRev = await revAuth.confirmPasswordReset({
     email: 'rev@wynkie.in',
     otp: '123456',
     newPassword: 'StrongPassword@2026',
-    recoveryAccessToken: jwt,
+    recoveryAccessToken: ownerJwt,
   });
   assert.equal(okRev.supabaseSessionRevoked, true);
-  assert.equal(signOutCalls.length, 1);
-  assert.equal(signOutCalls[0].token, jwt);
+  assert.equal(okRev.wynkieSessionsRevoked, true);
+  assert.equal(signOutCalls[0].token, ownerJwt);
   assert.equal(signOutCalls[0].scope, 'global');
 
-  // (b) Missing recoveryAccessToken does NOT call signOut(user.id)
-  const noJwtRev = await revAuth.confirmPasswordReset({
-    email: 'rev@wynkie.in',
-    otp: '123456',
-    newPassword: 'StrongPassword@2026',
-  });
+  // (e) Missing recoveryAccessToken revokes Wynkie sessions safely without calling signOut(user.id)
+  await leaseUserRepo.createOtpChallenge({ phoneNumber: 'e_' + crypto.createHash('sha256').update('rev@wynkie.in').digest('hex').slice(0, 18), plaintextOtp: '222333', purpose: 'PASSWORD_RESET', ttlMinutes: 15 });
+  const noJwtRev = await revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '222333', newPassword: 'StrongPassword@2026' });
   assert.equal(noJwtRev.supabaseSessionRevoked, false);
   assert.equal(noJwtRev.wynkieSessionsRevoked, true);
   assert.equal(signOutCalls.length, 1);
 
-  // (c) Supabase signOut failure fails safely (503)
+  // (f) Supabase signOut failure STILL revokes WYNKIE sessions & reports supabaseSessionRevoked: false honestly
+  await leaseUserRepo.createOtpChallenge({ phoneNumber: 'e_' + crypto.createHash('sha256').update('rev@wynkie.in').digest('hex').slice(0, 18), plaintextOtp: '444555', purpose: 'PASSWORD_RESET', ttlMinutes: 15 });
   failSignOut = true;
-  await assert.rejects(
-    () => revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '123456', newPassword: 'StrongPassword@2026', recoveryAccessToken: jwt }),
-    (e) => e.statusCode === 503
-  );
-  failSignOut = false;
-
-  // (d) Provider timeout on updateUserById fails safely (503)
-  failUpdate = true;
-  await assert.rejects(
-    () => revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '123456', newPassword: 'StrongPassword@2026' }),
-    (e) => e.statusCode === 503
-  );
+  const signOutErrRes = await revAuth.confirmPasswordReset({ email: 'rev@wynkie.in', otp: '444555', newPassword: 'StrongPassword@2026', recoveryAccessToken: ownerJwt });
+  assert.equal(signOutErrRes.wynkieSessionsRevoked, true);
+  assert.equal(signOutErrRes.supabaseSessionRevoked, false);
+  assert.ok(signOutErrRes.warning);
 });

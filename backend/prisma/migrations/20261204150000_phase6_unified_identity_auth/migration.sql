@@ -3,7 +3,9 @@
 --   1. Run AccountReconciliationService.generateDryRunReport() before executing any merge.
 --   2. Never merge accounts on unverified email strings or conflicting Auth UUIDs without verified linking.
 -- Rollback plan:
---   Additive tables only (`account_merge_audits`, `auth_audit_events`). Safe to retain or drop if Phase 6A is reverted prior to merge execution.
+--   Additive tables/columns only (`account_merge_audits`, `auth_audit_events`, `otp_challenges.claimed_at`). Safe to retain or drop if Phase 6A is reverted prior to merge execution.
+
+ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "claimed_at" TIMESTAMPTZ(6);
 
 CREATE TABLE IF NOT EXISTS "account_merge_audits" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(),

@@ -55,8 +55,12 @@ const USER_RELATION_MATRIX = {
     { model: 'groupVendorRejectionRefund', field: 'userId', category: 'FINANCIAL_ATTRIBUTION' },
     { model: 'userNotification', field: 'recipientUserId', category: 'NOTIFICATIONS' },
     { model: 'advertisingInquiry', field: 'userId', category: 'SUBMISSION' },
+    { model: 'verifiedLead', field: 'customerId', category: 'CUSTOMER_LEAD' },
+    { model: 'stockReservation', field: 'userId', category: 'INVENTORY_RESERVATION' },
+    { model: 'aiInteractionSession', field: 'userId', category: 'AI_SESSION' },
+    { model: 'aiSearchQueryLog', field: 'userId', category: 'AI_HISTORY' },
   ],
-  // 3. Unique / 1:1 / Role-sensitive relationships requiring collision detection
+  // 3. Unique / 1:1 / Role-sensitive / Social graph relationships requiring collision & self-reference handling
   uniqueOrPrivileged: [
     { model: 'userProfile', field: 'userId', uniqueKeys: ['userId'], policy: 'KEEP_CANONICAL_OR_REASSIGN' },
     { model: 'cart', field: 'userId', uniqueKeys: ['userId'], policy: 'KEEP_CANONICAL_OR_REASSIGN' },
@@ -64,6 +68,10 @@ const USER_RELATION_MATRIX = {
     { model: 'userPlatformRole', field: 'userId', uniqueKeys: ['userId', 'roleId', 'districtJurisdictionCode'], policy: 'BLOCK_PRIVILEGED_ESCALATION' },
     { model: 'groupCartMember', field: 'userId', uniqueKeys: ['groupCartId', 'userId'], policy: 'SKIP_ON_COLLISION' },
     { model: 'conversationParticipant', field: 'userId', uniqueKeys: ['conversationId', 'userId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'userFollow', field: 'followerUserId', uniqueKeys: ['followerUserId', 'followingUserId', 'followingVendorId'], policy: 'DEDUP_AND_PREVENT_SELF_FOLLOW' },
+    { model: 'userFollow', field: 'followingUserId', uniqueKeys: ['followerUserId', 'followingUserId'], policy: 'DEDUP_AND_PREVENT_SELF_FOLLOW' },
+    { model: 'userBlock', field: 'blockerUserId', uniqueKeys: ['blockerUserId', 'blockedUserId', 'blockedVendorId'], policy: 'DEDUP_AND_PREVENT_SELF_BLOCK' },
+    { model: 'userBlock', field: 'blockedUserId', uniqueKeys: ['blockerUserId', 'blockedUserId'], policy: 'DEDUP_AND_PREVENT_SELF_BLOCK' },
     { model: 'postReaction', field: 'userId', uniqueKeys: ['postId', 'userId', 'reactionType'], policy: 'SKIP_ON_COLLISION' },
     { model: 'postBookmark', field: 'userId', uniqueKeys: ['postId', 'userId'], policy: 'SKIP_ON_COLLISION' },
     { model: 'commentLike', field: 'userId', uniqueKeys: ['commentId', 'userId'], policy: 'SKIP_ON_COLLISION' },
@@ -81,6 +89,13 @@ const USER_RELATION_MATRIX = {
     'stockTransfer.dispatchedByUserId',
     'stockTransfer.receivedByUserId',
     'inventoryReconciliationRecord.resolvedByUserId',
+    'importJob.createdByUserId',
+    'deliveryFeeRule.createdByUserId',
+    'serviceAvailabilitySlot.staffMemberId',
+    'serviceBooking.cancelledByUserId',
+    'rentalInspection.inspectorUserId',
+    'userNotification.actorUserId',
+    'advertisingInquiry.reviewedByUserId',
     'vendor.verifiedByUserId',
     'vendorMembership.invitedByUserId',
     'vendorComplianceDocument.verifiedByUserId',
@@ -449,6 +464,61 @@ class AccountReconciliationService {
           }
         }
         reassignedCounts['conversationParticipant.userId'] = cpReassigned;
+      }
+
+      // 4b. Collision-safe UserFollow & UserBlock deduplication + self-reference prevention
+      if (tx.userFollow && typeof tx.userFollow.findMany === 'function') {
+        const dupFollows = await tx.userFollow.findMany({
+          where: { OR: [{ followerUserId: duplicateUserId }, { followingUserId: duplicateUserId }] },
+        });
+        let followMoved = 0;
+        for (const df of dupFollows) {
+          const nextFollower = df.followerUserId === duplicateUserId ? canonicalUserId : df.followerUserId;
+          const nextFollowing = df.followingUserId === duplicateUserId ? canonicalUserId : df.followingUserId;
+          if (nextFollowing && nextFollower === nextFollowing) continue; // Prevent self-follow
+          const exists = await tx.userFollow.findFirst({
+            where: {
+              followerUserId: nextFollower,
+              followingUserId: nextFollowing,
+              followingVendorId: df.followingVendorId || null,
+            },
+          });
+          if (!exists) {
+            await tx.userFollow.update({
+              where: { id: df.id },
+              data: { followerUserId: nextFollower, followingUserId: nextFollowing },
+            });
+            followMoved += 1;
+          }
+        }
+        reassignedCounts['userFollow'] = followMoved;
+      }
+
+      if (tx.userBlock && typeof tx.userBlock.findMany === 'function') {
+        const dupBlocks = await tx.userBlock.findMany({
+          where: { OR: [{ blockerUserId: duplicateUserId }, { blockedUserId: duplicateUserId }] },
+        });
+        let blockMoved = 0;
+        for (const db of dupBlocks) {
+          const nextBlocker = db.blockerUserId === duplicateUserId ? canonicalUserId : db.blockerUserId;
+          const nextBlocked = db.blockedUserId === duplicateUserId ? canonicalUserId : db.blockedUserId;
+          if (nextBlocked && nextBlocker === nextBlocked) continue; // Prevent self-block
+          const exists = await tx.userBlock.findFirst({
+            where: {
+              blockerUserId: nextBlocker,
+              blockedUserId: nextBlocked,
+              blockedVendorId: db.blockedVendorId || null,
+            },
+          });
+          if (!exists) {
+            await tx.userBlock.update({
+              where: { id: db.id },
+              data: { blockerUserId: nextBlocker, blockedUserId: nextBlocked },
+            });
+            blockMoved += 1;
+          }
+        }
+        reassignedCounts['userBlock'] = blockMoved;
       }
 
       // 5. Deactivate duplicate user row while preserving historical audit trail (never hard-delete)

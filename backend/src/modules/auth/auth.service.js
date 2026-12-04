@@ -1677,9 +1677,9 @@ class AuthService {
 
   /**
    * Verify single-use reset code or recovery link token and update credentials in Supabase Auth.
-   * Revokes all active WYNKIE sessions and, when a valid Supabase recovery JWT is present,
-   * revokes upstream Supabase refresh sessions globally via supabaseAdmin.auth.admin.signOut(jwt, 'global').
-   * Never mutates vendor/admin/delivery roles or approval state.
+   * Validates recoveryAccessToken ownership via supabaseAnon.auth.getUser(jwt) before claiming challenge.
+   * Uses crash-safe claim/lease before provider password update, finalizes DB & revokes WYNKIE sessions,
+   * and invokes supabaseAdmin.auth.admin.signOut(jwt, 'global') only for verified owner JWTs.
    */
   async confirmPasswordReset({
     email,
@@ -1698,44 +1698,117 @@ class AuthService {
     this._validatePasswordPolicy(newPassword);
 
     const normalized = String(email).trim().toLowerCase();
+    const user = await this.userRepo.findUserByEmail(normalized);
+
+    // 1. If a Supabase recoveryAccessToken JWT is supplied, verify it via Supabase Auth and bind ownership
+    if (recoveryAccessToken !== null && recoveryAccessToken !== undefined && recoveryAccessToken !== '') {
+      if (
+        typeof recoveryAccessToken !== 'string' ||
+        !this._isSupabaseAnonConfigured() ||
+        typeof this.supabaseAnon?.auth?.getUser !== 'function'
+      ) {
+        throw new AppError(
+          'Recovery session verification is unavailable',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
+
+      let supaRes;
+      try {
+        supaRes = await this.supabaseAnon.auth.getUser(recoveryAccessToken);
+      } catch {
+        throw new AppError('Invalid or expired recovery session token', 401, ErrorCodes.UNAUTHORIZED);
+      }
+      const supaUser = supaRes?.data?.user;
+      if (supaRes?.error || !supaUser?.id) {
+        await this._recordAuthAudit({
+          eventType: 'PASSWORD_RESET_REJECTED',
+          portal: normalizedPortal,
+          status: 'FAILED',
+          ipAddress,
+          userAgent,
+          metadata: { reason: 'INVALID_RECOVERY_JWT' },
+        });
+        throw new AppError('Invalid or expired recovery session token', 401, ErrorCodes.UNAUTHORIZED);
+      }
+
+      if (!user) {
+        throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      let resolvedOwnerId = supaUser.id;
+      if (resolvedOwnerId !== user.id && this.prisma?.authIdentity?.findFirst) {
+        const linked = await this.prisma.authIdentity.findFirst({
+          where: { providerSubject: supaUser.id },
+          select: { userId: true },
+        });
+        if (linked?.userId) resolvedOwnerId = linked.userId;
+      }
+
+      const supaEmail = supaUser.email ? String(supaUser.email).trim().toLowerCase() : null;
+      if (resolvedOwnerId !== user.id || (supaEmail && supaEmail !== normalized)) {
+        await this._recordAuthAudit({
+          userId: user.id,
+          eventType: 'PASSWORD_RESET_REJECTED',
+          portal: normalizedPortal,
+          status: 'FAILED',
+          ipAddress,
+          userAgent,
+          metadata: { reason: 'RECOVERY_JWT_OWNERSHIP_MISMATCH' },
+        });
+        throw new AppError(
+          'Recovery session token does not belong to the target account',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+    }
+
     const emailDigest = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 18);
     const useLinkToken = Boolean(token);
+    const challengeKey = (useLinkToken ? 'l_' : 'e_') + emailDigest;
+    const challengeSecret = String(useLinkToken ? token : otp).trim();
+    const challengePurpose = useLinkToken ? 'PASSWORD_RESET_LINK' : 'PASSWORD_RESET';
 
-    const verifyResult = await this.userRepo.verifyOtp({
-      phoneNumber: (useLinkToken ? 'l_' : 'e_') + emailDigest,
-      plaintextOtp: String(useLinkToken ? token : otp).trim(),
-      purpose: useLinkToken ? 'PASSWORD_RESET_LINK' : 'PASSWORD_RESET',
-    });
+    // 2. Atomically claim (lease) the challenge without permanently burning it before provider update
+    let claimRes;
+    if (typeof this.userRepo.claimOtpChallenge === 'function') {
+      claimRes = await this.userRepo.claimOtpChallenge({
+        phoneNumber: challengeKey,
+        plaintextOtp: challengeSecret,
+        purpose: challengePurpose,
+        leaseSeconds: 30,
+      });
+    } else {
+      const legacy = await this.userRepo.verifyOtp({
+        phoneNumber: challengeKey,
+        plaintextOtp: challengeSecret,
+        purpose: challengePurpose,
+      });
+      claimRes = { claimed: legacy.verified, error: legacy.error || legacy.reason, challengeId: null };
+    }
 
-    if (!verifyResult.verified) {
+    if (!claimRes.claimed) {
       await this._recordAuthAudit({
         eventType: 'PASSWORD_RESET_REJECTED',
         portal: normalizedPortal,
         status: 'FAILED',
         ipAddress,
         userAgent,
-        metadata: { reason: verifyResult.reason || verifyResult.error || 'INVALID_OR_EXPIRED_CHALLENGE' },
+        metadata: { reason: claimRes.error || 'INVALID_OR_EXPIRED_CHALLENGE' },
       });
       throw new AppError('Invalid or expired recovery token or verification code.', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    // Consume sibling unused challenge (OTP or link token) so neither can be replayed
-    if (this.prisma?.otpChallenge && typeof this.prisma.otpChallenge.updateMany === 'function') {
-      await this.prisma.otpChallenge.updateMany({
-        where: {
-          phoneNumber: (useLinkToken ? 'e_' : 'l_') + emailDigest,
-          purpose: useLinkToken ? 'PASSWORD_RESET' : 'PASSWORD_RESET_LINK',
-          consumedAt: null,
-        },
-        data: { consumedAt: new Date() },
-      }).catch(() => {});
-    }
-
-    const user = await this.userRepo.findUserByEmail(normalized);
     if (!user) {
+      if (claimRes.challengeId && typeof this.userRepo.releaseOtpChallengeClaim === 'function') {
+        await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId).catch(() => {});
+      }
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
+    // 3. Update password in Supabase Auth; release claim if provider fails/times out
     if (this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.updateUserById === 'function') {
       let updateRes;
       try {
@@ -1756,6 +1829,9 @@ class AuthService {
           });
         }
       } catch {
+        if (claimRes.challengeId && typeof this.userRepo.releaseOtpChallengeClaim === 'function') {
+          await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId).catch(() => {});
+        }
         throw new AppError(
           'Identity provider timed out or failed while updating password. Please try again.',
           503,
@@ -1763,6 +1839,9 @@ class AuthService {
         );
       }
       if (updateRes?.error) {
+        if (claimRes.challengeId && typeof this.userRepo.releaseOtpChallengeClaim === 'function') {
+          await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId).catch(() => {});
+        }
         throw new AppError(
           updateRes.error.message || 'Unable to update password in identity provider',
           400,
@@ -1771,40 +1850,47 @@ class AuthService {
       }
     }
 
-    // Revoke upstream Supabase sessions globally ONLY when a valid Supabase recovery-session JWT is provided.
-    // Never pass user.id to supabaseAdmin.auth.admin.signOut(jwt, 'global').
+    // 4. Finalize challenge consumption & sibling invalidation in PostgreSQL
+    if (claimRes.challengeId && typeof this.userRepo.finalizeOtpChallenge === 'function') {
+      await this.userRepo.finalizeOtpChallenge(claimRes.challengeId);
+    }
+    if (this.prisma?.otpChallenge && typeof this.prisma.otpChallenge.updateMany === 'function') {
+      await this.prisma.otpChallenge.updateMany({
+        where: {
+          phoneNumber: (useLinkToken ? 'e_' : 'l_') + emailDigest,
+          purpose: useLinkToken ? 'PASSWORD_RESET' : 'PASSWORD_RESET_LINK',
+          consumedAt: null,
+        },
+        data: { consumedAt: new Date() },
+      }).catch(() => {});
+    }
+
+    // 5. Always revoke all active WYNKIE application sessions BEFORE/INDEPENDENTLY of Supabase signOut
+    let wynkieSessionsRevoked = false;
+    this._clearRefreshCacheForSession(null, user.id);
+    if (typeof this.sessionService.revokeAllUserSessions === 'function') {
+      await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET');
+      wynkieSessionsRevoked = true;
+    }
+
+    // 6. Revoke upstream Supabase sessions globally ONLY with verified owner JWT
     let supabaseSessionRevoked = false;
+    let supabaseSignOutWarning = null;
     if (
       recoveryAccessToken &&
-      typeof recoveryAccessToken === 'string' &&
-      recoveryAccessToken.split('.').length === 3 &&
       this._isSupabaseAdminConfigured() &&
       typeof this.supabaseAdmin?.auth?.admin?.signOut === 'function'
     ) {
-      let signOutRes;
       try {
-        signOutRes = await this.supabaseAdmin.auth.admin.signOut(recoveryAccessToken, 'global');
+        const signOutRes = await this.supabaseAdmin.auth.admin.signOut(recoveryAccessToken, 'global');
+        if (signOutRes?.error) {
+          supabaseSignOutWarning = 'Upstream global sign-out could not be confirmed; local WYNKIE sessions were revoked.';
+        } else {
+          supabaseSessionRevoked = true;
+        }
       } catch {
-        throw new AppError(
-          'Unable to verify upstream Supabase session revocation after password reset',
-          503,
-          ErrorCodes.SERVICE_UNAVAILABLE
-        );
+        supabaseSignOutWarning = 'Upstream global sign-out timed out; local WYNKIE sessions were revoked.';
       }
-      if (signOutRes?.error) {
-        throw new AppError(
-          'Unable to revoke upstream Supabase sessions after password reset',
-          503,
-          ErrorCodes.SERVICE_UNAVAILABLE
-        );
-      }
-      supabaseSessionRevoked = true;
-    }
-
-    // Revoke all active WYNKIE application sessions on password reset so stale cookies/sessions fail immediately
-    this._clearRefreshCacheForSession(null, user.id);
-    if (typeof this.sessionService.revokeAllUserSessions === 'function') {
-      await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET').catch(() => {});
     }
 
     await this._recordAuthAudit({
@@ -1816,25 +1902,26 @@ class AuthService {
       userAgent,
       metadata: {
         method: useLinkToken ? 'RECOVERY_LINK' : 'EMAIL_OTP',
-        wynkieSessionsRevoked: true,
+        wynkieSessionsRevoked,
         supabaseSessionRevoked,
+        ...(supabaseSignOutWarning ? { supabaseSignOutWarning: true } : {}),
       },
     });
 
-    // Send security notification email
     try {
       await this.emailService.sendAccountSecurityNotification({
         to: normalized,
         actionType: 'password_changed_notification',
       });
-    } catch (err) {
+    } catch {
       // Safe fallback
     }
 
     return {
       success: true,
-      wynkieSessionsRevoked: true,
+      wynkieSessionsRevoked,
       supabaseSessionRevoked,
+      ...(supabaseSignOutWarning ? { warning: supabaseSignOutWarning } : {}),
       message: 'Password has been reset successfully. You can now log in with your new credentials.',
     };
   }

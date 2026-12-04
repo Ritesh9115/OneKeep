@@ -1123,6 +1123,103 @@ class UserRepository {
     return { verified: true };
   }
 
+  /**
+   * Atomically claim an OTP/recovery challenge with a 30-second lease without permanently
+   * burning it before external provider calls complete.
+   */
+  async claimOtpChallenge({ phoneNumber, plaintextOtp, purpose = 'PASSWORD_RESET', leaseSeconds = 30 }) {
+    const now = new Date();
+    const challenge = await this.prisma.otpChallenge.findFirst({
+      where: {
+        phoneNumber,
+        purpose,
+        consumedAt: null,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!challenge) {
+      return { claimed: false, error: 'CHALLENGE_EXPIRED_OR_NOT_FOUND' };
+    }
+    if (challenge.attemptCount >= challenge.maxAttempts) {
+      return { claimed: false, error: 'MAX_ATTEMPTS_EXCEEDED' };
+    }
+
+    const calculatedHash = this.hashOtp(plaintextOtp);
+    const isMatch = crypto.timingSafeEqual(
+      Buffer.from(calculatedHash, 'hex'),
+      Buffer.from(challenge.otpCodeHash, 'hex')
+    );
+
+    if (!isMatch) {
+      if (typeof this.prisma.otpChallenge.updateMany === 'function') {
+        const inc = await this.prisma.otpChallenge.updateMany({
+          where: {
+            id: challenge.id,
+            consumedAt: null,
+            attemptCount: { lt: challenge.maxAttempts },
+          },
+          data: { attemptCount: { increment: 1 } },
+        });
+        if (inc.count === 0) {
+          return { claimed: false, error: 'MAX_ATTEMPTS_EXCEEDED' };
+        }
+      } else {
+        await this.prisma.otpChallenge.update({
+          where: { id: challenge.id },
+          data: { attemptCount: challenge.attemptCount + 1 },
+        });
+      }
+      return { claimed: false, error: 'INVALID_OTP' };
+    }
+
+    const leaseCutoff = new Date(now.getTime() - leaseSeconds * 1000);
+    if (typeof this.prisma.otpChallenge.updateMany === 'function') {
+      const claimRes = await this.prisma.otpChallenge.updateMany({
+        where: {
+          id: challenge.id,
+          otpCodeHash: calculatedHash,
+          consumedAt: null,
+          expiresAt: { gt: now },
+          attemptCount: { lt: challenge.maxAttempts },
+          OR: [{ claimedAt: null }, { claimedAt: { lt: leaseCutoff } }],
+        },
+        data: { claimedAt: now },
+      });
+      if (claimRes.count !== 1) {
+        return { claimed: false, error: 'CHALLENGE_ALREADY_CLAIMED_OR_CONSUMED' };
+      }
+    }
+
+    return { claimed: true, challengeId: challenge.id };
+  }
+
+  async finalizeOtpChallenge(challengeId) {
+    if (!challengeId) return;
+    if (typeof this.prisma.otpChallenge.updateMany === 'function') {
+      await this.prisma.otpChallenge.updateMany({
+        where: { id: challengeId, consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+    } else {
+      await this.prisma.otpChallenge.update({
+        where: { id: challengeId },
+        data: { consumedAt: new Date() },
+      });
+    }
+  }
+
+  async releaseOtpChallengeClaim(challengeId) {
+    if (!challengeId) return;
+    if (typeof this.prisma.otpChallenge.updateMany === 'function') {
+      await this.prisma.otpChallenge.updateMany({
+        where: { id: challengeId, consumedAt: null },
+        data: { claimedAt: null },
+      });
+    }
+  }
+
   // -------------------------------------------------------------------------
   // 3. USER PROFILE MANAGEMENT (PART 3)
   // -------------------------------------------------------------------------

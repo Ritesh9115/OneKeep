@@ -164,6 +164,7 @@ model OtpChallenge {
   attemptCount Int       @default(0) @map("attempt_count")
   maxAttempts  Int       @default(5) @map("max_attempts")
   expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  claimedAt    DateTime? @map("claimed_at") @db.Timestamptz(6)
   consumedAt   DateTime? @map("consumed_at") @db.Timestamptz(6)
   ipAddress    String?   @map("ip_address") @db.VarChar(45)
   userAgent    String?   @map("user_agent") @db.Text
