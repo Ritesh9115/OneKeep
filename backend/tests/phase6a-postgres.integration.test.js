@@ -53,8 +53,9 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
         isActive: true,
       },
     });
+    const googleSubId = crypto.randomUUID();
     await prisma.authIdentity.create({
-      data: { userId: dupId, provider: 'google', providerSubject: `g_${suffix}`, providerEmail: emailDual },
+      data: { userId: dupId, provider: 'google', providerSubject: googleSubId, providerEmail: emailDual },
     });
 
     // 2. Concurrent OTP claim under real PostgreSQL row-level locking
@@ -81,7 +82,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     await prisma.authIdentity.updateMany({ where: { userId: dupId }, data: { userId: canonId } });
     await prisma.user.update({ where: { id: dupId }, data: { isActive: false, suspensionReason: `Merged into ${canonId}` } });
     const resolved = await userRepo.bootstrapUserFromAuth({
-      authId: `g_${suffix}`,
+      authId: googleSubId,
       email: emailDual,
       provider: 'google',
       isEmailVerified: true,
