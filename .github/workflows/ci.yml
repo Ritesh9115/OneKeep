@@ -159,7 +159,7 @@ jobs:
       - name: Generate Prisma Client & Push Schema to Disposable CI PostgreSQL
         run: |
           npm run prisma:generate
-          npx --prefix backend prisma db push --accept-data-loss
+          cd backend && npx prisma db push --accept-data-loss
       - name: Run Phase 6A PostgreSQL Integration Tests
         run: node --test backend/tests/phase6a-postgres.integration.test.js
 
