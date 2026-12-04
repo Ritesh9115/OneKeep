@@ -48,7 +48,7 @@ export function ResetPasswordPage() {
         token: linkToken || null,
         newPassword,
       });
-      setSuccess(res?.message || 'Password updated. Redirecting to Vendor Sign In...');
+      setSuccess(res?.warning || res?.message || 'Password updated. Redirecting to Vendor Sign In...');
       setTimeout(() => navigate('/login', { replace: true }), 1500);
     } catch (err) {
       setError(err?.message || 'Invalid or expired recovery token.');

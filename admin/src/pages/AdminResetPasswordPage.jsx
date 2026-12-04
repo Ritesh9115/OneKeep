@@ -48,7 +48,7 @@ export function AdminResetPasswordPage() {
         token: linkToken || null,
         newPassword,
       });
-      setSuccess(res?.message || 'Admin password updated. Redirecting to sign in...');
+      setSuccess(res?.warning || res?.message || 'Admin password updated. Redirecting to sign in...');
       setTimeout(() => navigate('/login', { replace: true }), 1500);
     } catch (err) {
       setError(err?.message || 'Invalid or expired recovery token.');

@@ -516,12 +516,13 @@ class SessionService {
    * @param {string} [reason='USER_LOGOUT_ALL']
    * @returns {Promise<{ count: number }>}
    */
-  async revokeAllUserSessions(userId, reason = 'USER_LOGOUT_ALL') {
+  async revokeAllUserSessions(userId, reason = 'USER_LOGOUT_ALL', tx = null) {
     if (!userId) {
       throw new AppError('userId is required', 400, ErrorCodes.BAD_REQUEST);
     }
 
-    const result = await this.prisma.authSession.updateMany({
+    const client = tx || this.prisma;
+    const result = await client.authSession.updateMany({
       where: {
         userId,
         isRevoked: false,

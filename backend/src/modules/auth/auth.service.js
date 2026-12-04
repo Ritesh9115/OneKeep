@@ -455,7 +455,7 @@ class AuthService {
       result = await this.sessionService.revokeSession(userId, sessionId, 'USER_LOGOUT');
     }
     if (accessToken && this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.signOut === 'function') {
-      await this.supabaseAdmin.auth.admin.signOut(accessToken, 'local').catch(() => {});
+      await this.supabaseAdmin.auth.admin.signOut(accessToken, 'local').catch(() => { });
     }
     return result;
   }
@@ -897,7 +897,7 @@ class AuthService {
           targetEntityId: userId,
           changes: { revokeOtherSessions: Boolean(revokeOtherSessions), changedAt: new Date().toISOString() },
         },
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     try {
@@ -905,7 +905,7 @@ class AuthService {
         to: user.email,
         actionType: 'password_changed_notification',
       });
-    } catch {}
+    } catch { }
 
     return {
       success: true,
@@ -1621,6 +1621,25 @@ class AuthService {
     const user = await this.userRepo.findUserByEmail(normalized);
 
     if (user) {
+      if (typeof this.userRepo.hasUnresolvedPasswordReset === 'function') {
+        const unresolved = await this.userRepo.hasUnresolvedPasswordReset(user.id);
+        if (unresolved) {
+          await this._recordAuthAudit({
+            userId: user.id,
+            eventType: 'PASSWORD_RESET_BLOCKED_UNRESOLVED_OP',
+            portal: normalizedPortal,
+            status: 'BLOCKED',
+            ipAddress,
+            userAgent,
+            metadata: { resetStatus: unresolved.resetStatus },
+          });
+          return {
+            success: true,
+            message: 'If an account exists with this email, a verification code and recovery link have been sent.',
+          };
+        }
+      }
+
       const emailDigest = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 18);
       const lookupKey = 'e_' + emailDigest;
       const linkLookupKey = 'l_' + emailDigest;
@@ -1634,6 +1653,7 @@ class AuthService {
         ttlMinutes: 15,
         ipAddress,
         userAgent,
+        userId: user.id,
       });
 
       await this.userRepo.createOtpChallenge({
@@ -1643,6 +1663,7 @@ class AuthService {
         ttlMinutes: 15,
         ipAddress,
         userAgent,
+        userId: user.id,
       });
 
       const recoveryUrl = `${resetUrl}?token=${encodeURIComponent(recoveryToken)}&email=${encodeURIComponent(normalized)}&portal=${normalizedPortal}`;
@@ -1699,6 +1720,26 @@ class AuthService {
 
     const normalized = String(email).trim().toLowerCase();
     const user = await this.userRepo.findUserByEmail(normalized);
+
+    if (user && typeof this.userRepo.hasUnresolvedPasswordReset === 'function') {
+      const unresolved = await this.userRepo.hasUnresolvedPasswordReset(user.id);
+      if (unresolved) {
+        await this._recordAuthAudit({
+          userId: user.id,
+          eventType: 'PASSWORD_RESET_BLOCKED_UNRESOLVED_OP',
+          portal: normalizedPortal,
+          status: 'BLOCKED',
+          ipAddress,
+          userAgent,
+          metadata: { resetStatus: unresolved.resetStatus },
+        });
+        throw new AppError(
+          'A password reset operation is already in progress or pending confirmation for this account. Please sign in with your new password or contact support.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+    }
 
     // 1. If a Supabase recoveryAccessToken JWT is supplied, verify it via Supabase Auth and bind ownership
     if (recoveryAccessToken !== null && recoveryAccessToken !== undefined && recoveryAccessToken !== '') {
@@ -1803,16 +1844,67 @@ class AuthService {
 
     if (!user) {
       if (claimRes.challengeId && typeof this.userRepo.releaseOtpChallengeClaim === 'function') {
-        await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId).catch(() => {});
+        await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId, claimRes.claimToken).catch(() => { });
       }
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
-    // 3. Update password in Supabase Auth; release claim if provider fails/times out
+    // 3. Resolve authoritative Supabase Auth UUID from AuthIdentity (never assume user.id === provider UUID)
+    let supabaseAuthUserId = user.id;
+    if (this.prisma?.authIdentity && typeof this.prisma.authIdentity.findFirst === 'function') {
+      const providerIdentity = await this.prisma.authIdentity.findFirst({
+        where: { userId: user.id, provider: { in: ['email', 'google'] } },
+        orderBy: { lastAuthenticatedAt: 'desc' },
+        select: { providerSubject: true },
+      });
+      if (providerIdentity?.providerSubject) {
+        supabaseAuthUserId = providerIdentity.providerSubject;
+      }
+    }
+
+    // 3b. Persist durable non-reclaimable state PROVIDER_UPDATE_IN_PROGRESS BEFORE calling provider.
+    // Protected by PostgreSQL partial unique index otp_challenges_active_user_op_uidx so two different
+    // valid OTP challenges for the same canonical user cannot simultaneously call updateUserById.
+    const providerOperationId = crypto.randomUUID();
+    if (claimRes.challengeId && typeof this.userRepo.beginProviderPasswordUpdate === 'function') {
+      const beginRes = await this.userRepo.beginProviderPasswordUpdate(
+        claimRes.challengeId,
+        claimRes.claimToken,
+        { userId: user.id, providerOperationId }
+      );
+      if (beginRes && beginRes.started === false) {
+        if (beginRes.conflict) {
+          if (typeof this.userRepo.releaseOtpChallengeClaim === 'function') {
+            await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId, claimRes.claimToken).catch(() => {});
+          }
+          await this._recordAuthAudit({
+            userId: user.id,
+            eventType: 'PASSWORD_RESET_BLOCKED_CONCURRENT_OP',
+            portal: normalizedPortal,
+            status: 'BLOCKED',
+            ipAddress,
+            userAgent,
+            metadata: { reason: 'ACTIVE_USER_OPERATION_LOCK' },
+          });
+          throw new AppError(
+            'A password reset operation is already in progress or pending confirmation for this account. Please sign in with your new password or contact support.',
+            409,
+            ErrorCodes.CONFLICT
+          );
+        }
+        throw new AppError(
+          'Challenge claim lease expired or was superseded; please request a fresh code.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+    }
+
+    // 4. Update password in Supabase Auth with explicit separation of definitive vs ambiguous outcomes
     if (this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.updateUserById === 'function') {
       let updateRes;
       try {
-        updateRes = await this.supabaseAdmin.auth.admin.updateUserById(user.id, {
+        updateRes = await this.supabaseAdmin.auth.admin.updateUserById(supabaseAuthUserId, {
           password: newPassword,
         });
         if (
@@ -1821,7 +1913,7 @@ class AuthService {
           typeof this.supabaseAdmin.auth.admin.createUser === 'function'
         ) {
           updateRes = await this.supabaseAdmin.auth.admin.createUser({
-            id: user.id,
+            id: supabaseAuthUserId,
             email: user.email || normalized,
             email_confirm: true,
             password: newPassword,
@@ -1829,18 +1921,42 @@ class AuthService {
           });
         }
       } catch {
-        if (claimRes.challengeId && typeof this.userRepo.releaseOtpChallengeClaim === 'function') {
-          await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId).catch(() => {});
+        // Ambiguous network timeout / connection reset / unknown outcome:
+        // Supabase may have already updated the password, so do NOT release OTP for replay!
+        if (claimRes.challengeId && typeof this.userRepo.markOtpUnknownOutcome === 'function') {
+          await this.userRepo.markOtpUnknownOutcome(claimRes.challengeId, claimRes.claimToken).catch(() => { });
         }
+        await this._recordAuthAudit({
+          userId: user.id,
+          eventType: 'PASSWORD_RESET_UNKNOWN_OUTCOME',
+          portal: normalizedPortal,
+          status: 'AMBIGUOUS',
+          ipAddress,
+          userAgent,
+          metadata: { method: useLinkToken ? 'RECOVERY_LINK' : 'EMAIL_OTP', reason: 'PROVIDER_TIMEOUT_OR_RESET' },
+        });
         throw new AppError(
-          'Identity provider timed out or failed while updating password. Please try again.',
+          'Password update outcome could not be confirmed due to a provider timeout. Please request a fresh recovery code or try signing in.',
           503,
           ErrorCodes.SERVICE_UNAVAILABLE
         );
       }
+
       if (updateRes?.error) {
+        const status = Number(updateRes.error.status || 400);
+        if (status >= 500) {
+          if (claimRes.challengeId && typeof this.userRepo.markOtpUnknownOutcome === 'function') {
+            await this.userRepo.markOtpUnknownOutcome(claimRes.challengeId, claimRes.claimToken).catch(() => { });
+          }
+          throw new AppError(
+            'Password update outcome could not be confirmed by identity provider. Please request a fresh recovery code.',
+            503,
+            ErrorCodes.SERVICE_UNAVAILABLE
+          );
+        }
+        // Definitive 4xx provider rejection (password definitely NOT updated): release fenced claim
         if (claimRes.challengeId && typeof this.userRepo.releaseOtpChallengeClaim === 'function') {
-          await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId).catch(() => {});
+          await this.userRepo.releaseOtpChallengeClaim(claimRes.challengeId, claimRes.claimToken).catch(() => { });
         }
         throw new AppError(
           updateRes.error.message || 'Unable to update password in identity provider',
@@ -1850,28 +1966,102 @@ class AuthService {
       }
     }
 
-    // 4. Finalize challenge consumption & sibling invalidation in PostgreSQL
-    if (claimRes.challengeId && typeof this.userRepo.finalizeOtpChallenge === 'function') {
-      await this.userRepo.finalizeOtpChallenge(claimRes.challengeId);
-    }
-    if (this.prisma?.otpChallenge && typeof this.prisma.otpChallenge.updateMany === 'function') {
-      await this.prisma.otpChallenge.updateMany({
-        where: {
-          phoneNumber: (useLinkToken ? 'e_' : 'l_') + emailDigest,
-          purpose: useLinkToken ? 'PASSWORD_RESET' : 'PASSWORD_RESET_LINK',
-          consumedAt: null,
+    // 5. Atomically finalize OTP consumption, consume sibling challenges, AND revoke all WYNKIE AuthSessions
+    let wynkieSessionsRevoked = false;
+    const finalizeInTx = async (txClient) => {
+      if (claimRes.challengeId && typeof this.userRepo.finalizeOtpChallenge === 'function') {
+        const finRes = await this.userRepo.finalizeOtpChallenge(claimRes.challengeId, claimRes.claimToken, txClient);
+        if (finRes && finRes.finalized === false) {
+          throw new AppError('Challenge claim lease expired or was superseded; please request a fresh code.', 409, ErrorCodes.CONFLICT);
+        }
+      }
+      if (typeof this.userRepo.invalidateSiblingResetChallenges === 'function') {
+        await this.userRepo.invalidateSiblingResetChallenges(
+          { userId: user.id, emailDigest, excludeChallengeId: claimRes.challengeId },
+          txClient
+        );
+      } else if (txClient?.otpChallenge && typeof txClient.otpChallenge.updateMany === 'function') {
+        await txClient.otpChallenge.updateMany({
+          where: {
+            phoneNumber: (useLinkToken ? 'e_' : 'l_') + emailDigest,
+            purpose: useLinkToken ? 'PASSWORD_RESET' : 'PASSWORD_RESET_LINK',
+            consumedAt: null,
+          },
+          data: { consumedAt: new Date(), resetStatus: 'COMPLETED' },
+        });
+      }
+      if (typeof this.sessionService.revokeAllUserSessions === 'function') {
+        await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET', txClient);
+        wynkieSessionsRevoked = true;
+      }
+    };
+
+    try {
+      if (this.prisma && typeof this.prisma.$transaction === 'function') {
+        await this.prisma.$transaction(async (tx) => finalizeInTx(tx));
+      } else {
+        await finalizeInTx(this.prisma);
+      }
+    } catch (txErr) {
+      // Post-provider DB finalization failed: NEVER release OTP back to PENDING!
+      if (claimRes.challengeId && typeof this.userRepo.markOtpFinalizationFailed === 'function') {
+        await this.userRepo.markOtpFinalizationFailed(claimRes.challengeId, claimRes.claimToken).catch(() => { });
+      }
+      let outOfTxRevoked = false;
+      if (typeof this.sessionService.revokeAllUserSessions === 'function') {
+        try {
+          await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET');
+          outOfTxRevoked = true;
+          wynkieSessionsRevoked = true;
+        } catch {
+          outOfTxRevoked = false;
+        }
+      }
+      let recoveryCompleted = false;
+      if (outOfTxRevoked && claimRes.challengeId) {
+        try {
+          if (typeof this.userRepo.completeFinalizationRecovery === 'function') {
+            const recRes = await this.userRepo.completeFinalizationRecovery(claimRes.challengeId, {
+              userId: user.id,
+              emailDigest,
+              claimToken: claimRes.claimToken,
+            });
+            recoveryCompleted = Boolean(recRes?.completed);
+          } else if (this.prisma?.otpChallenge?.updateMany) {
+            await this.prisma.otpChallenge.updateMany({
+              where: { id: claimRes.challengeId, claimToken: claimRes.claimToken },
+              data: { consumedAt: new Date(), resetStatus: 'COMPLETED' },
+            });
+            recoveryCompleted = true;
+          }
+        } catch {
+          recoveryCompleted = false;
+        }
+      }
+      await this._recordAuthAudit({
+        userId: user.id,
+        eventType: 'PASSWORD_RESET_FINALIZATION_FAILED',
+        portal: normalizedPortal,
+        status: recoveryCompleted ? 'RECOVERED' : (outOfTxRevoked ? 'PARTIAL_RECOVERY' : 'FAILED'),
+        ipAddress,
+        userAgent,
+        metadata: {
+          method: useLinkToken ? 'RECOVERY_LINK' : 'EMAIL_OTP',
+          outOfTxRevoked,
+          recoveryCompleted,
+          providerOperationId,
         },
-        data: { consumedAt: new Date() },
-      }).catch(() => {});
+      });
+      if (!outOfTxRevoked || !recoveryCompleted) {
+        throw new AppError(
+          'Password was updated, but finalization or session revocation could not be confirmed. Please contact support or try signing in.',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
     }
 
-    // 5. Always revoke all active WYNKIE application sessions BEFORE/INDEPENDENTLY of Supabase signOut
-    let wynkieSessionsRevoked = false;
     this._clearRefreshCacheForSession(null, user.id);
-    if (typeof this.sessionService.revokeAllUserSessions === 'function') {
-      await this.sessionService.revokeAllUserSessions(user.id, 'PASSWORD_RESET');
-      wynkieSessionsRevoked = true;
-    }
 
     // 6. Revoke upstream Supabase sessions globally ONLY with verified owner JWT
     let supabaseSessionRevoked = false;
@@ -1924,6 +2114,86 @@ class AuthService {
       ...(supabaseSignOutWarning ? { warning: supabaseSignOutWarning } : {}),
       message: 'Password has been reset successfully. You can now log in with your new credentials.',
     };
+  }
+
+  /**
+   * Safely recover a password reset stuck in PROVIDER_SUCCEEDED_FINALIZATION_FAILED
+   * (e.g. crash after session revocation before COMPLETED persistence) WITHOUT
+   * calling Supabase updateUserById a second time.
+   */
+  async recoverFinalizedPasswordReset({
+    userId,
+    email = null,
+    portal = 'SHOP',
+    ipAddress = null,
+    userAgent = null,
+  }) {
+    if (!userId) {
+      throw new AppError('userId is required', 400, ErrorCodes.BAD_REQUEST);
+    }
+    const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
+    const unresolved = typeof this.userRepo.hasUnresolvedPasswordReset === 'function'
+      ? await this.userRepo.hasUnresolvedPasswordReset(userId)
+      : null;
+
+    if (!unresolved) {
+      return { recovered: false, reason: 'NO_UNRESOLVED_OPERATION' };
+    }
+    if (unresolved.resetStatus !== 'PROVIDER_SUCCEEDED_FINALIZATION_FAILED') {
+      throw new AppError(
+        `Cannot auto-recover reset in state ${unresolved.resetStatus}`,
+        409,
+        ErrorCodes.CONFLICT
+      );
+    }
+
+    const emailDigest = email
+      ? crypto.createHash('sha256').update(String(email).trim().toLowerCase()).digest('hex').slice(0, 18)
+      : null;
+
+    try {
+      if (typeof this.sessionService.revokeAllUserSessions === 'function') {
+        await this.sessionService.revokeAllUserSessions(userId, 'PASSWORD_RESET');
+      }
+      if (typeof this.userRepo.completeFinalizationRecovery === 'function') {
+        const recRes = await this.userRepo.completeFinalizationRecovery(unresolved.id, {
+          userId,
+          emailDigest,
+          claimToken: unresolved.claimToken || null,
+        });
+        if (!recRes?.completed) {
+          throw new Error('RECOVERY_PERSISTENCE_FAILED');
+        }
+      }
+    } catch (err) {
+      await this._recordAuthAudit({
+        userId,
+        eventType: 'PASSWORD_RESET_RECOVERY_FAILED',
+        portal: normalizedPortal,
+        status: 'FAILED',
+        ipAddress,
+        userAgent,
+        metadata: { challengeId: unresolved.id, error: err?.message || 'RECOVERY_ERROR' },
+      });
+      throw new AppError(
+        'Password reset finalization recovery failed; account lock remains active.',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    this._clearRefreshCacheForSession(null, userId);
+    await this._recordAuthAudit({
+      userId,
+      eventType: 'PASSWORD_RESET_RECOVERY_COMPLETED',
+      portal: normalizedPortal,
+      status: 'SUCCESS',
+      ipAddress,
+      userAgent,
+      metadata: { challengeId: unresolved.id },
+    });
+
+    return { recovered: true, challengeId: unresolved.id };
   }
 
   /**

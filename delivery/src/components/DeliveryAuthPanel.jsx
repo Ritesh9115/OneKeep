@@ -103,7 +103,7 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
         token: linkToken || null,
         newPassword,
       });
-      setMessage(res?.message || 'Password reset successfully. Sign in with your new password.');
+      setMessage(res?.warning || res?.message || 'Password reset successfully. Sign in with your new password.');
       setView('LOGIN');
       setPassword('');
     } catch (err) {

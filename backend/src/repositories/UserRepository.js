@@ -1023,6 +1023,7 @@ class UserRepository {
     ttlMinutes = 5,
     ipAddress = null,
     userAgent = null,
+    userId = null,
   }) {
     const otpCodeHash = this.hashOtp(plaintextOtp);
     const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000);
@@ -1037,6 +1038,7 @@ class UserRepository {
         expiresAt,
         ipAddress,
         userAgent,
+        ...(userId ? { userId } : {}),
       },
     });
   }
@@ -1124,8 +1126,9 @@ class UserRepository {
   }
 
   /**
-   * Atomically claim an OTP/recovery challenge with a 30-second lease without permanently
-   * burning it before external provider calls complete.
+   * Atomically claim an OTP/recovery challenge with a 30-second lease AND a unique
+   * fencing claimToken (UUID). Stale claimants with expired leases cannot finalize,
+   * renew, or release a newer claimant's lease.
    */
   async claimOtpChallenge({ phoneNumber, plaintextOtp, purpose = 'PASSWORD_RESET', leaseSeconds = 30 }) {
     const now = new Date();
@@ -1141,6 +1144,14 @@ class UserRepository {
 
     if (!challenge) {
       return { claimed: false, error: 'CHALLENGE_EXPIRED_OR_NOT_FOUND' };
+    }
+    if (
+      challenge.resetStatus === 'PROVIDER_UPDATE_IN_PROGRESS' ||
+      challenge.resetStatus === 'UNKNOWN_PROVIDER_OUTCOME' ||
+      challenge.resetStatus === 'PROVIDER_SUCCEEDED_FINALIZATION_FAILED' ||
+      challenge.resetStatus === 'COMPLETED'
+    ) {
+      return { claimed: false, error: 'CHALLENGE_LOCKED_AFTER_AMBIGUOUS_OR_COMPLETED_OUTCOME' };
     }
     if (challenge.attemptCount >= challenge.maxAttempts) {
       return { claimed: false, error: 'MAX_ATTEMPTS_EXCEEDED' };
@@ -1174,6 +1185,7 @@ class UserRepository {
       return { claimed: false, error: 'INVALID_OTP' };
     }
 
+    const claimToken = crypto.randomUUID();
     const leaseCutoff = new Date(now.getTime() - leaseSeconds * 1000);
     if (typeof this.prisma.otpChallenge.updateMany === 'function') {
       const claimRes = await this.prisma.otpChallenge.updateMany({
@@ -1183,41 +1195,234 @@ class UserRepository {
           consumedAt: null,
           expiresAt: { gt: now },
           attemptCount: { lt: challenge.maxAttempts },
+          resetStatus: {
+            notIn: [
+              'PROVIDER_UPDATE_IN_PROGRESS',
+              'UNKNOWN_PROVIDER_OUTCOME',
+              'PROVIDER_SUCCEEDED_FINALIZATION_FAILED',
+              'COMPLETED',
+            ],
+          },
           OR: [{ claimedAt: null }, { claimedAt: { lt: leaseCutoff } }],
         },
-        data: { claimedAt: now },
+        data: { claimedAt: now, claimToken, resetStatus: 'CLAIMED' },
       });
       if (claimRes.count !== 1) {
         return { claimed: false, error: 'CHALLENGE_ALREADY_CLAIMED_OR_CONSUMED' };
       }
     }
 
-    return { claimed: true, challengeId: challenge.id };
+    return { claimed: true, challengeId: challenge.id, claimToken };
   }
 
-  async finalizeOtpChallenge(challengeId) {
-    if (!challengeId) return;
-    if (typeof this.prisma.otpChallenge.updateMany === 'function') {
-      await this.prisma.otpChallenge.updateMany({
-        where: { id: challengeId, consumedAt: null },
-        data: { consumedAt: new Date() },
+  async renewOtpChallengeLease(challengeId, claimToken, tx = null) {
+    if (!challengeId || !claimToken) return { renewed: false };
+    const client = tx || this.prisma;
+    if (typeof client.otpChallenge.updateMany === 'function') {
+      const res = await client.otpChallenge.updateMany({
+        where: { id: challengeId, claimToken, consumedAt: null },
+        data: { claimedAt: new Date() },
       });
-    } else {
-      await this.prisma.otpChallenge.update({
-        where: { id: challengeId },
-        data: { consumedAt: new Date() },
-      });
+      return { renewed: res.count === 1 };
     }
+    return { renewed: false };
   }
 
-  async releaseOtpChallengeClaim(challengeId) {
-    if (!challengeId) return;
+  async beginProviderPasswordUpdate(
+    challengeId,
+    claimToken,
+    { userId = null, providerOperationId = null } = {}
+  ) {
+    if (!challengeId || !claimToken) return { started: false, conflict: false };
     if (typeof this.prisma.otpChallenge.updateMany === 'function') {
-      await this.prisma.otpChallenge.updateMany({
-        where: { id: challengeId, consumedAt: null },
-        data: { claimedAt: null },
-      });
+      try {
+        const res = await this.prisma.otpChallenge.updateMany({
+          where: {
+            id: challengeId,
+            claimToken,
+            consumedAt: null,
+            resetStatus: 'CLAIMED',
+          },
+          data: {
+            resetStatus: 'PROVIDER_UPDATE_IN_PROGRESS',
+            claimedAt: new Date(),
+            ...(userId ? { userId } : {}),
+            ...(providerOperationId ? { providerOperationId } : {}),
+          },
+        });
+        return { started: res.count === 1, conflict: false };
+      } catch (err) {
+        if (
+          err?.code === 'P2002' ||
+          /otp_challenges_active_user_op_uidx|unique constraint|duplicate key/i.test(String(err?.message || ''))
+        ) {
+          return { started: false, conflict: true };
+        }
+        throw err;
+      }
     }
+    return { started: false, conflict: false };
+  }
+
+  async finalizeOtpChallenge(challengeId, claimToken = null, tx = null) {
+    if (!challengeId) return { finalized: false };
+    const client = tx || this.prisma;
+    if (typeof client.otpChallenge.updateMany === 'function') {
+      const res = await client.otpChallenge.updateMany({
+        where: {
+          id: challengeId,
+          ...(claimToken ? { claimToken } : {}),
+          consumedAt: null,
+          resetStatus: { in: ['CLAIMED', 'PROVIDER_UPDATE_IN_PROGRESS'] },
+        },
+        data: { consumedAt: new Date(), resetStatus: 'COMPLETED' },
+      });
+      return { finalized: res.count === 1 };
+    }
+    await client.otpChallenge.update({
+      where: { id: challengeId },
+      data: { consumedAt: new Date(), resetStatus: 'COMPLETED' },
+    });
+    return { finalized: true };
+  }
+
+  async releaseOtpChallengeClaim(challengeId, claimToken = null, tx = null) {
+    if (!challengeId) return { released: false };
+    const client = tx || this.prisma;
+    if (typeof client.otpChallenge.updateMany === 'function') {
+      const res = await client.otpChallenge.updateMany({
+        where: {
+          id: challengeId,
+          ...(claimToken ? { claimToken } : {}),
+          consumedAt: null,
+        },
+        data: { claimedAt: null, claimToken: null, resetStatus: 'PENDING' },
+      });
+      return { released: res.count === 1 };
+    }
+    return { released: false };
+  }
+
+  async markOtpUnknownOutcome(challengeId, claimToken = null, tx = null) {
+    if (!challengeId) return { marked: false };
+    const client = tx || this.prisma;
+    if (typeof client.otpChallenge.updateMany === 'function') {
+      const res = await client.otpChallenge.updateMany({
+        where: {
+          id: challengeId,
+          ...(claimToken ? { claimToken } : {}),
+          consumedAt: null,
+        },
+        data: { consumedAt: new Date(), resetStatus: 'UNKNOWN_PROVIDER_OUTCOME' },
+      });
+      return { marked: res.count === 1 };
+    }
+    return { marked: false };
+  }
+
+  async markOtpFinalizationFailed(challengeId, claimToken = null, tx = null) {
+    if (!challengeId) return { marked: false };
+    const client = tx || this.prisma;
+    if (typeof client.otpChallenge.updateMany === 'function') {
+      const res = await client.otpChallenge.updateMany({
+        where: {
+          id: challengeId,
+          ...(claimToken ? { claimToken } : {}),
+        },
+        data: {
+          consumedAt: new Date(),
+          resetStatus: 'PROVIDER_SUCCEEDED_FINALIZATION_FAILED',
+        },
+      });
+      return { marked: res.count === 1 };
+    }
+    return { marked: false };
+  }
+
+  async hasUnresolvedPasswordReset(userId) {
+    if (!userId || typeof this.prisma.otpChallenge?.findFirst !== 'function') {
+      return null;
+    }
+    return this.prisma.otpChallenge.findFirst({
+      where: {
+        userId,
+        resetStatus: {
+          in: [
+            'PROVIDER_UPDATE_IN_PROGRESS',
+            'UNKNOWN_PROVIDER_OUTCOME',
+            'PROVIDER_SUCCEEDED_FINALIZATION_FAILED',
+          ],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async invalidateSiblingResetChallenges(
+    { userId = null, emailDigest = null, excludeChallengeId = null } = {},
+    tx = null
+  ) {
+    const client = tx || this.prisma;
+    if (typeof client?.otpChallenge?.updateMany !== 'function') {
+      return { invalidated: 0 };
+    }
+    const now = new Date();
+    let invalidated = 0;
+
+    if (emailDigest) {
+      const resByKey = await client.otpChallenge.updateMany({
+        where: {
+          phoneNumber: { in: ['e_' + emailDigest, 'l_' + emailDigest] },
+          purpose: { in: ['PASSWORD_RESET', 'PASSWORD_RESET_LINK'] },
+          consumedAt: null,
+          ...(excludeChallengeId ? { id: { not: excludeChallengeId } } : {}),
+        },
+        data: { consumedAt: now, resetStatus: 'COMPLETED' },
+      });
+      invalidated += resByKey?.count || 0;
+    }
+
+    if (userId) {
+      const resByUser = await client.otpChallenge.updateMany({
+        where: {
+          userId,
+          purpose: { in: ['PASSWORD_RESET', 'PASSWORD_RESET_LINK'] },
+          consumedAt: null,
+          ...(excludeChallengeId ? { id: { not: excludeChallengeId } } : {}),
+        },
+        data: { consumedAt: now, resetStatus: 'COMPLETED' },
+      });
+      invalidated += resByUser?.count || 0;
+    }
+
+    return { invalidated };
+  }
+
+  async completeFinalizationRecovery(challengeId, { userId = null, emailDigest = null, claimToken = null } = {}, tx = null) {
+    if (!challengeId) return { completed: false };
+    const run = async (client) => {
+      await this.invalidateSiblingResetChallenges(
+        { userId, emailDigest, excludeChallengeId: challengeId },
+        client
+      );
+      if (typeof client?.otpChallenge?.updateMany === 'function') {
+        const res = await client.otpChallenge.updateMany({
+          where: {
+            id: challengeId,
+            ...(claimToken ? { claimToken } : {}),
+            resetStatus: 'PROVIDER_SUCCEEDED_FINALIZATION_FAILED',
+          },
+          data: { consumedAt: new Date(), resetStatus: 'COMPLETED' },
+        });
+        return { completed: res.count === 1 };
+      }
+      return { completed: false };
+    };
+
+    if (!tx && this.prisma && typeof this.prisma.$transaction === 'function') {
+      return this.prisma.$transaction((txClient) => run(txClient));
+    }
+    return run(tx || this.prisma);
   }
 
   // -------------------------------------------------------------------------

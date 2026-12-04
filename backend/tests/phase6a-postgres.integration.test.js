@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { getPrismaClient } = require('../src/infrastructure/prisma/client');
 const UserRepository = require('../src/repositories/UserRepository');
 const AccountReconciliationService = require('../src/services/AccountReconciliationService');
+const SessionService = require('../src/modules/auth/session.service');
 
 const RUN_PG = process.env.RUN_POSTGRES_INTEGRATION === 'true' && Boolean(process.env.TEST_DATABASE_URL);
 
@@ -12,6 +13,20 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
   const prisma = getPrismaClient();
   const userRepo = new UserRepository(prisma);
   const recon = new AccountReconciliationService({ prisma });
+  const sessionA = new SessionService(prisma);
+  const sessionB = new SessionService(prisma);
+
+  // Ensure partial unique index from Phase 6A migration exists even under `prisma db push` in CI
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "otp_challenges_active_user_op_uidx"
+      ON "otp_challenges" ("user_id")
+      WHERE "user_id" IS NOT NULL
+        AND "reset_status" IN (
+          'PROVIDER_UPDATE_IN_PROGRESS',
+          'UNKNOWN_PROVIDER_OUTCOME',
+          'PROVIDER_SUCCEEDED_FINALIZATION_FAILED'
+        );
+  `);
 
   const suffix = crypto.randomUUID().slice(0, 8);
   const emailDual = `dual_${suffix}@wynkie.test`;
@@ -76,9 +91,81 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     // 4. Dry-run classification runs cleanly against real PostgreSQL
     const report = await recon.generateDryRunReport();
     assert.ok(report.totalUsersScanned >= 2);
+
+    // 5. PROVIDER_UPDATE_IN_PROGRESS is non-reclaimable even after 30s lease expiry & locks account
+    const crashKey = `cr_${suffix}`;
+    const created = await userRepo.createOtpChallenge({
+      phoneNumber: crashKey,
+      plaintextOtp: '246810',
+      purpose: 'PASSWORD_RESET',
+      ttlMinutes: 15,
+      userId: canonId,
+    });
+    const claimed = await userRepo.claimOtpChallenge({ phoneNumber: crashKey, plaintextOtp: '246810', purpose: 'PASSWORD_RESET' });
+    assert.equal(claimed.claimed, true);
+    const begun = await userRepo.beginProviderPasswordUpdate(claimed.challengeId, claimed.claimToken, {
+      userId: canonId,
+      providerOperationId: `op_${suffix}`,
+    });
+    assert.equal(begun.started, true);
+    await prisma.otpChallenge.update({
+      where: { id: created.id },
+      data: { claimedAt: new Date(Date.now() - 120_000) },
+    });
+    const reclaimed = await userRepo.claimOtpChallenge({ phoneNumber: crashKey, plaintextOtp: '246810', purpose: 'PASSWORD_RESET' });
+    assert.equal(reclaimed.claimed, false);
+    const unresolved = await userRepo.hasUnresolvedPasswordReset(canonId);
+    assert.equal(unresolved?.id, created.id);
+    assert.equal(unresolved?.resetStatus, 'PROVIDER_UPDATE_IN_PROGRESS');
+
+    // 6. Atomic per-user lock via partial unique index otp_challenges_active_user_op_uidx
+    // Second distinct challenge for canonId MUST fail with conflict: true
+    const secondKey = `cr2_${suffix}`;
+    await userRepo.createOtpChallenge({
+      phoneNumber: secondKey,
+      plaintextOtp: '112233',
+      purpose: 'PASSWORD_RESET_LINK',
+      ttlMinutes: 15,
+      userId: canonId,
+    });
+    const secondClaim = await userRepo.claimOtpChallenge({ phoneNumber: secondKey, plaintextOtp: '112233', purpose: 'PASSWORD_RESET_LINK' });
+    assert.equal(secondClaim.claimed, true);
+    const secondBegin = await userRepo.beginProviderPasswordUpdate(secondClaim.challengeId, secondClaim.claimToken, {
+      userId: canonId,
+      providerOperationId: `op2_${suffix}`,
+    });
+    assert.equal(secondBegin.started, false);
+    assert.equal(secondBegin.conflict, true);
+
+    // 7. Finalization failure + recovery invalidates sibling & clears lock
+    await userRepo.markOtpFinalizationFailed(claimed.challengeId, claimed.claimToken);
+    const rec = await userRepo.completeFinalizationRecovery(claimed.challengeId, {
+      userId: canonId,
+      claimToken: claimed.claimToken,
+    });
+    assert.equal(rec.completed, true);
+    const cleared = await userRepo.hasUnresolvedPasswordReset(canonId);
+    assert.equal(cleared, null);
+    const siblingRow = await prisma.otpChallenge.findFirst({ where: { phoneNumber: secondKey } });
+    assert.ok(siblingRow.consumedAt);
+    assert.equal(siblingRow.resetStatus, 'COMPLETED');
+
+    // 8. Cross-instance SessionService revocation against real PostgreSQL
+    const sess = await sessionA.findOrCreateByProviderSession({
+      userId: canonId,
+      providerSessionId: `pg_sess_${suffix}`,
+    });
+    const validatedA = await sessionA.validateSession(sess.id);
+    assert.equal(validatedA.id, sess.id);
+    await sessionB.revokeAllUserSessions(canonId, 'PASSWORD_RESET');
+    await assert.rejects(
+      () => sessionA.validateSession(sess.id),
+      (e) => e.statusCode === 401 && e.errorCode === 'SESSION_REVOKED'
+    );
   } finally {
+    await prisma.authSession.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authIdentity.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
-    await prisma.otpChallenge.deleteMany({ where: { phoneNumber: { in: [`e_${suffix}`, `bf_${suffix}`] } } }).catch(() => {});
+    await prisma.otpChallenge.deleteMany({ where: { phoneNumber: { in: [`e_${suffix}`, `bf_${suffix}`, `cr_${suffix}`, `cr2_${suffix}`] } } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: { in: [canonId, dupId] } } }).catch(() => {});
   }
 });

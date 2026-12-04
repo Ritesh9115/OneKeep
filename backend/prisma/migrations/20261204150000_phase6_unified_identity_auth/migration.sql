@@ -5,7 +5,25 @@
 -- Rollback plan:
 --   Additive tables/columns only (`account_merge_audits`, `auth_audit_events`, `otp_challenges.claimed_at`). Safe to retain or drop if Phase 6A is reverted prior to merge execution.
 
+ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "user_id" UUID;
 ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "claimed_at" TIMESTAMPTZ(6);
+ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "claim_token" UUID;
+ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "provider_operation_id" UUID;
+ALTER TABLE "otp_challenges" ADD COLUMN IF NOT EXISTS "reset_status" VARCHAR(40) NOT NULL DEFAULT 'PENDING';
+
+CREATE INDEX IF NOT EXISTS "otp_challenges_user_id_reset_status_idx"
+  ON "otp_challenges" ("user_id", "reset_status");
+CREATE INDEX IF NOT EXISTS "otp_challenges_phone_number_purpose_reset_status_idx"
+  ON "otp_challenges" ("phone_number", "purpose", "reset_status");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "otp_challenges_active_user_op_uidx"
+  ON "otp_challenges" ("user_id")
+  WHERE "user_id" IS NOT NULL
+    AND "reset_status" IN (
+      'PROVIDER_UPDATE_IN_PROGRESS',
+      'UNKNOWN_PROVIDER_OUTCOME',
+      'PROVIDER_SUCCEEDED_FINALIZATION_FAILED'
+    );
 
 CREATE TABLE IF NOT EXISTS "account_merge_audits" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(),
