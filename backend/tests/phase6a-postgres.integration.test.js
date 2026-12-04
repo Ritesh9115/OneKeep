@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { getPrismaClient } = require('../src/infrastructure/prisma/client');
+const { getPrismaClient, disconnectPrisma } = require('../src/infrastructure/prisma/client');
 const UserRepository = require('../src/repositories/UserRepository');
 const AccountReconciliationService = require('../src/services/AccountReconciliationService');
 const SessionService = require('../src/modules/auth/session.service');
@@ -167,5 +167,6 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     await prisma.authIdentity.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.otpChallenge.deleteMany({ where: { phoneNumber: { in: [`e_${suffix}`, `bf_${suffix}`, `cr_${suffix}`, `cr2_${suffix}`] } } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: { in: [canonId, dupId] } } }).catch(() => {});
+    await disconnectPrisma().catch(() => {});
   }
 });
