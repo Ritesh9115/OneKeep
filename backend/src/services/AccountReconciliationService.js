@@ -134,7 +134,7 @@ class AccountReconciliationService {
       include: {
         userProfile: true,
         vendorMemberships: { select: { id: true, vendorId: true, status: true } },
-        platformRoles: { include: { role: { select: { code: true } } } },
+        platformRoles: { include: { role: { select: { roleCode: true } } } },
         authIdentities: { select: { id: true, provider: true, providerSubject: true } },
       },
     });
@@ -200,7 +200,7 @@ class AccountReconciliationService {
       if (handledUserIds.has(u.id)) continue;
       const hasVendor = (u.vendorMemberships || []).length > 0;
       const hasShopProfile = Boolean(u.userProfile);
-      const roleCodes = (u.platformRoles || u.userRoles || []).map((r) => String(r.role?.code || '').toUpperCase());
+      const roleCodes = (u.platformRoles || u.userRoles || []).map((r) => String(r.role?.roleCode || r.role?.code || '').toUpperCase());
       const isAdminOrDelivery = roleCodes.some((c) =>
         ['CORE_ADMIN', 'PLATFORM_ADMIN', 'DELIVERY_PARTNER', 'RIDER'].includes(c)
       );
@@ -260,7 +260,7 @@ class AccountReconciliationService {
         include: {
           userProfile: true,
           vendorMemberships: true,
-          platformRoles: { include: { role: { select: { code: true } } } },
+          platformRoles: { include: { role: { select: { roleCode: true } } } },
           authIdentities: true,
         },
       }),
@@ -269,7 +269,7 @@ class AccountReconciliationService {
         include: {
           userProfile: true,
           vendorMemberships: true,
-          platformRoles: { include: { role: { select: { code: true } } } },
+          platformRoles: { include: { role: { select: { roleCode: true } } } },
           authIdentities: true,
         },
       }),
@@ -301,9 +301,9 @@ class AccountReconciliationService {
     }
 
     // Check privileged roles on duplicate that canonical does not hold (never silently escalate)
-    const canonRoles = new Set((canonical.platformRoles || canonical.userRoles || []).map((r) => String(r.role?.code || '').toUpperCase()));
+    const canonRoles = new Set((canonical.platformRoles || canonical.userRoles || []).map((r) => String(r.role?.roleCode || r.role?.code || '').toUpperCase()));
     for (const dr of duplicate.platformRoles || duplicate.userRoles || []) {
-      const code = String(dr.role?.code || '').toUpperCase();
+      const code = String(dr.role?.roleCode || dr.role?.code || '').toUpperCase();
       if (['CORE_ADMIN', 'PLATFORM_ADMIN', 'DELIVERY_PARTNER', 'RIDER'].includes(code) && !canonRoles.has(code)) {
         manualResolutionReasons.push(`PRIVILEGED_ROLE_ESCALATION_BLOCKED:${code}`);
       }
