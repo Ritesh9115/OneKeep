@@ -126,7 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: timescale/timescaledb-ha:pg16.16-ts2.32.2-all
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_ci_password
@@ -156,13 +156,49 @@ jobs:
           cache-dependency-path: 'package-lock.json'
       - name: Install dependencies
         run: npm ci
-      - name: Generate Prisma Client & Push Schema to Disposable CI PostgreSQL
+      - name: Verify Required PostgreSQL Extensions (vector & postgis) & Smoke Test
+        run: |
+          node -e '
+            if (process.env.RUN_POSTGRES_INTEGRATION !== "true" || !process.env.TEST_DATABASE_URL) {
+              console.error("FATAL: RUN_POSTGRES_INTEGRATION or TEST_DATABASE_URL is missing");
+              process.exit(1);
+            }
+            const { Client } = require("pg");
+            (async () => {
+              const c = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+              await c.connect();
+              const avail = await c.query("SELECT name, default_version, installed_version FROM pg_available_extensions WHERE name IN (\x27vector\x27, \x27postgis\x27) ORDER BY name");
+              console.log("Available extensions:", JSON.stringify(avail.rows));
+              const availNames = new Set(avail.rows.map((r) => r.name));
+              if (!availNames.has("vector") || !availNames.has("postgis")) {
+                console.error("FATAL: Required extension missing from pg_available_extensions:", avail.rows);
+                process.exit(1);
+              }
+              await c.query("CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS postgis;");
+              const inst = await c.query("SELECT extname, extversion FROM pg_extension WHERE extname IN (\x27vector\x27, \x27postgis\x27) ORDER BY extname");
+              console.log("Installed extensions:", JSON.stringify(inst.rows));
+              const instNames = new Set(inst.rows.map((r) => r.extname));
+              if (!instNames.has("vector") || !instNames.has("postgis")) {
+                console.error("FATAL: Required extension missing from pg_extension:", inst.rows);
+                process.exit(1);
+              }
+              await c.query("CREATE TEMP TABLE pgvector_smoke_test (embedding vector(3)); INSERT INTO pgvector_smoke_test (embedding) VALUES (\x27[1,2,3]\x27); DROP TABLE pgvector_smoke_test;");
+              console.log("pgvector smoke test passed.");
+              await c.end();
+            })().catch((err) => { console.error(err); process.exit(1); });
+          '
+      - name: Generate Prisma Client & Apply Clean Migrations to Disposable CI PostgreSQL
         run: |
           npm run prisma:generate
-          node -e "const { Client } = require('pg'); (async () => { const c = new Client({ connectionString: process.env.TEST_DATABASE_URL }); await c.connect(); await c.query('CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS vector;'); await c.end(); })();"
-          cd backend && npx prisma db push --accept-data-loss
+          cd backend && npx prisma migrate deploy
       - name: Run Phase 6A PostgreSQL Integration Tests
-        run: node --test backend/tests/phase6a-postgres.integration.test.js
+        run: |
+          set -o pipefail
+          node --test backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration.log
+          if grep -q "# SKIP" /tmp/pg-integration.log; then
+            echo "FATAL: PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
 
   apps-verify:
     name: Web Portals Build & Test (Node ${{ matrix.node-version }})

@@ -5,6 +5,7 @@ const { getPrismaClient, disconnectPrisma } = require('../src/infrastructure/pri
 const UserRepository = require('../src/repositories/UserRepository');
 const AccountReconciliationService = require('../src/services/AccountReconciliationService');
 const SessionService = require('../src/modules/auth/session.service');
+const AuthService = require('../src/modules/auth/auth.service');
 
 const RUN_PG = process.env.RUN_POSTGRES_INTEGRATION === 'true' && Boolean(process.env.TEST_DATABASE_URL);
 
@@ -163,9 +164,63 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
       () => sessionA.validateSession(sess.id),
       (e) => e.statusCode === 401 && e.errorCode === 'SESSION_REVOKED'
     );
+
+    // 9. Two-distinct-OTP simultaneous confirmPasswordReset race against real PostgreSQL
+    const emailDigest = crypto.createHash('sha256').update(emailDual).digest('hex').slice(0, 18);
+    let pgProviderCalls = 0;
+    const authWithRealPg = new AuthService({
+      prisma,
+      userRepository: userRepo,
+      sessionService: sessionA,
+      emailService: { sendAuthenticationEmail: async () => {}, sendAccountSecurityNotification: async () => {} },
+      supabaseAdmin: {
+        auth: {
+          admin: {
+            updateUserById: async () => {
+              pgProviderCalls += 1;
+              await new Promise((r) => setTimeout(r, 40));
+              return { data: { user: { id: googleSubId } }, error: null };
+            },
+          },
+        },
+      },
+    });
+    authWithRealPg._isSupabaseAdminConfigured = () => true;
+
+    await userRepo.createOtpChallenge({
+      phoneNumber: `e_${emailDigest}`,
+      plaintextOtp: '654321',
+      purpose: 'PASSWORD_RESET',
+      ttlMinutes: 15,
+      userId: canonId,
+    });
+    await userRepo.createOtpChallenge({
+      phoneNumber: `l_${emailDigest}`,
+      plaintextOtp: 'pg-link-tok-1',
+      purpose: 'PASSWORD_RESET_LINK',
+      ttlMinutes: 15,
+      userId: canonId,
+    });
+
+    const [race1, race2] = await Promise.allSettled([
+      authWithRealPg.confirmPasswordReset({ email: emailDual, otp: '654321', newPassword: 'RacePasswordOne@2026' }),
+      authWithRealPg.confirmPasswordReset({ email: emailDual, token: 'pg-link-tok-1', newPassword: 'RacePasswordTwo@2026' }),
+    ]);
+    const pgFulfilled = [race1, race2].filter((r) => r.status === 'fulfilled');
+    const pgRejected = [race1, race2].filter((r) => r.status === 'rejected');
+    assert.equal(pgFulfilled.length, 1);
+    assert.equal(pgRejected.length, 1);
+    assert.equal(pgRejected[0].reason.statusCode, 409);
+    assert.equal(pgProviderCalls, 1);
+    const remainingUnconsumed = await prisma.otpChallenge.count({
+      where: { userId: canonId, consumedAt: null },
+    });
+    assert.equal(remainingUnconsumed, 0);
   } finally {
+    await prisma.authAuditEvent.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authSession.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authIdentity.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
+    await prisma.otpChallenge.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.otpChallenge.deleteMany({ where: { phoneNumber: { in: [`e_${suffix}`, `bf_${suffix}`, `cr_${suffix}`, `cr2_${suffix}`] } } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: { in: [canonId, dupId] } } }).catch(() => {});
     await disconnectPrisma().catch(() => {});
