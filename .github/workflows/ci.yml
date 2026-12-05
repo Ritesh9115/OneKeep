@@ -184,6 +184,7 @@ jobs:
               }
               await c.query("CREATE TEMP TABLE pgvector_smoke_test (embedding vector(3)); INSERT INTO pgvector_smoke_test (embedding) VALUES (\x27[1,2,3]\x27); DROP TABLE pgvector_smoke_test;");
               console.log("pgvector smoke test passed.");
+              await c.query("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = \x27onekeep_app\x27) THEN CREATE ROLE onekeep_app NOLOGIN; END IF; END $$;");
               await c.end();
             })().catch((err) => { console.error(err); process.exit(1); });
           '
