@@ -36,6 +36,12 @@ export function GovernancePage() {
     queryFn: () => adminGovernanceService.getGroupCommerceOverview(),
   });
 
+  const { data: securityData, refetch: refetchSecurity } = useQuery({
+    queryKey: ['admin-security-overview'],
+    enabled: tab === 'security',
+    queryFn: () => adminGovernanceService.getSecurityOverview(),
+  });
+
   const capabilities = capData?.items || [];
   const coupons = couponData?.items || [];
 
@@ -146,6 +152,15 @@ export function GovernancePage() {
             }`}
           >
             <ShieldAlert className="w-4 h-4" /> Group Commerce Ops
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('security')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+              tab === 'security' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-color)]'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4" /> Sessions &amp; MFA
           </button>
         </div>
 
@@ -295,6 +310,52 @@ export function GovernancePage() {
                 </button>
               </div>
             ))}
+          </div>
+        )}
+
+        {tab === 'security' && (
+          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold">Admin Sessions &amp; AAL2 Assurance</h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Current AAL: {String(securityData?.currentAal || 'aal1').toUpperCase()} • Active Sessions: {(securityData?.sessions || []).length}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await adminGovernanceService.revokeOtherSessions();
+                  await refetchSecurity();
+                }}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/10 text-amber-600 border border-amber-500/20 text-xs font-bold"
+              >
+                Revoke Other Admin Sessions
+              </button>
+            </div>
+            <div className="divide-y divide-[var(--border-color)] text-xs">
+              {(securityData?.sessions || []).map((s) => (
+                <div key={s.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold">{s.deviceLabel || s.browserSummary || 'Admin Session'}</span>{' '}
+                    <span className="text-[var(--text-muted)]">({s.portal || 'ADMIN'} • {s.maskedIp || 'Masked IP'})</span>
+                    {s.isCurrent && <span className="ml-2 text-emerald-600 font-bold">CURRENT</span>}
+                  </div>
+                  {!s.isCurrent && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await adminGovernanceService.revokeSession(s.id);
+                        await refetchSecurity();
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-red-500/10 text-red-600 font-bold"
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

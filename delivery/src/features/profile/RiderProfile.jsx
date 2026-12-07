@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   User, 
   Bike, 
@@ -12,11 +12,53 @@ import {
   RefreshCw,
   PhoneCall,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Laptop
 } from 'lucide-react';
 import { DEMO_RIDERS } from '../../services/api/deliveryApi';
 
 export function RiderProfile({ rider, onSwitchRider, onLogout }) {
+  const [sessions, setSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
+  const loadSessions = async () => {
+    const token = typeof window !== 'undefined' ? window.localStorage?.getItem('wynkie_delivery_token') : null;
+    if (!token) return;
+    setSessionsLoading(true);
+    try {
+      const baseUrl = import.meta.env?.VITE_API_URL || 'http://localhost:3000/api/v1';
+      const res = await fetch(`${baseUrl}/auth/sessions`, {
+        headers: { Authorization: `Bearer ${token}`, 'X-Wynkie-Portal': 'DELIVERY' },
+        credentials: 'include',
+      });
+      const json = await res.json();
+      if (Array.isArray(json?.data?.sessions)) {
+        setSessions(json.data.sessions);
+      }
+    } catch {
+      // Offline/demo rider fallback
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadSessions();
+  }, []);
+
+  const handleRevokeSession = async (sessionId) => {
+    const token = typeof window !== 'undefined' ? window.localStorage?.getItem('wynkie_delivery_token') : null;
+    if (!token) return;
+    try {
+      const baseUrl = import.meta.env?.VITE_API_URL || 'http://localhost:3000/api/v1';
+      await fetch(`${baseUrl}/auth/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, 'X-Wynkie-Portal': 'DELIVERY' },
+        credentials: 'include',
+      });
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    } catch {}
+  };
   return (
     <div className="space-y-4">
       {/* Profile Header Card */}
@@ -118,6 +160,50 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Active Device Sessions Card */}
+      <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-sm space-y-2.5 text-xs">
+        <div className="flex items-center justify-between">
+          <h4 className="font-extrabold text-[var(--text-main)] text-xs uppercase tracking-wider flex items-center gap-1.5">
+            <Laptop className="w-3.5 h-3.5 text-[#FF5722]" /> Active Delivery Sessions
+          </h4>
+          <button
+            type="button"
+            onClick={loadSessions}
+            disabled={sessionsLoading}
+            className="text-[11px] font-bold text-[#FF5722] inline-flex items-center gap-1"
+          >
+            <RefreshCw className={`w-3 h-3 ${sessionsLoading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+        {sessions.length === 0 ? (
+          <p className="text-[11px] text-[var(--text-muted)]">
+            {sessionsLoading ? 'Loading active sessions...' : 'Active session managed by WYNKIE Delivery Auth.'}
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {sessions.map((s) => (
+              <div key={s.id} className="flex items-center justify-between py-1.5 border-b border-[var(--border-line)] last:border-0">
+                <div>
+                  <p className="font-bold text-[var(--text-main)]">
+                    {s.deviceLabel || s.browserSummary || 'Rider Device'} {s.isCurrent ? '(Current)' : ''}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-muted)]">{s.portal || 'DELIVERY'} • {s.maskedIp || 'Masked IP'}</p>
+                </div>
+                {!s.isCurrent && (
+                  <button
+                    type="button"
+                    onClick={() => handleRevokeSession(s.id)}
+                    className="px-2 py-1 rounded-lg bg-rose-500/10 text-rose-500 font-bold text-[10px]"
+                  >
+                    Revoke
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Support & Logout */}

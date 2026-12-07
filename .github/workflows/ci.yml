@@ -138,11 +138,21 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       NODE_ENV: test
       RUN_POSTGRES_INTEGRATION: 'true'
       TEST_DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/wynkie_ci
       DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/wynkie_ci
+      REDIS_URL: redis://localhost:6379
       JWT_SECRET: test_jwt_secret_0123456789abcdef0123456789abcdef
       COOKIE_SECRET: test_cookie_secret_0123456789abcdef0123456789abcdef
     steps:

@@ -9,6 +9,7 @@ const {
   requireActiveUser,
   requireRole,
   requireMfa,
+  requireStepUp,
   requireVendorScope,
   requireVendorRole,
   requireVendorPermission,
@@ -32,6 +33,7 @@ const requireVendorPayoutOwner = [
   requireVendorRole('VENDOR_OWNER'),
   requireVendorPermission('vendor:store:manage'),
   requireMfa,
+  requireStepUp('PAYOUT_ACCOUNT_UPDATE', { allowAal2: true }),
 ];
 
 const requireCoreFinanceAdmin = [

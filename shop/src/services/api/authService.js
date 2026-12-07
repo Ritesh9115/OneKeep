@@ -455,6 +455,27 @@ export const authService = {
       500
     );
   },
+
+  async getSecurityOverview() {
+    const res = await apiRequest('/auth/security/overview?portal=SHOP', { method: 'GET' });
+    return res.data;
+  },
+
+  async issueStepUpChallenge({ action, targetId = null, verificationMethod = 'PASSWORD' }) {
+    const res = await apiRequest('/auth/step-up/challenge', {
+      method: 'POST',
+      body: JSON.stringify({ action, targetId, verificationMethod, portal: 'SHOP' }),
+    });
+    return res.data;
+  },
+
+  async verifyStepUpChallenge({ challengeId, password = null, otp = null }) {
+    const res = await apiRequest('/auth/step-up/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challengeId, password, otp, portal: 'SHOP' }),
+    });
+    return res.data;
+  },
 };
 
 export default authService;

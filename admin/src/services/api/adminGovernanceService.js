@@ -52,4 +52,32 @@ export const adminGovernanceService = {
     });
     return res?.data || res;
   },
+
+  async getSecurityOverview() {
+    const res = await apiRequest('/auth/security/overview?portal=ADMIN');
+    return res?.data || res;
+  },
+
+  async revokeSession(sessionId) {
+    const res = await apiRequest(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+    return res?.data || res;
+  },
+
+  async revokeOtherSessions() {
+    const res = await apiRequest('/auth/sessions/revoke-others', {
+      method: 'POST',
+      body: {},
+    });
+    return res?.data || res;
+  },
+
+  async approveAdminRecovery(requestId) {
+    const res = await apiRequest(`/auth/admin-recovery/${encodeURIComponent(requestId)}/approve`, {
+      method: 'POST',
+      body: {},
+    });
+    return res?.data || res;
+  },
 };

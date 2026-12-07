@@ -237,6 +237,65 @@ function requireMfa(req, res, next) {
 }
 
 /**
+ * Enforce single-use, action-bound, user-bound Phase 6B step-up verification proof
+ * supplied via `x-step-up-proof` header or `req.body.stepUpProof`.
+ *
+ * @param {string} action
+ * @param {string|null} [targetParam]
+ */
+function requireStepUp(action, targetParamOrOptions = null) {
+  const opts = typeof targetParamOrOptions === 'string'
+    ? { targetParam: targetParamOrOptions }
+    : (targetParamOrOptions || {});
+  const targetParam = opts.targetParam || null;
+  const allowRecentAuthWhenLowRisk = Boolean(opts.allowRecentAuthWhenLowRisk);
+  const allowAal2 = Boolean(opts.allowAal2);
+
+  return async function (req, res, next) {
+    try {
+      if (!req.auth || !req.auth.userId) {
+        return next(new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED));
+      }
+
+      if (allowAal2 && req.auth.aal === 'aal2') {
+        return next();
+      }
+
+      const proofToken = req.headers['x-step-up-proof'] || req.body?.stepUpProof || null;
+      const targetId = targetParam ? (req.params?.[targetParam] || req.body?.[targetParam] || null) : null;
+      const { getPrismaClient } = require('../../infrastructure/prisma/client');
+      const { RiskStepUpService } = require('../../modules/auth/riskStepUp.service');
+      const stepUpService = new RiskStepUpService({ prisma: getPrismaClient() });
+
+      if (allowRecentAuthWhenLowRisk && !proofToken) {
+        const evaluation = await stepUpService.evaluateRiskSignals({
+          userId: req.auth.userId,
+          session: req.auth.session || null,
+          aal: req.auth.aal || 'aal1',
+          roles: req.auth.roles || [],
+          action,
+        });
+        if (evaluation.requiredLevel === 'RECENT_AUTH' && !evaluation.elevated) {
+          return next();
+        }
+      }
+
+      await stepUpService.consumeProof({
+        userId: req.auth.userId,
+        sessionId: req.auth.sessionId || null,
+        action,
+        targetId,
+        proofToken,
+      });
+
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+/**
  * Ensure the user has active membership with the targeted vendor
  * 
  * @param {string} [paramName='vendorId']
@@ -606,6 +665,7 @@ module.exports = {
   requireRole,
   requirePermission,
   requireMfa,
+  requireStepUp,
   requireVendorScope,
   requireVendorRole,
   requireVendorPermission,

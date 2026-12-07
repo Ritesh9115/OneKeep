@@ -12,11 +12,14 @@ const REFRESH_COOKIE_PATH = '/api/v1/auth';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 function deriveCookieKey() {
-  const secret =
+  const configured =
     process.env.SESSION_COOKIE_SECRET ||
     process.env.INTERNAL_SYSTEM_KEY ||
-    SUPABASE_JWT_SECRET ||
-    'onekeep_dev_cookie_fallback_secret';
+    SUPABASE_JWT_SECRET;
+  if (!configured && process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_COOKIE_SECRET or INTERNAL_SYSTEM_KEY must be configured in production');
+  }
+  const secret = configured || 'onekeep_dev_cookie_fallback_secret';
   return crypto
     .createHash('sha256')
     .update(`wynkie-refresh-cookie-v1:${secret}`)
@@ -40,18 +43,26 @@ function parseCookies(cookieHeader) {
   }, {});
 }
 
-function encryptRefreshPayload({ sessionId, refreshToken, userId }) {
+function encryptRefreshPayload({ sessionId, refreshToken, userId, accessToken = null, aad = null }) {
   if (!sessionId || !refreshToken || !userId) return null;
   const key = deriveCookieKey();
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const plaintext = JSON.stringify({ sid: sessionId, rt: refreshToken, uid: userId });
+  if (aad) {
+    cipher.setAAD(Buffer.from(String(aad), 'utf8'));
+  }
+  const plaintext = JSON.stringify({
+    sid: sessionId,
+    rt: refreshToken,
+    uid: userId,
+    ...(accessToken ? { at: accessToken } : {}),
+  });
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const authTag = cipher.getAuthTag();
   return `v1.${iv.toString('base64url')}.${authTag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
-function decryptRefreshPayload(rawValue) {
+function decryptRefreshPayload(rawValue, { aad = null } = {}) {
   if (!rawValue || typeof rawValue !== 'string') return null;
   const parts = rawValue.split('.');
   if (parts.length !== 4 || parts[0] !== 'v1') return null;
@@ -64,6 +75,9 @@ function decryptRefreshPayload(rawValue) {
     }
     const key = deriveCookieKey();
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    if (aad) {
+      decipher.setAAD(Buffer.from(String(aad), 'utf8'));
+    }
     decipher.setAuthTag(authTag);
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
     const parsed = JSON.parse(decrypted);
@@ -72,6 +86,7 @@ function decryptRefreshPayload(rawValue) {
       sessionId: parsed.sid,
       refreshToken: parsed.rt,
       userId: parsed.uid,
+      ...(parsed.at ? { accessToken: parsed.at } : {}),
     };
   } catch {
     return null;

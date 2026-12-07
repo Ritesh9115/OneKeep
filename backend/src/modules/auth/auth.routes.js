@@ -6,7 +6,7 @@
 const express = require('express');
 const AuthController = require('./auth.controller');
 const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
-const { requireActiveUser } = require('../../middleware/auth/authorize');
+const { requireActiveUser, requireRole, requireMfa, requireStepUp } = require('../../middleware/auth/authorize');
 const { authRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const router = express.Router();
@@ -27,7 +27,7 @@ router.post('/otp/verify', authRateLimiter, controller.verifyOtp);
 // 1c. Password Recovery, Reset & Authenticated Change
 router.post('/password/reset-request', authRateLimiter, controller.requestPasswordReset);
 router.post('/password/reset-confirm', authRateLimiter, sensitiveActionRateLimiter, controller.confirmPasswordReset);
-router.post('/password/change', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.changePassword);
+router.post('/password/change', authenticate, requireActiveUser, requireStepUp('PASSWORD_CHANGE', { allowRecentAuthWhenLowRisk: true }), sensitiveActionRateLimiter, controller.changePassword);
 
 // 1d. Authorized Cross-Portal SSO Handoff (vendor.wynkie.in / delivery.wynkie.in)
 router.post('/sso-handoff', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.ssoHandoff);
@@ -48,6 +48,15 @@ router.post('/logout', optionalAuth, controller.logout);
 
 // 6. Logout All Devices / Sessions
 router.post('/logout-all', authenticate, sensitiveActionRateLimiter, controller.logoutAll);
+
+// 7. Phase 6B: Security Overview, Risk-Based Step-Up & Dual-Control Admin MFA Recovery
+router.get('/security/overview', authenticate, requireActiveUser, controller.getSecurityOverview);
+router.post('/step-up/challenge', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.issueStepUpChallenge);
+router.post('/step-up/verify', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.verifyStepUpChallenge);
+router.post('/mfa/audit', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.auditMfaTransition);
+router.post('/admin-recovery/request', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), sensitiveActionRateLimiter, controller.requestAdminRecovery);
+router.post('/admin-recovery/:requestId/approve', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.approveAdminRecovery);
+router.post('/admin-recovery/:requestId/complete', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), sensitiveActionRateLimiter, controller.completeAdminRecovery);
 
 module.exports = router;
 

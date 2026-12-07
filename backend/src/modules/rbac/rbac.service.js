@@ -82,11 +82,25 @@ class RbacService {
       throw new AppError('userId and roleCode are required', 400, ErrorCodes.BAD_REQUEST);
     }
 
-    return this.userRepo.revokePlatformRole({
+    const res = await this.userRepo.revokePlatformRole({
       userId,
       roleCode,
       revokedByUserId,
     });
+
+    // Immediately revoke active WYNKIE sessions on privileged role removal
+    if (typeof this.userRepo?.prisma?.authSession?.updateMany === 'function') {
+      await this.userRepo.prisma.authSession.updateMany({
+        where: { userId, isRevoked: false },
+        data: {
+          isRevoked: true,
+          revokedAt: new Date(),
+          revocationReason: `ROLE_REVOKED:${String(roleCode).toUpperCase()}`,
+        },
+      }).catch(() => {});
+    }
+
+    return res;
   }
 }
 

@@ -6,6 +6,7 @@ import { vendorService } from '../services/api/vendorService';
 import { verticalService } from '../services/api/verticalService';
 import { getBusinessTypeMeta } from '../constants/businessTypes';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { VendorSecuritySessionsPanel } from '../components/VendorSecuritySessionsPanel';
 
 export function StoreSettingsPage() {
   const { activeVendorId } = useVendor();
@@ -247,6 +248,8 @@ export function StoreSettingsPage() {
           ))}
         </div>
       </div>
+
+      <VendorSecuritySessionsPanel />
     </div>
   );
 }

@@ -216,7 +216,106 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
       where: { userId: canonId, consumedAt: null },
     });
     assert.equal(remainingUnconsumed, 0);
+
+    // 10. Phase 6B Live PostgreSQL: Atomic refresh-token generation CAS & Step-Up single-use proof
+    const rotSess = await sessionA.createSession({
+      userId: canonId,
+      portal: 'SHOP',
+      refreshTokenHash: 'hash_gen_1',
+    });
+    const [rot1, rot2] = await Promise.all([
+      sessionA.rotateSessionRefreshToken(rotSess.sessionId, { expectedGeneration: 1, incomingHash: 'hash_gen_1', newHash: 'hash_gen_2' }),
+      sessionB.rotateSessionRefreshToken(rotSess.sessionId, { expectedGeneration: 1, incomingHash: 'hash_gen_1', newHash: 'hash_gen_2b' }),
+    ]);
+    assert.equal([rot1, rot2].filter((r) => r.rotated).length, 1);
+
+    const { RiskStepUpService } = require('../src/modules/auth/riskStepUp.service');
+    const pgRisk = new RiskStepUpService({ prisma, sessionService: sessionA });
+    const stepChal = await pgRisk.issueChallenge({
+      userId: canonId,
+      sessionId: rotSess.sessionId,
+      action: 'PAYOUT_ACCOUNT_UPDATE',
+      targetId: 'pg-payout-1',
+      verificationMethod: 'AAL2',
+      aal: 'aal2',
+    });
+    const stepVer = await pgRisk.verifyChallenge({
+      userId: canonId,
+      sessionId: rotSess.sessionId,
+      challengeId: stepChal.challengeId,
+      aal: 'aal2',
+    });
+    const [cA, cB] = await Promise.allSettled([
+      pgRisk.consumeProof({ userId: canonId, sessionId: rotSess.sessionId, action: 'PAYOUT_ACCOUNT_UPDATE', targetId: 'pg-payout-1', proofToken: stepVer.stepUpProof }),
+      pgRisk.consumeProof({ userId: canonId, sessionId: rotSess.sessionId, action: 'PAYOUT_ACCOUNT_UPDATE', targetId: 'pg-payout-1', proofToken: stepVer.stepUpProof }),
+    ]);
+    assert.equal([cA, cB].filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal([cA, cB].filter((r) => r.status === 'rejected').length, 1);
+
+    // 11. Phase 6B Live PostgreSQL: Dual-control AdminRecoveryRequest concurrency & single-use
+    let deliveredAdminTok = null;
+    const approverA = crypto.randomUUID();
+    const approverB = crypto.randomUUID();
+    const pgAdminRecSvc = new RiskStepUpService({
+      prisma,
+      sessionService: sessionA,
+      emailService: { sendAuthenticationEmail: async ({ token }) => { deliveredAdminTok = token; } },
+    });
+    const recReq = await pgAdminRecSvc.requestAdminRecovery({
+      userId: canonId,
+      sessionId: rotSess.sessionId,
+      reason: 'PG integration dual-control recovery concurrency check',
+      roles: ['CORE_ADMIN'],
+    });
+    const [appA, appB] = await Promise.allSettled([
+      pgAdminRecSvc.approveAdminRecovery({ requestId: recReq.recoveryRequestId, approverUserId: approverA, approverAal: 'aal2', approverRoles: ['CORE_ADMIN'] }),
+      pgAdminRecSvc.approveAdminRecovery({ requestId: recReq.recoveryRequestId, approverUserId: approverB, approverAal: 'aal2', approverRoles: ['CORE_ADMIN'] }),
+    ]);
+    assert.equal([appA, appB].filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal([appA, appB].filter((r) => r.status === 'rejected').length, 1);
+    assert.ok(deliveredAdminTok);
+    const compOk = await pgAdminRecSvc.completeAdminRecovery({
+      requestId: recReq.recoveryRequestId,
+      userId: canonId,
+      recoveryToken: deliveredAdminTok,
+    });
+    assert.equal(compOk.completed, true);
+    await assert.rejects(
+      () => pgAdminRecSvc.completeAdminRecovery({ requestId: recReq.recoveryRequestId, userId: canonId, recoveryToken: deliveredAdminTok }),
+      (e) => e.statusCode === 403
+    );
+
+    // 12. Phase 6B Live PostgreSQL: Durable refresh-operation reservation concurrency
+    const [resv1, resv2] = await Promise.all([
+      sessionA.acquireRefreshReservation(rotSess.sessionId, { expectedGeneration: 2, leaseMs: 15000 }),
+      sessionB.acquireRefreshReservation(rotSess.sessionId, { expectedGeneration: 2, leaseMs: 15000 }),
+    ]);
+    assert.equal([resv1, resv2].filter((r) => r.acquired).length, 1);
+    const winnerLock = resv1.acquired ? resv1.lockId : resv2.lockId;
+    const relRes = await sessionA.releaseRefreshReservation(rotSess.sessionId, winnerLock);
+    assert.equal(relRes.released, true);
+
+    // 13. Phase 6B Live Redis (when REDIS_URL is configured in CI): NX lock + Lua CAS delete
+    const { redisManager } = require('../src/infrastructure/cache/redis.client');
+    if (process.env.REDIS_URL) {
+      await redisManager.connect();
+      if (redisManager.isAvailable()) {
+        const rClient = redisManager.getClient();
+        const lockKey = `onekeep:test:lock:${suffix}`;
+        const ok1 = await rClient.set(lockKey, 'owner-1', 'PX', 5000, 'NX');
+        const ok2 = await rClient.set(lockKey, 'owner-2', 'PX', 5000, 'NX');
+        assert.equal(ok1, 'OK');
+        assert.equal(ok2, null);
+        // Stale owner cannot delete via Lua CAS
+        const staleDel = await rClient.eval('if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end', 1, lockKey, 'owner-stale');
+        assert.equal(staleDel, 0);
+        const validDel = await rClient.eval('if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end', 1, lockKey, 'owner-1');
+        assert.equal(validDel, 1);
+      }
+    }
   } finally {
+    await prisma.adminRecoveryRequest.deleteMany({ where: { targetUserId: { in: [canonId, dupId] } } }).catch(() => {});
+    await prisma.authStepUpChallenge.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authAuditEvent.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authSession.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authIdentity.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});

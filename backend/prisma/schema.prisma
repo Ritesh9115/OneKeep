@@ -132,27 +132,37 @@ model AuthIdentity {
 }
 
 model AuthSession {
-  id                String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  userId            String    @map("user_id") @db.Uuid
-  supabaseSessionId String    @unique @map("supabase_session_id") @db.VarChar(255)
-  deviceFingerprint String?   @map("device_fingerprint") @db.VarChar(255)
-  deviceType        String    @default("UNKNOWN") @map("device_type") @db.VarChar(50)
-  deviceLabel       String?   @map("device_label") @db.VarChar(100)
-  userAgent         String?   @map("user_agent") @db.Text
-  ipAddress         String?   @map("ip_address") @db.VarChar(45)
-  isRevoked         Boolean   @default(false) @map("is_revoked")
-  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(6)
-  revocationReason  String?   @map("revocation_reason") @db.VarChar(255)
-  lastActivityAt    DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz(6)
-  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(6)
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId                   String    @map("user_id") @db.Uuid
+  supabaseSessionId        String    @unique @map("supabase_session_id") @db.VarChar(255)
+  portal                   String    @default("SHOP") @map("portal") @db.VarChar(30)
+  deviceFingerprint        String?   @map("device_fingerprint") @db.VarChar(255)
+  deviceType               String    @default("UNKNOWN") @map("device_type") @db.VarChar(50)
+  deviceLabel              String?   @map("device_label") @db.VarChar(100)
+  userAgent                String?   @map("user_agent") @db.Text
+  ipAddress                String?   @map("ip_address") @db.VarChar(45)
+  refreshTokenHash         String?   @map("refresh_token_hash") @db.VarChar(128)
+  previousRefreshTokenHash String?   @map("previous_refresh_token_hash") @db.VarChar(128)
+  tokenFamilyId            String?   @map("token_family_id") @db.Uuid
+  tokenGeneration          Int       @default(1) @map("token_generation")
+  lastRotatedAt            DateTime? @map("last_rotated_at") @db.Timestamptz(6)
+  refreshLockId            String?   @map("refresh_lock_id") @db.Uuid
+  refreshLockExpiresAt     DateTime? @map("refresh_lock_expires_at") @db.Timestamptz(6)
+  refreshLockGeneration    Int?      @map("refresh_lock_generation")
+  isRevoked                Boolean   @default(false) @map("is_revoked")
+  revokedAt                DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revocationReason         String?   @map("revocation_reason") @db.VarChar(255)
+  lastActivityAt           DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz(6)
+  expiresAt                DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([isRevoked, expiresAt])
+  @@index([tokenFamilyId])
   @@map("auth_sessions")
 }
 
@@ -4205,4 +4215,43 @@ model AuthAuditEvent {
   @@index([userId, eventType, createdAt])
   @@index([eventType, createdAt])
   @@map("auth_audit_events")
+}
+
+model AuthStepUpChallenge {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId             String    @map("user_id") @db.Uuid
+  sessionId          String?   @map("session_id") @db.Uuid
+  action             String    @map("action") @db.VarChar(80)
+  targetId           String?   @map("target_id") @db.VarChar(128)
+  verificationMethod String    @default("PASSWORD_OR_OTP") @map("verification_method") @db.VarChar(40)
+  requiredLevel      String    @default("STEP_UP") @map("required_level") @db.VarChar(30)
+  challengeHash      String?   @map("challenge_hash") @db.VarChar(128)
+  proofTokenHash     String?   @map("proof_token_hash") @db.VarChar(128)
+  attemptCount       Int       @default(0) @map("attempt_count")
+  maxAttempts        Int       @default(5) @map("max_attempts")
+  verifiedAt         DateTime? @map("verified_at") @db.Timestamptz(6)
+  consumedAt         DateTime? @map("consumed_at") @db.Timestamptz(6)
+  expiresAt          DateTime  @map("expires_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, action, expiresAt])
+  @@index([proofTokenHash])
+  @@map("auth_step_up_challenges")
+}
+
+model AdminRecoveryRequest {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  targetUserId         String    @map("target_user_id") @db.Uuid
+  requestedBySessionId String?   @map("requested_by_session_id") @db.Uuid
+  approvedByAdminId    String?   @map("approved_by_admin_id") @db.Uuid
+  reason               String    @map("reason") @db.Text
+  status               String    @default("PENDING_APPROVAL") @map("status") @db.VarChar(30)
+  recoveryTokenHash    String?   @map("recovery_token_hash") @db.VarChar(128)
+  expiresAt            DateTime  @map("expires_at") @db.Timestamptz(6)
+  approvedAt           DateTime? @map("approved_at") @db.Timestamptz(6)
+  completedAt          DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([targetUserId, status])
+  @@map("admin_recovery_requests")
 }

@@ -6,6 +6,11 @@
 const crypto = require('crypto');
 const UserRepository = require('../../repositories/UserRepository');
 const SessionService = require('./session.service');
+const { RiskStepUpService } = require('./riskStepUp.service');
+const {
+  encryptRefreshPayload,
+  decryptRefreshPayload,
+} = require('./sessionCookie');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { emailService } = require('../../infrastructure/email/email.service');
 const { createTestToken } = require('../../infrastructure/auth/supabaseAuth');
@@ -43,6 +48,7 @@ class AuthService {
     supabaseAnon: anonClient = null,
     supabaseAdmin: adminClient = null,
     prisma = null,
+    refreshLeaseMs = 15000,
   } = {}) {
     this.userRepo = userRepository || new UserRepository(dynamicPrisma);
     this.sessionService = sessionService || new SessionService(dynamicPrisma);
@@ -54,8 +60,17 @@ class AuthService {
     this.prisma = prisma || userRepository?.prisma || sessionService?.prisma || dynamicPrisma;
     this._pendingRefreshByKey = new Map();
     this._recentRotationCache = new Map();
+    this._pendingRecoveryByKey = new Map();
     this._localSsoJtiCache = new Map();
+    this._refreshLeaseMs = Number(refreshLeaseMs) > 0 ? Number(refreshLeaseMs) : 15000;
     this.redisManager = redisManager;
+    this.riskStepUpService = new RiskStepUpService({
+      prisma: this.prisma,
+      emailService: this.emailService,
+      supabaseAnon: this.supabaseAnon,
+      supabaseAdmin: this.supabaseAdmin,
+      sessionService: this.sessionService,
+    });
   }
 
   _hashRefreshToken(refreshToken) {
@@ -66,6 +81,11 @@ class AuthService {
     for (const [key, entry] of this._recentRotationCache.entries()) {
       if ((sessionId && entry?.session?.id === sessionId) || (userId && entry?.user?.id === userId)) {
         this._recentRotationCache.delete(key);
+      }
+    }
+    for (const [key, entry] of this._pendingRecoveryByKey.entries()) {
+      if ((sessionId && entry?.sessionId === sessionId) || (userId && entry?.userId === userId)) {
+        this._pendingRecoveryByKey.delete(key);
       }
     }
   }
@@ -178,9 +198,156 @@ class AuthService {
    * @param {string} [params.ipAddress]
    * @returns {Promise<Object>}
    */
+  async _getDistributedRotatedPayload(sessionId, rtHash) {
+    if (!this.redisManager?.isAvailable?.()) return null;
+    try {
+      const client = this.redisManager.getClient();
+      const raw = await client.get(`onekeep:auth:rt:rotated:${sessionId}:${rtHash}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const decrypted = parsed?.sealed ? decryptRefreshPayload(parsed.sealed) : null;
+      if (!decrypted) return null;
+      return {
+        ...parsed.meta,
+        _refreshToken: decrypted.refreshToken,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async _setDistributedRotatedPayload(sessionId, rtHash, payload) {
+    if (!this.redisManager?.isAvailable?.()) return;
+    try {
+      const sealed = encryptRefreshPayload({
+        sessionId,
+        refreshToken: payload._refreshToken,
+        userId: payload.user?.id,
+      });
+      if (!sealed) return;
+      const meta = {
+        success: true,
+        token: payload.token,
+        user: payload.user,
+        session: payload.session,
+      };
+      const client = this.redisManager.getClient();
+      await client.set(`onekeep:auth:rt:rotated:${sessionId}:${rtHash}`, JSON.stringify({ sealed, meta }), 'EX', 10);
+    } catch {
+      // Resilient fallback to process-local cache + PostgreSQL CAS
+    }
+  }
+
+  async _saveRecoveryRotation(sessionId, userId, incomingHash, { newAccessToken, newRefreshToken, expectedGeneration }) {
+    const aad = `${sessionId}:${incomingHash}:${expectedGeneration}`;
+    const sealed = encryptRefreshPayload({
+      sessionId,
+      refreshToken: newRefreshToken,
+      accessToken: newAccessToken,
+      userId,
+      aad,
+    });
+    if (!sealed) return;
+    const record = {
+      sessionId,
+      userId,
+      sealed,
+      expectedGeneration,
+      expiresAtMs: Date.now() + 60_000,
+    };
+    this._pendingRecoveryByKey.set(`${sessionId}:${incomingHash}`, record);
+    if (this.redisManager?.isAvailable?.()) {
+      try {
+        const client = this.redisManager.getClient();
+        await client.set(`onekeep:auth:rt:recover:${sessionId}:${incomingHash}`, JSON.stringify(record), 'EX', 60);
+      } catch {
+        // Process-local fallback remains active
+      }
+    }
+  }
+
+  async _loadRecoveryRotation(sessionId, incomingHash, expectedGeneration) {
+    const key = `${sessionId}:${incomingHash}`;
+    const aad = `${sessionId}:${incomingHash}:${expectedGeneration}`;
+    const local = this._pendingRecoveryByKey.get(key);
+    let record = null;
+    if (local && local.expiresAtMs > Date.now()) {
+      record = local;
+    } else {
+      this._pendingRecoveryByKey.delete(key);
+      if (this.redisManager?.isAvailable?.()) {
+        try {
+          const client = this.redisManager.getClient();
+          const raw = await client.get(`onekeep:auth:rt:recover:${sessionId}:${incomingHash}`);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.expiresAtMs > Date.now()) record = parsed;
+          }
+        } catch {
+          return null;
+        }
+      }
+    }
+    if (!record?.sealed || record.expectedGeneration !== expectedGeneration) return null;
+    const decrypted = decryptRefreshPayload(record.sealed, { aad });
+    if (!decrypted || decrypted.sessionId !== sessionId) return null;
+    return {
+      newRefreshToken: decrypted.refreshToken,
+      newAccessToken: decrypted.accessToken,
+      expectedGeneration: record.expectedGeneration,
+    };
+  }
+
+  async _clearRecoveryRotation(sessionId, incomingHash) {
+    this._pendingRecoveryByKey.delete(`${sessionId}:${incomingHash}`);
+    if (this.redisManager?.isAvailable?.()) {
+      try {
+        const client = this.redisManager.getClient();
+        await client.del(`onekeep:auth:rt:recover:${sessionId}:${incomingHash}`);
+      } catch {}
+    }
+  }
+
+  async _acquireRefreshLock(sessionId) {
+    if (!this.redisManager?.isAvailable?.()) return null;
+    try {
+      const lockValue = crypto.randomUUID();
+      const client = this.redisManager.getClient();
+      const ok = await client.set(`onekeep:auth:rt:lock:${sessionId}`, lockValue, 'PX', 15000, 'NX');
+      return ok === 'OK' ? lockValue : false;
+    } catch {
+      return null;
+    }
+  }
+
+  async _releaseRefreshLock(sessionId, lockValue) {
+    if (!lockValue || !this.redisManager?.isAvailable?.()) return;
+    const lockKey = `onekeep:auth:rt:lock:${sessionId}`;
+    try {
+      const client = this.redisManager.getClient();
+      if (typeof client.eval === 'function') {
+        await client.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+          1,
+          lockKey,
+          lockValue
+        );
+      } else {
+        const current = await client.get(lockKey);
+        if (current === lockValue) {
+          await client.del(lockKey);
+        }
+      }
+    } catch {
+      // Lock expires via PX 8000
+    }
+  }
+
   async bootstrapSession({
     tokenPayload,
     accessToken = null,
+    refreshToken = null,
+    portal = 'SHOP',
     deviceType = 'UNKNOWN',
     deviceLabel = null,
     userAgent = null,
@@ -347,10 +514,26 @@ class AuthService {
     const sessionData = await this.sessionService.createSession({
       userId: user.id,
       supabaseSessionId: tokenPayload.sessionId || tokenPayload.rawPayload?.session_id || null,
+      portal,
+      refreshTokenHash: refreshToken ? this._hashRefreshToken(refreshToken) : null,
       userAgent,
       ipAddress,
       deviceType,
       deviceLabel,
+    });
+
+    await this._recordAuthAudit({
+      userId: user.id,
+      eventType: 'SESSION_CREATED',
+      portal: String(portal || 'SHOP').trim().toUpperCase(),
+      status: 'SUCCESS',
+      ipAddress,
+      userAgent,
+      metadata: {
+        sessionId: sessionData.sessionId,
+        deviceType,
+        provider: tokenPayload.appMetadata?.provider || 'email',
+      },
     });
 
     // 3. Verified-Signup Welcome Email (Dispatched exactly once per user via PostgreSQL idempotency)
@@ -436,9 +619,19 @@ class AuthService {
    * @param {string} userId
    * @param {string} sessionId
    */
-  async revokeSession(userId, sessionId) {
+  async revokeSession(userId, sessionId, { portal = 'SHOP', ipAddress = null, userAgent = null } = {}) {
     this._clearRefreshCacheForSession(sessionId, userId);
-    return this.sessionService.revokeSession(userId, sessionId, 'USER_REVOCATION');
+    const result = await this.sessionService.revokeSession(userId, sessionId, 'USER_REVOCATION');
+    await this._recordAuthAudit({
+      userId,
+      eventType: 'SESSION_REVOKED',
+      portal: String(portal || 'SHOP').trim().toUpperCase(),
+      status: 'SUCCESS',
+      ipAddress,
+      userAgent,
+      metadata: { sessionId, reason: 'USER_REVOCATION' },
+    });
+    return result;
   }
 
   /**
@@ -448,7 +641,7 @@ class AuthService {
    * @param {string} sessionId
    * @param {string|null} [accessToken]
    */
-  async logout(userId, sessionId, accessToken = null) {
+  async logout(userId, sessionId, accessToken = null, { portal = 'SHOP', ipAddress = null, userAgent = null } = {}) {
     this._clearRefreshCacheForSession(sessionId, userId);
     let result = { success: true, message: 'Logged out' };
     if (sessionId) {
@@ -457,10 +650,19 @@ class AuthService {
     if (accessToken && this._isSupabaseAdminConfigured() && typeof this.supabaseAdmin?.auth?.admin?.signOut === 'function') {
       await this.supabaseAdmin.auth.admin.signOut(accessToken, 'local').catch(() => { });
     }
+    await this._recordAuthAudit({
+      userId,
+      eventType: 'USER_LOGOUT',
+      portal: String(portal || 'SHOP').trim().toUpperCase(),
+      status: 'SUCCESS',
+      ipAddress,
+      userAgent,
+      metadata: { sessionId },
+    });
     return result;
   }
 
-  async revokeOtherSessions(userId, currentSessionId) {
+  async revokeOtherSessions(userId, currentSessionId, { portal = 'SHOP', ipAddress = null, userAgent = null } = {}) {
     if (!userId) {
       throw new AppError('userId required', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -469,17 +671,27 @@ class AuthService {
         this._recentRotationCache.delete(key);
       }
     }
+    let revokedCount = 0;
     if (typeof this.sessionService.revokeAllOtherSessions === 'function') {
       const res = await this.sessionService.revokeAllOtherSessions(userId, currentSessionId, 'USER_LOGOUT_OTHERS');
-      return { success: true, revokedCount: res?.count || 0 };
+      revokedCount = res?.count || 0;
     }
-    return { success: true, revokedCount: 0 };
+    await this._recordAuthAudit({
+      userId,
+      eventType: 'LOGOUT_OTHER_DEVICES',
+      portal: String(portal || 'SHOP').trim().toUpperCase(),
+      status: 'SUCCESS',
+      ipAddress,
+      userAgent,
+      metadata: { currentSessionId, revokedCount },
+    });
+    return { success: true, revokedCount };
   }
 
   /**
    * Email + Password authentication via authoritative Supabase Auth.
    */
-  async loginWithPassword({ email, password, deviceType = 'WEB', deviceLabel = null, userAgent = null, ipAddress = null }) {
+  async loginWithPassword({ email, password, portal = 'SHOP', deviceType = 'WEB', deviceLabel = null, userAgent = null, ipAddress = null }) {
     if (!email || !password) {
       throw new AppError('Email address and password are required', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -549,6 +761,8 @@ class AuthService {
         appMetadata: supaUser.app_metadata || { provider: 'email' },
         rawPayload: supaUser,
       },
+      refreshToken,
+      portal,
       deviceType,
       deviceLabel,
       userAgent,
@@ -736,6 +950,7 @@ class AuthService {
       throw new AppError('Refresh session is missing or invalid', 401, ErrorCodes.AUTH_REQUIRED);
     }
 
+    // 1. Authoritative PostgreSQL session check BEFORE any cache lookup
     const session = await this.sessionService.validateSession(sessionId);
     if (session.userId !== userId) {
       throw new AppError('Session does not belong to this user', 401, ErrorCodes.TOKEN_INVALID);
@@ -745,8 +960,54 @@ class AuthService {
       throw new AppError('Identity provider configuration incomplete', 503, ErrorCodes.SERVICE_UNAVAILABLE);
     }
 
-    const cacheKey = `${sessionId}:${this._hashRefreshToken(refreshToken)}`;
+    const incomingHash = this._hashRefreshToken(refreshToken);
+    const cacheKey = `${sessionId}:${incomingHash}`;
     const now = Date.now();
+
+    // 2. Durable token-generation & replay detection (authoritative across instances & restarts)
+    if (session.refreshTokenHash && incomingHash !== session.refreshTokenHash) {
+      const withinGraceWindow =
+        session.previousRefreshTokenHash === incomingHash &&
+        session.lastRotatedAt &&
+        now - new Date(session.lastRotatedAt).getTime() <= 10_000;
+
+      if (withinGraceWindow) {
+        const distCached = await this._getDistributedRotatedPayload(sessionId, incomingHash);
+        if (distCached) return distCached;
+        const recentEntry = this._recentRotationCache.get(cacheKey);
+        if (recentEntry && recentEntry.expiresAtMs > now) {
+          return recentEntry.payload;
+        }
+        throw new AppError('Session was rotated concurrently; please retry with latest session', 409, ErrorCodes.CONFLICT);
+      }
+
+      // Token replay detected: consumed older refresh token reused outside grace window -> revoke session family!
+      this._clearRefreshCacheForSession(sessionId, userId);
+      if (typeof this.sessionService.revokeSession === 'function') {
+        await this.sessionService.revokeSession(userId, sessionId, 'REFRESH_TOKEN_REPLAY_DETECTED').catch(() => {});
+      }
+      await this._recordAuthAudit({
+        userId,
+        eventType: 'REFRESH_TOKEN_REPLAY_DETECTED',
+        portal: session.portal || 'SHOP',
+        status: 'BLOCKED',
+        metadata: {
+          sessionId,
+          tokenFamilyId: session.tokenFamilyId || null,
+          tokenGeneration: session.tokenGeneration || 1,
+        },
+      });
+      throw new AppError('Refresh token replay detected; session has been revoked.', 401, ErrorCodes.SESSION_REVOKED);
+    }
+
+    // 3. Fast-path coalesce within process or distributed cache
+    const distCached = await this._getDistributedRotatedPayload(sessionId, incomingHash);
+    if (distCached) {
+      // Re-verify session wasn't revoked right before returning
+      await this.sessionService.validateSession(sessionId);
+      return distCached;
+    }
+
     const recentEntry = this._recentRotationCache.get(cacheKey);
     if (recentEntry && recentEntry.expiresAtMs > now) {
       return recentEntry.payload;
@@ -757,54 +1018,154 @@ class AuthService {
     }
 
     const refreshPromise = (async () => {
-      let refreshResult;
+      const lockValue = await this._acquireRefreshLock(sessionId);
+      if (lockValue === false) {
+        // Another instance holds the distributed rotation lock; wait briefly and re-check DB/cache
+        await new Promise((r) => setTimeout(r, 120));
+        await this.sessionService.validateSession(sessionId);
+        const afterLockCache = await this._getDistributedRotatedPayload(sessionId, incomingHash);
+        if (afterLockCache) return afterLockCache;
+        throw new AppError('Concurrent session refresh in progress; please retry.', 409, ErrorCodes.CONFLICT);
+      }
+
       try {
-        refreshResult = await this.supabaseAnon.auth.refreshSession({ refresh_token: refreshToken });
-      } catch {
-        throw new AppError('Identity provider unreachable during session refresh', 503, ErrorCodes.SERVICE_UNAVAILABLE);
-      }
+        // Re-validate session inside lock to prevent resurrecting a session revoked mid-flight
+        const lockedSession = await this.sessionService.validateSession(sessionId);
+        if (lockedSession.refreshTokenHash && incomingHash !== lockedSession.refreshTokenHash) {
+          const afterCache = await this._getDistributedRotatedPayload(sessionId, incomingHash);
+          if (afterCache) return afterCache;
+          throw new AppError('Session was rotated concurrently; please retry.', 409, ErrorCodes.CONFLICT);
+        }
 
-      if (refreshResult?.error || !refreshResult?.data?.session?.access_token) {
-        throw new AppError('Your session has expired. Please sign in again.', 401, ErrorCodes.SESSION_EXPIRED);
-      }
+        // Durable PostgreSQL refresh-operation reservation (authoritative even when Redis is offline or lock expires)
+        const leaseMs = this._refreshLeaseMs || 15000;
+        let pgLockId = null;
+        if (typeof this.sessionService.acquireRefreshReservation === 'function') {
+          const resv = await this.sessionService.acquireRefreshReservation(sessionId, {
+            expectedGeneration: lockedSession.tokenGeneration,
+            leaseMs,
+          });
+          if (!resv.acquired) {
+            await new Promise((r) => setTimeout(r, 120));
+            await this.sessionService.validateSession(sessionId);
+            const afterPgCache = await this._getDistributedRotatedPayload(sessionId, incomingHash);
+            if (afterPgCache) return afterPgCache;
+            throw new AppError('Concurrent session refresh in progress; please retry.', 409, ErrorCodes.CONFLICT);
+          }
+          pgLockId = resv.lockId;
+        }
 
-      const newAccessToken = refreshResult.data.session.access_token;
-      const newRefreshToken = refreshResult.data.session.refresh_token || refreshToken;
-      const userContext = await this.userRepo.findUserWithRolesAndPermissions(userId);
-      if (!userContext || !userContext.user) {
-        throw new AppError('User account not found', 401, ErrorCodes.AUTH_REQUIRED);
-      }
-      if (userContext.isActive === false) {
-        throw new AppError('Account is inactive', 403, ErrorCodes.FORBIDDEN);
-      }
-      if (userContext.isSuspended === true) {
-        throw new AppError('Account is suspended', 403, ErrorCodes.FORBIDDEN);
-      }
+        // Renew PostgreSQL reservation lease while provider HTTP call is in flight so slow provider responses
+        // cannot allow a second instance to initiate a concurrent provider refresh.
+        let leaseTimer = null;
+        if (pgLockId && typeof this.sessionService.renewRefreshReservation === 'function') {
+          const heartbeatMs = Math.max(20, Math.floor(leaseMs / 3));
+          leaseTimer = setInterval(() => {
+            this.sessionService.renewRefreshReservation(sessionId, pgLockId, { leaseMs }).catch(() => {});
+          }, heartbeatMs);
+          if (typeof leaseTimer.unref === 'function') leaseTimer.unref();
+        }
 
-      const userProfile = this.formatUserProfileFromContext(userContext, session.id);
+        try {
+          // Check if a prior provider rotation succeeded but DB persistence failed (recovery path)
+          let newAccessToken;
+          let newRefreshToken;
+          const recoveryRec = await this._loadRecoveryRotation(sessionId, incomingHash, lockedSession.tokenGeneration);
+          if (recoveryRec?.newRefreshToken && recoveryRec?.newAccessToken) {
+            newAccessToken = recoveryRec.newAccessToken;
+            newRefreshToken = recoveryRec.newRefreshToken;
+          } else {
+            let refreshResult;
+            try {
+              refreshResult = await this.supabaseAnon.auth.refreshSession({ refresh_token: refreshToken });
+            } catch {
+              throw new AppError('Identity provider unreachable during session refresh', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+            }
 
-      const payload = {
-        success: true,
-        token: newAccessToken,
-        _refreshToken: newRefreshToken,
-        user: userProfile,
-        session: {
-          id: session.id,
-          expiresAt: session.expiresAt,
-        },
-      };
+            if (refreshResult?.error || !refreshResult?.data?.session?.access_token) {
+              throw new AppError('Your session has expired. Please sign in again.', 401, ErrorCodes.SESSION_EXPIRED);
+            }
 
-      if (this._recentRotationCache.size > 500) {
-        this._recentRotationCache.clear();
+            newAccessToken = refreshResult.data.session.access_token;
+            newRefreshToken = refreshResult.data.session.refresh_token || refreshToken;
+          }
+
+          const newHash = this._hashRefreshToken(newRefreshToken);
+
+          // Atomic CAS rotation on PostgreSQL tokenGeneration + expectedLockId (never resurrect revoked sessions)
+          if (typeof this.sessionService.rotateSessionRefreshToken === 'function' && lockedSession.tokenGeneration !== undefined) {
+            let rotRes;
+            try {
+              rotRes = await this.sessionService.rotateSessionRefreshToken(sessionId, {
+                expectedGeneration: lockedSession.tokenGeneration,
+                expectedLockId: pgLockId,
+                incomingHash,
+                newHash,
+              });
+            } catch (dbErr) {
+              // Provider succeeded but DB CAS threw transiently: preserve AAD-bound sealed recovery pair
+              await this._saveRecoveryRotation(sessionId, userId, incomingHash, {
+                newAccessToken,
+                newRefreshToken,
+                expectedGeneration: lockedSession.tokenGeneration,
+              });
+              throw new AppError('Session persistence temporarily unavailable; please retry.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+            }
+            if (rotRes && rotRes.rotated === false) {
+              // Lost concurrent DB CAS race (e.g. lease expired while slow) or session was revoked mid-flight
+              await this.sessionService.validateSession(sessionId);
+              const winnerPayload = await this._getDistributedRotatedPayload(sessionId, incomingHash);
+              if (winnerPayload) return winnerPayload;
+              throw new AppError('Concurrent session refresh detected; please retry.', 409, ErrorCodes.CONFLICT);
+            }
+          }
+          await this._clearRecoveryRotation(sessionId, incomingHash);
+
+          const userContext = await this.userRepo.findUserWithRolesAndPermissions(userId);
+          if (!userContext || !userContext.user) {
+            throw new AppError('User account not found', 401, ErrorCodes.AUTH_REQUIRED);
+          }
+          if (userContext.isActive === false) {
+            throw new AppError('Account is inactive', 403, ErrorCodes.FORBIDDEN);
+          }
+          if (userContext.isSuspended === true) {
+            throw new AppError('Account is suspended', 403, ErrorCodes.FORBIDDEN);
+          }
+
+          const userProfile = this.formatUserProfileFromContext(userContext, session.id);
+
+          const payload = {
+            success: true,
+            token: newAccessToken,
+            _refreshToken: newRefreshToken,
+            user: userProfile,
+            session: {
+              id: session.id,
+              expiresAt: session.expiresAt,
+            },
+          };
+
+          if (this._recentRotationCache.size > 500) {
+            this._recentRotationCache.clear();
+          }
+          this._recentRotationCache.set(cacheKey, {
+            payload,
+            user: userProfile,
+            session: payload.session,
+            expiresAtMs: Date.now() + 5000,
+          });
+          await this._setDistributedRotatedPayload(sessionId, incomingHash, payload);
+
+          return payload;
+        } finally {
+          if (leaseTimer) clearInterval(leaseTimer);
+          if (pgLockId && typeof this.sessionService.releaseRefreshReservation === 'function') {
+            await this.sessionService.releaseRefreshReservation(sessionId, pgLockId).catch(() => {});
+          }
+        }
+      } finally {
+        await this._releaseRefreshLock(sessionId, lockValue);
       }
-      this._recentRotationCache.set(cacheKey, {
-        payload,
-        user: userProfile,
-        session: payload.session,
-        expiresAtMs: Date.now() + 5000,
-      });
-
-      return payload;
     })();
 
     this._pendingRefreshByKey.set(cacheKey, refreshPromise);
@@ -1330,9 +1691,149 @@ class AuthService {
    * 
    * @param {string} userId
    */
-  async logoutAll(userId) {
+  async logoutAll(userId, { portal = 'SHOP', ipAddress = null, userAgent = null } = {}) {
     this._clearRefreshCacheForSession(null, userId);
-    return this.sessionService.revokeAllUserSessions(userId, 'USER_LOGOUT_ALL');
+    const result = await this.sessionService.revokeAllUserSessions(userId, 'USER_LOGOUT_ALL');
+    await this._recordAuthAudit({
+      userId,
+      eventType: 'LOGOUT_ALL_DEVICES',
+      portal: String(portal || 'SHOP').trim().toUpperCase(),
+      status: 'SUCCESS',
+      ipAddress,
+      userAgent,
+      metadata: { revokedCount: result?.count || 0 },
+    });
+    return result;
+  }
+
+  async getSecurityOverview({ userId, sessionId = null, aal = 'aal1', roles = [], portal = 'SHOP' }) {
+    const [sessions, riskEvaluation, recentEvents] = await Promise.all([
+      this.getSessions(userId, sessionId),
+      this.riskStepUpService.evaluateRiskSignals({ userId, aal, roles, action: 'PASSWORD_CHANGE' }),
+      typeof this.prisma?.authAuditEvent?.findMany === 'function'
+        ? this.prisma.authAuditEvent.findMany({
+            where: { userId },
+            orderBy: { createdAt: 'desc' },
+            take: 15,
+            select: { id: true, eventType: true, portal: true, status: true, createdAt: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    return {
+      portal: String(portal || 'SHOP').trim().toUpperCase(),
+      currentAal: aal || 'aal1',
+      mfaVerified: aal === 'aal2',
+      activeSessionCount: sessions.length,
+      sessions,
+      riskPolicyMatrix: this.riskStepUpService.getPolicyMatrix(),
+      currentRiskSignals: riskEvaluation.signals,
+      recentSecurityEvents: recentEvents,
+    };
+  }
+
+  async auditMfaTransition({ userId, sessionId = null, aal = 'aal1', portal = 'SHOP', eventType, factorId = null }) {
+    const allowed = new Set(['MFA_ENROLLED', 'MFA_REMOVED', 'MFA_CHALLENGE_FAILED']);
+    const normalizedEvent = String(eventType || '').trim().toUpperCase();
+    const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
+    if (!allowed.has(normalizedEvent)) {
+      throw new AppError('Unsupported MFA audit event type', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    // Client-reported failure telemetry cannot forge authoritative MFA state transitions
+    if (normalizedEvent === 'MFA_CHALLENGE_FAILED') {
+      await this._recordAuthAudit({
+        userId,
+        eventType: 'CLIENT_MFA_TELEMETRY',
+        portal: normalizedPortal,
+        status: 'UNTRUSTED_TELEMETRY',
+        metadata: {
+          reportedEvent: normalizedEvent,
+          sessionId,
+          factorId: factorId ? String(factorId).slice(0, 64) : null,
+        },
+      });
+      return { recorded: true, eventType: 'CLIENT_MFA_TELEMETRY', authoritative: false };
+    }
+
+    if (normalizedEvent === 'MFA_REMOVED' && aal !== 'aal2') {
+      throw new AppError('AAL2 verification is required before removing an MFA factor', 403, ErrorCodes.MFA_REQUIRED);
+    }
+
+    // Resolve authoritative Supabase Auth UUID and verify actual factor state server-side
+    let supabaseAuthUserId = userId;
+    if (this.prisma?.authIdentity && typeof this.prisma.authIdentity.findFirst === 'function') {
+      const providerIdentity = await this.prisma.authIdentity.findFirst({
+        where: { userId, provider: { in: ['email', 'google'] } },
+        orderBy: { lastAuthenticatedAt: 'desc' },
+        select: { providerSubject: true },
+      });
+      if (providerIdentity?.providerSubject) {
+        supabaseAuthUserId = providerIdentity.providerSubject;
+      }
+    }
+
+    if (
+      !this._isSupabaseAdminConfigured() ||
+      typeof this.supabaseAdmin?.auth?.admin?.mfa?.listFactors !== 'function'
+    ) {
+      throw new AppError('Server-side MFA factor verification is unavailable', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+    }
+
+    const listRes = await this.supabaseAdmin.auth.admin.mfa.listFactors({ userId: supabaseAuthUserId });
+    if (listRes?.error) {
+      throw new AppError('Unable to verify MFA factor state with identity provider', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+    }
+    const factors = listRes?.data?.factors || [];
+
+    if (normalizedEvent === 'MFA_ENROLLED') {
+      const hasVerified = factors.some(
+        (f) => f.status === 'verified' && (!factorId || f.id === factorId)
+      );
+      if (!hasVerified) {
+        throw new AppError('Cannot record MFA_ENROLLED: no verified MFA factor found on provider', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (factorId && typeof this.prisma?.authAuditEvent?.findMany === 'function') {
+        const prior = await this.prisma.authAuditEvent.findMany({
+          where: { userId, eventType: 'MFA_ENROLLED' },
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+        }).catch(() => []);
+        const already = prior.some((e) => e.metadata?.factorId === String(factorId).slice(0, 64));
+        if (already) {
+          return { recorded: false, duplicate: true, eventType: normalizedEvent, authoritative: true };
+        }
+      }
+    } else if (normalizedEvent === 'MFA_REMOVED') {
+      if (!factorId) {
+        throw new AppError('factorId is required to record MFA_REMOVED', 400, ErrorCodes.BAD_REQUEST);
+      }
+      const stillVerified = factors.some((f) => f.id === factorId && f.status === 'verified');
+      if (stillVerified) {
+        throw new AppError('Cannot record MFA_REMOVED: factor is still verified on provider', 409, ErrorCodes.CONFLICT);
+      }
+      if (typeof this.prisma?.authAuditEvent?.findMany === 'function') {
+        const history = await this.prisma.authAuditEvent.findMany({
+          where: { userId, eventType: { in: ['MFA_ENROLLED', 'MFA_REMOVED'] } },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        }).catch(() => []);
+        const safeFid = String(factorId).slice(0, 64);
+        const latestForFactor = history.find((e) => e.metadata?.factorId === safeFid);
+        if (!latestForFactor || latestForFactor.eventType !== 'MFA_ENROLLED') {
+          throw new AppError('Cannot record MFA_REMOVED: no active enrolled factor history found', 409, ErrorCodes.CONFLICT);
+        }
+      }
+    }
+
+    await this._recordAuthAudit({
+      userId,
+      eventType: normalizedEvent,
+      portal: normalizedPortal,
+      status: 'SUCCESS',
+      metadata: { sessionId, factorId: factorId ? String(factorId).slice(0, 64) : null, serverVerified: true },
+    });
+    return { recorded: true, eventType: normalizedEvent, authoritative: true };
   }
 
   /**

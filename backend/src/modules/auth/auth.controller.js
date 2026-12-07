@@ -90,13 +90,16 @@ class AuthController {
         tokenPayload = await verifyToken(accessToken);
       }
 
-      const { deviceType, deviceLabel, refreshToken } = req.body || {};
+      const { deviceType, deviceLabel, refreshToken, portal } = req.body || {};
+      const resolvedPortal = portal || req.headers['x-wynkie-portal'] || 'SHOP';
       const userAgent = req.headers['user-agent'] || null;
       const ipAddress = req.ip || req.headers['x-forwarded-for'] || null;
 
       const result = await this.authService.bootstrapSession({
         tokenPayload,
         accessToken: accessToken || null,
+        refreshToken: refreshToken || null,
+        portal: resolvedPortal,
         deviceType: deviceType || 'UNKNOWN',
         deviceLabel: deviceLabel || null,
         userAgent,
@@ -140,7 +143,12 @@ class AuthController {
   revokeSession = async (req, res, next) => {
     try {
       const { sessionId } = req.params;
-      const result = await this.authService.revokeSession(req.auth.userId, sessionId);
+      const portal = req.headers['x-wynkie-portal'] || 'SHOP';
+      const result = await this.authService.revokeSession(req.auth.userId, sessionId, {
+        portal,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+        userAgent: req.headers['user-agent'] || null,
+      });
       return sendSuccess(res, result, 200, { message: 'Session revoked successfully' });
     } catch (err) {
       return next(err);
@@ -185,7 +193,12 @@ class AuthController {
    */
   logoutAll = async (req, res, next) => {
     try {
-      const result = await this.authService.logoutAll(req.auth.userId);
+      const portal = req.headers['x-wynkie-portal'] || 'SHOP';
+      const result = await this.authService.logoutAll(req.auth.userId, {
+        portal,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+        userAgent: req.headers['user-agent'] || null,
+      });
       clearRefreshCookie(req, res);
       return sendSuccess(res, result, 200, { message: 'All sessions revoked successfully' });
     } catch (err) {
@@ -198,7 +211,12 @@ class AuthController {
    */
   revokeOtherSessions = async (req, res, next) => {
     try {
-      const result = await this.authService.revokeOtherSessions(req.auth.userId, req.auth.sessionId);
+      const portal = req.headers['x-wynkie-portal'] || 'SHOP';
+      const result = await this.authService.revokeOtherSessions(req.auth.userId, req.auth.sessionId, {
+        portal,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+        userAgent: req.headers['user-agent'] || null,
+      });
       return sendSuccess(res, result, 200, { message: 'Other sessions revoked successfully' });
     } catch (err) {
       return next(err);
@@ -210,10 +228,11 @@ class AuthController {
    */
   loginWithPassword = async (req, res, next) => {
     try {
-      const { email, password, deviceType, deviceLabel } = req.body || {};
+      const { email, password, deviceType, deviceLabel, portal } = req.body || {};
       const result = await this.authService.loginWithPassword({
         email,
         password,
+        portal: portal || req.headers['x-wynkie-portal'] || 'SHOP',
         deviceType: deviceType || 'WEB',
         deviceLabel: deviceLabel || null,
         userAgent: req.headers['user-agent'] || null,
@@ -481,6 +500,149 @@ class AuthController {
     try {
       const result = await this.authService.getAuthProviders();
       return sendSuccess(res, result, 200);
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * GET /api/v1/auth/security/overview
+   */
+  getSecurityOverview = async (req, res, next) => {
+    try {
+      const portal = req.query?.portal || req.headers['x-wynkie-portal'] || 'SHOP';
+      const result = await this.authService.getSecurityOverview({
+        userId: req.auth.userId,
+        sessionId: req.auth.sessionId || null,
+        aal: req.auth.aal || 'aal1',
+        roles: req.auth.roles || [],
+        portal,
+      });
+      return sendSuccess(res, result, 200);
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/step-up/challenge
+   */
+  issueStepUpChallenge = async (req, res, next) => {
+    try {
+      const { action, targetId, verificationMethod, portal } = req.body || {};
+      const result = await this.authService.riskStepUpService.issueChallenge({
+        userId: req.auth.userId,
+        sessionId: req.auth.sessionId || null,
+        action,
+        targetId: targetId || null,
+        verificationMethod: verificationMethod || 'PASSWORD',
+        email: req.auth.user?.email || null,
+        portal: portal || req.headers['x-wynkie-portal'] || 'SHOP',
+        roles: req.auth.roles || [],
+        session: req.auth.session || null,
+        aal: req.auth.aal || 'aal1',
+      });
+      return sendSuccess(res, result, 201, { message: 'Step-up verification challenge issued' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/step-up/verify
+   */
+  verifyStepUpChallenge = async (req, res, next) => {
+    try {
+      const { challengeId, password, otp, portal } = req.body || {};
+      const result = await this.authService.riskStepUpService.verifyChallenge({
+        userId: req.auth.userId,
+        sessionId: req.auth.sessionId || null,
+        challengeId,
+        password: password || null,
+        otp: otp || null,
+        email: req.auth.user?.email || null,
+        aal: req.auth.aal || 'aal1',
+        portal: portal || req.headers['x-wynkie-portal'] || 'SHOP',
+      });
+      return sendSuccess(res, result, 200, { message: 'Step-up verification confirmed' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/mfa/audit
+   */
+  auditMfaTransition = async (req, res, next) => {
+    try {
+      const { eventType, factorId, portal } = req.body || {};
+      const result = await this.authService.auditMfaTransition({
+        userId: req.auth.userId,
+        sessionId: req.auth.sessionId || null,
+        aal: req.auth.aal || 'aal1',
+        portal: portal || req.headers['x-wynkie-portal'] || 'SHOP',
+        eventType,
+        factorId: factorId || null,
+      });
+      return sendSuccess(res, result, 200);
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/admin-recovery/request
+   */
+  requestAdminRecovery = async (req, res, next) => {
+    try {
+      const { reason } = req.body || {};
+      const result = await this.authService.riskStepUpService.requestAdminRecovery({
+        userId: req.auth.userId,
+        sessionId: req.auth.sessionId || null,
+        reason,
+        roles: req.auth.roles || [],
+        portal: 'ADMIN',
+      });
+      return sendSuccess(res, result, 201, { message: 'Administrator MFA recovery request submitted for dual-control approval' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/admin-recovery/:requestId/approve
+   */
+  approveAdminRecovery = async (req, res, next) => {
+    try {
+      const { requestId } = req.params;
+      const result = await this.authService.riskStepUpService.approveAdminRecovery({
+        requestId,
+        approverUserId: req.auth.userId,
+        approverAal: req.auth.aal || 'aal1',
+        approverRoles: req.auth.roles || [],
+        portal: 'ADMIN',
+      });
+      return sendSuccess(res, result, 200, { message: 'Administrator MFA recovery approved' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/admin-recovery/:requestId/complete
+   */
+  completeAdminRecovery = async (req, res, next) => {
+    try {
+      const { requestId } = req.params;
+      const { recoveryToken } = req.body || {};
+      const result = await this.authService.riskStepUpService.completeAdminRecovery({
+        requestId,
+        userId: req.auth.userId,
+        recoveryToken,
+        portal: 'ADMIN',
+      });
+      clearRefreshCookie(req, res);
+      return sendSuccess(res, result, 200, { message: 'Administrator MFA recovery completed; please sign in and re-enroll MFA' });
     } catch (err) {
       return next(err);
     }

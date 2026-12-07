@@ -123,9 +123,43 @@ class SessionService {
    * @param {string} [params.deviceLabel]
    * @returns {Promise<Object>}
    */
+  _maskIpAddress(ip) {
+    if (!ip || typeof ip !== 'string') return null;
+    const trimmed = ip.split(',')[0].trim();
+    if (trimmed.includes('.')) {
+      const parts = trimmed.split('.');
+      if (parts.length === 4) return `${parts[0]}.${parts[1]}.${parts[2]}.***`;
+    }
+    if (trimmed.includes(':')) {
+      const parts = trimmed.split(':').filter(Boolean);
+      return `${parts.slice(0, 2).join(':')}::***`;
+    }
+    return '***';
+  }
+
+  _summarizeUserAgent(ua) {
+    if (!ua || typeof ua !== 'string') return 'Unknown client';
+    const lower = ua.toLowerCase();
+    const browser = lower.includes('edg/') ? 'Edge'
+      : lower.includes('chrome/') && !lower.includes('edg/') ? 'Chrome'
+      : lower.includes('firefox/') ? 'Firefox'
+      : lower.includes('safari/') && !lower.includes('chrome/') ? 'Safari'
+      : lower.includes('okhttp') || lower.includes('dart') ? 'Mobile App'
+      : 'Browser';
+    const os = lower.includes('iphone') || lower.includes('ipad') ? 'iOS'
+      : lower.includes('android') ? 'Android'
+      : lower.includes('mac os') || lower.includes('macintosh') ? 'macOS'
+      : lower.includes('windows') ? 'Windows'
+      : lower.includes('linux') ? 'Linux'
+      : 'Device';
+    return `${browser} on ${os}`;
+  }
+
   async findOrCreateByProviderSession({
     userId,
     providerSessionId,
+    portal = 'SHOP',
+    refreshTokenHash = null,
     userAgent = null,
     ipAddress = null,
     deviceType = 'UNKNOWN',
@@ -149,16 +183,21 @@ class SessionService {
     // 2. Create new application session with fixed 30-day absolute lifetime
     const now = new Date();
     const expiresAt = new Date(now.getTime() + ABSOLUTE_SESSION_LIFETIME_MS);
+    const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
 
     try {
       const newSession = await this.prisma.authSession.create({
         data: {
           userId,
           supabaseSessionId: providerSessionId,
+          portal: normalizedPortal,
           deviceType,
-          deviceLabel: deviceLabel || (userAgent ? userAgent.substring(0, 50) : null),
-          userAgent,
-          ipAddress,
+          deviceLabel: deviceLabel || this._summarizeUserAgent(userAgent),
+          userAgent: userAgent ? String(userAgent).slice(0, 255) : null,
+          ipAddress: this._maskIpAddress(ipAddress),
+          tokenFamilyId: crypto.randomUUID(),
+          tokenGeneration: 1,
+          ...(refreshTokenHash ? { refreshTokenHash } : {}),
           isRevoked: false,
           expiresAt,
           lastActivityAt: now,
@@ -202,6 +241,8 @@ class SessionService {
   async createSession({
     userId,
     supabaseSessionId = null,
+    portal = 'SHOP',
+    refreshTokenHash = null,
     userAgent = null,
     ipAddress = null,
     deviceType = 'UNKNOWN',
@@ -239,6 +280,9 @@ class SessionService {
         if (deviceType && deviceType !== 'UNKNOWN' && existing.deviceType === 'UNKNOWN') {
           updates.deviceType = deviceType;
         }
+        if (refreshTokenHash && !existing.refreshTokenHash) {
+          updates.refreshTokenHash = refreshTokenHash;
+        }
         const updated = await this.prisma.authSession.update({
           where: { id: existing.id },
           data: updates,
@@ -255,14 +299,19 @@ class SessionService {
     }
 
     try {
+      const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
       const session = await this.prisma.authSession.create({
         data: {
           userId,
           supabaseSessionId: providerSessionId,
+          portal: normalizedPortal,
           deviceType,
-          deviceLabel: deviceLabel || (userAgent ? userAgent.substring(0, 50) : null),
-          userAgent,
-          ipAddress,
+          deviceLabel: deviceLabel || this._summarizeUserAgent(userAgent),
+          userAgent: userAgent ? String(userAgent).slice(0, 255) : null,
+          ipAddress: this._maskIpAddress(ipAddress),
+          tokenFamilyId: crypto.randomUUID(),
+          tokenGeneration: 1,
+          ...(refreshTokenHash ? { refreshTokenHash } : {}),
           isRevoked: false,
           expiresAt,
           lastActivityAt: now,
@@ -403,20 +452,129 @@ class SessionService {
         id: true,
         userId: true,
         supabaseSessionId: true,
+        portal: true,
         deviceType: true,
         deviceLabel: true,
         userAgent: true,
         ipAddress: true,
+        isRevoked: true,
         lastActivityAt: true,
+        lastRotatedAt: true,
         createdAt: true,
         expiresAt: true,
       },
     });
 
-    return sessions.map(s => ({
-      ...s,
-      isCurrent: currentSessionId ? (s.id === currentSessionId || s.supabaseSessionId === currentSessionId) : false,
-    }));
+    return sessions.map((s) => {
+      const isCurrent = currentSessionId
+        ? (s.id === currentSessionId || s.supabaseSessionId === currentSessionId)
+        : false;
+      return {
+        id: s.id,
+        userId: s.userId,
+        portal: s.portal || 'SHOP',
+        deviceType: s.deviceType,
+        deviceLabel: s.deviceLabel || this._summarizeUserAgent(s.userAgent),
+        browserSummary: this._summarizeUserAgent(s.userAgent),
+        maskedIp: this._maskIpAddress(s.ipAddress),
+        isRevoked: Boolean(s.isRevoked),
+        lastActivityAt: s.lastActivityAt,
+        lastRotatedAt: s.lastRotatedAt || null,
+        createdAt: s.createdAt,
+        expiresAt: s.expiresAt,
+        isCurrent,
+      };
+    });
+  }
+
+  /**
+   * Atomically acquire a durable PostgreSQL refresh-operation reservation with fencing UUID.
+   * Ensures only one backend instance can initiate a Supabase refresh at a time even when Redis is offline.
+   */
+  async acquireRefreshReservation(sessionId, { expectedGeneration = null, leaseMs = 15000 } = {}) {
+    if (!sessionId) return { acquired: false, lockId: null };
+    if (typeof this.prisma?.authSession?.updateMany !== 'function') {
+      return { acquired: true, lockId: null };
+    }
+    const now = new Date();
+    const lockId = crypto.randomUUID();
+    const res = await this.prisma.authSession.updateMany({
+      where: {
+        id: sessionId,
+        isRevoked: false,
+        ...(expectedGeneration !== null && expectedGeneration !== undefined
+          ? { tokenGeneration: expectedGeneration }
+          : {}),
+        OR: [{ refreshLockExpiresAt: null }, { refreshLockExpiresAt: { lt: now } }],
+      },
+      data: {
+        refreshLockId: lockId,
+        refreshLockExpiresAt: new Date(now.getTime() + leaseMs),
+        ...(expectedGeneration !== null && expectedGeneration !== undefined
+          ? { refreshLockGeneration: expectedGeneration }
+          : {}),
+      },
+    });
+    return { acquired: res.count === 1, lockId: res.count === 1 ? lockId : null };
+  }
+
+  async renewRefreshReservation(sessionId, lockId, { leaseMs = 15000 } = {}) {
+    if (!sessionId || !lockId || typeof this.prisma?.authSession?.updateMany !== 'function') {
+      return { renewed: false };
+    }
+    const now = new Date();
+    const res = await this.prisma.authSession.updateMany({
+      where: { id: sessionId, refreshLockId: lockId, isRevoked: false },
+      data: { refreshLockExpiresAt: new Date(now.getTime() + leaseMs) },
+    });
+    return { renewed: res.count === 1 };
+  }
+
+  async releaseRefreshReservation(sessionId, lockId) {
+    if (!sessionId || !lockId || typeof this.prisma?.authSession?.updateMany !== 'function') {
+      return { released: false };
+    }
+    const res = await this.prisma.authSession.updateMany({
+      where: { id: sessionId, refreshLockId: lockId },
+      data: { refreshLockId: null, refreshLockExpiresAt: null, refreshLockGeneration: null },
+    });
+    return { released: res.count === 1 };
+  }
+
+  /**
+   * Atomically rotate refresh-token generation in PostgreSQL using compare-and-swap
+   * on tokenGeneration (and fencing refreshLockId when acquired) so stale holders
+   * can never overwrite a newer generation.
+   */
+  async rotateSessionRefreshToken(
+    sessionId,
+    { expectedGeneration = null, expectedLockId = null, incomingHash = null, newHash }
+  ) {
+    if (!sessionId || !newHash) return { rotated: false };
+    if (typeof this.prisma?.authSession?.updateMany === 'function') {
+      const where = {
+        id: sessionId,
+        isRevoked: false,
+        ...(expectedGeneration !== null && expectedGeneration !== undefined
+          ? { tokenGeneration: expectedGeneration }
+          : {}),
+        ...(expectedLockId ? { refreshLockId: expectedLockId } : {}),
+      };
+      const res = await this.prisma.authSession.updateMany({
+        where,
+        data: {
+          ...(incomingHash ? { previousRefreshTokenHash: incomingHash } : {}),
+          refreshTokenHash: newHash,
+          tokenGeneration: { increment: 1 },
+          lastRotatedAt: new Date(),
+          refreshLockId: null,
+          refreshLockExpiresAt: null,
+          refreshLockGeneration: null,
+        },
+      });
+      return { rotated: res.count === 1 };
+    }
+    return { rotated: false };
   }
 
   /**

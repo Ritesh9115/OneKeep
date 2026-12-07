@@ -382,6 +382,11 @@ export const SecuritySection = ({ onBanner }) => {
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-[var(--text-main)] truncate">{deviceTitle}</span>
+                        {sess.portal && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-muted)] font-semibold">
+                            {sess.portal}
+                          </span>
+                        )}
                         {sess.isCurrent && (
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 font-bold">
                             THIS DEVICE
@@ -389,7 +394,7 @@ export const SecuritySection = ({ onBanner }) => {
                         )}
                       </div>
                       <p className="text-[var(--text-muted)] truncate">
-                        {sess.ipAddress ? `IP: ${sess.ipAddress}` : 'IP recorded at login'}
+                        {(sess.maskedIp || sess.ipAddress) ? `IP: ${sess.maskedIp || sess.ipAddress}` : 'IP recorded at login'}
                         {' • '}
                         {lastActive}
                       </p>

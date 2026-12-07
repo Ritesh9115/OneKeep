@@ -11,7 +11,7 @@ export const authService = {
   async loginWithPassword({ email, password }) {
     const res = await apiRequest('/auth/login', {
       method: 'POST',
-      body: { email, password, deviceType: 'WEB' },
+      body: { email, password, portal: 'VENDOR', deviceType: 'WEB' },
       skipAuthRefresh: true,
       omitVendorScope: true,
     });
@@ -66,7 +66,7 @@ export const authService = {
     }
     const res = await apiRequest('/auth/session/bootstrap', {
       method: 'POST',
-      body: { deviceType },
+      body: { deviceType, portal: 'VENDOR' },
       tokenOverride: accessToken || undefined,
       skipAuthRefresh: true,
       omitVendorScope: true,
@@ -169,6 +169,46 @@ export const authService = {
       method: 'POST',
       body: { email, otp, token, newPassword, portal: 'VENDOR' },
       skipAuthRefresh: true,
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
+
+  async listSessions() {
+    const res = await apiRequest('/auth/sessions', { method: 'GET', omitVendorScope: true });
+    return res?.data?.sessions || res?.sessions || [];
+  },
+
+  async revokeSession(sessionId) {
+    const res = await apiRequest(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
+
+  async revokeOtherSessions() {
+    const res = await apiRequest('/auth/sessions/revoke-others', {
+      method: 'POST',
+      body: {},
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
+
+  async logoutAll() {
+    const res = await apiRequest('/auth/logout-all', {
+      method: 'POST',
+      body: {},
+      omitVendorScope: true,
+    });
+    clearAccessToken();
+    return res?.data || res;
+  },
+
+  async getSecurityOverview() {
+    const res = await apiRequest('/auth/security/overview?portal=VENDOR', {
+      method: 'GET',
       omitVendorScope: true,
     });
     return res?.data || res;
