@@ -285,17 +285,19 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
       (e) => e.statusCode === 403
     );
 
-    // 12. Phase 6B Live PostgreSQL: Durable refresh-operation reservation concurrency
+    // 12. Phase 6B Live PostgreSQL: Durable refresh-operation reservation concurrency & lease renewal
     const [resv1, resv2] = await Promise.all([
       sessionA.acquireRefreshReservation(rotSess.sessionId, { expectedGeneration: 2, leaseMs: 15000 }),
       sessionB.acquireRefreshReservation(rotSess.sessionId, { expectedGeneration: 2, leaseMs: 15000 }),
     ]);
     assert.equal([resv1, resv2].filter((r) => r.acquired).length, 1);
     const winnerLock = resv1.acquired ? resv1.lockId : resv2.lockId;
+    const renewed = await sessionA.renewRefreshReservation(rotSess.sessionId, winnerLock, { leaseMs: 15000 });
+    assert.equal(renewed.renewed, true);
     const relRes = await sessionA.releaseRefreshReservation(rotSess.sessionId, winnerLock);
     assert.equal(relRes.released, true);
 
-    // 13. Phase 6B Live Redis (when REDIS_URL is configured in CI): NX lock + Lua CAS delete
+    // 13. Phase 6B Live Redis (when REDIS_URL is configured in CI): NX lock + Lua CAS delete + expiry
     const { redisManager } = require('../src/infrastructure/cache/redis.client');
     if (process.env.REDIS_URL) {
       await redisManager.connect();
@@ -311,6 +313,12 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
         assert.equal(staleDel, 0);
         const validDel = await rClient.eval('if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end', 1, lockKey, 'owner-1');
         assert.equal(validDel, 1);
+        // Short TTL expiry allows new owner to acquire
+        const shortKey = `onekeep:test:lock:ttl:${suffix}`;
+        assert.equal(await rClient.set(shortKey, 'owner-ttl-1', 'PX', 80, 'NX'), 'OK');
+        await new Promise((r) => setTimeout(r, 130));
+        assert.equal(await rClient.set(shortKey, 'owner-ttl-2', 'PX', 5000, 'NX'), 'OK');
+        await rClient.del(shortKey);
       }
     }
   } finally {
@@ -322,6 +330,10 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     await prisma.otpChallenge.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.otpChallenge.deleteMany({ where: { phoneNumber: { in: [`e_${suffix}`, `bf_${suffix}`, `cr_${suffix}`, `cr2_${suffix}`] } } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: { in: [canonId, dupId] } } }).catch(() => {});
+    try {
+      const { redisManager } = require('../src/infrastructure/cache/redis.client');
+      await redisManager.disconnect().catch(() => {});
+    } catch {}
     await disconnectPrisma().catch(() => {});
   }
 });
