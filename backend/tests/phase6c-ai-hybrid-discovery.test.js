@@ -25,6 +25,7 @@ const { QueryUnderstandingService } = require('../src/modules/search/query-under
 const { searchQuerySchema, autocompleteQuerySchema } = require('../src/modules/search/search.validation');
 const { errorHandler } = require('../src/middleware/error-handler/errorHandler');
 const AppError = require('../src/shared/errors/AppError');
+const config = require('../src/config/env');
 const corsMiddleware = require('../src/config/cors');
 
 function makeReq(app, method, path, headers = {}) {
@@ -269,28 +270,34 @@ describe('ONE KEEP — Phase 6C: AI Discovery, Hybrid Search & Search Security',
     app.use('/api/v1/search', createAiSearchRouter(new AiSearchController(failingService)));
     app.use(errorHandler);
 
-    // Unknown param rejected with 400
-    const badParam = await makeReq(app, 'GET', '/api/v1/search?q=rice&injected=1');
-    assert.equal(badParam.status, 400);
-    assert.ok(badParam.headers['x-content-type-options'] === 'nosniff');
+    const origAllowedOrigins = config.allowedOrigins;
+    config.allowedOrigins = ['http://localhost:5173'];
+    try {
+      // Unknown param rejected with 400
+      const badParam = await makeReq(app, 'GET', '/api/v1/search?q=rice&injected=1');
+      assert.equal(badParam.status, 400);
+      assert.ok(badParam.headers['x-content-type-options'] === 'nosniff');
 
-    // CORS allowed origin vs disallowed origin
-    const preflightAllowed = await makeReq(app, 'OPTIONS', '/api/v1/search', {
-      Origin: 'http://localhost:5173',
-      'Access-Control-Request-Method': 'GET',
-    });
-    assert.equal(preflightAllowed.status, 204);
-    assert.equal(preflightAllowed.headers['access-control-allow-origin'], 'http://localhost:5173');
+      // CORS allowed origin vs disallowed origin
+      const preflightAllowed = await makeReq(app, 'OPTIONS', '/api/v1/search', {
+        Origin: 'http://localhost:5173',
+        'Access-Control-Request-Method': 'GET',
+      });
+      assert.equal(preflightAllowed.status, 204);
+      assert.equal(preflightAllowed.headers['access-control-allow-origin'], 'http://localhost:5173');
 
-    const disallowed = await makeReq(app, 'GET', '/api/v1/search?q=rice', {
-      Origin: 'https://evil-attacker.example.com',
-    });
-    assert.equal(disallowed.headers['access-control-allow-origin'], undefined);
+      const disallowed = await makeReq(app, 'GET', '/api/v1/search?q=rice', {
+        Origin: 'https://evil-attacker.example.com',
+      });
+      assert.equal(disallowed.headers['access-control-allow-origin'], undefined);
 
-    // Safe error format without stack trace
-    const safeErr = await makeReq(app, 'GET', '/api/v1/search?q=rice');
-    assert.equal(safeErr.status, 503);
-    assert.equal(safeErr.body.success, false);
-    assert.equal(safeErr.body.error.stack, undefined);
+      // Safe error format without stack trace
+      const safeErr = await makeReq(app, 'GET', '/api/v1/search?q=rice');
+      assert.equal(safeErr.status, 503);
+      assert.equal(safeErr.body.success, false);
+      assert.equal(safeErr.body.error.stack, undefined);
+    } finally {
+      config.allowedOrigins = origAllowedOrigins;
+    }
   });
 });
