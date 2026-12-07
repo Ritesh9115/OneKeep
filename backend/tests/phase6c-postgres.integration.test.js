@@ -72,10 +72,10 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
     });
 
     await prisma.$executeRaw`
-      INSERT INTO public.vendor_branches (id, vendor_id, branch_code, name, slug, address_line1, city, state, postal_code, latitude, longitude, location_geog, is_active, is_temporarily_closed, updated_at)
+      INSERT INTO public.vendor_branches (id, vendor_id, branch_code, name, slug, phone_number, address_line1, city, state, postal_code, latitude, longitude, location_geog, is_active, is_temporarily_closed, updated_at)
       VALUES
-        (${branchNearId}::uuid, ${vendorId}::uuid, ${'BR1-' + suffix}, 'Near Branch', ${'br-near-' + suffix}, 'MG Road', 'Bengaluru', 'KA', '560001', ${nearLat}, ${nearLng}, ST_SetSRID(ST_MakePoint(${nearLng}, ${nearLat}), 4326)::geography, true, false, NOW()),
-        (${branchFarId}::uuid, ${vendor2Id}::uuid, ${'BR2-' + suffix}, 'Far Branch', ${'br-far-' + suffix}, 'Bandra', 'Mumbai', 'MH', '400050', ${farLat}, ${farLng}, ST_SetSRID(ST_MakePoint(${farLng}, ${farLat}), 4326)::geography, true, false, NOW());
+        (${branchNearId}::uuid, ${vendorId}::uuid, ${'BR1-' + suffix}, 'Near Branch', ${'br-near-' + suffix}, '+919000000011', 'MG Road', 'Bengaluru', 'KA', '560001', ${nearLat}, ${nearLng}, ST_SetSRID(ST_MakePoint(${nearLng}, ${nearLat}), 4326)::geography, true, false, NOW()),
+        (${branchFarId}::uuid, ${vendor2Id}::uuid, ${'BR2-' + suffix}, 'Far Branch', ${'br-far-' + suffix}, '+919000000012', 'Bandra', 'Mumbai', 'MH', '400050', ${farLat}, ${farLng}, ST_SetSRID(ST_MakePoint(${farLng}, ${farLat}), 4326)::geography, true, false, NOW());
     `;
 
     await prisma.catalogProduct.createMany({
