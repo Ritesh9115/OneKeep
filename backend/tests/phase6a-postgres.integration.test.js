@@ -286,15 +286,20 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     );
 
     // 12. Phase 6B Live PostgreSQL: Durable refresh-operation reservation concurrency & lease renewal
+    const resvSess = await sessionA.createSession({
+      userId: canonId,
+      portal: 'SHOP',
+      refreshTokenHash: 'hash_resv_1',
+    });
     const [resv1, resv2] = await Promise.all([
-      sessionA.acquireRefreshReservation(rotSess.sessionId, { expectedGeneration: 2, leaseMs: 15000 }),
-      sessionB.acquireRefreshReservation(rotSess.sessionId, { expectedGeneration: 2, leaseMs: 15000 }),
+      sessionA.acquireRefreshReservation(resvSess.sessionId, { expectedGeneration: 1, leaseMs: 15000 }),
+      sessionB.acquireRefreshReservation(resvSess.sessionId, { expectedGeneration: 1, leaseMs: 15000 }),
     ]);
     assert.equal([resv1, resv2].filter((r) => r.acquired).length, 1);
     const winnerLock = resv1.acquired ? resv1.lockId : resv2.lockId;
-    const renewed = await sessionA.renewRefreshReservation(rotSess.sessionId, winnerLock, { leaseMs: 15000 });
+    const renewed = await sessionA.renewRefreshReservation(resvSess.sessionId, winnerLock, { leaseMs: 15000 });
     assert.equal(renewed.renewed, true);
-    const relRes = await sessionA.releaseRefreshReservation(rotSess.sessionId, winnerLock);
+    const relRes = await sessionA.releaseRefreshReservation(resvSess.sessionId, winnerLock);
     assert.equal(relRes.released, true);
 
     // 13. Phase 6B Live Redis (when REDIS_URL is configured in CI): NX lock + Lua CAS delete + expiry
