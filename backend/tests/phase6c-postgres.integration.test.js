@@ -60,14 +60,14 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
         slug: `groceries-${suffix}`,
         depth: 1,
         isEnabled: true,
-        verticalType: 'RETAIL',
+        verticalType: 'GROCERY',
       },
     });
 
     await prisma.vendor.createMany({
       data: [
-        { id: vendorId, legalName: 'Near Mart', tradeName: 'Near Mart', slug: `near-mart-${suffix}`, status: 'ACTIVE', verticalType: 'RETAIL' },
-        { id: vendor2Id, legalName: 'Far Mart', tradeName: 'Far Mart', slug: `far-mart-${suffix}`, status: 'ACTIVE', verticalType: 'RETAIL' },
+        { id: vendorId, legalName: 'Near Mart', tradeName: 'Near Mart', slug: `near-mart-${suffix}`, status: 'ACTIVE', businessType: 'RETAIL' },
+        { id: vendor2Id, legalName: 'Far Mart', tradeName: 'Far Mart', slug: `far-mart-${suffix}`, status: 'ACTIVE', businessType: 'RETAIL' },
       ],
     });
 
