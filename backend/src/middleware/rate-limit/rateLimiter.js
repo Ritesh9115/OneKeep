@@ -82,6 +82,11 @@ module.exports = {
     maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.SEARCH_RATE_LIMIT_MAX_REQUESTS, 10) || 60),
     message: 'Too many search requests, please slow down',
   }),
+  aiExpensiveSearchRateLimiter: createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.SEARCH_AI_RATE_LIMIT_MAX_REQUESTS, 10) || 20),
+    message: 'Too many AI semantic/generative search requests, please wait a moment',
+  }),
   generalRateLimiter: createRateLimiter({
     windowMs: 15 * 60 * 1000,
     maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 300),

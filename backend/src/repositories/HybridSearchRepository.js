@@ -98,12 +98,44 @@ class HybridSearchRepository {
    * Layer A: Exact and identifier search.
    * Matches barcode, GTIN, UPC, EAN, ISBN, or exact product title.
    */
-  async findExactMatches({ queryText, categoryId = null, maxPrice = null, minPrice = null }) {
+  async findExactMatches({
+    queryText,
+    categoryId = null,
+    maxPrice = null,
+    minPrice = null,
+    inStockOnly = false,
+    latitude = null,
+    longitude = null,
+    radiusKm = 10,
+  }) {
     if (!queryText || typeof queryText !== 'string' || queryText.trim().length === 0) {
       return [];
     }
 
     const clean = queryText.trim();
+    const hasSpatial = typeof latitude === 'number' && typeof longitude === 'number';
+    let spatialVendorIds = null;
+    if (hasSpatial && typeof this.prisma?.$queryRaw === 'function') {
+      try {
+        const radiusMeters = (Number(radiusKm) || 10) * 1000;
+        const nearby = await this.prisma.$queryRaw`
+          SELECT DISTINCT b.vendor_id AS "vendorId"
+          FROM public.vendor_branches b
+          WHERE b.is_active = true
+            AND b.is_temporarily_closed = false
+            AND b.location_geog IS NOT NULL
+            AND ST_DWithin(
+              b.location_geog,
+              ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography,
+              ${radiusMeters}
+            );
+        `;
+        spatialVendorIds = nearby.map((r) => r.vendorId);
+        if (spatialVendorIds.length === 0) return [];
+      } catch {
+        spatialVendorIds = null;
+      }
+    }
 
     try {
       // 1. Check Product Identifiers (GTIN, EAN, UPC, ISBN, BARCODE)
@@ -117,7 +149,10 @@ class HybridSearchRepository {
               vendorListings: {
                 where: {
                   listingStatus: 'PUBLISHED',
-                  vendor: { status: 'ACTIVE' },
+                  vendor: {
+                    status: 'ACTIVE',
+                    ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
+                  },
                   ...(categoryId ? { categoryId } : {}),
                 },
                 include: {
@@ -171,7 +206,10 @@ class HybridSearchRepository {
         where: {
           title: { equals: clean, mode: 'insensitive' },
           listingStatus: 'PUBLISHED',
-          vendor: { status: 'ACTIVE' },
+          vendor: {
+            status: 'ACTIVE',
+            ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
+          },
           ...(categoryId ? { categoryId } : {}),
         },
         include: {
@@ -189,9 +227,16 @@ class HybridSearchRepository {
       });
 
       for (const vl of exactTitleListings) {
-        if (vl.variants && vl.variants.length > 0 && !results.some((r) => r.listingId === vl.id)) {
-          const prices = vl.variants.map((v) => Number(v.sellingPrice));
-          const mrps = vl.variants.map((v) => Number(v.mrp || v.sellingPrice));
+        if (String(vl.title || '').trim().toLowerCase() !== clean.toLowerCase()) continue;
+        const eligibleVariants = (vl.variants || []).filter((v) => {
+          if (v.isActive === false) return false;
+          if (maxPrice != null && Number(v.sellingPrice) > Number(maxPrice)) return false;
+          if (minPrice != null && Number(v.sellingPrice) < Number(minPrice)) return false;
+          return true;
+        });
+        if (eligibleVariants.length > 0 && !results.some((r) => r.listingId === vl.id)) {
+          const prices = eligibleVariants.map((v) => Number(v.sellingPrice));
+          const mrps = eligibleVariants.map((v) => Number(v.mrp || v.sellingPrice));
           results.push({
             listingId: vl.id,
             id: vl.id,
@@ -218,8 +263,9 @@ class HybridSearchRepository {
   }
 
   /**
-   * Layer B: PostgreSQL Lexical Search with FTS and Trigram matching.
-   * Handles English, Hindi, and Hinglish synonyms.
+   * Layer B: PostgreSQL Lexical Search with FTS (tsvector/websearch_to_tsquery/ts_rank),
+   * pg_trgm trigram similarity, unaccent normalization, and Hindi/Hinglish synonyms.
+   * Falls back cleanly to Prisma `contains` in minimal mock environments without `$queryRaw`.
    */
   async findLexicalMatches({
     keywords,
@@ -227,14 +273,96 @@ class HybridSearchRepository {
     categoryId = null,
     minPrice = null,
     maxPrice = null,
+    inStockOnly = false,
+    latitude = null,
+    longitude = null,
+    radiusKm = 10,
     limit = 25,
   }) {
     if (!keywords && synonyms.length === 0) return [];
 
-    const searchTokens = [
-      keywords,
-      ...synonyms,
-    ].filter(Boolean);
+    const searchTokens = Array.from(
+      new Set(
+        [keywords, ...synonyms]
+          .filter((t) => typeof t === 'string' && t.trim().length > 0)
+          .map((t) => t.trim())
+      )
+    );
+    if (searchTokens.length === 0) return [];
+
+    const combinedQuery = searchTokens.join(' OR ');
+    const primaryText = (keywords || searchTokens[0]).trim();
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 25, 1), 100);
+    const hasSpatial = typeof latitude === 'number' && typeof longitude === 'number';
+    const radiusMeters = (Number(radiusKm) || 10) * 1000;
+
+    if (typeof this.prisma?.$queryRaw === 'function') {
+      try {
+        const rows = await this.prisma.$queryRaw`
+          SELECT
+            vl.id AS "listingId",
+            vl.id AS "id",
+            vl.title,
+            vl.slug,
+            vl.category_id AS "categoryId",
+            vl.vendor_id AS "vendorId",
+            v.trade_name AS "vendorTradeName",
+            c.name AS "categoryName",
+            MIN(lv.selling_price)::float AS "minSellingPrice",
+            MIN(COALESCE(lv.mrp, lv.selling_price))::float AS "minMrp",
+            (
+              ts_rank(
+                to_tsvector('simple', unaccent(vl.title || ' ' || COALESCE(vl.description, ''))),
+                websearch_to_tsquery('simple', unaccent(${combinedQuery}))
+              ) * 2.0 +
+              GREATEST(
+                similarity(unaccent(lower(vl.title)), unaccent(lower(${primaryText}))),
+                0
+              )
+            )::float AS "lexicalScore"
+          FROM public.vendor_listings vl
+          JOIN public.vendors v ON v.id = vl.vendor_id AND v.status = 'ACTIVE'
+          JOIN public.categories c ON c.id = vl.category_id AND c.is_enabled = true
+          JOIN public.listing_variants lv ON lv.listing_id = vl.id AND lv.is_active = true
+          ${hasSpatial ? Prisma.sql`
+          JOIN public.vendor_branches b
+            ON b.vendor_id = v.id
+            AND b.is_active = true
+            AND b.is_temporarily_closed = false
+            AND b.location_geog IS NOT NULL
+            AND ST_DWithin(
+              b.location_geog,
+              ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography,
+              ${radiusMeters}
+            )` : Prisma.empty}
+          WHERE vl.listing_status = 'PUBLISHED'
+            ${categoryId ? Prisma.sql`AND vl.category_id = ${categoryId}::uuid` : Prisma.empty}
+            ${minPrice != null ? Prisma.sql`AND lv.selling_price >= ${Number(minPrice)}` : Prisma.empty}
+            ${maxPrice != null ? Prisma.sql`AND lv.selling_price <= ${Number(maxPrice)}` : Prisma.empty}
+            ${inStockOnly ? Prisma.sql`AND EXISTS (
+              SELECT 1 FROM public.inventory_balances ib
+              WHERE ib.variant_id = lv.id AND (ib.on_hand_qty - ib.reserved_qty) > 0
+            )` : Prisma.empty}
+            AND (
+              to_tsvector('simple', unaccent(vl.title || ' ' || COALESCE(vl.description, '')))
+                @@ websearch_to_tsquery('simple', unaccent(${combinedQuery}))
+              OR similarity(unaccent(lower(vl.title)), unaccent(lower(${primaryText}))) >= 0.2
+              OR vl.title ILIKE ${'%' + primaryText + '%'}
+            )
+          GROUP BY vl.id, vl.title, vl.slug, vl.category_id, vl.vendor_id, v.trade_name, c.name
+          ORDER BY "lexicalScore" DESC
+          LIMIT ${safeLimit};
+        `;
+
+        return rows.map((row, index) => ({
+          ...row,
+          lexicalRank: index + 1,
+          isLexicalMatch: true,
+        }));
+      } catch (_) {
+        // Fall back to Prisma query if raw SQL extensions are unavailable in test harness
+      }
+    }
 
     const orClauses = searchTokens.map((token) => ({
       title: { contains: token, mode: 'insensitive' },
@@ -275,8 +403,8 @@ class HybridSearchRepository {
           vendorId: vl.vendorId,
           vendorTradeName: vl.vendor?.tradeName || 'Vendor',
           categoryName: vl.category?.name || 'Category',
-          minSellingPrice: prices.length > 0 ? Math.min(...prices) : 0,
-          minMrp: mrps.length > 0 ? Math.min(...mrps) : 0,
+          minSellingPrice: prices.length > 0 ? Math.min(...prices) : null,
+          minMrp: mrps.length > 0 ? Math.min(...mrps) : null,
           lexicalRank: index + 1,
           isLexicalMatch: true,
         };
@@ -294,6 +422,8 @@ class HybridSearchRepository {
     query,
     parsedIntent,
     queryEmbeddingResult = null,
+    categoryId = null,
+    inStockOnly = false,
     latitude = null,
     longitude = null,
     radiusKm = 10,
@@ -310,16 +440,26 @@ class HybridSearchRepository {
     // 1. Layer A: Exact & Identifier Retrieval
     const exactPromise = this.findExactMatches({
       queryText: cleanQuery,
+      categoryId,
       maxPrice,
       minPrice,
+      inStockOnly,
+      latitude,
+      longitude,
+      radiusKm,
     });
 
     // 2. Layer B: Lexical Retrieval (FTS, Trigrams, Synonyms)
     const lexicalPromise = this.findLexicalMatches({
       keywords,
       synonyms,
+      categoryId,
       maxPrice,
       minPrice,
+      inStockOnly,
+      latitude,
+      longitude,
+      radiusKm,
       limit: Math.max(limit * 2, 20),
     });
 
@@ -334,6 +474,7 @@ class HybridSearchRepository {
         modelVersion: queryEmbeddingResult.modelVersion,
         dimension: queryEmbeddingResult.dimension,
         queryText: keywords,
+        categoryId,
         latitude,
         longitude,
         radiusKm,

@@ -98,6 +98,8 @@ class EmbeddingProvider {
     this.dimension = options.dimension || parseInt(process.env.EMBEDDING_DIMENSION, 10) || DEFAULT_DIMENSION;
     this.version = options.version || DEFAULT_VERSION;
     this.apiKey = resolvedApiKey;
+    this.timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 8000;
+    this.maxRetries = Number.isInteger(options.maxRetries) ? options.maxRetries : 2;
     this.isLiveProvider = options.isLiveProvider !== undefined
       ? Boolean(options.isLiveProvider)
       : Boolean(hasApiKey && options.mockMode !== true && requestedProvider !== 'MOCK');
@@ -272,6 +274,11 @@ class EmbeddingProvider {
         if (!Array.isArray(liveVec) || liveVec.length !== this.dimension) {
           throw new Error(`Live provider returned vector of length ${liveVec ? liveVec.length : 'null'}, expected ${this.dimension}`);
         }
+        for (let i = 0; i < liveVec.length; i++) {
+          if (typeof liveVec[i] !== 'number' || !Number.isFinite(liveVec[i])) {
+            throw new Error(`Live provider returned non-finite vector element at index ${i}`);
+          }
+        }
         return {
           embedding: liveVec,
           provider: this.provider,
@@ -358,6 +365,40 @@ class EmbeddingProvider {
   }
 
   /**
+   * Executes fetch with timeout and bounded retry on 429 / 5xx / transient network errors.
+   * Never retries 400/401/403 authentication or validation failures.
+   */
+  async _fetchWithRetry(url, fetchOptions) {
+    let lastError = null;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error(`Embedding provider timeout after ${this.timeoutMs}ms`)), this.timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      try {
+        const response = await fetch(url, { ...fetchOptions, signal: controller.signal });
+        clearTimeout(timer);
+        if ((response.status === 429 || response.status >= 500) && attempt < this.maxRetries) {
+          const retryAfter = Number(response.headers?.get?.('retry-after')) || 0;
+          const backoffMs = Math.min(2000, Math.max(retryAfter * 1000, 200 * Math.pow(2, attempt)));
+          await new Promise((r) => setTimeout(r, backoffMs));
+          continue;
+        }
+        return response;
+      } catch (err) {
+        clearTimeout(timer);
+        lastError = err;
+        if (attempt < this.maxRetries) {
+          const backoffMs = 200 * Math.pow(2, attempt);
+          await new Promise((r) => setTimeout(r, backoffMs));
+          continue;
+        }
+        throw lastError;
+      }
+    }
+    throw lastError || new Error('Embedding provider request failed');
+  }
+
+  /**
    * Calls the configured live HTTP API embedding provider.
    */
   async _callLiveProvider(text, options = {}) {
@@ -384,7 +425,7 @@ class EmbeddingProvider {
         output_dimensionality: this.dimension,
       };
 
-      const response = await fetch(url, {
+      const response = await this._fetchWithRetry(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -412,7 +453,7 @@ class EmbeddingProvider {
       if (!this.apiKey) {
         throw new Error('OPENAI_API_KEY is not configured');
       }
-      const response = await fetch('https://api.openai.com/v1/embeddings', {
+      const response = await this._fetchWithRetry('https://api.openai.com/v1/embeddings', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

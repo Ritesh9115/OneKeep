@@ -61,19 +61,19 @@ const searchQuerySchema = z.object({
   preferVector: coerceScalarBoolean('preferVector'),
   useGenerative: coerceScalarBoolean('useGenerative'),
   useHybrid: coerceScalarBoolean('useHybrid'),
-});
+}).strict();
 
 const autocompleteQuerySchema = z.object({
   q: coerceScalarString('q', z.string().min(1, 'Search prefix is required').max(100, 'Prefix cannot exceed 100 characters')),
   limit: coerceScalarNumber('limit', z.number().int().min(1).max(50).default(8)),
-});
+}).strict();
 
 const nearbyBranchesQuerySchema = z.object({
   latitude: coerceScalarNumber('latitude', z.number().min(-90).max(90)),
   longitude: coerceScalarNumber('longitude', z.number().min(-180).max(180)),
   radiusKm: coerceScalarNumber('radiusKm', z.number().positive().max(100).optional().default(10)),
   activeOnly: coerceScalarBoolean('activeOnly'),
-});
+}).strict();
 
 module.exports = {
   searchQuerySchema,

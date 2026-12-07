@@ -202,14 +202,15 @@ jobs:
         run: |
           npm run prisma:generate
           cd backend && npx prisma migrate deploy
-      - name: Run Phase 6A PostgreSQL Integration Tests
+      - name: Run Phase 6A & Phase 6C PostgreSQL Integration Tests + Search Evaluation
         run: |
           set -o pipefail
-          node --test backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration.log
+          node --test backend/tests/phase6a-postgres.integration.test.js backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration.log
           if grep -q "# SKIP" /tmp/pg-integration.log; then
             echo "FATAL: PostgreSQL integration tests were skipped!"
             exit 1
           fi
+          npm --prefix backend run test:search-eval
 
   apps-verify:
     name: Web Portals Build & Test (Node ${{ matrix.node-version }})

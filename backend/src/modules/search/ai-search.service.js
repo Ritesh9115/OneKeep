@@ -68,7 +68,7 @@ class AiSearchService {
     offset = 0,
     preferVector = false,
     useGenerative = false,
-    useHybrid = false,
+    useHybrid = true,
   }) {
     const rawSearch = (query || '').trim();
     const effectiveCategory = category && category !== 'all' ? category.trim() : null;
@@ -145,15 +145,46 @@ class AiSearchService {
 
         if (matchingCategories.length > 0 && !parsedIntent.detectedCategory) {
           parsedIntent.detectedCategory = matchingCategories[0].name;
+        } else if (parsedIntent.detectedCategory && !effectiveCategory) {
+          // Validate LLM-proposed category against authoritative Category table
+          const validatedCat = await this.categoryRepo.prisma.category.findMany({
+            where: {
+              isEnabled: true,
+              OR: [
+                { slug: { equals: parsedIntent.detectedCategory.toLowerCase(), mode: 'insensitive' } },
+                { name: { equals: parsedIntent.detectedCategory, mode: 'insensitive' } },
+              ],
+            },
+            take: 1,
+          }).catch(() => []);
+          if (validatedCat.length > 0) {
+            matchingCategories = validatedCat;
+            parsedIntent.detectedCategory = validatedCat[0].name;
+          } else {
+            parsedIntent.detectedCategory = null;
+          }
         }
         if (matchingBrands.length > 0 && !parsedIntent.detectedBrand) {
           parsedIntent.detectedBrand = matchingBrands[0].name;
         }
 
-        // 3. Vector Hybrid Search if enabled/requested (skip when empty browse query)
-        if (!isAllBrowse && keywords && this.vectorSearchRepo) {
+        // 3. Query Embedding Generation & Vector/Hybrid Search
+        let providerDegraded = false;
+        if (!isAllBrowse && keywords && !parsedIntent.isIdentifierQuery && this.vectorSearchRepo) {
           try {
             queryEmbeddingResult = await this.embeddingProvider.generateEmbedding(keywords, { taskType: 'RETRIEVAL_QUERY' });
+            if (this.embeddingProvider.isLiveProvider && queryEmbeddingResult?.isLiveProvider === false) {
+              providerDegraded = true;
+            }
+          } catch (_) {
+            providerDegraded = true;
+          }
+        }
+
+        // When useHybrid is active, executeHybridSearch coordinates Exact + Lexical + Vector + PostGIS + RRF.
+        // Only run standalone vectorSearchRepo.hybridSearch when useHybrid is explicitly disabled.
+        if (!isAllBrowse && !useHybrid && queryEmbeddingResult && this.vectorSearchRepo) {
+          try {
             const hybrid = await this.vectorSearchRepo.hybridSearch({
               queryVector: queryEmbeddingResult.embedding,
               queryEmbedding: queryEmbeddingResult,
@@ -175,7 +206,7 @@ class AiSearchService {
               vectorResults = hybrid;
             }
           } catch (err) {
-            // Safe fallback on missing table, provider failure, or space mismatch error
+            providerDegraded = true;
           }
         }
 
@@ -184,8 +215,14 @@ class AiSearchService {
           try {
             hybridPipelineResult = await this.hybridSearchRepo.executeHybridSearch({
               query: trimmed,
-              parsedIntent,
+              parsedIntent: {
+                ...parsedIntent,
+                minPrice: parsedIntent.minPrice ?? minPrice,
+                maxPrice: parsedIntent.maxPrice ?? maxPrice,
+              },
               queryEmbeddingResult,
+              categoryId: effectiveCategory ? (matchingCategories[0]?.id || null) : null,
+              inStockOnly,
               latitude,
               longitude,
               ...(radiusKm ? { radiusKm } : {}),
@@ -332,7 +369,7 @@ class AiSearchService {
       const needsEnrichmentIds = finalResults
         .filter((r) => !Array.isArray(r.variants) || !Array.isArray(r.media))
         .map((r) => r.id || r.listingId)
-        .filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id));
+        .filter((id) => typeof id === 'string' && id.length > 0);
 
       if (needsEnrichmentIds.length > 0 && this.listingRepo?.prisma?.vendorListing?.findMany) {
         try {
@@ -399,6 +436,19 @@ class AiSearchService {
         finalTotal = finalResults.length;
       }
 
+      const authMinPrice = parsedIntent.minPrice ?? minPrice;
+      const authMaxPrice = parsedIntent.maxPrice ?? maxPrice;
+      if (authMinPrice != null || authMaxPrice != null) {
+        finalResults = finalResults.filter((item) => {
+          const p = item.price ?? item.minSellingPrice;
+          if (p == null) return true;
+          if (authMinPrice != null && p < Number(authMinPrice)) return false;
+          if (authMaxPrice != null && p > Number(authMaxPrice)) return false;
+          return true;
+        });
+        finalTotal = finalResults.length;
+      }
+
       if (minRating != null && Number(minRating) > 0) {
         const minR = Number(minRating);
         finalResults = finalResults.filter((item) => item.rating != null && item.rating >= minR);
@@ -455,12 +505,13 @@ class AiSearchService {
       matchedBrands: matchingBrands,
       results: finalResults,
       total: finalTotal,
-      isVectorSearch: Boolean(vectorResults),
+      isVectorSearch: Boolean(vectorResults || (hybridPipelineResult?.pipelineDiagnostics?.semanticCandidatesCount > 0)),
       isHybridSearch: Boolean(hybridPipelineResult),
       pipelineDiagnostics: hybridPipelineResult?.pipelineDiagnostics || null,
       embeddingModel: queryEmbeddingResult?.modelName || this.embeddingProvider.modelName,
       embeddingVersion: queryEmbeddingResult?.modelVersion || this.embeddingProvider.version,
       isLiveEmbeddingProvider: this.embeddingProvider.isLiveProvider,
+      providerDegraded: Boolean(!isDemoMode && queryEmbeddingResult && this.embeddingProvider.isLiveProvider && !queryEmbeddingResult.isLiveProvider),
       isDemo: usedDemoFallback,
       isDemoFallback: usedDemoFallback,
     };

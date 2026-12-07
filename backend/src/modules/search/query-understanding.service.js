@@ -78,6 +78,28 @@ const HINDI_HINGLISH_SYNONYMS = {
   'achha': ['good', 'quality'],
   'achhi': ['good', 'quality'],
   'mehnga': ['premium', 'luxury'],
+
+  // Additional Hinglish & Devanagari equivalents
+  'sabzi': ['vegetables', 'veggies', 'sabzi'],
+  'botal': ['bottle', 'water bottle'],
+  'paani': ['water', 'mineral water'],
+  'pani': ['water', 'mineral water'],
+  'paneer': ['paneer', 'cottage cheese', 'dairy'],
+  'dahi': ['curd', 'yogurt', 'dairy'],
+  'namkeen': ['snacks', 'namkeen', 'bhujia'],
+  'kurti': ['kurti', 'ethnic wear', 'women'],
+  'चावल': ['rice', 'basmati', 'chawal'],
+  'दूध': ['milk', 'dairy', 'doodh'],
+  'चीनी': ['sugar', 'chini'],
+  'चाय': ['tea', 'chai'],
+  'तेल': ['oil', 'cooking oil', 'tel'],
+  'आटा': ['flour', 'wheat flour', 'atta'],
+  'दाल': ['lentils', 'pulses', 'dal'],
+  'जूते': ['shoes', 'footwear', 'sneakers'],
+  'खिलौने': ['toys', 'kids toys'],
+  'रसोई': ['kitchen', 'kitchenware', 'cookware'],
+  'सस्ता': ['affordable', 'budget', 'low price'],
+  'बच्चों': ['kids', 'children'],
 };
 
 class QueryUnderstandingService {
@@ -89,11 +111,12 @@ class QueryUnderstandingService {
    */
   constructor(options = {}) {
     this.geminiApiKey = options.geminiApiKey || process.env.GEMINI_API_KEY || null;
-    this.generativeModel = options.generativeModel || process.env.GEMINI_GENERATIVE_MODEL || 'gemini-3.5-flash-lite';
-    this.fallbackModel = options.fallbackModel || process.env.GEMINI_GENERATIVE_FALLBACK_MODEL || 'gemini-3.8-flash';
+    this.generativeModel = options.generativeModel || process.env.GEMINI_GENERATIVE_MODEL || 'gemini-2.5-flash-lite';
+    this.fallbackModel = options.fallbackModel || process.env.GEMINI_GENERATIVE_FALLBACK_MODEL || 'gemini-2.5-flash';
     this.enableGenerativeParsing = options.enableGenerativeParsing !== undefined
       ? options.enableGenerativeParsing
       : (process.env.AI_GENERATIVE_UNDERSTANDING_ENABLED === 'true');
+    this.timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 4500;
   }
 
   /**
@@ -140,34 +163,56 @@ class QueryUnderstandingService {
     // 1. Check for exact barcode / GTIN / SKU pattern
     const isBarcodeOrSku = /^[A-Z0-9\-_]{6,20}$/i.test(trimmed) && /\d/.test(trimmed);
 
-    // 2. Extract price ceilings & floors (supports English, Hindi, and Hinglish idioms)
-    // Under / below / ke andar / se kam
-    const maxPricePatterns = [
-      /(?:under|below|less than|within|\<|upto|up to)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees)?\s*(\d+(?:\.\d+)?)/i,
-      /(\d+(?:\.\d+)?)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees)?\s*(?:ke andar|se kam|tak|under|below)/i,
-    ];
-
-    for (const pattern of maxPricePatterns) {
-      const match = workingText.match(pattern);
-      if (match) {
-        maxPrice = parseFloat(match[1]);
-        workingText = workingText.replace(match[0], ' ');
-        break;
+    // 2. Extract price ceilings & floors (skip for exact SKU/barcode identifiers)
+    if (!isBarcodeOrSku) {
+      const rangePatterns = [
+        /(?:between|from)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(?:and|to|-)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)/i,
+        /(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s+(?:se|to)\s+(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)(?:\s+(?:ke beech|ke andar|tak|rupaye|rs\.?|inr))?/i,
+      ];
+      for (const pattern of rangePatterns) {
+        const match = workingText.match(pattern);
+        if (match) {
+          const a = parseFloat(match[1]);
+          const b = parseFloat(match[2]);
+          minPrice = Math.min(a, b);
+          maxPrice = Math.max(a, b);
+          workingText = workingText.replace(match[0], ' ');
+          break;
+        }
       }
-    }
 
-    // Above / over / se jyada / se upar
-    const minPricePatterns = [
-      /(?:above|over|more than|greater than|\>)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees)?\s*(\d+(?:\.\d+)?)/i,
-      /(\d+(?:\.\d+)?)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees)?\s*(?:se jyada|se upar|above|over)/i,
-    ];
+      // Under / below / ke andar / se kam / के अंदर / से कम
+      const maxPricePatterns = [
+        /(?:under|below|less than|within|\<|upto|up to)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees)?\s*(\d+(?:\.\d+)?)/i,
+        /(\d+(?:\.\d+)?)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees|रुपये)?\s*(?:ke andar|se kam|tak|के अंदर|से कम|तक|under|below)/i,
+      ];
 
-    for (const pattern of minPricePatterns) {
-      const match = workingText.match(pattern);
-      if (match) {
-        minPrice = parseFloat(match[1]);
-        workingText = workingText.replace(match[0], ' ');
-        break;
+      if (maxPrice === null) {
+        for (const pattern of maxPricePatterns) {
+          const match = workingText.match(pattern);
+          if (match) {
+            maxPrice = parseFloat(match[1]);
+            workingText = workingText.replace(match[0], ' ');
+            break;
+          }
+        }
+      }
+
+      // Above / over / se jyada / se upar
+      const minPricePatterns = [
+        /(?:above|over|more than|greater than|\>)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees)?\s*(\d+(?:\.\d+)?)/i,
+        /(\d+(?:\.\d+)?)\s*(?:rs\.?|inr|₹|rupya|rupaye|rupee|rupees|रुपये)?\s*(?:se jyada|se upar|से ज्यादा|से ऊपर|above|over)/i,
+      ];
+
+      if (minPrice === null) {
+        for (const pattern of minPricePatterns) {
+          const match = workingText.match(pattern);
+          if (match) {
+            minPrice = parseFloat(match[1]);
+            workingText = workingText.replace(match[0], ' ');
+            break;
+          }
+        }
       }
     }
 
@@ -248,12 +293,12 @@ User Query: "${rawQuery.replace(/"/g, '\\"')}"`;
 
       let rawText = null;
 
-      // 1. Try primary generative model (gemini-3.5-flash-lite)
+      // 1. Try primary generative model (gemini-2.5-flash-lite)
       try {
         rawText = await this._callGeminiGenerate(this.generativeModel, prompt);
       } catch (primaryErr) {
         logger.warn(`Primary Gemini model (${this.generativeModel}) query understanding failed: ${primaryErr.message}`);
-        // 2. Try fallback generative model (gemini-3.8-flash)
+        // 2. Try fallback generative model (gemini-2.5-flash)
         if (this.fallbackModel && this.fallbackModel !== this.generativeModel) {
           try {
             logger.info(`Attempting fallback Gemini model (${this.fallbackModel}) for query understanding`);
@@ -299,21 +344,40 @@ User Query: "${rawQuery.replace(/"/g, '\\"')}"`;
     const model = modelName.startsWith('models/') ? modelName : `models/${modelName}`;
     const url = `https://generativelanguage.googleapis.com/v1beta/${model}:generateContent`;
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': this.geminiApiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 300,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    let response;
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error(`Gemini generative timeout after ${this.timeoutMs}ms`)), this.timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': this.geminiApiKey,
+          },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.1,
+              maxOutputTokens: 300,
+              responseMimeType: 'application/json',
+            },
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if ((response.status === 429 || response.status >= 500) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        break;
+      } catch (err) {
+        clearTimeout(timer);
+        if (attempt === 1) throw err;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
 
     if (!response.ok) {
       const errorText = await response.text();

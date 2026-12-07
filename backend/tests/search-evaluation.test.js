@@ -1071,10 +1071,17 @@ describe('ONE KEEP — Search Evaluation & Benchmark Suite', () => {
   });
 
   test('Benchmark comparison: Exact+Lexical vs Vector vs Hybrid Retrieval with separated latency breakdown', async () => {
+    const computeMrr = (ids, relevantIds) => {
+      for (let i = 0; i < Math.min(ids.length, 10); i++) {
+        if (relevantIds.includes(ids[i])) return 1 / (i + 1);
+      }
+      return 0;
+    };
+    const corpusMap = new Map(CORPUS.map(p => [p.id, p]));
     const stats = {
-      lexical: { recalls: [], ndcgs: [], latencies: [], zeroCount: 0 },
-      vector: { recalls: [], ndcgs: [], latencies: [], zeroCount: 0 },
-      hybrid: { recalls: [], ndcgs: [], latencies: [], zeroCount: 0 },
+      lexical: { recalls: [], ndcgs: [], mrrs: [], latencies: [], zeroCount: 0, fpChecks: 0, fpViolations: 0 },
+      vector: { recalls: [], ndcgs: [], mrrs: [], latencies: [], zeroCount: 0, fpChecks: 0, fpViolations: 0 },
+      hybrid: { recalls: [], ndcgs: [], mrrs: [], latencies: [], zeroCount: 0, fpChecks: 0, fpViolations: 0 },
     };
 
     // Component-level latency tracking for in-process algorithmic stages
@@ -1172,19 +1179,35 @@ describe('ONE KEEP — Search Evaluation & Benchmark Suite', () => {
         const lexN = computeNdcgAtK(lexIds, item.relevantIds, 10);
         stats.lexical.recalls.push(lexR);
         stats.lexical.ndcgs.push(lexN);
+        stats.lexical.mrrs.push(computeMrr(lexIds, item.relevantIds));
         groupStats[item.type].lexicalRecalls.push(lexR);
 
         const vecR = computeRecallAtK(vecIds, item.relevantIds, 10);
         const vecN = computeNdcgAtK(vecIds, item.relevantIds, 10);
         stats.vector.recalls.push(vecR);
         stats.vector.ndcgs.push(vecN);
+        stats.vector.mrrs.push(computeMrr(vecIds, item.relevantIds));
         groupStats[item.type].vectorRecalls.push(vecR);
 
         const hybR = computeRecallAtK(hybridIds, item.relevantIds, 10);
         const hybN = computeNdcgAtK(hybridIds, item.relevantIds, 10);
         stats.hybrid.recalls.push(hybR);
         stats.hybrid.ndcgs.push(hybN);
+        stats.hybrid.mrrs.push(computeMrr(hybridIds, item.relevantIds));
         groupStats[item.type].hybridRecalls.push(hybR);
+      }
+
+      if (parsedIntent.maxPrice != null) {
+        const checkFp = (ids, bucket) => {
+          for (const id of ids.slice(0, 10)) {
+            bucket.fpChecks++;
+            const prod = corpusMap.get(id);
+            if (prod && prod.price > parsedIntent.maxPrice) bucket.fpViolations++;
+          }
+        };
+        checkFp(lexIds, stats.lexical);
+        checkFp(vecIds, stats.vector);
+        checkFp(hybridIds, stats.hybrid);
       }
     }
 
@@ -1193,10 +1216,14 @@ describe('ONE KEEP — Search Evaluation & Benchmark Suite', () => {
 
     const lexicalMeanRecall = avg(stats.lexical.recalls);
     const lexicalMeanNdcg = avg(stats.lexical.ndcgs);
+    const lexicalMeanMrr = avg(stats.lexical.mrrs);
     const vectorMeanRecall = avg(stats.vector.recalls);
     const vectorMeanNdcg = avg(stats.vector.ndcgs);
+    const vectorMeanMrr = avg(stats.vector.mrrs);
     const hybridMeanRecall = avg(stats.hybrid.recalls);
     const hybridMeanNdcg = avg(stats.hybrid.ndcgs);
+    const hybridMeanMrr = avg(stats.hybrid.mrrs);
+    const fpPct = (b) => (b.fpChecks > 0 ? ((b.fpViolations / b.fpChecks) * 100).toFixed(1) + '%' : '0.0%');
 
     const nonZeroTotal = EVALUATION_QUERIES.filter(q => q.relevantIds.length > 0).length;
     const zeroRate = (zeroCount) => ((zeroCount - 10) / nonZeroTotal) * 100; // excluding 10 expected zero_result queries
@@ -1213,6 +1240,8 @@ describe('ONE KEEP — Search Evaluation & Benchmark Suite', () => {
         Strategy: 'Exact + Lexical (Layers A + B)',
         'Recall@10': (lexicalMeanRecall * 100).toFixed(2) + '%',
         'nDCG@10': (lexicalMeanNdcg * 100).toFixed(2) + '%',
+        'MRR': lexicalMeanMrr.toFixed(3),
+        'Constraint FP %': fpPct(stats.lexical),
         'Zero-Result %': Math.max(0, zeroRate(stats.lexical.zeroCount)).toFixed(1) + '%',
         'p50 Latency': computePercentile(stats.lexical.latencies, 50).toFixed(2) + ' ms',
         'p95 Latency': computePercentile(stats.lexical.latencies, 95).toFixed(2) + ' ms',
@@ -1221,6 +1250,8 @@ describe('ONE KEEP — Search Evaluation & Benchmark Suite', () => {
         Strategy: 'Semantic Vector (Layer C)',
         'Recall@10': (vectorMeanRecall * 100).toFixed(2) + '%',
         'nDCG@10': (vectorMeanNdcg * 100).toFixed(2) + '%',
+        'MRR': vectorMeanMrr.toFixed(3),
+        'Constraint FP %': fpPct(stats.vector),
         'Zero-Result %': Math.max(0, zeroRate(stats.vector.zeroCount)).toFixed(1) + '%',
         'p50 Latency': computePercentile(stats.vector.latencies, 50).toFixed(2) + ' ms',
         'p95 Latency': computePercentile(stats.vector.latencies, 95).toFixed(2) + ' ms',
@@ -1229,6 +1260,8 @@ describe('ONE KEEP — Search Evaluation & Benchmark Suite', () => {
         Strategy: 'Hybrid Retrieval (Layers A + B + C + RRF)',
         'Recall@10': (hybridMeanRecall * 100).toFixed(2) + '%',
         'nDCG@10': (hybridMeanNdcg * 100).toFixed(2) + '%',
+        'MRR': hybridMeanMrr.toFixed(3),
+        'Constraint FP %': fpPct(stats.hybrid),
         'Zero-Result %': Math.max(0, zeroRate(stats.hybrid.zeroCount)).toFixed(1) + '%',
         'p50 Latency': hybP50 + ' ms',
         'p95 Latency': hybP95 + ' ms',
@@ -1299,7 +1332,7 @@ describe('ONE KEEP — Search Evaluation & Benchmark Suite', () => {
       },
       {
         'Layer / Operation': 'Query Understanding (Generative LLM)',
-        'Component / Remote Service': 'Google Gemini 3.5 Flash Lite API',
+        'Component / Remote Service': 'Google Gemini 2.5 Flash Lite API',
         'Target p50': '180.0 ms',
         'Target p95': '350.0 ms',
         'Architectural Basis': 'HTTPS REST, structured JSON mode, WAN latency',

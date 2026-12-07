@@ -35,10 +35,10 @@ const SEARCH_CATEGORIES = [
 
 const SEARCH_PROMPTS = [
   'iPhone 15 back cover under ₹500',
+  'Basmati chawal 5kg 500 ke andar',
   'Amul Gold full cream milk 1L',
   'Belgian chocolate truffle cake',
   'Sony A7 camera rental 2 days',
-  'iPhone screen replacement service',
 ];
 
 export const SearchPage = () => {
@@ -67,6 +67,7 @@ export const SearchPage = () => {
   const [matchedShops, setMatchedShops] = useState(savedContext?.matchedShops || []);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
+  const [providerDegraded, setProviderDegraded] = useState(false);
   const [hasSearched, setHasSearched] = useState(
     Boolean(initialQuery || initialCategory !== 'all' || savedContext?.results?.length)
   );
@@ -109,6 +110,7 @@ export const SearchPage = () => {
           searchService.search({
             q: fullQuery,
             category: hasCat ? cat : undefined,
+            useHybrid: true,
             useGenerative: genMode,
             minPrice: minP ? parseFloat(minP) : undefined,
             maxPrice: maxP ? parseFloat(maxP) : undefined,
@@ -122,6 +124,7 @@ export const SearchPage = () => {
 
         setResults(data.results || []);
         setMatchedShops(vRes?.vendors || []);
+        setProviderDegraded(Boolean(data.providerDegraded));
         setSearchError(null);
       } catch (err) {
         setSearchError(err.message || 'Search service temporarily unavailable');
@@ -441,6 +444,14 @@ export const SearchPage = () => {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Provider degraded non-blocking notice */}
+        {providerDegraded && !isSearching && !searchError && (
+          <div className="mb-4 px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>AI semantic ranking is temporarily degraded; showing exact and lexical store matches.</span>
           </div>
         )}
 

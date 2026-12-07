@@ -184,6 +184,18 @@ class VectorSearchRepository {
       EmbeddingProvider.validateEmbeddingSpaceCompatibility(queryEmbedding, targetSpace);
     }
 
+    if (
+      !targetSpace.provider ||
+      targetSpace.provider === 'UNKNOWN' ||
+      (process.env.NODE_ENV === 'production' && targetSpace.provider === 'MOCK')
+    ) {
+      throw new AppError(
+        `Embedding space provenance '${targetSpace.provider || 'UNKNOWN'}' is excluded from semantic retrieval`,
+        400,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
     const vectorSql = EmbeddingProvider.vectorToSql(resolvedVector);
     const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100);
     const safeOffset = Math.max(parseInt(offset, 10) || 0, 0);
@@ -265,6 +277,19 @@ class VectorSearchRepository {
     // If query carries space metadata, validate compatibility
     if (queryEmbedding && typeof queryEmbedding === 'object' && queryEmbedding.provider) {
       EmbeddingProvider.validateEmbeddingSpaceCompatibility(queryEmbedding, targetSpace);
+    }
+
+    // Exclude unknown/ambiguous provenance (and synthetic MOCK in production) from semantic retrieval
+    if (
+      !targetSpace.provider ||
+      targetSpace.provider === 'UNKNOWN' ||
+      (process.env.NODE_ENV === 'production' && targetSpace.provider === 'MOCK')
+    ) {
+      throw new AppError(
+        `Embedding space provenance '${targetSpace.provider || 'UNKNOWN'}' is excluded from semantic retrieval`,
+        400,
+        ErrorCodes.VALIDATION_ERROR
+      );
     }
 
     const vectorSql = EmbeddingProvider.vectorToSql(resolvedVector);
@@ -640,6 +665,55 @@ class VectorSearchRepository {
       total,
       hasVectorSearch: false,
       hasGeospatialSearch: false,
+    };
+  }
+
+  /**
+   * Audits content_embeddings provenance against active space & eligible vendor listings.
+   * Read-only classification: never deletes or mutates embeddings.
+   */
+  async classifyEmbeddingProvenance({
+    targetProvider = this.embeddingProvider.provider,
+    targetModelName = this.embeddingProvider.modelName,
+    targetDimension = 1536,
+  } = {}) {
+    const resolvedProvider = String(targetProvider || 'UNKNOWN').toUpperCase();
+    const [eligibleListings, rows] = await Promise.all([
+      this.prisma.vendorListing.count({
+        where: { listingStatus: 'PUBLISHED', vendor: { status: 'ACTIVE' } },
+      }),
+      this.prisma.contentEmbedding.findMany({
+        where: { entityType: 'VENDOR_LISTING' },
+        select: { entityId: true, provider: true, modelName: true, dimension: true, contentSha256: true },
+      }),
+    ]);
+
+    const verifiedIds = new Set();
+    const unknownIds = new Set();
+    const excludedIds = new Set();
+
+    for (const r of rows) {
+      const prov = String(r.provider || '').toUpperCase();
+      if (!prov || prov === 'UNKNOWN' || !r.modelName || r.dimension !== targetDimension) {
+        unknownIds.add(r.entityId);
+      } else if (prov === 'MOCK') {
+        excludedIds.add(r.entityId);
+      } else if (prov === resolvedProvider && r.modelName === targetModelName && r.dimension === targetDimension) {
+        verifiedIds.add(r.entityId);
+      } else {
+        excludedIds.add(r.entityId);
+      }
+    }
+
+    const pendingCount = Math.max(0, eligibleListings - verifiedIds.size);
+    return {
+      targetSpace: { provider: resolvedProvider, modelName: targetModelName, dimension: targetDimension },
+      eligibleListings,
+      verifiedCount: verifiedIds.size,
+      pendingCount,
+      failedCount: 0,
+      unknownCount: unknownIds.size,
+      excludedCount: excludedIds.size,
     };
   }
 }

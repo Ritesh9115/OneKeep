@@ -13,7 +13,7 @@ const AiSearchService = require('./ai-search.service');
 const AiSearchController = require('./ai-search.controller');
 
 const { validateRequest } = require('../../middleware/validation/validate');
-const { searchRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
+const { searchRateLimiter, aiExpensiveSearchRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 const { searchQuerySchema, autocompleteQuerySchema } = require('./search.validation');
 
 function createAiSearchRouter(aiSearchController) {
@@ -22,10 +22,20 @@ function createAiSearchRouter(aiSearchController) {
   // Apply search rate limiting
   router.use(searchRateLimiter);
 
+  // Stricter rate limit for expensive semantic/generative AI queries
+  const expensiveAiGuard = (req, res, next) => {
+    const { preferVector, useGenerative } = req.query || {};
+    if (preferVector === true || preferVector === 'true' || useGenerative === true || useGenerative === 'true') {
+      return aiExpensiveSearchRateLimiter(req, res, next);
+    }
+    return next();
+  };
+
   // GET /api/v1/search - Semantic natural language catalog search
   router.get(
     '/',
     validateRequest({ query: searchQuerySchema }),
+    expensiveAiGuard,
     (req, res, next) => aiSearchController.search(req, res, next)
   );
 
