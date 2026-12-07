@@ -28,8 +28,6 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
 
   const prisma = getPrismaClient();
   const suffix = crypto.randomBytes(4).toString('hex');
-  const vendorUserId = crypto.randomUUID();
-  const vendor2UserId = crypto.randomUUID();
   const vendorId = crypto.randomUUID();
   const vendor2Id = crypto.randomUUID();
   const branchNearId = crypto.randomUUID();
@@ -55,14 +53,6 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
   const hybridRepo = new HybridSearchRepository({ prisma, embeddingProvider: embedProvider });
 
   try {
-    // Seed users, category, active/near and active/far vendors & branches
-    await prisma.user.createMany({
-      data: [
-        { id: vendorUserId, email: `v1_${suffix}@wynkie-test.local`, name: 'Vendor One', role: 'VENDOR_OWNER', isActive: true, isEmailVerified: true },
-        { id: vendor2UserId, email: `v2_${suffix}@wynkie-test.local`, name: 'Vendor Two', role: 'VENDOR_OWNER', isActive: true, isEmailVerified: true },
-      ],
-    });
-
     await prisma.category.create({
       data: {
         id: catId,
@@ -76,8 +66,8 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
 
     await prisma.vendor.createMany({
       data: [
-        { id: vendorId, ownerUserId: vendorUserId, legalName: 'Near Mart', tradeName: 'Near Mart', slug: `near-mart-${suffix}`, status: 'ACTIVE', verticalType: 'RETAIL' },
-        { id: vendor2Id, ownerUserId: vendor2UserId, legalName: 'Far Mart', tradeName: 'Far Mart', slug: `far-mart-${suffix}`, status: 'ACTIVE', verticalType: 'RETAIL' },
+        { id: vendorId, legalName: 'Near Mart', tradeName: 'Near Mart', slug: `near-mart-${suffix}`, status: 'ACTIVE', verticalType: 'RETAIL' },
+        { id: vendor2Id, legalName: 'Far Mart', tradeName: 'Far Mart', slug: `far-mart-${suffix}`, status: 'ACTIVE', verticalType: 'RETAIL' },
       ],
     });
 
@@ -88,20 +78,11 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
         (${branchFarId}::uuid, ${vendor2Id}::uuid, ${'BR2-' + suffix}, 'Far Branch', ${'br-far-' + suffix}, 'Bandra', 'Mumbai', 'MH', '400050', ${farLat}, ${farLng}, ST_SetSRID(ST_MakePoint(${farLng}, ${farLat}), 4326)::geography, true, false, NOW());
     `;
 
-    await prisma.canonicalProduct.createMany({
+    await prisma.catalogProduct.createMany({
       data: [
-        { id: prodNearId, categoryId: catId, title: `Café Basmati Rice ${suffix}`, slug: `cafe-basmati-${suffix}`, description: 'Aromatic long grain basmati rice' },
-        { id: prodDraftId, categoryId: catId, title: `Secret Draft Rice ${suffix}`, slug: `draft-rice-${suffix}`, description: 'Unpublished draft item' },
+        { id: prodNearId, categoryId: catId, canonicalTitle: `Café Basmati Rice ${suffix}`, slug: `cafe-basmati-${suffix}`, description: 'Aromatic long grain basmati rice' },
+        { id: prodDraftId, categoryId: catId, canonicalTitle: `Secret Draft Rice ${suffix}`, slug: `draft-rice-${suffix}`, description: 'Unpublished draft item' },
       ],
-    });
-
-    const gtin = `890${String(Date.now()).slice(-10)}`;
-    await prisma.productIdentifier.create({
-      data: {
-        canonicalProductId: prodNearId,
-        idType: 'GTIN',
-        idValue: gtin,
-      },
     });
 
     await prisma.vendorListing.createMany({
@@ -109,7 +90,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
         {
           id: listingNearId,
           vendorId,
-          canonicalProductId: prodNearId,
+          catalogProductId: prodNearId,
           categoryId: catId,
           title: `Café Basmati Rice 5kg ${suffix}`,
           slug: `cafe-basmati-5kg-${suffix}`,
@@ -119,7 +100,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
         {
           id: listingFarId,
           vendorId: vendor2Id,
-          canonicalProductId: prodNearId,
+          catalogProductId: prodNearId,
           categoryId: catId,
           title: `Far Mumbai Basmati Rice 5kg ${suffix}`,
           slug: `far-basmati-5kg-${suffix}`,
@@ -129,7 +110,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
         {
           id: listingDraftId,
           vendorId,
-          canonicalProductId: prodDraftId,
+          catalogProductId: prodDraftId,
           categoryId: catId,
           title: `Secret Draft Rice ${suffix}`,
           slug: `secret-draft-rice-${suffix}`,
@@ -147,11 +128,20 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       ],
     });
 
+    const gtin = `890${String(Date.now()).slice(-10)}`;
+    await prisma.productIdentifier.create({
+      data: {
+        listingVariantId: varNearId,
+        vendorId,
+        idType: 'GTIN',
+        idValue: gtin,
+      },
+    });
+
     await prisma.inventoryBalance.create({
       data: {
         branchId: branchNearId,
-        listingId: listingNearId,
-        variantId: varNearId,
+        listingVariantId: varNearId,
         onHandQty: 10,
         reservedQty: 0,
       },
@@ -251,7 +241,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       vectorSearchRepo: vectorRepo,
     });
     assert.equal(fullHybrid.results[0].listingId, listingNearId);
-    assert.ok(fullHybrid.pipelineDiagnostics.hasGeospatialSearch || fullHybrid.pipelineDiagnostics.hasGeospatialFilter);
+    assert.ok(fullHybrid.pipelineDiagnostics.hasGeospatialFilter);
 
     // 7. UNKNOWN provenance rejected
     await assert.rejects(
@@ -272,16 +262,18 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       });
     }
   } finally {
-    await prisma.$executeRaw`DELETE FROM public.content_embeddings WHERE entity_id = ${listingNearId}::uuid`.catch(() => {});
-    await prisma.inventoryBalance.deleteMany({ where: { listingId: { in: [listingNearId, listingFarId, listingDraftId] } } }).catch(() => {});
-    await prisma.listingVariant.deleteMany({ where: { listingId: { in: [listingNearId, listingFarId, listingDraftId] } } }).catch(() => {});
-    await prisma.vendorListing.deleteMany({ where: { id: { in: [listingNearId, listingFarId, listingDraftId] } } }).catch(() => {});
-    await prisma.productIdentifier.deleteMany({ where: { canonicalProductId: prodNearId } }).catch(() => {});
-    await prisma.canonicalProduct.deleteMany({ where: { id: { in: [prodNearId, prodDraftId] } } }).catch(() => {});
-    await prisma.vendorBranch.deleteMany({ where: { id: { in: [branchNearId, branchFarId] } } }).catch(() => {});
-    await prisma.vendor.deleteMany({ where: { id: { in: [vendorId, vendor2Id] } } }).catch(() => {});
-    await prisma.category.deleteMany({ where: { id: catId } }).catch(() => {});
-    await prisma.user.deleteMany({ where: { id: { in: [vendorUserId, vendor2UserId] } } }).catch(() => {});
-    await disconnectPrisma().catch(() => {});
+    try {
+      await prisma.$executeRaw`DELETE FROM public.content_embeddings WHERE entity_id = ${listingNearId}::uuid`.catch(() => {});
+      await prisma.inventoryBalance.deleteMany({ where: { listingVariantId: { in: [varNearId, varFarId, varDraftId] } } }).catch(() => {});
+      await prisma.productIdentifier.deleteMany({ where: { listingVariantId: varNearId } }).catch(() => {});
+      await prisma.listingVariant.deleteMany({ where: { listingId: { in: [listingNearId, listingFarId, listingDraftId] } } }).catch(() => {});
+      await prisma.vendorListing.deleteMany({ where: { id: { in: [listingNearId, listingFarId, listingDraftId] } } }).catch(() => {});
+      await prisma.catalogProduct.deleteMany({ where: { id: { in: [prodNearId, prodDraftId] } } }).catch(() => {});
+      await prisma.vendorBranch.deleteMany({ where: { id: { in: [branchNearId, branchFarId] } } }).catch(() => {});
+      await prisma.vendor.deleteMany({ where: { id: { in: [vendorId, vendor2Id] } } }).catch(() => {});
+      await prisma.category.deleteMany({ where: { id: catId } }).catch(() => {});
+    } finally {
+      await disconnectPrisma().catch(() => {});
+    }
   }
 });

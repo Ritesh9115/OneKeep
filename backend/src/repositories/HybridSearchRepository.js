@@ -144,19 +144,11 @@ class HybridSearchRepository {
           idValue: { equals: clean, mode: 'insensitive' },
         },
         include: {
-          canonicalProduct: {
+          listingVariant: {
             include: {
-              vendorListings: {
-                where: {
-                  listingStatus: 'PUBLISHED',
-                  vendor: {
-                    status: 'ACTIVE',
-                    ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
-                  },
-                  ...(categoryId ? { categoryId } : {}),
-                },
+              listing: {
                 include: {
-                  vendor: { select: { id: true, tradeName: true, slug: true } },
+                  vendor: { select: { id: true, tradeName: true, slug: true, status: true } },
                   category: { select: { id: true, name: true, slug: true } },
                   variants: {
                     where: {
@@ -169,35 +161,79 @@ class HybridSearchRepository {
               },
             },
           },
+          catalogVariant: {
+            include: {
+              catalogProduct: {
+                include: {
+                  vendorListings: {
+                    where: {
+                      listingStatus: 'PUBLISHED',
+                      vendor: {
+                        status: 'ACTIVE',
+                        ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
+                      },
+                      ...(categoryId ? { categoryId } : {}),
+                    },
+                    include: {
+                      vendor: { select: { id: true, tradeName: true, slug: true } },
+                      category: { select: { id: true, name: true, slug: true } },
+                      variants: {
+                        where: {
+                          isActive: true,
+                          ...(maxPrice != null ? { sellingPrice: { lte: maxPrice } } : {}),
+                          ...(minPrice != null ? { sellingPrice: { gte: minPrice } } : {}),
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
         take: 5,
       });
 
       const results = [];
+      const pushExactListing = (vl, idType, idValue) => {
+        if (!vl || vl.listingStatus !== 'PUBLISHED' || vl.vendor?.status === 'SUSPENDED') return;
+        if (spatialVendorIds && !spatialVendorIds.includes(vl.vendorId)) return;
+        if (categoryId && vl.categoryId !== categoryId) return;
+        const eligibleVariants = (vl.variants || []).filter((v) => {
+          if (v.isActive === false) return false;
+          if (maxPrice != null && Number(v.sellingPrice) > Number(maxPrice)) return false;
+          if (minPrice != null && Number(v.sellingPrice) < Number(minPrice)) return false;
+          return true;
+        });
+        if (eligibleVariants.length > 0 && !results.some((r) => r.listingId === vl.id)) {
+          const prices = eligibleVariants.map((v) => Number(v.sellingPrice));
+          const mrps = eligibleVariants.map((v) => Number(v.mrp || v.sellingPrice));
+          results.push({
+            listingId: vl.id,
+            id: vl.id,
+            title: vl.title,
+            slug: vl.slug,
+            categoryId: vl.categoryId,
+            vendorId: vl.vendorId,
+            vendorTradeName: vl.vendor?.tradeName || 'Vendor',
+            categoryName: vl.category?.name || 'Category',
+            minSellingPrice: Math.min(...prices),
+            minMrp: Math.min(...mrps),
+            isExactMatch: true,
+            exactMatchType: `IDENTIFIER_${idType}`,
+            exactIdentifier: idValue,
+            exactScore: 1.0,
+          });
+        }
+      };
+
       for (const pi of matchingIdentifiers) {
-        if (pi.canonicalProduct?.vendorListings) {
-          for (const vl of pi.canonicalProduct.vendorListings) {
-            if (vl.variants && vl.variants.length > 0) {
-              const prices = vl.variants.map((v) => Number(v.sellingPrice));
-              const mrps = vl.variants.map((v) => Number(v.mrp || v.sellingPrice));
-              results.push({
-                listingId: vl.id,
-                id: vl.id,
-                title: vl.title,
-                slug: vl.slug,
-                categoryId: vl.categoryId,
-                vendorId: vl.vendorId,
-                vendorTradeName: vl.vendor.tradeName,
-                categoryName: vl.category.name,
-                minSellingPrice: Math.min(...prices),
-                minMrp: Math.min(...mrps),
-                isExactMatch: true,
-                exactMatchType: `IDENTIFIER_${pi.idType}`,
-                exactIdentifier: pi.idValue,
-                exactScore: 1.0,
-              });
-            }
-          }
+        if (pi.listingVariant?.listing) {
+          pushExactListing(pi.listingVariant.listing, pi.idType, pi.idValue);
+        }
+        const catalogListings = pi.catalogVariant?.catalogProduct?.vendorListings || pi.canonicalProduct?.vendorListings || [];
+        for (const vl of catalogListings) {
+          pushExactListing(vl, pi.idType, pi.idValue);
         }
       }
 
@@ -341,7 +377,7 @@ class HybridSearchRepository {
             ${maxPrice != null ? Prisma.sql`AND lv.selling_price <= ${Number(maxPrice)}` : Prisma.empty}
             ${inStockOnly ? Prisma.sql`AND EXISTS (
               SELECT 1 FROM public.inventory_balances ib
-              WHERE ib.variant_id = lv.id AND (ib.on_hand_qty - ib.reserved_qty) > 0
+              WHERE ib.listing_variant_id = lv.id AND (ib.on_hand_qty - ib.reserved_qty) > 0
             )` : Prisma.empty}
             AND (
               to_tsvector('simple', unaccent(vl.title || ' ' || COALESCE(vl.description, '')))
