@@ -66,8 +66,8 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
 
     await prisma.vendor.createMany({
       data: [
-        { id: vendorId, legalName: 'Near Mart', tradeName: 'Near Mart', slug: `near-mart-${suffix}`, status: 'ACTIVE', businessType: 'RETAIL' },
-        { id: vendor2Id, legalName: 'Far Mart', tradeName: 'Far Mart', slug: `far-mart-${suffix}`, status: 'ACTIVE', businessType: 'RETAIL' },
+        { id: vendorId, legalName: 'Near Mart', tradeName: 'Near Mart', slug: `near-mart-${suffix}`, status: 'ACTIVE', businessType: 'RETAIL', primaryContactName: 'Near Owner', primaryContactEmail: `near_${suffix}@wynkie-test.local`, primaryContactPhone: '+919000000001' },
+        { id: vendor2Id, legalName: 'Far Mart', tradeName: 'Far Mart', slug: `far-mart-${suffix}`, status: 'ACTIVE', businessType: 'RETAIL', primaryContactName: 'Far Owner', primaryContactEmail: `far_${suffix}@wynkie-test.local`, primaryContactPhone: '+919000000002' },
       ],
     });
 
