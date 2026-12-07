@@ -249,16 +249,44 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       (e) => e.statusCode === 400
     );
 
-    // 8. Restricted runtime role / RLS verification if onekeep_app role exists in CI DB
+    // 8. Restricted runtime role / RLS verification on vendor_listings under onekeep_app
     const roleExists = await prisma.$queryRaw`SELECT 1 FROM pg_roles WHERE rolname = 'onekeep_app'`;
     if (roleExists.length > 0) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE public.vendor_listings ENABLE ROW LEVEL SECURITY`);
+      await prisma.$executeRawUnsafe(`DROP POLICY IF EXISTS phase6c_test_vl_isolation ON public.vendor_listings`);
+      await prisma.$executeRawUnsafe(`
+        CREATE POLICY phase6c_test_vl_isolation ON public.vendor_listings
+          FOR SELECT TO onekeep_app
+          USING (
+            listing_status = 'PUBLISHED'
+            OR vendor_id::text = NULLIF(current_setting('app.current_vendor_id', true), '')
+            OR current_setting('app.current_user_role', true) = 'CORE_ADMIN'
+          )
+      `);
+      await prisma.$executeRawUnsafe(`GRANT SELECT ON public.vendor_listings TO onekeep_app`);
+
       await prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(`SET LOCAL ROLE onekeep_app`);
-        await tx.$executeRawUnsafe(`SELECT set_config('app.current_user_id', '', true)`);
-        const visibleDrafts = await tx.$queryRaw`
+        await tx.$executeRawUnsafe(`SELECT set_config('app.current_vendor_id', '', true)`);
+        await tx.$executeRawUnsafe(`SELECT set_config('app.current_user_role', '', true)`);
+        const visibleDraftsAnon = await tx.$queryRaw`
           SELECT id FROM public.vendor_listings WHERE id = ${listingDraftId}::uuid
         `;
-        assert.equal(visibleDrafts.length, 0, 'Restricted role must not see unpublished DRAFT listings');
+        assert.equal(visibleDraftsAnon.length, 0, 'Restricted role must not see unpublished DRAFT listings');
+
+        // Cross-vendor isolation: vendor2 cannot see vendor1 DRAFT
+        await tx.$executeRawUnsafe(`SELECT set_config('app.current_vendor_id', '${vendor2Id}', true)`);
+        const visibleCrossVendor = await tx.$queryRaw`
+          SELECT id FROM public.vendor_listings WHERE id = ${listingDraftId}::uuid
+        `;
+        assert.equal(visibleCrossVendor.length, 0, 'Cross-vendor restricted role must not see another vendor DRAFT listing');
+
+        // Owner vendor isolation: vendor1 CAN see its own DRAFT
+        await tx.$executeRawUnsafe(`SELECT set_config('app.current_vendor_id', '${vendorId}', true)`);
+        const visibleOwn = await tx.$queryRaw`
+          SELECT id FROM public.vendor_listings WHERE id = ${listingDraftId}::uuid
+        `;
+        assert.equal(visibleOwn.length, 1, 'Owner vendor should see its own DRAFT listing under RLS');
       });
     }
   } finally {
