@@ -124,6 +124,7 @@ jobs:
   postgres-integration:
     name: Phase 6A Disposable PostgreSQL Integration
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: timescale/timescaledb-ha:pg16.16-ts2.32.2-all
@@ -205,9 +206,14 @@ jobs:
       - name: Run Phase 6A & Phase 6C PostgreSQL Integration Tests + Search Evaluation
         run: |
           set -o pipefail
-          node --test backend/tests/phase6a-postgres.integration.test.js backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration.log
-          if grep -q "# SKIP" /tmp/pg-integration.log; then
-            echo "FATAL: PostgreSQL integration tests were skipped!"
+          node --test --test-timeout=30000 backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration-6a.log
+          if grep -q "# SKIP" /tmp/pg-integration-6a.log; then
+            echo "FATAL: Phase 6A PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          node --test --test-timeout=30000 backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration-6c.log
+          if grep -q "# SKIP" /tmp/pg-integration-6c.log; then
+            echo "FATAL: Phase 6C PostgreSQL integration tests were skipped!"
             exit 1
           fi
           npm --prefix backend run test:search-eval
