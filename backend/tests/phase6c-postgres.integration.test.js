@@ -133,7 +133,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       data: {
         listingVariantId: varNearId,
         vendorId,
-        idType: 'GTIN',
+        idType: 'EAN_13',
         idValue: gtin,
       },
     });
