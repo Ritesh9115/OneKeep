@@ -13,6 +13,7 @@ import {
 import { useVendor } from '../context/VendorContext';
 import { VendorDashboard } from '../components/VendorDashboard';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { VendorCenteredLoader } from '../components/VendorCenteredLoader';
 import { getBusinessTypeMeta } from '../constants/businessTypes';
 
 export function DashboardHomePage() {
@@ -28,10 +29,11 @@ export function DashboardHomePage() {
 
   if (isApplicationsLoading) {
     return (
-      <div className="space-y-4">
-        <div className="h-28 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] animate-pulse" />
-        <div className="h-64 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] animate-pulse" />
-      </div>
+      <VendorCenteredLoader
+        title="Loading your store workspace..."
+        subtitle="Checking your onboarding and merchant verification status."
+        fullscreen={false}
+      />
     );
   }
 

@@ -10,6 +10,7 @@ const LedgerRepository = require('../repositories/LedgerRepository');
 const { CacheService } = require('../infrastructure/cache/cache.service');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const { assertNotDemoVendor } = require('../shared/utils/demoGuard');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
 
 class RentalService {
@@ -278,6 +279,12 @@ class RentalService {
     if (!offering) {
       throw new AppError(`Rental offering ${data.rentalOfferingId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
+
+    await assertNotDemoVendor(
+      this.rentalRepo?.prisma || this.prisma,
+      offering?.listing?.vendorId || data.vendorId,
+      'rental reservation'
+    );
 
     const start = new Date(data.rentalStartTime);
     const end = new Date(data.rentalEndTime);

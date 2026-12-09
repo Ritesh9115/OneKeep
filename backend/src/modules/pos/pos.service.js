@@ -10,6 +10,7 @@
 const crypto = require('crypto');
 const { Prisma } = require('@prisma/client');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
+const { assertNotDemoVendor } = require('../../shared/utils/demoGuard');
 const InvoiceService = require('../../services/InvoiceService');
 const { isValidGstin, getFinancialYear } = InvoiceService;
 const CorePaymentService = require('../../services/PaymentService');
@@ -463,6 +464,7 @@ class PosService {
   // =========================================================================
 
   async createSale(payload, { vendorId, userId, role }, externalTx = null) {
+    await assertNotDemoVendor(this.prisma, vendorId, 'POS sale');
     const existing = await this.prisma.posSale.findUnique({
       where: { idempotencyKey: payload.idempotencyKey },
       include: { items: true, tenders: true, invoice: { include: { lines: true } } },
@@ -1354,6 +1356,7 @@ class PosService {
   // =========================================================================
 
   async processPosReturn(payload, { vendorId, branchId, userId, role }, externalTx = null) {
+    await assertNotDemoVendor(this.prisma, vendorId, 'POS return');
     const existing = await this.prisma.posReturn.findUnique({
       where: { idempotencyKey: payload.idempotencyKey },
       include: { items: true, creditNote: { include: { lines: true } } },

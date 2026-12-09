@@ -264,4 +264,56 @@ describe('Vendor Registration, Shop Account Linking & Google OAuth Flow', () => 
       expect(screen.getByText('Confirmed Vendor Onboarding')).toBeInTheDocument();
     });
   });
+
+  it('OnboardingWizardPage blocks moving to next step when required fields are blank', () => {
+    mockAuthState.user = { id: 'u-1', displayName: 'Ramesh', email: 'ramesh@wynkie.in', phoneNumber: '+919876543210' };
+    vi.spyOn(complianceService, 'listRules').mockResolvedValue([]);
+
+    renderWithRouter(
+      <Routes>
+        <Route path="/onboarding" element={<OnboardingWizardPage />} />
+      </Routes>,
+      ['/onboarding']
+    );
+
+    // Move from Step 1 (default RETAIL) -> Step 2 (Store Identity)
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    expect(screen.getByLabelText('Legal Business Name *')).toBeInTheDocument();
+
+    // Legal Name and Trade Name are blank -> clicking Next must NOT advance to Step 3
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Please complete required fields in Step 2/i);
+    expect(screen.getByLabelText('Legal Business Name *')).toBeInTheDocument();
+  });
+
+  it('Google-only Shop user sees passwordless Continue with Google & Use Email Code without mandatory password', async () => {
+    mockAuthState.signupWithPassword.mockResolvedValueOnce({
+      success: true,
+      requiresEmailVerification: true,
+      message: 'If this email is eligible for registration, follow the instructions in your inbox.',
+    });
+    mockAuthState.signInWithGoogle.mockResolvedValueOnce({ url: 'https://accounts.google.com/o/oauth2/v2/auth' });
+
+    renderWithRouter(
+      <Routes>
+        <Route path="/login" element={<LoginPage initialMode="SIGNUP" />} />
+      </Routes>
+    );
+
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Google Shopper' } });
+    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'google.shop@wynkie.in' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'TempPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create WYNKIE Vendor Account/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Signed up with Google on WYNKIE Shop\? No password needed\./i)).toBeInTheDocument();
+    });
+
+    const googleBtns = screen.getAllByRole('button', { name: /Continue with Google/i });
+    fireEvent.click(googleBtns[0]);
+    expect(mockAuthState.signInWithGoogle).toHaveBeenCalledWith({
+      returnTo: '/onboarding',
+      flow: 'VENDOR_REGISTER',
+    });
+  });
 });

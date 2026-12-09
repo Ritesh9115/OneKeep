@@ -7,6 +7,7 @@ import { SafeImage } from '../../../components/ui/ProductPlaceholder';
 export const NearbyShopsWidget = ({ onSelectVendor }) => {
   const navigate = useNavigate();
   const [shops, setShops] = useState([]);
+  const [demoMode, setDemoMode] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -15,7 +16,7 @@ export const NearbyShopsWidget = ({ onSelectVendor }) => {
     setIsLoading(true);
 
     userService
-      .listPublicVendors({ limit: 5 }, controller.signal)
+      .listPublicVendors(demoMode ? { limit: 12, demo: true } : { limit: 5 }, controller.signal)
       .then((res) => {
         if (!mounted) return;
         setShops(res?.vendors || []);
@@ -32,22 +33,36 @@ export const NearbyShopsWidget = ({ onSelectVendor }) => {
       mounted = false;
       controller.abort();
     };
-  }, []);
+  }, [demoMode]);
 
   return (
     <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl p-4 space-y-4 shadow-sm">
-      <div className="flex items-center justify-between pb-2 border-b border-[var(--border-line)]">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-line)]">
         <h3 className="font-display font-bold text-sm text-[var(--text-main)] flex items-center gap-1.5">
           <Store className="w-4 h-4 text-[var(--brand-primary)]" />
-          <span>Nearby Shops</span>
+          <span>{demoMode ? 'Demo Marketplace' : 'Nearby Shops'}</span>
         </h3>
-        <button
-          type="button"
-          onClick={() => navigate('/search')}
-          className="text-[11px] font-semibold text-[var(--brand-primary)] cursor-pointer hover:underline"
-        >
-          View all
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDemoMode((prev) => !prev)}
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors ${
+              demoMode
+                ? 'bg-[#FF5722]/15 text-[#FF5722] border-[#FF5722]/30'
+                : 'bg-[var(--bg-secondary)] text-[var(--text-muted)] border-[var(--border-line)] hover:text-[var(--text-main)]'
+            }`}
+            title="Switch between live local stores and WYNKIE Demo Marketplace"
+          >
+            {demoMode ? 'DEMO ON' : 'Demo'}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/search')}
+            className="text-[11px] font-semibold text-[var(--brand-primary)] cursor-pointer hover:underline"
+          >
+            View all
+          </button>
+        </div>
       </div>
 
       {isLoading ? (
@@ -91,9 +106,16 @@ export const NearbyShopsWidget = ({ onSelectVendor }) => {
                     />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="font-semibold text-xs text-[var(--text-main)] group-hover:text-[var(--brand-primary)] transition-colors line-clamp-1">
-                      {shop.tradeName}
-                    </h4>
+                    <div className="flex items-center gap-1.5">
+                      <h4 className="font-semibold text-xs text-[var(--text-main)] group-hover:text-[var(--brand-primary)] transition-colors line-clamp-1">
+                        {shop.tradeName}
+                      </h4>
+                      {(shop.isDemo || String(shop.slug || '').startsWith('wynkie-demo-')) && (
+                        <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-[#FF5722]/15 text-[#FF5722] border border-[#FF5722]/25">
+                          DEMO
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] truncate">
                       <span className="truncate">{shop.businessType || 'Local Store'}</span>
                       {shop.city && (

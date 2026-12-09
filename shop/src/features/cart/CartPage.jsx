@@ -482,14 +482,40 @@ export const CartPage = () => {
                 totalLabel={serverQuote ? 'Estimated Total' : 'Estimated Merchandise'}
               />
 
-              <button
-                onClick={handleProceedToCheckout}
-                disabled={isLoading || hasAvailabilityIssues}
-                className="w-full py-3.5 px-4 rounded-2xl bg-[var(--brand-primary)] text-white text-xs font-bold hover:opacity-95 shadow-md shadow-[var(--brand-primary)]/20 active:scale-98 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                <span>{isAuthenticated ? 'Proceed to Checkout' : 'Login to Checkout'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {(() => {
+                const hasDemoItems = (cart?.items || []).some(
+                  (it) =>
+                    it?.isDemo ||
+                    String(it?.vendorSlug || '').startsWith('wynkie-demo-') ||
+                    String(it?.vendorName || '').startsWith('WYNKIE Demo')
+                );
+                return (
+                  <>
+                    {hasDemoItems && (
+                      <div
+                        role="status"
+                        className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-800 dark:text-amber-300 text-xs font-semibold"
+                      >
+                        DEMO STORE — Real checkout, payments, and deliveries are disabled for Demo Marketplace items.
+                      </div>
+                    )}
+                    <button
+                      onClick={handleProceedToCheckout}
+                      disabled={isLoading || hasAvailabilityIssues || hasDemoItems}
+                      className="w-full py-3.5 px-4 rounded-2xl bg-[var(--brand-primary)] text-white text-xs font-bold hover:opacity-95 shadow-md shadow-[var(--brand-primary)]/20 active:scale-98 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      <span>
+                        {hasDemoItems
+                          ? 'Demo Checkout Disabled'
+                          : isAuthenticated
+                            ? 'Proceed to Checkout'
+                            : 'Login to Checkout'}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </>
+                );
+              })()}
 
               <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)] pt-2 justify-center">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />

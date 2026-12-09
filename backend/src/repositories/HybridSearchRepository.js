@@ -170,6 +170,7 @@ class HybridSearchRepository {
                       listingStatus: 'PUBLISHED',
                       vendor: {
                         status: 'ACTIVE',
+                        NOT: { slug: { startsWith: 'wynkie-demo-' } },
                         ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
                       },
                       ...(categoryId ? { categoryId } : {}),
@@ -244,6 +245,7 @@ class HybridSearchRepository {
           listingStatus: 'PUBLISHED',
           vendor: {
             status: 'ACTIVE',
+            NOT: { slug: { startsWith: 'wynkie-demo-' } },
             ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
           },
           ...(categoryId ? { categoryId } : {}),

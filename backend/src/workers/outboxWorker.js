@@ -169,6 +169,7 @@ class OutboxWorker {
         await this.emailService.sendWelcomeEmail({
           to: recipientEmail,
           displayName: payload.displayName || null,
+          portal: payload.portal || 'SHOP',
         });
       } else if (eventType === 'POS_LATE_UPI_REFUND') {
         const PosService = require('../modules/pos/pos.service');

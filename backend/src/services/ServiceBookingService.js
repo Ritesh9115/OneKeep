@@ -8,6 +8,7 @@ const ServiceBookingRepository = require('../repositories/ServiceBookingReposito
 const { CacheService } = require('../infrastructure/cache/cache.service');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const { assertNotDemoVendor } = require('../shared/utils/demoGuard');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
 
 class ServiceBookingService {
@@ -267,6 +268,12 @@ class ServiceBookingService {
     if (!offering) {
       throw new AppError(`Service offering ${data.serviceOfferingId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
+
+    await assertNotDemoVendor(
+      this.serviceBookingRepo?.prisma || this.prisma,
+      offering?.listing?.vendorId || data.vendorId,
+      'service booking'
+    );
 
     // Address ownership validation if customer home service
     if (offering.locationType === 'AT_CUSTOMER_HOME' || data.customerAddressId) {

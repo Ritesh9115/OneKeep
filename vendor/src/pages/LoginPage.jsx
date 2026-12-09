@@ -9,6 +9,7 @@ import {
   Store,
   Sparkles,
   UserCheck,
+  ClipboardPaste,
 } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../context/AuthContext';
@@ -57,6 +58,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
   const [addressLine1, setAddressLine1] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [pasteFeedback, setPasteFeedback] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
@@ -166,7 +168,12 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
     setInfoMessage('');
     setSubmitting(true);
     try {
-      await sendOtp({ identifier: email.trim(), type: 'EMAIL', purpose: 'LOGIN' });
+      await sendOtp({
+        identifier: email.trim(),
+        type: 'EMAIL',
+        purpose: 'LOGIN',
+        existingAccountOnly: existingAccountPrompt,
+      });
       setOtpSent(true);
       setInfoMessage('A 6-digit verification code was sent to your email.');
     } catch (err) {
@@ -181,7 +188,13 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
     setError('');
     setSubmitting(true);
     try {
-      await verifyOtp({ identifier: email.trim(), type: 'EMAIL', otp: otp.trim(), purpose: 'LOGIN' });
+      await verifyOtp({
+        identifier: email.trim(),
+        type: 'EMAIL',
+        otp: otp.trim(),
+        purpose: 'LOGIN',
+        existingAccountOnly: existingAccountPrompt,
+      });
       await resolveAuthenticatedVendorNavigation({
         fromRegistration: Boolean(readPendingVendorRegistrationDraft()) || existingAccountPrompt,
       });
@@ -214,6 +227,22 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
     setError('');
     setExistingAccountPrompt(true);
     setInfoMessage('You already have a WYNKIE account. Sign in to continue your Vendor registration.');
+  };
+
+  const handlePasteOtp = async () => {
+    setPasteFeedback('');
+    try {
+      const text = await navigator.clipboard?.readText?.();
+      const digits = String(text || '').replace(/\D/g, '').slice(0, 6);
+      if (digits.length >= 4) {
+        setOtp(digits);
+        setPasteFeedback('Code pasted.');
+      } else {
+        setPasteFeedback('No 6-digit code found in clipboard. Please paste manually.');
+      }
+    } catch {
+      setPasteFeedback('Clipboard access blocked. Please paste the code manually.');
+    }
   };
 
   const isRegistrationSignupForm = mode === 'SIGNUP' && !existingAccountPrompt;
@@ -320,14 +349,27 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
 
             {otpSent && (
               <div>
-                <label htmlFor="otp-code" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                  6-Digit Verification Code
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="otp-code" className="block text-xs font-bold text-[var(--text-muted)]">
+                    6-Digit Verification Code
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handlePasteOtp}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF5722] hover:underline"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    <span>Paste Code</span>
+                  </button>
+                </div>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-3" />
                   <input
                     id="otp-code"
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
                     required
                     value={otp}
                     onChange={(e) => setOtp(e.target.value)}
@@ -335,6 +377,11 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
                   />
                 </div>
+                {pasteFeedback && (
+                  <p className="mt-1 text-[11px] font-medium text-[var(--text-muted)]" role="status">
+                    {pasteFeedback}
+                  </p>
+                )}
               </div>
             )}
 
@@ -349,6 +396,40 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
           </form>
         ) : (
           <form onSubmit={handlePasswordSubmit} className="mt-5 space-y-4">
+            {existingAccountPrompt && (
+              <div className="p-3.5 rounded-2xl bg-[#FF5722]/10 border border-[#FF5722]/25 space-y-2.5">
+                <p className="text-xs font-bold text-[var(--text-main)]">
+                  Signed up with Google on WYNKIE Shop? No password needed.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {isSupabaseConfigured() && (
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignIn}
+                      className="py-2 px-3 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Continue with Google</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      persistNonSensitiveDraft();
+                      setMode('OTP');
+                      setError('');
+                    }}
+                    className="py-2 px-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-card)] hover:bg-[var(--bg-secondary)] text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-[#FF5722]" />
+                    <span>Use Email Code</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Or sign in with your password below if you have one.
+                </p>
+              </div>
+            )}
             {isRegistrationSignupForm && (
               <>
                 <div>

@@ -208,6 +208,69 @@ class EmailService {
    * 
    * SECURITY INVARIANT: Plaintext token is NEVER logged.
    */
+  _renderBrandedEmailShell({
+    subject,
+    portalLabel = 'WYNKIE',
+    heading,
+    bodyHtml,
+    footerNote = 'Never share your verification code or password with anyone. WYNKIE staff will never ask for them.',
+  }) {
+    const year = new Date().getFullYear();
+    const supportEmail = this.supportReplyTo || 'support@wynkie.in';
+    return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${subject}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #FFF8F6; margin: 0; padding: 24px 12px; color: #1E1E24; }
+    .container { max-width: 520px; width: 100%; margin: 0 auto; background: #FFFFFF; border-radius: 16px; border: 1px solid #F1ECE9; overflow: hidden; box-shadow: 0 8px 24px rgba(255, 87, 34, 0.08); }
+    .header { background: linear-gradient(135deg, #FF5722 0%, #FF8A65 100%); padding: 26px 24px; text-align: center; }
+    .brand-row { display: inline-block; }
+    .brand-mark { display: inline-block; width: 32px; height: 32px; line-height: 32px; border-radius: 10px; background: rgba(255,255,255,0.2); color: #FFFFFF; font-weight: 800; font-size: 18px; vertical-align: middle; margin-right: 8px; }
+    .logo { display: inline-block; color: #FFFFFF; font-size: 20px; font-weight: 800; letter-spacing: 2.5px; vertical-align: middle; }
+    .portal-pill { display: inline-block; margin-top: 10px; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,0.2); color: #FFFFFF; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; }
+    .content { padding: 30px 24px; text-align: center; }
+    .title { font-size: 20px; font-weight: 700; color: #1E1E24; margin: 0 0 10px 0; }
+    .description { font-size: 14px; color: #5C5B66; margin: 0 0 22px 0; line-height: 1.6; }
+    .otp-box { background: #FFF8F6; border: 2px dashed #FF8A65; border-radius: 12px; padding: 16px 24px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #FF5722; display: inline-block; margin-bottom: 12px; user-select: all; -webkit-user-select: all; }
+    .otp-hint { font-size: 12px; color: #6B6A75; margin: 0 0 20px 0; }
+    .button { display: inline-block; background-color: #FF5722; color: #FFFFFF !important; padding: 13px 28px; border-radius: 10px; text-decoration: none; font-weight: 700; font-size: 14px; margin-bottom: 18px; }
+    .expiry { font-size: 13px; color: #D9381E; font-weight: 600; margin: 0 0 18px 0; }
+    .warning { font-size: 12px; color: #6B6A75; line-height: 1.55; border-top: 1px solid #F1ECE9; padding-top: 18px; text-align: left; }
+    .feature-list { list-style: none; padding: 0; margin: 0 0 24px 0; text-align: left; }
+    .feature-item { padding: 10px 0; border-bottom: 1px solid #F1ECE9; font-size: 14px; color: #34333B; }
+    .feature-item:last-child { border-bottom: none; }
+    .security-notice { background: #FFF5F5; border: 1px solid #FECACA; border-radius: 10px; padding: 14px; font-size: 13px; color: #991B1B; line-height: 1.55; margin-bottom: 16px; text-align: left; }
+    .footer { background: #FFF8F6; padding: 16px 24px; text-align: center; font-size: 12px; color: #7C7B85; border-top: 1px solid #F1ECE9; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="brand-row">
+        <span class="brand-mark">W</span>
+        <span class="logo">WYNKIE</span>
+      </div>
+      ${portalLabel && portalLabel !== 'WYNKIE' ? `<div><span class="portal-pill">${portalLabel}</span></div>` : ''}
+    </div>
+    <div class="content">
+      <h2 class="title">${heading}</h2>
+      ${bodyHtml}
+    </div>
+    <div class="footer">
+      &copy; ${year} WYNKIE. All rights reserved.<br>
+      Questions? Contact <a href="mailto:${supportEmail}" style="color: #FF5722; font-weight: 600; text-decoration: none;">${supportEmail}</a>.<br>
+      <span style="display:block; margin-top:6px;">${footerNote}</span>
+    </div>
+  </div>
+</body>
+</html>
+    `.trim();
+  }
+
   async sendAuthenticationEmail({
     to,
     actionType,
@@ -284,52 +347,30 @@ class EmailService {
       }
     }
 
-    const html = `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${subject}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #1e293b; }
-    .container { max-width: 480px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
-    .header { background: #0f172a; padding: 28px 24px; text-align: center; }
-    .logo { color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 3px; margin: 0; }
-    .content { padding: 32px 24px; text-align: center; }
-    .title { font-size: 18px; font-weight: 600; color: #0f172a; margin-top: 0; margin-bottom: 8px; }
-    .description { font-size: 14px; color: #64748b; margin-bottom: 24px; line-height: 1.5; }
-    .otp-box { background: #f1f5f9; border: 2px dashed #cbd5e1; border-radius: 8px; padding: 16px 24px; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #0f172a; display: inline-block; margin-bottom: 24px; }
-    .button { display: inline-block; background-color: #0f172a; color: #ffffff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 14px; margin-bottom: 20px; }
-    .expiry { font-size: 13px; color: #dc2626; font-weight: 500; margin-bottom: 20px; }
-    .warning { font-size: 12px; color: #94a3b8; line-height: 1.5; border-top: 1px solid #f1f5f9; padding-top: 20px; text-align: left; }
-    .footer { background: #f8fafc; padding: 16px 24px; text-align: center; font-size: 12px; color: #94a3b8; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="logo">WYNKIE</div>
-    </div>
-    <div class="content">
-      <h2 class="title">${title}</h2>
+    const isVendorPortal = String(buttonUrl || '').toLowerCase().includes('vendor.');
+    const portalLabel = isVendorPortal ? 'WYNKIE Vendor Hub' : 'WYNKIE';
+    if (actionType === 'signup' && isVendorPortal) {
+      buttonText = 'Verify Email & Continue to Vendor Hub';
+    }
+
+    const bodyHtml = `
       <p class="description">${description}</p>
-      ${token ? `<div class="otp-box">${token}</div>` : ''}
+      ${token ? `<div class="otp-box">${token}</div><p class="otp-hint">Tap or long-press the code above to copy it.</p>` : ''}
       ${buttonUrl ? `<div><a href="${buttonUrl}" class="button">${buttonText}</a></div>` : ''}
       <p class="expiry">This verification code expires in 5 minutes.</p>
       <div class="warning">
-        If you did not initiate this request, someone may have entered your email by mistake. Never share this code with anyone. WYNKIE staff will never ask for your code or password.
+        If you did not initiate this request, someone may have entered your email by mistake. Never share this one-time code with anyone.
       </div>
-    </div>
-    <div class="footer">
-      &copy; ${new Date().getFullYear()} WYNKIE. All rights reserved.
-    </div>
-  </div>
-</body>
-</html>
-    `.trim();
+    `;
 
-    const text = `WYNKIE Verification\n\n${title}\n\n${description}\n\n${token ? `Your code is: ${token}\n\n` : ''}${buttonUrl ? `Link: ${buttonUrl}\n\n` : ''}Expires in 5 minutes.\nNever share this code with anyone.\n\n© ${new Date().getFullYear()} WYNKIE`;
+    const html = this._renderBrandedEmailShell({
+      subject,
+      portalLabel,
+      heading: title,
+      bodyHtml,
+    });
+
+    const text = `${portalLabel} Verification\n\n${title}\n\n${description}\n\n${token ? `Your one-time code is: ${token}\n\n` : ''}${buttonUrl ? `Link: ${buttonUrl}\n\n` : ''}Expires in 5 minutes.\nNever share this code with anyone.\n\n© ${new Date().getFullYear()} WYNKIE`;
 
     return this._send({
       from: this.otpFrom,
@@ -351,59 +392,36 @@ class EmailService {
    * 
    * CRITICAL INVARIANT: Sent ONLY after verified registration is server-confirmed.
    */
-  async sendWelcomeEmail({ to, displayName = null }) {
+  async sendWelcomeEmail({ to, displayName = null, portal = 'SHOP' }) {
     const greetingName = displayName ? ` ${displayName}` : '';
-    const subject = 'Welcome to WYNKIE!';
+    const isVendorPortal = String(portal || 'SHOP').trim().toUpperCase() === 'VENDOR';
+    const portalLabel = isVendorPortal ? 'WYNKIE Vendor Hub' : 'WYNKIE';
+    const ctaUrl = isVendorPortal ? 'https://vendor.wynkie.in' : 'https://shop.wynkie.in';
+    const ctaText = isVendorPortal ? 'Explore WYNKIE Vendor Hub' : 'Explore WYNKIE';
+    const subject = isVendorPortal ? 'Welcome to WYNKIE Vendor Hub!' : 'Welcome to WYNKIE!';
 
-    const html = `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${subject}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #1e293b; }
-    .container { max-width: 520px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
-    .header { background: #0f172a; padding: 28px 24px; text-align: center; }
-    .logo { color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: 3px; margin: 0; }
-    .content { padding: 32px 24px; }
-    .title { font-size: 20px; font-weight: 700; color: #0f172a; margin-top: 0; margin-bottom: 16px; }
-    .message { font-size: 15px; color: #475569; line-height: 1.6; margin-bottom: 24px; }
-    .feature-list { list-style: none; padding: 0; margin: 0 0 24px 0; }
-    .feature-item { padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #334155; }
-    .feature-item:last-child { border-bottom: none; }
-    .button { display: inline-block; background-color: #0f172a; color: #ffffff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 14px; }
-    .footer { background: #f8fafc; padding: 16px 24px; text-align: center; font-size: 12px; color: #94a3b8; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="logo">WYNKIE</div>
-    </div>
-    <div class="content">
-      <h1 class="title">Welcome to WYNKIE${greetingName}!</h1>
-      <p class="message">Your account has been successfully verified. You are now ready to explore local commerce, discovered brands, verified merchants, and unified services on WYNKIE.</p>
-      <ul class="feature-list">
-        <li class="feature-item">&#10003; <strong>Discover Local Branches:</strong> Fast, hyperlocal catalogue with real-time inventory.</li>
-        <li class="feature-item">&#10003; <strong>Multi-Tenant Marketplace:</strong> Guaranteed order tracking and transparent merchant operations.</li>
-        <li class="feature-item">&#10003; <strong>Secure Experience:</strong> PostGIS spatial discovery with strict tenant privacy.</li>
-      </ul>
-      <div style="text-align: center; margin: 28px 0;">
-        <a href="https://wynkie.in" class="button">Explore WYNKIE</a>
-      </div>
-    </div>
-    <div class="footer">
-      &copy; ${new Date().getFullYear()} WYNKIE. All rights reserved.<br>
-      Have questions? Write to us at <a href="mailto:support@wynkie.in" style="color: #64748b;">support@wynkie.in</a>.
-    </div>
-  </div>
-</body>
-</html>
-    `.trim();
+    const html = this._renderBrandedEmailShell({
+      subject,
+      portalLabel,
+      heading: `Welcome to ${portalLabel}${greetingName}!`,
+      bodyHtml: `
+        <p class="description">Your account has been successfully verified. You are now ready to ${
+          isVendorPortal
+            ? 'complete your store onboarding, manage branches, and connect with local customers on WYNKIE.'
+            : 'explore local commerce, verified merchants, and unified services on WYNKIE.'
+        }</p>
+        <ul class="feature-list">
+          <li class="feature-item">&#10003; <strong>Discover Local Branches:</strong> Fast, hyperlocal catalogue with real-time inventory.</li>
+          <li class="feature-item">&#10003; <strong>Multi-Tenant Marketplace:</strong> Guaranteed order tracking and transparent merchant operations.</li>
+          <li class="feature-item">&#10003; <strong>Secure Experience:</strong> PostGIS spatial discovery with strict tenant privacy.</li>
+        </ul>
+        <div style="text-align: center; margin: 24px 0 8px 0;">
+          <a href="${ctaUrl}" class="button">${ctaText}</a>
+        </div>
+      `,
+    });
 
-    const text = `Welcome to WYNKIE${greetingName}!\n\nYour account has been successfully verified. You are now ready to explore local commerce and discovered brands on WYNKIE.\n\nVisit: https://wynkie.in\n\nHave questions? Write to us at support@wynkie.in\n\n© ${new Date().getFullYear()} WYNKIE`;
+    const text = `Welcome to ${portalLabel}${greetingName}!\n\nYour account has been successfully verified.\n\nVisit: ${ctaUrl}\n\nHave questions? Write to us at support@wynkie.in\n\n© ${new Date().getFullYear()} WYNKIE`;
 
     return this._send({
       from: this.welcomeFrom,
@@ -475,45 +493,18 @@ class EmailService {
         throw new AppError(`Unsupported security notification action type: ${actionType}`, 400, ErrorCodes.VALIDATION_ERROR);
     }
 
-    const html = `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${subject}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #1e293b; }
-    .container { max-width: 500px; margin: 0 auto; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
-    .header { background: #0f172a; padding: 24px; text-align: center; }
-    .logo { color: #ffffff; font-size: 20px; font-weight: 800; letter-spacing: 2px; margin: 0; }
-    .content { padding: 32px 24px; }
-    .title { font-size: 18px; font-weight: 700; color: #0f172a; margin-top: 0; margin-bottom: 12px; }
-    .message { font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 20px; }
-    .security-notice { background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 14px; font-size: 13px; color: #991b1b; line-height: 1.5; margin-bottom: 24px; }
-    .footer { background: #f8fafc; padding: 16px 24px; text-align: center; font-size: 12px; color: #94a3b8; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="logo">WYNKIE</div>
-    </div>
-    <div class="content">
-      <h2 class="title">${heading}</h2>
-      <p class="message">${message}</p>
-      <div class="security-notice">
-        <strong>Did not make this change?</strong><br>
-        If you did not authorize this change, please immediately reset your password and contact our support team at <a href="mailto:support@wynkie.in" style="color: #991b1b; font-weight: 600;">support@wynkie.in</a>.
-      </div>
-    </div>
-    <div class="footer">
-      &copy; ${new Date().getFullYear()} WYNKIE Security Team. All rights reserved.
-    </div>
-  </div>
-</body>
-</html>
-    `.trim();
+    const html = this._renderBrandedEmailShell({
+      subject,
+      portalLabel: 'WYNKIE Security',
+      heading,
+      bodyHtml: `
+        <p class="description">${message}</p>
+        <div class="security-notice">
+          <strong>Did not make this change?</strong><br>
+          If you did not authorize this change, please immediately reset your password and contact our support team at <a href="mailto:support@wynkie.in" style="color: #991B1B; font-weight: 600;">support@wynkie.in</a>.
+        </div>
+      `,
+    });
 
     const text = `WYNKIE Security Alert: ${heading}\n\n${message}\n\nIf you did not authorize this change, contact support@wynkie.in immediately.\n\n© ${new Date().getFullYear()} WYNKIE`;
 

@@ -5,6 +5,7 @@
 
 const { Prisma } = require('@prisma/client');
 const crypto = require('crypto');
+const AppError = require('../shared/errors/AppError');
 
 class CheckoutRepository {
   /**
@@ -188,9 +189,25 @@ class CheckoutRepository {
       const variant = await client.listingVariant.findUnique({
         where: { id: item.listingVariantId },
         include: {
-          listing: { select: { id: true, title: true, vendorId: true, listingStatus: true } },
+          listing: {
+            select: {
+              id: true,
+              title: true,
+              vendorId: true,
+              listingStatus: true,
+              vendor: { select: { slug: true } },
+            },
+          },
         },
       });
+
+      if (String(variant?.listing?.vendor?.slug || '').startsWith('wynkie-demo-')) {
+        throw new AppError(
+          'Demo Marketplace items cannot be used for real checkout or payment.',
+          403,
+          'DEMO_CHECKOUT_FORBIDDEN'
+        );
+      }
 
       if (!variant || !variant.isActive) {
         throw new Error(`Variant ${item.listingVariantId} is inactive or not found`);

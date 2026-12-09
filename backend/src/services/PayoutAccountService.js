@@ -7,6 +7,7 @@ const { prisma: defaultPrisma } = require('../infrastructure/prisma/client');
 const { encryptFinancialData, maskAccountNumber, isValidIfsc } = require('../shared/utils/cryptoUtils');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const { assertNotDemoVendor } = require('../shared/utils/demoGuard');
 
 class PayoutAccountService {
   /**
@@ -31,6 +32,7 @@ class PayoutAccountService {
     upiId = null,
     isPrimary = true,
   }) {
+    await assertNotDemoVendor(this.prisma, vendorId, 'payout account registration');
     if (!accountHolderName || !bankName || !accountNumber || !ifscCode) {
       throw new AppError(
         'accountHolderName, bankName, accountNumber, and ifscCode are required',

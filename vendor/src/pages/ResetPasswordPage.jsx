@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, ArrowLeft, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Lock, ArrowLeft, AlertCircle, CheckCircle2, ClipboardPaste } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { authService } from '../services/api/authService';
 
@@ -12,6 +12,7 @@ export function ResetPasswordPage() {
 
   const [email, setEmail] = useState(initialEmail);
   const [otp, setOtp] = useState('');
+  const [pasteFeedback, setPasteFeedback] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -107,18 +108,50 @@ export function ResetPasswordPage() {
                 />
               </div>
               <div>
-                <label htmlFor="vendor-reset-otp" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                  6-Digit Recovery Code
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="vendor-reset-otp" className="block text-xs font-bold text-[var(--text-muted)]">
+                    6-Digit Recovery Code
+                  </label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setPasteFeedback('');
+                      try {
+                        const txt = await navigator.clipboard?.readText?.();
+                        const digits = String(txt || '').replace(/\D/g, '').slice(0, 6);
+                        if (digits.length >= 4) {
+                          setOtp(digits);
+                          setPasteFeedback('Code pasted.');
+                        } else {
+                          setPasteFeedback('No 6-digit code in clipboard.');
+                        }
+                      } catch {
+                        setPasteFeedback('Clipboard blocked; please paste manually.');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF5722] hover:underline"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    <span>Paste Code</span>
+                  </button>
+                </div>
                 <input
                   id="vendor-reset-otp"
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
                   required
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="123456"
                   className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm tracking-widest font-bold"
                 />
+                {pasteFeedback && (
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)]" role="status">
+                    {pasteFeedback}
+                  </p>
+                )}
               </div>
             </>
           )}

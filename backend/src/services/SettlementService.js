@@ -9,6 +9,7 @@ const { prisma: defaultPrisma } = require('../infrastructure/prisma/client');
 const LedgerRepository = require('../repositories/LedgerRepository');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const { isDemoSlug, assertNotDemoVendor } = require('../shared/utils/demoGuard');
 
 class SettlementService {
   /**
@@ -208,6 +209,15 @@ class SettlementService {
       if (!payout) {
         throw new AppError(`Payout request ${payoutRequestId} not found`, 404, ErrorCodes.NOT_FOUND);
       }
+
+      if (isDemoSlug(payout.vendor?.slug)) {
+        throw new AppError(
+          'Demo Marketplace stores cannot perform real payout execution operations.',
+          403,
+          'DEMO_CHECKOUT_FORBIDDEN'
+        );
+      }
+      await assertNotDemoVendor(tx, payout.vendorId, 'payout execution');
 
       // Idempotency: if already processed, return immediately
       if (payout.status === 'SUCCEEDED') {

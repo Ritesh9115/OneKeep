@@ -40,6 +40,7 @@
     "prisma:format": "prisma format",
     "postinstall": "prisma generate",
     "seed": "node prisma/seed.js",
+    "seed:demo": "node prisma/seed-demo.js",
     "test:emails": "node --test tests/wynkie-email-templates.test.js",
     "test:auth-flow": "node --test tests/wynkie-auth-otp-flow.test.js",
     "frontend": "npm --prefix frontend run dev",

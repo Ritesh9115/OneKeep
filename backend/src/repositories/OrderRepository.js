@@ -11,6 +11,7 @@ const {
   allocateEqualPaise,
   allocateProportionalPaise,
 } = require('../shared/utils/money');
+const { assertNotDemoVendorIds } = require('../shared/utils/demoGuard');
 
 class OrderRepository {
   /**
@@ -62,6 +63,12 @@ class OrderRepository {
     if (new Date() > session.expiresAt) {
       throw new Error(`Checkout session ${checkoutSessionId} has expired`);
     }
+
+    await assertNotDemoVendorIds(
+      client,
+      (session.items || []).map((i) => i.vendorId),
+      'order creation'
+    );
 
     const orderNumber = `ORD-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 

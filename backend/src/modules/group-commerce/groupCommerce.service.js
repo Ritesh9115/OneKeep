@@ -10,6 +10,7 @@
 
 const crypto = require('crypto');
 const { Prisma } = require('@prisma/client');
+const { assertNotDemoVendorIds } = require('../../shared/utils/demoGuard');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const InventoryRepository = require('../../repositories/InventoryRepository');
 const LedgerRepository = require('../../repositories/LedgerRepository');
@@ -895,6 +896,12 @@ class GroupCommerceService {
         throw new AppError('Cannot checkout an empty Group Cart', 422, ErrorCodes.VALIDATION_ERROR);
       }
 
+      await assertNotDemoVendorIds(
+        tx,
+        [cart.vendorId, ...(cart.items || []).map((i) => i.vendorId)],
+        'group checkout'
+      );
+
       const priced = await this._authoritativelyPriceItems(tx, cart.items, payload.couponCode || cart.appliedCouponCode);
 
       // Compute participant allocations (integer paise exact sum === totalPaise)
@@ -1046,10 +1053,17 @@ class GroupCommerceService {
 
     const contrib = await this.prisma.groupContribution.findUnique({
       where: { id: contributionId },
-      include: { checkoutAttempt: true },
+      include: { checkoutAttempt: { include: { groupCart: { select: { vendorId: true } } } } },
     });
     if (!contrib) {
       throw new AppError('Contribution not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (contrib.checkoutAttempt?.groupCart?.vendorId) {
+      await assertNotDemoVendorIds(
+        this.prisma,
+        [contrib.checkoutAttempt.groupCart.vendorId],
+        'group contribution payment'
+      );
     }
     if (contrib.userId !== actorUserId) {
       throw new AppError('Unauthorized: cannot pay another member contribution', 403, ErrorCodes.FORBIDDEN);

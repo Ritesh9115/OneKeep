@@ -142,9 +142,9 @@ export const WynkieLoader = ({
   const stageSizes = {
     xs: 'w-6 h-6',
     sm: 'w-10 h-10',
-    md: 'w-28 h-24 sm:w-32 sm:h-28',
-    lg: 'w-36 h-32 sm:w-44 sm:h-36',
-    fullscreen: 'w-40 h-36 sm:w-48 sm:h-40',
+    md: 'w-24 h-20 sm:w-24 sm:h-20',
+    lg: 'w-28 h-24 sm:w-32 sm:h-28',
+    fullscreen: 'w-28 h-24 sm:w-32 sm:h-28',
   };
 
   const isInline = size === 'xs' || size === 'sm';
@@ -355,7 +355,9 @@ export const WynkieLoader = ({
       data-phase={phase}
       data-theme={activeTheme}
       data-reduced-motion={prefersReducedMotion ? 'true' : 'false'}
-      className="flex items-center justify-center bg-transparent"
+      className={`flex items-center justify-center bg-transparent ${
+        isInline ? '' : 'w-full min-h-[50vh] sm:min-h-[60vh] mx-auto'
+      }`}
     >
       {loaderContent}
     </div>

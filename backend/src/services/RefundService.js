@@ -5,6 +5,7 @@
 
 const { Prisma } = require('@prisma/client');
 const CouponRepository = require('../repositories/CouponRepository');
+const { assertNotDemoVendor } = require('../shared/utils/demoGuard');
 
 class RefundService {
   /**
@@ -50,6 +51,13 @@ class RefundService {
     tx: externalTx = null,
   }) {
     const executeInTx = async (tx) => {
+      if (typeof tx.vendorOrder?.findUnique === 'function') {
+        const vo = await tx.vendorOrder.findUnique({
+          where: { id: vendorOrderId },
+          select: { vendorId: true },
+        });
+        await assertNotDemoVendor(tx, vo?.vendorId, 'refund');
+      }
       // 1. Create refund record (enforces amount <= available refundable balance & idempotency)
       const { isDuplicate, refund } = await this.fulfilmentRepo.createRefund({
         vendorOrderId,

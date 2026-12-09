@@ -530,10 +530,24 @@ class CartRepository {
       where: { id: listingVariantId },
       include: {
         listing: {
-          select: { id: true, vendorId: true, listingStatus: true, title: true },
+          select: {
+            id: true,
+            vendorId: true,
+            listingStatus: true,
+            title: true,
+            vendor: { select: { slug: true } },
+          },
         },
       },
     });
+
+    if (String(variant?.listing?.vendor?.slug || '').startsWith('wynkie-demo-')) {
+      throw new AppError(
+        'Demo Marketplace items cannot be added to cart for real checkout.',
+        403,
+        'DEMO_CHECKOUT_FORBIDDEN'
+      );
+    }
 
     if (!variant || !variant.isActive || !SELLABLE_LISTING_STATUSES.includes(variant.listing?.listingStatus)) {
       throw new AppError('The requested product variant is unavailable or inactive', 400, ErrorCodes.BAD_REQUEST);

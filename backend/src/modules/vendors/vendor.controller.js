@@ -94,11 +94,12 @@ class VendorController {
 
   async listPublicVendors(req, res, next) {
     try {
-      const { search, category, minRating, limit, offset } = req.query;
+      const { search, category, minRating, demo, limit, offset } = req.query;
       const result = await this.service.listPublicVendors({
         search,
         category,
         minRating: minRating !== undefined && minRating !== '' ? Number(minRating) : null,
+        demoOnly: demo === 'true' || demo === '1',
         limit,
         offset,
       });

@@ -26,6 +26,7 @@ class VendorRepository {
     search = '',
     category = null,
     minRating = null,
+    demoOnly = false,
     limit = 20,
     offset = 0,
   } = {}) {
@@ -34,6 +35,9 @@ class VendorRepository {
 
     const where = {
       status: 'ACTIVE',
+      ...(demoOnly
+        ? { slug: { startsWith: 'wynkie-demo-' } }
+        : { NOT: { slug: { startsWith: 'wynkie-demo-' } } }),
     };
 
     const trimmedSearch = typeof search === 'string' ? search.trim() : '';
@@ -116,6 +120,7 @@ class VendorRepository {
         tradeName: vendor.tradeName,
         legalName: vendor.legalName,
         slug: vendor.slug,
+        isDemo: String(vendor.slug || '').startsWith('wynkie-demo-'),
         businessType: vendor.businessType,
         isVerified: Boolean(
           vendor.isVerified ||
@@ -246,6 +251,7 @@ class VendorRepository {
       tradeName: vendor.tradeName,
       legalName: vendor.legalName || vendor.legalBusinessName || null,
       slug: vendor.slug,
+      isDemo: String(vendor.slug || '').startsWith('wynkie-demo-'),
       businessType: vendor.businessType,
       isVerified: Boolean(
         vendor.isVerified ||
@@ -308,6 +314,13 @@ class VendorRepository {
     }
 
     const normalizedSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-');
+    if (normalizedSlug.startsWith('wynkie-demo-')) {
+      throw new AppError(
+        'The "wynkie-demo-" store slug prefix is reserved for platform demo stores.',
+        403,
+        'RESERVED_DEMO_SLUG'
+      );
+    }
 
     return this.prisma.$transaction(async (tx) => {
       // 0. Serialize concurrent onboarding attempts per canonical user without holding locks across external HTTP calls
@@ -693,6 +706,18 @@ class VendorRepository {
       const existing = await tx.vendor.findUnique({ where: { id: vendorId } });
       if (!existing) {
         throw new AppError('Vendor not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      if (data.slug !== undefined) {
+        const nextSlug = String(data.slug || '').trim().toLowerCase();
+        const wasDemo = String(existing.slug || '').startsWith('wynkie-demo-');
+        if ((wasDemo && nextSlug !== existing.slug) || (!wasDemo && nextSlug.startsWith('wynkie-demo-'))) {
+          throw new AppError(
+            'Demo store slug namespace ("wynkie-demo-") is immutable and cannot be converted.',
+            403,
+            'RESERVED_DEMO_SLUG'
+          );
+        }
       }
 
       const isVerifiedOrActive = Boolean(

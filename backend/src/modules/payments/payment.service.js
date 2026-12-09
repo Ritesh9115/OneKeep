@@ -113,6 +113,23 @@ class PaymentService {
       );
     }
 
+    const orderVendorIds = Array.from(
+      new Set((order?.vendorOrders || []).map((vo) => vo.vendorId).filter(Boolean))
+    );
+    if (orderVendorIds.length > 0 && typeof this.prisma.vendor?.findMany === 'function') {
+      const orderVendors = await this.prisma.vendor.findMany({
+        where: { id: { in: orderVendorIds } },
+        select: { id: true, slug: true },
+      });
+      if ((orderVendors || []).some((v) => String(v.slug || '').startsWith('wynkie-demo-'))) {
+        throw new AppError(
+          'Demo Marketplace orders cannot initiate real payment or payouts.',
+          403,
+          'DEMO_CHECKOUT_FORBIDDEN'
+        );
+      }
+    }
+
     const effectiveIdempotencyKey =
       idempotencyKey || `pay_${order.id}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 

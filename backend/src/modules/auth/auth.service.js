@@ -540,7 +540,7 @@ class AuthService {
     const canReceiveWelcome = Boolean(user.email && (rawPayload.email_confirmed_at || user.emailVerifiedAt));
 
     if (canReceiveWelcome) {
-      await this._ensureWelcomeEmailSent(user, rawPayload.email_confirmed_at);
+      await this._ensureWelcomeEmailSent(user, rawPayload.email_confirmed_at, portal);
     }
 
     // 4. Resolve permissions, scopes & full canonical user profile once
@@ -565,8 +565,12 @@ class AuthService {
    * @param {Object} user
    * @param {string} [confirmedAt]
    */
-  async _ensureWelcomeEmailSent(user, confirmedAt = null) {
-    const idempotencyKey = `welcome_email:${user.id}`;
+  async _ensureWelcomeEmailSent(user, confirmedAt = null, portal = 'SHOP') {
+    const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
+    const idempotencyKey =
+      normalizedPortal === 'SHOP'
+        ? `welcome_email:${user.id}`
+        : `welcome_email:${normalizedPortal}:${user.id}`;
     try {
       if (!this.prisma?.transactionalOutboxEvent?.findUnique) {
         return;
@@ -589,6 +593,7 @@ class AuthService {
             userId: user.id,
             email: user.email,
             displayName: user.displayName,
+            portal: String(portal || 'SHOP').trim().toUpperCase(),
             verifiedAt: confirmedAt || new Date().toISOString(),
           },
           status: 'PENDING',
@@ -1877,7 +1882,7 @@ class AuthService {
   /**
    * Generate and dispatch a 6-digit OTP code to phone (SMS) or email
    */
-  async sendOtp({ identifier, type = null, purpose = 'LOGIN', ipAddress = null, userAgent = null }) {
+  async sendOtp({ identifier, type = null, purpose = 'LOGIN', existingAccountOnly = false, ipAddress = null, userAgent = null }) {
     const { type: resolvedType, normalized, lookupKey, masked } = this._resolveIdentifierKey(identifier, type);
 
     if (resolvedType === 'PHONE') {
@@ -1888,8 +1893,28 @@ class AuthService {
       );
     }
 
-    const numericCode = crypto.randomInt(100000, 999999).toString();
     const ttlMinutes = 5;
+    if (existingAccountOnly) {
+      const existingUser = await this.userRepo.findUserByEmail(normalized);
+      const isEligible = Boolean(
+        existingUser &&
+          existingUser.isActive !== false &&
+          existingUser.isSuspended !== true &&
+          existingUser.emailVerified !== false
+      );
+      if (!isEligible) {
+        return {
+          success: true,
+          sent: true,
+          type: resolvedType,
+          targetMasked: masked,
+          expiresInSeconds: ttlMinutes * 60,
+          message: 'If an eligible account exists for this email, a verification code has been sent.',
+        };
+      }
+    }
+
+    const numericCode = crypto.randomInt(100000, 999999).toString();
 
     const challenge = await this.userRepo.createOtpChallenge({
       phoneNumber: lookupKey,
@@ -1915,18 +1940,20 @@ class AuthService {
 
     return {
       success: true,
-      challengeId: challenge.id,
+      sent: true,
+      challengeId: existingAccountOnly ? undefined : challenge.id,
       type: resolvedType,
       targetMasked: masked,
       expiresInSeconds: ttlMinutes * 60,
-      testOtpCode: process.env.NODE_ENV !== 'production' ? numericCode : undefined,
+      message: 'If an eligible account exists for this email, a verification code has been sent.',
+      testOtpCode: process.env.NODE_ENV !== 'production' && !existingAccountOnly ? numericCode : undefined,
     };
   }
 
   /**
    * Verify entered OTP code, bootstrap or resolve user, and issue application session token
    */
-  async verifyOtp({ identifier, type = null, otp, purpose = 'LOGIN', displayName = null, ipAddress = null, userAgent = null }) {
+  async verifyOtp({ identifier, type = null, otp, purpose = 'LOGIN', displayName = null, existingAccountOnly = false, ipAddress = null, userAgent = null }) {
     if (!otp || typeof otp !== 'string' || otp.trim().length < 4) {
       throw new AppError('Valid OTP verification code is required', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -1971,6 +1998,13 @@ class AuthService {
     } else {
       user = await this.userRepo.findUserByEmail(normalized);
       if (!user) {
+        if (existingAccountOnly) {
+          throw new AppError(
+            'Invalid or expired verification code.',
+            400,
+            ErrorCodes.VALIDATION_ERROR
+          );
+        }
         user = await this.userRepo.bootstrapUserFromAuth({
           authId: crypto.randomUUID(),
           email: normalized,

@@ -193,6 +193,63 @@ export function OnboardingWizardPage() {
         existingVendor.verificationStatus === 'APPROVED')
   );
 
+  const getStepErrors = (targetStep) => {
+    const errs = [];
+    if (targetStep === 1) {
+      if (!form.businessType) errs.push('Business type');
+    } else if (targetStep === 2) {
+      if (!form.legalName?.trim()) errs.push('Legal business name');
+      if (!form.tradeName?.trim()) errs.push('Store display / trade name');
+      if (!form.slug?.trim() || form.slug.trim().length < 2) errs.push('Valid store URL slug');
+    } else if (targetStep === 3) {
+      if (!form.primaryContactName?.trim()) errs.push('Primary contact name');
+      if (!form.primaryContactEmail?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.primaryContactEmail.trim())) {
+        errs.push('Valid primary contact email');
+      }
+      if (!form.primaryContactPhone?.trim() || form.primaryContactPhone.replace(/\D/g, '').length < 7) {
+        errs.push('Valid primary contact phone');
+      }
+    } else if (targetStep === 4) {
+      if (!form.isPickupEnabled && !form.isDeliveryEnabled) {
+        errs.push('At least one fulfillment option (Pickup or Delivery)');
+      }
+      if (form.isDeliveryEnabled && (!Number.isFinite(Number(form.serviceRadiusKm)) || Number(form.serviceRadiusKm) <= 0)) {
+        errs.push('Valid delivery radius');
+      }
+    } else if (targetStep === 5 && !existingVendor?.branches?.length) {
+      if (!form.branchName?.trim()) errs.push('Primary branch name');
+      if (!form.addressLine1?.trim()) errs.push('Branch street address');
+      if (!form.city?.trim()) errs.push('Branch city');
+      if (!form.postalCode?.trim() || form.postalCode.trim().length < 4) errs.push('Valid branch postal code');
+    } else if (targetStep === 6) {
+      const invalidHour = (form.hours || []).find(
+        (h) => !h.isClosed && (!h.openTime || !h.closeTime || h.openTime >= h.closeTime)
+      );
+      if (invalidHour) {
+        errs.push(`Valid opening/closing time for ${invalidHour.label || 'open days'}`);
+      }
+    }
+    return errs;
+  };
+
+  const navigateToStep = (nextStep) => {
+    if (nextStep <= step) {
+      setError('');
+      setStep(Math.max(1, nextStep));
+      return;
+    }
+    for (let s = step; s < nextStep; s += 1) {
+      const stepErrs = getStepErrors(s);
+      if (stepErrs.length > 0) {
+        setStep(s);
+        setError(`Please complete required fields in Step ${s}: ${stepErrs.join(', ')}`);
+        return;
+      }
+    }
+    setError('');
+    setStep(Math.min(STEPS.length, nextStep));
+  };
+
   const missingFields = useMemo(() => {
     const missing = [];
     if (!form.businessType) missing.push('Business type');
@@ -380,7 +437,7 @@ export function OnboardingWizardPage() {
             <button
               key={s.id}
               type="button"
-              onClick={() => setStep(s.id)}
+              onClick={() => navigateToStep(s.id)}
               className={`px-2 py-2 rounded-xl text-[11px] font-bold transition-all truncate ${
                 s.id === step
                   ? 'bg-[#FF5722] text-white'
@@ -871,7 +928,7 @@ export function OnboardingWizardPage() {
           {step < STEPS.length ? (
             <button
               type="button"
-              onClick={() => setStep((s) => Math.min(STEPS.length, s + 1))}
+              onClick={() => navigateToStep(step + 1)}
               className="px-5 py-2.5 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-1.5"
             >
               <span>Next Step</span>

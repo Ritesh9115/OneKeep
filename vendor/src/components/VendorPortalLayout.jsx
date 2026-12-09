@@ -323,16 +323,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
             {navItems.map((item) => {
               const Icon = item.icon;
               if (item.disabled) {
-                return (
-                  <div
-                    key={item.label}
-                    className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-semibold text-[var(--text-muted)]/40 cursor-not-allowed"
-                    title="Available after store verification"
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </div>
-                );
+                return null;
               }
               return (
                 <NavLink

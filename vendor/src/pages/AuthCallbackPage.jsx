@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/Logo';
+import { VendorCenteredLoader } from '../components/VendorCenteredLoader';
 import { vendorService } from '../services/api/vendorService';
 import {
   consumePendingOAuthIntent,
@@ -118,10 +119,11 @@ export function AuthCallbackPage() {
             </button>
           </div>
         ) : (
-          <div className="mt-5 space-y-2">
-            <h1 className="font-display font-bold text-lg">Completing Sign-In...</h1>
-            <p className="text-xs text-[var(--text-muted)]">Verifying your WYNKIE session securely.</p>
-          </div>
+          <VendorCenteredLoader
+            title="Completing Sign-In..."
+            subtitle="Verifying your WYNKIE session securely."
+            fullscreen={false}
+          />
         )}
       </div>
     </div>

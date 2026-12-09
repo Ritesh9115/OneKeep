@@ -58,20 +58,20 @@ export const authService = {
     return data;
   },
 
-  async sendOtp({ identifier, type = 'EMAIL', purpose = 'LOGIN' }) {
+  async sendOtp({ identifier, type = 'EMAIL', purpose = 'LOGIN', existingAccountOnly = false }) {
     const res = await apiRequest('/auth/otp/send', {
       method: 'POST',
-      body: { identifier, type, purpose },
+      body: { identifier, type, purpose, existingAccountOnly: Boolean(existingAccountOnly) },
       skipAuthRefresh: true,
       omitVendorScope: true,
     });
     return res?.data || res;
   },
 
-  async verifyOtp({ identifier, type = 'EMAIL', otp, purpose = 'LOGIN', displayName }) {
+  async verifyOtp({ identifier, type = 'EMAIL', otp, purpose = 'LOGIN', displayName, existingAccountOnly = false }) {
     const res = await apiRequest('/auth/otp/verify', {
       method: 'POST',
-      body: { identifier, type, otp, purpose, displayName },
+      body: { identifier, type, otp, purpose, displayName, existingAccountOnly: Boolean(existingAccountOnly) },
       skipAuthRefresh: true,
       omitVendorScope: true,
     });

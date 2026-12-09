@@ -434,16 +434,19 @@ class AuthController {
    */
   sendOtp = async (req, res, next) => {
     try {
-      const { identifier, phone, email, type, purpose } = req.body || {};
+      const { identifier, phone, email, type, purpose, existingAccountOnly } = req.body || {};
       const targetIdentifier = identifier || phone || email;
       const result = await this.authService.sendOtp({
         identifier: targetIdentifier,
         type,
         purpose: purpose || 'LOGIN',
+        existingAccountOnly: Boolean(existingAccountOnly),
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
         userAgent: req.headers['user-agent'] || null,
       });
-      return sendSuccess(res, result, 200, { message: 'Verification code dispatched successfully' });
+      return sendSuccess(res, result, 200, {
+        message: result?.message || 'Verification code dispatched successfully',
+      });
     } catch (err) {
       return next(err);
     }
@@ -454,7 +457,7 @@ class AuthController {
    */
   verifyOtp = async (req, res, next) => {
     try {
-      const { identifier, phone, email, type, otp, purpose, displayName } = req.body || {};
+      const { identifier, phone, email, type, otp, purpose, displayName, existingAccountOnly } = req.body || {};
       const targetIdentifier = identifier || phone || email;
       const result = await this.authService.verifyOtp({
         identifier: targetIdentifier,
@@ -462,6 +465,7 @@ class AuthController {
         otp,
         purpose: purpose || 'LOGIN',
         displayName,
+        existingAccountOnly: Boolean(existingAccountOnly),
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
         userAgent: req.headers['user-agent'] || null,
       });

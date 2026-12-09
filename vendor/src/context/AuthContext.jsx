@@ -143,14 +143,14 @@ export function AuthProvider({ children }) {
     return res;
   }, []);
 
-  const sendOtp = useCallback(async ({ identifier, type = 'EMAIL', purpose = 'LOGIN' }) => {
+  const sendOtp = useCallback(async ({ identifier, type = 'EMAIL', purpose = 'LOGIN', existingAccountOnly = false }) => {
     setAuthError(null);
-    return authService.sendOtp({ identifier, type, purpose });
+    return authService.sendOtp({ identifier, type, purpose, existingAccountOnly });
   }, []);
 
-  const verifyOtp = useCallback(async ({ identifier, type = 'EMAIL', otp, purpose = 'LOGIN', displayName }) => {
+  const verifyOtp = useCallback(async ({ identifier, type = 'EMAIL', otp, purpose = 'LOGIN', displayName, existingAccountOnly = false }) => {
     setAuthError(null);
-    const res = await authService.verifyOtp({ identifier, type, otp, purpose, displayName });
+    const res = await authService.verifyOtp({ identifier, type, otp, purpose, displayName, existingAccountOnly });
     if (res?.token) {
       const me = await authService.getMe();
       setUser(me);
