@@ -159,14 +159,26 @@ export function AuthProvider({ children }) {
     return res;
   }, []);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (options = {}) => {
     setAuthError(null);
-    return authService.signInWithGoogle();
+    return authService.signInWithGoogle(options);
   }, []);
 
   const handleOAuthCallback = useCallback(async (code) => {
     setAuthError(null);
     await authService.exchangeOAuthCode(code);
+    const me = await authService.getMe();
+    setUser(me);
+    return me;
+  }, []);
+
+  const handleEmailConfirmationCallback = useCallback(async ({ tokenHash, type = 'signup', accessToken = null }) => {
+    setAuthError(null);
+    if (accessToken) {
+      await authService.bootstrapSession(accessToken);
+    } else {
+      await authService.verifyEmailConfirmationToken({ tokenHash, type });
+    }
     const me = await authService.getMe();
     setUser(me);
     return me;
@@ -194,6 +206,7 @@ export function AuthProvider({ children }) {
       verifyOtp,
       signInWithGoogle,
       handleOAuthCallback,
+      handleEmailConfirmationCallback,
       refreshProfile,
       logout,
     }),
@@ -208,6 +221,7 @@ export function AuthProvider({ children }) {
       verifyOtp,
       signInWithGoogle,
       handleOAuthCallback,
+      handleEmailConfirmationCallback,
       refreshProfile,
       logout,
     ]

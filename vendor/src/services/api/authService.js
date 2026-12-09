@@ -6,6 +6,28 @@ import {
   setVendorScopeHeaders,
 } from './apiClient';
 import { getSupabaseClient, isSupabaseConfigured } from '../../lib/supabaseClient';
+import { savePendingOAuthIntent } from '../../lib/vendorRegistrationDraft';
+
+const DEFAULT_VENDOR_CALLBACK_URL = 'https://vendor.wynkie.in/auth/callback';
+const ALLOWED_VENDOR_ORIGINS = new Set([
+  'https://vendor.wynkie.in',
+  'https://staging.vendor.wynkie.in',
+]);
+
+export function resolveVendorOAuthRedirectTo() {
+  if (typeof window === 'undefined' || !window.location?.origin) {
+    return DEFAULT_VENDOR_CALLBACK_URL;
+  }
+  const origin = String(window.location.origin).trim().replace(/\/+$/, '');
+  const lower = origin.toLowerCase();
+  if (ALLOWED_VENDOR_ORIGINS.has(lower)) {
+    return `${origin}/auth/callback`;
+  }
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(lower)) {
+    return `${origin}/auth/callback`;
+  }
+  return DEFAULT_VENDOR_CALLBACK_URL;
+}
 
 export const authService = {
   async loginWithPassword({ email, password }) {
@@ -25,7 +47,7 @@ export const authService = {
   async signupWithPassword({ email, password, displayName, phoneNumber }) {
     const res = await apiRequest('/auth/signup', {
       method: 'POST',
-      body: { email, password, displayName, phoneNumber, deviceType: 'WEB' },
+      body: { email, password, displayName, phoneNumber, portal: 'VENDOR', deviceType: 'WEB' },
       skipAuthRefresh: true,
       omitVendorScope: true,
     });
@@ -101,12 +123,13 @@ export const authService = {
     return data;
   },
 
-  async signInWithGoogle() {
+  async signInWithGoogle({ returnTo = '/', flow = 'SIGNIN' } = {}) {
     if (!isSupabaseConfigured()) {
       throw new Error('Google Sign-In is not configured in this environment. Use Email & Password.');
     }
     const supabase = getSupabaseClient();
-    const redirectTo = `${window.location.origin}/auth/callback`;
+    savePendingOAuthIntent({ returnTo, flow });
+    const redirectTo = resolveVendorOAuthRedirectTo();
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -135,6 +158,26 @@ export const authService = {
     const accessToken = data?.session?.access_token;
     if (!accessToken) {
       throw new Error('No access token received from OAuth callback');
+    }
+    setAccessToken(accessToken);
+    return this.bootstrapSession(accessToken);
+  },
+
+  async verifyEmailConfirmationToken({ tokenHash, type = 'signup' }) {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      throw new Error('Supabase client is not configured');
+    }
+    const { data, error } = await supabase.auth.verifyOtp({
+      token_hash: tokenHash,
+      type,
+    });
+    if (error) {
+      throw error;
+    }
+    const accessToken = data?.session?.access_token;
+    if (!accessToken) {
+      throw new Error('Email verified. Please sign in to continue.');
     }
     setAccessToken(accessToken);
     return this.bootstrapSession(accessToken);

@@ -789,6 +789,7 @@ class AuthService {
     password,
     displayName = null,
     phoneNumber = null,
+    portal = 'SHOP',
     redirectTo = null,
     deviceType = 'WEB',
     deviceLabel = null,
@@ -831,16 +832,20 @@ class AuthService {
       throw new AppError('Authentication service is currently unreachable. Please try again.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
     }
 
+    const neutralSignupResponse = {
+      success: true,
+      requiresEmailVerification: true,
+      email: normalized,
+      message:
+        'If this email is eligible for registration, follow the instructions in your inbox. If you already have a WYNKIE account, sign in or reset your password to continue.',
+    };
+
     if (authResult?.error) {
       const errCode = String(authResult.error.code || '').toLowerCase();
       const errMsg = String(authResult.error.message || '');
       const errLower = errMsg.toLowerCase();
       if (errCode === 'user_already_exists' || errLower.includes('already registered') || errLower.includes('already exists')) {
-        throw new AppError(
-          'An account with this email already exists. Please sign in or reset your password.',
-          409,
-          ErrorCodes.CONFLICT
-        );
+        return neutralSignupResponse;
       }
       if (authResult.error.status === 429 || errLower.includes('rate limit') || errLower.includes('too many requests') || errLower.includes('security purposes')) {
         throw new AppError(
@@ -854,20 +859,11 @@ class AuthService {
 
     // Supabase returns empty identities array when an unconfirmed/existing email signs up again without raising error
     if (authResult?.data?.user && Array.isArray(authResult.data.user.identities) && authResult.data.user.identities.length === 0) {
-      throw new AppError(
-        'An account with this email already exists. Please sign in or reset your password.',
-        409,
-        ErrorCodes.CONFLICT
-      );
+      return neutralSignupResponse;
     }
 
     if (!authResult?.data?.session?.access_token || !authResult?.data?.user) {
-      return {
-        success: true,
-        requiresEmailVerification: true,
-        email: normalized,
-        message: 'Verification email sent. Confirm your email address to activate sign-in.',
-      };
+      return neutralSignupResponse;
     }
 
     const supaUser = authResult.data.user;
@@ -885,6 +881,8 @@ class AuthService {
         appMetadata: supaUser.app_metadata || { provider: 'email' },
         rawPayload: supaUser,
       },
+      refreshToken,
+      portal,
       deviceType,
       deviceLabel,
       userAgent,
@@ -1665,6 +1663,8 @@ class AuthService {
         appMetadata: { provider: 'portal_sso' },
         rawPayload: { id: payload.sub, email: context.user.email },
       },
+      refreshToken,
+      portal: normalizedPortal,
       deviceType,
       deviceLabel,
       userAgent,

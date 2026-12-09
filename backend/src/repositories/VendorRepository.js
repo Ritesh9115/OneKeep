@@ -310,7 +310,49 @@ class VendorRepository {
     const normalizedSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-');
 
     return this.prisma.$transaction(async (tx) => {
-      // 1. Check slug uniqueness
+      // 0. Serialize concurrent onboarding attempts per canonical user without holding locks across external HTTP calls
+      if (typeof tx.$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vendor_onboard:${ownerUserId}`}))`;
+      }
+
+      // 1. Enforce one owned Vendor profile/application per canonical WYNKIE user
+      if (typeof tx.vendorMembership?.findMany === 'function') {
+        const existingMemberships = await tx.vendorMembership.findMany({
+          where: { userId: ownerUserId },
+          include: {
+            vendor: {
+              include: {
+                branches: { select: { id: true } },
+              },
+            },
+            vendorRole: { select: { roleCode: true } },
+          },
+        });
+        const ownedMembership = (existingMemberships || []).find(
+          (m) => m?.vendor && (!m.vendorRole || m.vendorRole.roleCode === 'VENDOR_OWNER')
+        );
+        if (ownedMembership?.vendor) {
+          const existingVendor = ownedMembership.vendor;
+          throw new AppError(
+            'A Vendor account already exists for this WYNKIE account. Please sign in to continue.',
+            409,
+            'VENDOR_ALREADY_EXISTS',
+            {
+              vendorId: existingVendor.id,
+              tradeName: existingVendor.tradeName,
+              legalName: existingVendor.legalName,
+              status: existingVendor.status,
+              verificationStatus: existingVendor.verificationStatus,
+              isVerified: Boolean(existingVendor.isVerified),
+              isIncompleteOnboarding:
+                existingVendor.status === 'DRAFT' ||
+                !(Array.isArray(existingVendor.branches) && existingVendor.branches.length > 0),
+            }
+          );
+        }
+      }
+
+      // 2. Check slug uniqueness
       const existing = await tx.vendor.findUnique({ where: { slug: normalizedSlug } });
       if (existing) {
         throw new AppError(`Vendor slug "${normalizedSlug}" is already taken`, 409, ErrorCodes.CONFLICT);

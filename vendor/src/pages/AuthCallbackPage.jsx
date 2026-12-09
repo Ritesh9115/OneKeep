@@ -1,19 +1,51 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Logo } from '../components/Logo';
+import { vendorService } from '../services/api/vendorService';
+import {
+  consumePendingOAuthIntent,
+  peekPendingOAuthIntent,
+  readPendingVendorRegistrationDraft,
+  sanitizeVendorReturnTo,
+} from '../lib/vendorRegistrationDraft';
 
 export function AuthCallbackPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { handleOAuthCallback, isAuthenticated } = useAuth();
+  const { handleOAuthCallback, handleEmailConfirmationCallback, isAuthenticated } = useAuth();
   const [error, setError] = useState(null);
   const startedRef = useRef(false);
 
+  const resolvePostOAuthRoute = useCallback(async () => {
+    const intent = consumePendingOAuthIntent() || { returnTo: '/', flow: 'SIGNIN' };
+    const hasDraft = Boolean(readPendingVendorRegistrationDraft());
+    const wantsVendorOnboarding =
+      intent.flow === 'VENDOR_REGISTER' || intent.returnTo === '/onboarding' || hasDraft;
+
+    const apps = await vendorService.listMyApplications().catch(() => []);
+    if (Array.isArray(apps) && apps.length > 0) {
+      const incomplete = apps.find((app) => app.status === 'DRAFT');
+      if (incomplete && wantsVendorOnboarding) {
+        return `/onboarding/${incomplete.id}`;
+      }
+      return '/';
+    }
+
+    if (wantsVendorOnboarding) {
+      return '/onboarding';
+    }
+    return sanitizeVendorReturnTo(intent.returnTo, '/');
+  }, []);
+
   useEffect(() => {
     if (isAuthenticated) {
-      navigate('/', { replace: true });
+      if (peekPendingOAuthIntent() || readPendingVendorRegistrationDraft()) {
+        resolvePostOAuthRoute().then((target) => navigate(target, { replace: true }));
+      } else {
+        navigate('/', { replace: true });
+      }
       return;
     }
 
@@ -21,26 +53,48 @@ export function AuthCallbackPage() {
     startedRef.current = true;
 
     const code = searchParams.get('code');
-    const errorDescription = searchParams.get('error_description') || searchParams.get('error');
+    const tokenHash = searchParams.get('token_hash');
+    const callbackType = searchParams.get('type') || 'signup';
+    const rawHash = typeof window !== 'undefined' ? window.location.hash || '' : '';
+    const hashParams = rawHash ? new URLSearchParams(rawHash.replace(/^#/, '')) : null;
+    const hashAccessToken = hashParams?.get('access_token') || null;
+    const errorDescription =
+      searchParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams?.get('error_description') ||
+      hashParams?.get('error');
 
     if (errorDescription) {
       setError(errorDescription);
       return;
     }
 
-    if (!code) {
-      setError('Missing authorization code in callback URL.');
+    if (hashAccessToken && typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+
+    if (!code && !tokenHash && !hashAccessToken) {
+      setError('Missing authorization code or verification token in callback URL.');
       return;
     }
 
-    handleOAuthCallback(code)
-      .then(() => {
-        navigate('/', { replace: true });
+    const completeCallback = code
+      ? handleOAuthCallback(code)
+      : handleEmailConfirmationCallback({
+          tokenHash,
+          type: callbackType,
+          accessToken: hashAccessToken,
+        });
+
+    completeCallback
+      .then(() => resolvePostOAuthRoute())
+      .then((target) => {
+        navigate(target, { replace: true });
       })
       .catch((err) => {
         setError(err?.message || 'Failed to complete sign-in.');
       });
-  }, [searchParams, handleOAuthCallback, isAuthenticated, navigate]);
+  }, [searchParams, handleOAuthCallback, handleEmailConfirmationCallback, isAuthenticated, navigate, resolvePostOAuthRoute]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--bg-main)] px-4">

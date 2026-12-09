@@ -273,6 +273,16 @@ class EmailService {
     } else if (siteUrl) {
       buttonUrl = siteUrl;
     }
+    if (buttonUrl && actionType === 'signup' && tokenHash && !String(buttonUrl).includes('token_hash=')) {
+      try {
+        const parsed = new URL(buttonUrl);
+        parsed.searchParams.set('token_hash', tokenHash);
+        parsed.searchParams.set('type', 'signup');
+        buttonUrl = parsed.toString();
+      } catch {
+        // Keep original buttonUrl if relative or non-standard
+      }
+    }
 
     const html = `
 <!DOCTYPE html>

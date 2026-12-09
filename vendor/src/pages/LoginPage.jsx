@@ -1,12 +1,37 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router-dom';
-import { Mail, Lock, KeyRound, ArrowRight, AlertCircle, Store, Sparkles } from 'lucide-react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Mail,
+  Lock,
+  KeyRound,
+  ArrowRight,
+  AlertCircle,
+  Store,
+  Sparkles,
+  UserCheck,
+} from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../context/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
+import { CANONICAL_BUSINESS_TYPES } from '../constants/businessTypes';
+import { vendorService } from '../services/api/vendorService';
+import {
+  readPendingVendorRegistrationDraft,
+  savePendingVendorRegistrationDraft,
+} from '../lib/vendorRegistrationDraft';
 
-export function LoginPage() {
+function isExistingAccountError(err) {
+  if (!err) return false;
+  if (err.status === 409 || err.code === 'CONFLICT' || err.code === 'ACCOUNT_ALREADY_EXISTS') {
+    return true;
+  }
+  const msg = String(err.message || '').toLowerCase();
+  return msg.includes('already exists') || msg.includes('already registered');
+}
+
+export function LoginPage({ initialMode = 'PASSWORD' }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const {
     isAuthenticated,
     isBootstrapping,
@@ -18,11 +43,18 @@ export function LoginPage() {
     signInWithGoogle,
   } = useAuth();
 
-  const [mode, setMode] = useState('PASSWORD'); // PASSWORD | SIGNUP | OTP
+  const [mode, setMode] = useState(initialMode); // PASSWORD | SIGNUP | OTP
+  const [existingAccountPrompt, setExistingAccountPrompt] = useState(false);
+  const [existingVendorNotice, setExistingVendorNotice] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [businessType, setBusinessType] = useState('RETAIL');
+  const [legalName, setLegalName] = useState('');
+  const [tradeName, setTradeName] = useState('');
+  const [city, setCity] = useState('');
+  const [addressLine1, setAddressLine1] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -31,17 +63,62 @@ export function LoginPage() {
 
   const fromPath = location.state?.from?.pathname || '/';
 
-  if (!isBootstrapping && isAuthenticated) {
-    return <Navigate to={fromPath === '/login' ? '/' : fromPath} replace />;
+  if (!isBootstrapping && isAuthenticated && !submitting && !existingVendorNotice) {
+    const defaultTarget =
+      fromPath === '/login' || fromPath === '/register'
+        ? readPendingVendorRegistrationDraft()
+          ? '/onboarding'
+          : '/'
+        : fromPath;
+    return <Navigate to={defaultTarget} replace />;
   }
+
+  const persistNonSensitiveDraft = () => {
+    savePendingVendorRegistrationDraft({
+      businessType,
+      legalName,
+      tradeName,
+      primaryContactName: displayName,
+      primaryContactEmail: email,
+      primaryContactPhone: phoneNumber,
+      addressLine1,
+      city,
+    });
+  };
+
+  const resolveAuthenticatedVendorNavigation = async ({ fromRegistration = false } = {}) => {
+    const apps = await vendorService.listMyApplications().catch(() => []);
+    if (Array.isArray(apps) && apps.length > 0) {
+      const incomplete = apps.find((app) => app.status === 'DRAFT');
+      if (fromRegistration) {
+        setExistingVendorNotice({
+          message: 'A Vendor account already exists for this WYNKIE account. Please sign in to continue.',
+          targetPath: incomplete ? `/onboarding/${incomplete.id}` : '/',
+          actionLabel: incomplete ? 'Resume Vendor Application' : 'Go to Vendor Dashboard',
+        });
+        return;
+      }
+      navigate(incomplete ? `/onboarding/${incomplete.id}` : '/', { replace: true });
+      return;
+    }
+
+    if (fromRegistration || readPendingVendorRegistrationDraft()) {
+      navigate('/onboarding', { replace: true });
+      return;
+    }
+
+    navigate(fromPath === '/login' || fromPath === '/register' ? '/' : fromPath, { replace: true });
+  };
 
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setInfoMessage('');
+    setExistingVendorNotice(null);
     setSubmitting(true);
     try {
-      if (mode === 'SIGNUP') {
+      if (mode === 'SIGNUP' && !existingAccountPrompt) {
+        persistNonSensitiveDraft();
         const res = await signupWithPassword({
           email: email.trim(),
           password,
@@ -49,14 +126,35 @@ export function LoginPage() {
           phoneNumber: phoneNumber.trim() || null,
         });
         if (!res?.token) {
-          setInfoMessage(res?.message || 'Account created. Please check your email to verify and sign in.');
-          setMode('PASSWORD');
+          persistNonSensitiveDraft();
+          setExistingAccountPrompt(true);
+          setPassword('');
+          setInfoMessage(
+            res?.message ||
+              'If this email is eligible for registration, follow the instructions in your inbox. If you already have a WYNKIE account, sign in or reset your password to continue.'
+          );
+        } else {
+          await resolveAuthenticatedVendorNavigation({ fromRegistration: true });
         }
       } else {
+        const shouldContinueRegistration = mode === 'SIGNUP' || existingAccountPrompt;
+        if (shouldContinueRegistration) {
+          persistNonSensitiveDraft();
+        }
         await loginWithPassword({ email: email.trim(), password });
+        await resolveAuthenticatedVendorNavigation({ fromRegistration: shouldContinueRegistration });
       }
     } catch (err) {
-      setError(err?.message || 'Authentication failed. Please check your credentials.');
+      if (mode === 'SIGNUP' && !existingAccountPrompt && isExistingAccountError(err)) {
+        persistNonSensitiveDraft();
+        setExistingAccountPrompt(true);
+        setPassword('');
+        setInfoMessage(
+          'If you already have a WYNKIE account, sign in below to continue your Vendor registration.'
+        );
+      } else {
+        setError(err?.message || 'Authentication failed. Please check your credentials.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -84,6 +182,9 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await verifyOtp({ identifier: email.trim(), type: 'EMAIL', otp: otp.trim(), purpose: 'LOGIN' });
+      await resolveAuthenticatedVendorNavigation({
+        fromRegistration: Boolean(readPendingVendorRegistrationDraft()) || existingAccountPrompt,
+      });
     } catch (err) {
       setError(err?.message || 'Invalid or expired verification code.');
     } finally {
@@ -94,11 +195,28 @@ export function LoginPage() {
   const handleGoogleSignIn = async () => {
     setError('');
     try {
-      await signInWithGoogle();
+      const isVendorRegistration = mode === 'SIGNUP' || existingAccountPrompt;
+      if (isVendorRegistration) {
+        persistNonSensitiveDraft();
+      }
+      await signInWithGoogle(
+        isVendorRegistration
+          ? { returnTo: '/onboarding', flow: 'VENDOR_REGISTER' }
+          : { returnTo: '/', flow: 'SIGNIN' }
+      );
     } catch (err) {
       setError(err?.message || 'Unable to launch Google Sign-In.');
     }
   };
+
+  const handleContinueWithExistingAccount = () => {
+    persistNonSensitiveDraft();
+    setError('');
+    setExistingAccountPrompt(true);
+    setInfoMessage('You already have a WYNKIE account. Sign in to continue your Vendor registration.');
+  };
+
+  const isRegistrationSignupForm = mode === 'SIGNUP' && !existingAccountPrompt;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--bg-main)] px-4 py-10">
@@ -128,8 +246,27 @@ export function LoginPage() {
         )}
 
         {infoMessage && (
-          <div className="mt-5 p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 text-xs font-medium">
+          <div
+            role="status"
+            className="mt-5 p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 text-xs font-medium"
+          >
             {infoMessage}
+          </div>
+        )}
+
+        {existingVendorNotice && (
+          <div className="mt-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-3">
+            <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+              {existingVendorNotice.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate(existingVendorNotice.targetPath, { replace: true })}
+              className="w-full py-2.5 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold flex items-center justify-center gap-2"
+            >
+              <span>{existingVendorNotice.actionLabel}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -138,17 +275,19 @@ export function LoginPage() {
           {[
             { id: 'PASSWORD', label: 'Sign In' },
             { id: 'OTP', label: 'Email OTP' },
-            { id: 'SIGNUP', label: 'Register' },
+            { id: 'SIGNUP', label: 'Register as Vendor' },
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => {
                 setMode(tab.id);
+                setExistingAccountPrompt(false);
+                setExistingVendorNotice(null);
                 setError('');
                 setInfoMessage('');
               }}
-              className={`py-2 rounded-xl text-xs font-bold transition-all ${
+              className={`py-2 px-1 rounded-xl text-xs font-bold transition-all ${
                 mode === tab.id
                   ? 'bg-[var(--bg-card)] text-[#FF5722] shadow-sm'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -210,7 +349,7 @@ export function LoginPage() {
           </form>
         ) : (
           <form onSubmit={handlePasswordSubmit} className="mt-5 space-y-4">
-            {mode === 'SIGNUP' && (
+            {isRegistrationSignupForm && (
               <>
                 <div>
                   <label htmlFor="auth-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
@@ -228,7 +367,7 @@ export function LoginPage() {
                 </div>
                 <div>
                   <label htmlFor="auth-phone" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                    Phone Number (Optional)
+                    Phone Number
                   </label>
                   <input
                     id="auth-phone"
@@ -238,6 +377,79 @@ export function LoginPage() {
                     placeholder="+91 98765 43210"
                     className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
                   />
+                </div>
+                <div>
+                  <label htmlFor="reg-business-type" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
+                    Business Vertical
+                  </label>
+                  <select
+                    id="reg-business-type"
+                    value={businessType}
+                    onChange={(e) => setBusinessType(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
+                  >
+                    {CANONICAL_BUSINESS_TYPES.map((vt) => (
+                      <option key={vt.code} value={vt.code}>
+                        {vt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="reg-legal-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
+                      Legal Business Name
+                    </label>
+                    <input
+                      id="reg-legal-name"
+                      type="text"
+                      value={legalName}
+                      onChange={(e) => setLegalName(e.target.value)}
+                      placeholder="Gupta Retail Pvt Ltd"
+                      className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="reg-trade-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
+                      Store Trade Name
+                    </label>
+                    <input
+                      id="reg-trade-name"
+                      type="text"
+                      value={tradeName}
+                      onChange={(e) => setTradeName(e.target.value)}
+                      placeholder="Gupta Fresh Mart"
+                      className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="reg-address" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
+                      Store Street Address
+                    </label>
+                    <input
+                      id="reg-address"
+                      type="text"
+                      value={addressLine1}
+                      onChange={(e) => setAddressLine1(e.target.value)}
+                      placeholder="Shop 14, Sector 62"
+                      className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="reg-city" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
+                      City
+                    </label>
+                    <input
+                      id="reg-city"
+                      type="text"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="Noida"
+                      className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
+                    />
+                  </div>
                 </div>
               </>
             )}
@@ -265,7 +477,7 @@ export function LoginPage() {
                 <label htmlFor="auth-password" className="block text-xs font-bold text-[var(--text-muted)]">
                   Password
                 </label>
-                {mode === 'PASSWORD' && (
+                {(mode === 'PASSWORD' || existingAccountPrompt) && (
                   <Link to="/forgot-password" className="text-xs font-bold text-[#FF5722] hover:underline">
                     Forgot Password?
                   </Link>
@@ -291,9 +503,42 @@ export function LoginPage() {
               disabled={submitting}
               className="w-full py-3 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white font-bold text-sm flex items-center justify-center gap-2 transition-all disabled:opacity-50"
             >
-              <span>{submitting ? 'Signing in...' : mode === 'SIGNUP' ? 'Create WYNKIE Account' : 'Sign In to Vendor Hub'}</span>
+              <span>
+                {submitting
+                  ? 'Please wait...'
+                  : existingAccountPrompt
+                    ? 'Sign In & Continue Vendor Registration'
+                    : mode === 'SIGNUP'
+                      ? 'Create WYNKIE Vendor Account'
+                      : 'Sign In to Vendor Hub'}
+              </span>
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            {isRegistrationSignupForm && (
+              <button
+                type="button"
+                onClick={handleContinueWithExistingAccount}
+                className="w-full py-2.5 rounded-2xl border border-[var(--border-line)] bg-[var(--bg-secondary)] hover:bg-[var(--bg-secondary)]/80 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <UserCheck className="w-4 h-4 text-[#FF5722]" />
+                <span>Continue with existing WYNKIE account</span>
+              </button>
+            )}
+
+            {existingAccountPrompt && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExistingAccountPrompt(false);
+                  setInfoMessage('');
+                  setError('');
+                }}
+                className="w-full text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                Use a different email address
+              </button>
+            )}
           </form>
         )}
 

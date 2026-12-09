@@ -16,17 +16,34 @@ const {
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
-function resolveClientCallbackUrl(req) {
-  const origin = String(req?.headers?.origin || '').trim().replace(/\/+$/, '');
-  if (origin) {
-    const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-    const isAllowed = config.allowedOrigins.includes(origin) || (!config.isProduction && isLocalOrigin);
-    if (isAllowed) {
+const PORTAL_ALLOWLIST = new Set(['SHOP', 'VENDOR', 'ADMIN', 'DELIVERY']);
+
+function resolvePortalBaseUrl(portal = null) {
+  const normalizedPortal = String(portal || 'SHOP').trim().toUpperCase();
+  if (!PORTAL_ALLOWLIST.has(normalizedPortal)) {
+    throw new AppError('Unsupported portal identifier', 400, ErrorCodes.BAD_REQUEST);
+  }
+  if (normalizedPortal === 'VENDOR') {
+    return String(process.env.VENDOR_PORTAL_URL || 'https://vendor.wynkie.in').trim().replace(/\/+$/, '');
+  }
+  if (normalizedPortal === 'DELIVERY') {
+    return String(process.env.DELIVERY_PORTAL_URL || 'https://delivery.wynkie.in').trim().replace(/\/+$/, '');
+  }
+  if (normalizedPortal === 'ADMIN') {
+    return String(process.env.ADMIN_PORTAL_URL || 'https://admin.wynkie.in').trim().replace(/\/+$/, '');
+  }
+  return String(process.env.SHOP_PORTAL_URL || 'https://shop.wynkie.in').trim().replace(/\/+$/, '');
+}
+
+function resolveClientCallbackUrl(req, portal = 'SHOP') {
+  const basePortalUrl = resolvePortalBaseUrl(portal);
+  if (!config.isProduction) {
+    const origin = String(req?.headers?.origin || '').trim().replace(/\/+$/, '');
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
       return `${origin}/auth/callback`;
     }
   }
-  const shopBase = String(process.env.SHOP_PORTAL_URL || 'https://shop.wynkie.in').trim().replace(/\/+$/, '');
-  return `${shopBase}/auth/callback`;
+  return `${basePortalUrl}/auth/callback`;
 }
 
 function stripInternalAuthFields(result) {
@@ -258,13 +275,15 @@ class AuthController {
    */
   signupWithPassword = async (req, res, next) => {
     try {
-      const { email, password, displayName, fullName, phoneNumber, deviceType, deviceLabel } = req.body || {};
+      const { email, password, displayName, fullName, phoneNumber, deviceType, deviceLabel, portal } = req.body || {};
+      const resolvedPortal = portal || req.headers['x-wynkie-portal'] || 'SHOP';
       const result = await this.authService.signupWithPassword({
         email,
         password,
         displayName: displayName || fullName || null,
         phoneNumber: phoneNumber || null,
-        redirectTo: resolveClientCallbackUrl(req),
+        portal: resolvedPortal,
+        redirectTo: resolveClientCallbackUrl(req, resolvedPortal),
         deviceType: deviceType || 'WEB',
         deviceLabel: deviceLabel || null,
         userAgent: req.headers['user-agent'] || null,

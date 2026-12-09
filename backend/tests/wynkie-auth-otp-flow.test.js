@@ -394,10 +394,11 @@ describe('WYNKIE Authentication Flows (Email/Password, 7+ Day Persistent Refresh
       /verify your email address/
     );
 
-    await assert.rejects(
-      () => svc.signupWithPassword({ email: 'existing@example.com', password: 'Password123!' }),
-      /account with this email already exists/
-    );
+    const existingRes = await svc.signupWithPassword({ email: 'existing@example.com', password: 'Password123!' });
+    assert.equal(existingRes.success, true);
+    assert.equal(existingRes.requiresEmailVerification, true);
+    assert.match(existingRes.message, /if this email is eligible for registration/i);
+    assert.doesNotMatch(existingRes.message, /email was sent|verification link has been sent/i);
   });
 
   it('handles Password Reset request and confirmation with security notification', async () => {

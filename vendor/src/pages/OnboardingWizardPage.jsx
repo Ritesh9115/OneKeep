@@ -22,6 +22,10 @@ import {
   getBusinessTypeMeta,
 } from '../constants/businessTypes';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import {
+  clearPendingVendorRegistrationDraft,
+  readPendingVendorRegistrationDraft,
+} from '../lib/vendorRegistrationDraft';
 
 const STEPS = [
   { id: 1, title: 'Business Type' },
@@ -72,13 +76,15 @@ export function OnboardingWizardPage() {
   );
 
   const [form, setForm] = useState(() => {
+    let savedDraft = null;
     try {
       const saved = window.sessionStorage?.getItem(draftStorageKey);
-      if (saved) return JSON.parse(saved);
+      if (saved) savedDraft = JSON.parse(saved);
     } catch {
       // ignore
     }
-    return {
+    const pendingRegistration = !vendorId ? readPendingVendorRegistrationDraft() : null;
+    const merged = {
       businessType: 'RETAIL',
       legalName: '',
       tradeName: '',
@@ -100,7 +106,13 @@ export function OnboardingWizardPage() {
       latitude: '28.6139',
       longitude: '77.2090',
       hours: DEFAULT_HOURS,
+      ...(pendingRegistration || {}),
+      ...(savedDraft || {}),
     };
+    if (!merged.slug && merged.tradeName) {
+      merged.slug = slugify(merged.tradeName);
+    }
+    return merged;
   });
 
   // Persist non-sensitive form draft locally
@@ -302,6 +314,7 @@ export function OnboardingWizardPage() {
       } catch {
         // ignore
       }
+      clearPendingVendorRegistrationDraft();
 
       await Promise.all([refetchApplications(), refreshProfile()]);
       if (targetVendorId) {
@@ -309,7 +322,14 @@ export function OnboardingWizardPage() {
         navigate(`/onboarding/${targetVendorId}/kyc`, { replace: true });
       }
     } catch (err) {
-      setError(err?.message || 'Failed to save onboarding application.');
+      if (err?.code === 'VENDOR_ALREADY_EXISTS') {
+        setError('A Vendor account already exists for this WYNKIE account. Please sign in to continue.');
+        if (err?.details?.vendorId && err.details.isIncompleteOnboarding) {
+          navigate(`/onboarding/${err.details.vendorId}`, { replace: true });
+        }
+      } else {
+        setError(err?.message || 'Failed to save onboarding application.');
+      }
     } finally {
       setSubmitting(false);
     }
