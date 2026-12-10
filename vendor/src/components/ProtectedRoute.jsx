@@ -7,12 +7,13 @@ import { VendorCenteredLoader } from './VendorCenteredLoader';
 export function ProtectedRoute({
   children,
   requireVerifiedVendor = false,
+  requiredVertical = null,
   blockWhenUnderReview = false,
   allowWithoutPassword = false,
 }) {
   const location = useLocation();
   const { user, isAuthenticated, isBootstrapping } = useAuth();
-  const { verifiedVendorScopes, isApplicationsLoading, isUnderReviewOnly } = useVendor();
+  const { verifiedVendorScopes, isApplicationsLoading, isUnderReviewOnly, canAccessVertical } = useVendor();
 
   if (isBootstrapping) {
     return (
@@ -38,6 +39,10 @@ export function ProtectedRoute({
 
   if (requireVerifiedVendor && !isApplicationsLoading && verifiedVendorScopes.length === 0) {
     return <Navigate to="/onboarding" replace />;
+  }
+
+  if (requiredVertical && !isApplicationsLoading && typeof canAccessVertical === 'function' && !canAccessVertical(requiredVertical)) {
+    return <Navigate to="/" replace />;
   }
 
   return children;

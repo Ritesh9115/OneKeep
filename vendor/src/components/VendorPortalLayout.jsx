@@ -45,6 +45,10 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
     selectBranch,
     pendingApplications,
     isUnderReviewOnly,
+    hasCommerceVertical = false,
+    hasFoodVertical = false,
+    hasServiceVertical = false,
+    hasRentalVertical = false,
   } = useVendor();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -53,39 +57,55 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
 
   const navItems = [
     { to: '/', label: isUnderReviewOnly ? 'Application Status' : 'Dashboard', icon: LayoutDashboard, end: true },
-    { to: '/pos', label: 'POS Terminal', icon: Monitor, disabled: !activeVendorId },
-    { to: '/orders', label: 'Orders & POD', icon: ShoppingBag, disabled: !activeVendorId },
-    { to: '/catalog', label: 'Catalog', icon: Package, disabled: !activeVendorId },
-    { to: '/inventory', label: 'Inventory', icon: Boxes, disabled: !activeVendorId },
-    { to: '/finance', label: 'Finance', icon: IndianRupee, disabled: !activeVendorId },
-    { to: '/coupons', label: 'Coupons', icon: Ticket, disabled: !activeVendorId },
-    { to: '/food-menu', label: 'Food & Menus', icon: UtensilsCrossed, disabled: !activeVendorId },
-    { to: '/services', label: 'Services', icon: CalendarClock, disabled: !activeVendorId },
-    { to: '/rentals', label: 'Rentals', icon: KeyRound, disabled: !activeVendorId },
-    {
-      to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}` : '/onboarding',
-      label: 'Onboarding',
-      icon: ClipboardCheck,
-      disabled: isUnderReviewOnly,
-    },
-    {
-      to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}/kyc` : '/onboarding',
-      label: 'KYC & Compliance',
-      icon: ShieldCheck,
-      disabled: isUnderReviewOnly,
-    },
-    {
-      to: activeVendorId ? '/settings/branches' : primaryOnboardingId ? `/onboarding/${primaryOnboardingId}/branches` : '/onboarding',
-      label: 'Branches',
-      icon: MapPin,
-      disabled: isUnderReviewOnly,
-    },
-    {
-      to: '/settings/store',
-      label: 'Store Settings',
-      icon: Settings,
-      disabled: !activeVendorId,
-    },
+    ...(activeVendorId && hasCommerceVertical
+      ? [
+          { to: '/pos', label: 'POS Terminal', icon: Monitor },
+          { to: '/catalog', label: 'Catalog', icon: Package },
+          { to: '/inventory', label: 'Inventory', icon: Boxes },
+        ]
+      : []),
+    ...(activeVendorId
+      ? [
+          { to: '/orders', label: 'Orders & POD', icon: ShoppingBag },
+          { to: '/finance', label: 'Finance', icon: IndianRupee },
+          { to: '/coupons', label: 'Coupons', icon: Ticket },
+        ]
+      : []),
+    ...(activeVendorId && hasFoodVertical
+      ? [{ to: '/food-menu', label: 'Food & Menus', icon: UtensilsCrossed }]
+      : []),
+    ...(activeVendorId && hasServiceVertical
+      ? [{ to: '/services', label: 'Services', icon: CalendarClock }]
+      : []),
+    ...(activeVendorId && hasRentalVertical
+      ? [{ to: '/rentals', label: 'Rentals', icon: KeyRound }]
+      : []),
+    ...(!isUnderReviewOnly
+      ? [
+          {
+            to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}` : '/onboarding',
+            label: 'Onboarding',
+            icon: ClipboardCheck,
+          },
+          {
+            to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}/kyc` : '/onboarding',
+            label: 'KYC & Compliance',
+            icon: ShieldCheck,
+          },
+          {
+            to: activeVendorId
+              ? '/settings/branches'
+              : primaryOnboardingId
+                ? `/onboarding/${primaryOnboardingId}/branches`
+                : '/onboarding',
+            label: 'Branches',
+            icon: MapPin,
+          },
+        ]
+      : []),
+    ...(activeVendorId
+      ? [{ to: '/settings/store', label: 'Store Settings', icon: Settings }]
+      : []),
   ];
 
   const renderStoreSwitcher = () => {

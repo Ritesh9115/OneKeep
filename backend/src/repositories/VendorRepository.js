@@ -355,6 +355,7 @@ class VendorRepository {
     tradeName,
     slug,
     businessType = 'RETAIL',
+    enabledVerticals = null,
     primaryContactName,
     primaryContactEmail,
     primaryContactPhone,
@@ -464,6 +465,30 @@ class VendorRepository {
           joinedAt: new Date(),
         },
       });
+
+      // 4b. Persist selected multi-vertical capabilities (PENDING_REVIEW until Admin KYC approval)
+      if (typeof tx.vendorVerticalCapability?.createMany === 'function') {
+        const { normalizeBusinessType } = require('../modules/compliance/business-types');
+        const rawList =
+          Array.isArray(enabledVerticals) && enabledVerticals.length > 0
+            ? enabledVerticals
+            : [businessType];
+        const uniqueVerticals = Array.from(
+          new Set(rawList.map((v) => normalizeBusinessType(v)).filter(Boolean))
+        );
+        if (uniqueVerticals.length > 0) {
+          await tx.vendorVerticalCapability
+            .createMany({
+              data: uniqueVerticals.map((vertical) => ({
+                vendorId: vendor.id,
+                vertical,
+                status: 'PENDING_REVIEW',
+              })),
+              skipDuplicates: true,
+            })
+            .catch(() => {});
+        }
+      }
 
       // 5. Record immutable security audit log
       await tx.securityAuditLog.create({
@@ -2953,6 +2978,15 @@ class VendorRepository {
           where: { vendorId, status: 'PENDING' },
           data: { status: 'ACTIVE', acceptedAt: now },
         });
+      }
+
+      if (tx.vendorVerticalCapability?.updateMany) {
+        await tx.vendorVerticalCapability
+          .updateMany({
+            where: { vendorId, status: 'PENDING_REVIEW' },
+            data: { status: 'ACTIVE', approvedAt: now, approvedByUserId: actorUserId },
+          })
+          .catch(() => {});
       }
 
       const updated = await tx.vendor.findUnique({ where: { id: vendorId } });

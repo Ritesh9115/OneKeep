@@ -219,12 +219,65 @@ export function VendorProvider({ children }) {
     isAuthenticated && verifiedVendorScopes.length > 1 && !activeVendorScope
   );
 
+  const activeVerticals = useMemo(() => {
+    if (!activeVendorScope) return [];
+    const raw =
+      Array.isArray(activeVendorScope.activeVerticals) && activeVendorScope.activeVerticals.length > 0
+        ? activeVendorScope.activeVerticals
+        : [activeVendorScope.businessType || 'RETAIL'];
+    const normalized = new Set();
+    for (const v of raw) {
+      const code = String(v || '').trim().toUpperCase();
+      if (!code) continue;
+      if (['FOOD', 'FOOD_BEVERAGE', 'FOOD_AND_BEVERAGE', 'RESTAURANT', 'RESTAURANTS'].includes(code)) {
+        normalized.add('FOOD_BEVERAGE');
+      } else if (['SERVICE', 'SERVICES'].includes(code)) {
+        normalized.add('SERVICE');
+      } else if (['RENTAL', 'RENTALS'].includes(code)) {
+        normalized.add('RENTAL');
+      } else if (['GROCERY', 'GROCERIES'].includes(code)) {
+        normalized.add('GROCERY');
+      } else if (['PHARMACY', 'PHARMACIES', 'HEALTHCARE', 'MEDICAL'].includes(code)) {
+        normalized.add('PHARMACY');
+      } else {
+        normalized.add('RETAIL');
+      }
+    }
+    return Array.from(normalized);
+  }, [activeVendorScope]);
+
+  const hasFoodVertical = activeVerticals.includes('FOOD_BEVERAGE');
+  const hasServiceVertical = activeVerticals.includes('SERVICE');
+  const hasRentalVertical = activeVerticals.includes('RENTAL');
+  const hasCommerceVertical = activeVerticals.some((v) =>
+    ['RETAIL', 'GROCERY', 'PHARMACY', 'FOOD_BEVERAGE'].includes(v)
+  );
+
+  const canAccessVertical = useCallback(
+    (requiredVertical) => {
+      if (!requiredVertical) return true;
+      if (!activeVendorScope) return false;
+      if (requiredVertical === 'COMMERCE') return hasCommerceVertical;
+      if (requiredVertical === 'FOOD_BEVERAGE') return hasFoodVertical;
+      if (requiredVertical === 'SERVICE') return hasServiceVertical;
+      if (requiredVertical === 'RENTAL') return hasRentalVertical;
+      return activeVerticals.includes(requiredVertical);
+    },
+    [activeVendorScope, activeVerticals, hasCommerceVertical, hasFoodVertical, hasServiceVertical, hasRentalVertical]
+  );
+
   const value = useMemo(
     () => ({
       vendorScopes,
       verifiedVendorScopes,
       activeVendorScope,
       activeVendorId: activeVendorScope?.vendorId || null,
+      activeVerticals,
+      hasCommerceVertical,
+      hasFoodVertical,
+      hasServiceVertical,
+      hasRentalVertical,
+      canAccessVertical,
       applications,
       pendingApplications,
       underReviewApplication,
@@ -246,6 +299,12 @@ export function VendorProvider({ children }) {
       vendorScopes,
       verifiedVendorScopes,
       activeVendorScope,
+      activeVerticals,
+      hasCommerceVertical,
+      hasFoodVertical,
+      hasServiceVertical,
+      hasRentalVertical,
+      canAccessVertical,
       applications,
       pendingApplications,
       underReviewApplication,

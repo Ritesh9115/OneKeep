@@ -29,7 +29,10 @@ import { PosTerminalPage } from './pages/PosTerminalPage';
 
 export function AppRoutes({ theme, toggleTheme }) {
   const wrapProtected = (element, options = {}) => (
-    <ProtectedRoute blockWhenUnderReview={Boolean(options.blockWhenUnderReview)}>
+    <ProtectedRoute
+      blockWhenUnderReview={Boolean(options.blockWhenUnderReview)}
+      requiredVertical={options.requiredVertical || null}
+    >
       <VendorPortalLayout theme={theme} toggleTheme={toggleTheme}>
         {element}
       </VendorPortalLayout>
@@ -60,15 +63,15 @@ export function AppRoutes({ theme, toggleTheme }) {
       <Route path="/onboarding/:vendorId/branches" element={wrapProtected(<BranchesPage />, { blockWhenUnderReview: true })} />
       <Route path="/settings/store" element={wrapProtected(<StoreSettingsPage />)} />
       <Route path="/settings/branches" element={wrapProtected(<BranchesPage />)} />
-      <Route path="/catalog" element={wrapProtected(<CatalogPage />)} />
-      <Route path="/inventory" element={wrapProtected(<InventoryPage />)} />
+      <Route path="/catalog" element={wrapProtected(<CatalogPage />, { requiredVertical: 'COMMERCE' })} />
+      <Route path="/inventory" element={wrapProtected(<InventoryPage />, { requiredVertical: 'COMMERCE' })} />
       <Route path="/orders" element={wrapProtected(<OrdersPage />)} />
       <Route path="/finance" element={wrapProtected(<FinancePage />)} />
       <Route path="/coupons" element={wrapProtected(<CouponsPage />)} />
-      <Route path="/food-menu" element={wrapProtected(<FoodMenuPage />)} />
-      <Route path="/services" element={wrapProtected(<ServicesPage />)} />
-      <Route path="/rentals" element={wrapProtected(<RentalsPage />)} />
-      <Route path="/pos" element={wrapProtected(<PosTerminalPage />)} />
+      <Route path="/food-menu" element={wrapProtected(<FoodMenuPage />, { requiredVertical: 'FOOD_BEVERAGE' })} />
+      <Route path="/services" element={wrapProtected(<ServicesPage />, { requiredVertical: 'SERVICE' })} />
+      <Route path="/rentals" element={wrapProtected(<RentalsPage />, { requiredVertical: 'RENTAL' })} />
+      <Route path="/pos" element={wrapProtected(<PosTerminalPage />, { requiredVertical: 'COMMERCE' })} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

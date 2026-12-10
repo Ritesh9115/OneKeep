@@ -181,11 +181,23 @@ class UserRepository {
           ? [] // All branches allowed
           : (vm.branchScopes || []).map(bs => bs.branchId);
 
+        const { normalizeBusinessType } = require('../modules/compliance/business-types');
+        const explicitVerticals = Array.isArray(vm.vendor.verticalCapabilities)
+          ? vm.vendor.verticalCapabilities
+              .filter((vc) => !vc.status || vc.status === 'ACTIVE')
+              .map((vc) => normalizeBusinessType(vc.vertical))
+          : [];
+        const activeVerticals =
+          explicitVerticals.length > 0
+            ? Array.from(new Set(explicitVerticals))
+            : [normalizeBusinessType(vm.vendor.businessType || 'RETAIL')];
+
         vendorScopes.push({
           vendorId: vm.vendorId,
           vendorCode: vm.vendor.slug,
           vendorName: vm.vendor.tradeName,
           businessType: vm.vendor.businessType || 'RETAIL',
+          activeVerticals,
           vendorStatus: vm.vendor.status,
           verificationStatus: vm.vendor.verificationStatus,
           isVerified: Boolean(vm.vendor.isVerified),
@@ -646,7 +658,14 @@ class UserRepository {
           status: 'ACTIVE',
         },
         include: {
-          vendor: true,
+          vendor: {
+            include: {
+              verticalCapabilities: {
+                where: { status: 'ACTIVE' },
+                select: { vertical: true, status: true },
+              },
+            },
+          },
           vendorRole: {
             include: {
               permissions: {

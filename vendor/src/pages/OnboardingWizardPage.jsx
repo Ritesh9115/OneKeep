@@ -96,6 +96,7 @@ export function OnboardingWizardPage() {
     const pendingRegistration = !vendorId ? readPendingVendorRegistrationDraft() : null;
     const merged = {
       businessType: 'RETAIL',
+      selectedVerticals: ['RETAIL'],
       legalName: '',
       tradeName: '',
       slug: '',
@@ -119,6 +120,9 @@ export function OnboardingWizardPage() {
       ...(pendingRegistration || {}),
       ...(savedDraft || {}),
     };
+    if (!Array.isArray(merged.selectedVerticals) || merged.selectedVerticals.length === 0) {
+      merged.selectedVerticals = [merged.businessType || 'RETAIL'];
+    }
     if (!merged.slug && merged.tradeName) {
       merged.slug = slugify(merged.tradeName);
     }
@@ -313,6 +317,9 @@ export function OnboardingWizardPage() {
             tradeName: form.tradeName.trim(),
             slug: slugify(form.slug),
             businessType: form.businessType,
+            enabledVerticals: Array.isArray(form.selectedVerticals) && form.selectedVerticals.length > 0
+              ? form.selectedVerticals
+              : [form.businessType],
             taxIdentifier: form.taxIdentifier?.trim() || undefined,
             description: form.description?.trim() || undefined,
             primaryContactName: form.primaryContactName.trim(),
@@ -533,34 +540,59 @@ export function OnboardingWizardPage() {
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-5">
         {step === 1 && (
           <div className="space-y-4">
-            <h2 className="font-display font-bold text-lg">1. Select Your Primary Business Type</h2>
+            <h2 className="font-display font-bold text-lg">1. Select What You Sell or Provide</h2>
             <p className="text-xs text-[var(--text-muted)]">
-              This determines the compliance documents required for your store verification.
+              Tick one or more verticals you operate. Only the tabs you select here will be unlocked in your Vendor Hub after verification.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {CANONICAL_BUSINESS_TYPES.map((type) => {
-                const selected = form.businessType === type.code;
+                const selectedList = Array.isArray(form.selectedVerticals) && form.selectedVerticals.length > 0
+                  ? form.selectedVerticals
+                  : [form.businessType];
+                const selected = selectedList.includes(type.code);
+                const toggleVertical = () => {
+                  const next = selected
+                    ? selectedList.filter((c) => c !== type.code)
+                    : [...selectedList, type.code];
+                  if (next.length === 0) return; // Require at least one vertical
+                  setForm((prev) => ({
+                    ...prev,
+                    selectedVerticals: next,
+                    businessType: next[0],
+                  }));
+                };
                 return (
                   <button
                     key={type.code}
                     type="button"
                     disabled={isIdentityLocked}
-                    onClick={() => updateField('businessType', type.code)}
+                    aria-pressed={selected}
+                    onClick={toggleVertical}
                     className={`text-left p-4 rounded-2xl border transition-all disabled:opacity-60 ${
                       selected
                         ? 'border-[#FF5722] bg-[#FF5722]/10 ring-2 ring-[#FF5722]/25'
                         : 'border-[var(--border-line)] bg-[var(--bg-secondary)]/40 hover:border-[#FF5722]/50'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-display font-bold text-sm">{type.label}</span>
-                      {selected && <CheckCircle2 className="w-4 h-4 text-[#FF5722]" />}
+                      <span className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                        selected ? 'bg-[#FF5722] border-[#FF5722] text-white' : 'border-[var(--border-line)]'
+                      }`}>
+                        {selected && <CheckCircle2 className="w-3.5 h-3.5" />}
+                      </span>
                     </div>
                     <p className="mt-1 text-xs text-[var(--text-muted)]">{type.description}</p>
                   </button>
                 );
               })}
             </div>
+            <p className="text-[11px] font-semibold text-[var(--text-muted)]">
+              Selected verticals ({(form.selectedVerticals || [form.businessType]).length}):{' '}
+              <span className="text-[var(--text-main)]">
+                {(form.selectedVerticals || [form.businessType]).map((c) => getBusinessTypeMeta(c).label).join(', ')}
+              </span>
+            </p>
             {!CANONICAL_BUSINESS_TYPES.some((t) => t.code === form.businessType) && (
               <div className="p-3 rounded-xl bg-[var(--bg-secondary)] text-xs">
                 Preserved vertical: <strong>{businessMeta.label}</strong> ({form.businessType})

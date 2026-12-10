@@ -52,7 +52,7 @@ describe('Vendor Onboarding, KYC & Branch Management', () => {
       </QueryClientProvider>
     );
 
-    expect(screen.getByText('1. Select Your Primary Business Type')).toBeInTheDocument();
+    expect(screen.getByText('1. Select What You Sell or Provide')).toBeInTheDocument();
     expect(screen.getByText('Food & Beverage')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Food & Beverage'));
 
