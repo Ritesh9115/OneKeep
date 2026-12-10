@@ -721,7 +721,18 @@ class AuthController {
         ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
         userAgent: req.headers['user-agent'] || null,
       });
-      return sendSuccess(res, result, 200, { message: 'Employee authenticated successfully' });
+
+      const { refreshToken, ...safeResult } = result || {};
+      if (refreshToken && safeResult?.session?.id && safeResult?.user?.id) {
+        setRefreshCookie(req, res, {
+          sessionId: safeResult.session.id,
+          refreshToken,
+          userId: safeResult.user.id,
+          expiresAt: safeResult.session.expiresAt,
+        });
+      }
+
+      return sendSuccess(res, safeResult, 200, { message: 'Employee authenticated successfully' });
     } catch (err) {
       return next(err);
     }

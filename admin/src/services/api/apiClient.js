@@ -42,11 +42,19 @@ export async function refreshAccessToken() {
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      clearAccessToken();
-      throw new ApiError(payload?.message || 'Admin session expired.', {
-        status: response.status,
-        code: payload?.code || 'SESSION_EXPIRED',
-      });
+      const isTransient = response.status === 409 || response.status === 502 || response.status === 503 || response.status === 504;
+      if (!isTransient) {
+        clearAccessToken();
+      }
+      throw new ApiError(
+        isTransient
+          ? payload?.message || 'Admin backend is temporarily busy or waking up. Please retry.'
+          : payload?.message || 'Admin session expired.',
+        {
+          status: response.status,
+          code: isTransient ? 'SERVICE_UNAVAILABLE' : payload?.code || 'SESSION_EXPIRED',
+        }
+      );
     }
     const data = payload?.data || payload;
     if (data?.token) setAccessToken(data.token);

@@ -82,13 +82,13 @@ export const authService = {
     return data;
   },
 
-  async bootstrapSession(accessToken, { deviceType = 'WEB' } = {}) {
+  async bootstrapSession(accessToken, { deviceType = 'WEB', refreshToken = null } = {}) {
     if (accessToken) {
       setAccessToken(accessToken);
     }
     const res = await apiRequest('/auth/session/bootstrap', {
       method: 'POST',
-      body: { deviceType, portal: 'VENDOR' },
+      body: { deviceType, portal: 'VENDOR', ...(refreshToken ? { refreshToken } : {}) },
       tokenOverride: accessToken || undefined,
       skipAuthRefresh: true,
       omitVendorScope: true,
@@ -156,11 +156,12 @@ export const authService = {
       throw error;
     }
     const accessToken = data?.session?.access_token;
+    const refreshToken = data?.session?.refresh_token || null;
     if (!accessToken) {
       throw new Error('No access token received from OAuth callback');
     }
     setAccessToken(accessToken);
-    return this.bootstrapSession(accessToken);
+    return this.bootstrapSession(accessToken, { refreshToken });
   },
 
   async verifyEmailConfirmationToken({ tokenHash, type = 'signup' }) {

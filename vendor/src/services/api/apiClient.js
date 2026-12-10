@@ -170,7 +170,12 @@ export async function apiRequest(path, options = {}) {
         response = await doFetch();
       }
     } catch (refreshErr) {
-      if (authFailureHandler) {
+      const isDefinitiveAuthError =
+        refreshErr?.status === 401 ||
+        refreshErr?.status === 403 ||
+        refreshErr?.code === 'SESSION_EXPIRED' ||
+        refreshErr?.code === 'SESSION_REVOKED';
+      if (isDefinitiveAuthError && authFailureHandler) {
         authFailureHandler(refreshErr);
       }
       throw refreshErr;

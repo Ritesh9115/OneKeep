@@ -1105,6 +1105,18 @@ class AuthService {
           if (recoveryRec?.newRefreshToken && recoveryRec?.newAccessToken) {
             newAccessToken = recoveryRec.newAccessToken;
             newRefreshToken = recoveryRec.newRefreshToken;
+          } else if (String(refreshToken).startsWith('wynkie_emp_rt:')) {
+            // WYNKIE-issued employee refresh token (Employee ID + OTP login)
+            const empUser = lockedSession.userId
+              ? await this.userRepo.findUserById(lockedSession.userId).catch(() => null)
+              : null;
+            newAccessToken = createTestToken({
+              sub: userId,
+              email: empUser?.email || null,
+              sessionId: lockedSession.providerSessionId || sessionId,
+              userMetadata: { display_name: empUser?.displayName || 'WYNKIE Employee' },
+            });
+            newRefreshToken = `wynkie_emp_rt:${crypto.randomBytes(32).toString('hex')}`;
           } else {
             let refreshResult;
             try {
@@ -2066,6 +2078,7 @@ class AuthService {
     return {
       success: true,
       token,
+      refreshToken: employeeRefreshToken,
       user: userProfile,
       session: {
         id: session.id,
@@ -3015,6 +3028,7 @@ class AuthService {
     }
 
     const providerSessionId = crypto.randomUUID();
+    const employeeRefreshToken = `wynkie_emp_rt:${crypto.randomBytes(32).toString('hex')}`;
     const token = createTestToken({
       sub: emp.user.id,
       email: emp.privateEmail,
@@ -3025,6 +3039,7 @@ class AuthService {
     const session = await this.sessionService.findOrCreateByProviderSession({
       userId: emp.user.id,
       providerSessionId,
+      refreshTokenHash: this._hashRefreshToken(employeeRefreshToken),
       deviceType,
       deviceLabel,
       userAgent,
@@ -3054,6 +3069,7 @@ class AuthService {
     return {
       success: true,
       token,
+      refreshToken: employeeRefreshToken,
       user: userProfile,
       session: {
         id: session.id,
