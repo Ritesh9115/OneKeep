@@ -91,11 +91,13 @@ function verifyTotpCode(secretBase32, code, { windowSteps = 1, nowMs = Date.now(
 function resolveTotpEncryptionKey() {
   const seed =
     process.env.MFA_TOTP_ENCRYPTION_KEY ||
+    process.env.SESSION_COOKIE_SECRET ||
     process.env.COOKIE_SECRET ||
+    process.env.FIRST_PARTY_JWT_SECRET ||
     process.env.JWT_SECRET ||
     process.env.SUPABASE_JWT_SECRET;
   if (!seed && process.env.NODE_ENV === 'production') {
-    throw new Error('Configuration error: MFA_TOTP_ENCRYPTION_KEY or COOKIE_SECRET is required in production.');
+    throw new Error('Configuration error: MFA_TOTP_ENCRYPTION_KEY, SESSION_COOKIE_SECRET, or SUPABASE_JWT_SECRET is required in production.');
   }
   return crypto.createHash('sha256').update(`wynkie-admin-totp:${seed || 'dev-fallback-totp-key'}`).digest();
 }

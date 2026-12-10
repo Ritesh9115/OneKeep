@@ -230,6 +230,12 @@ export function KycQueuePage() {
 
           <div className="flex items-center gap-2">
             <Link
+              to="/core/dashboard"
+              className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:text-[#FF5722]"
+            >
+              ← Dashboard
+            </Link>
+            <Link
               to="/governance"
               className="px-3 py-1.5 rounded-xl bg-[#FF5722]/10 text-[#FF5722] border border-[#FF5722]/30 text-xs font-bold"
             >

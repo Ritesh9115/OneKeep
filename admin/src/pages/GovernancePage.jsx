@@ -108,6 +108,12 @@ export function GovernancePage() {
           </div>
           <div className="flex items-center gap-2">
             <Link
+              to="/core/dashboard"
+              className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-semibold hover:text-[#FF5722]"
+            >
+              ← Back to Dashboard
+            </Link>
+            <Link
               to="/kyc"
               className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] text-xs font-semibold"
             >

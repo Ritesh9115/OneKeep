@@ -34,12 +34,20 @@ export async function refreshAccessToken() {
   if (refreshInFlight) return refreshInFlight;
 
   refreshInFlight = (async () => {
-    const response = await fetch(buildApiUrl('/auth/refresh'), {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({}),
-    });
+    let response;
+    try {
+      response = await fetch(buildApiUrl('/auth/refresh'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({}),
+      });
+    } catch {
+      throw new ApiError('Unable to reach WYNKIE Admin server while refreshing session. Please retry.', {
+        status: 503,
+        code: 'SERVICE_UNAVAILABLE',
+      });
+    }
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const isTransient = response.status === 409 || response.status === 502 || response.status === 503 || response.status === 504;
@@ -79,16 +87,41 @@ export async function apiRequest(path, options = {}) {
     requestHeaders.Authorization = `Bearer ${inMemoryAccessToken}`;
   }
 
-  const doFetch = () =>
-    fetch(buildApiUrl(path), {
-      method,
-      headers: requestHeaders,
-      body: serializedBody,
-      credentials: 'include',
-      signal,
-    });
+  const doFetch = async () => {
+    try {
+      return await fetch(buildApiUrl(path), {
+        method,
+        headers: requestHeaders,
+        body: serializedBody,
+        credentials: 'include',
+        signal,
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      throw new ApiError(
+        'Unable to reach WYNKIE Admin server. If an update is deploying, please wait a few seconds and click Retry.',
+        { status: 503, code: 'SERVICE_UNAVAILABLE' }
+      );
+    }
+  };
 
-  let response = await doFetch();
+  let response;
+  try {
+    response = await doFetch();
+  } catch (err) {
+    if (String(method).toUpperCase() === 'GET' && err?.status === 503) {
+      await new Promise((r) => setTimeout(r, 900));
+      response = await doFetch();
+    } else {
+      throw err;
+    }
+  }
+
+  if (String(method).toUpperCase() === 'GET' && [502, 503, 504].includes(response.status)) {
+    await new Promise((r) => setTimeout(r, 900));
+    response = await doFetch();
+  }
+
   if (response.status === 401 && !skipAuthRefresh && !path.includes('/auth/refresh') && !path.includes('/auth/login')) {
     const refreshed = await refreshAccessToken();
     if (refreshed?.token) {

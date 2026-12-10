@@ -126,7 +126,10 @@ export function AdminMfaModal({ open, onClose }) {
           <form onSubmit={handleVerify} className="space-y-3">
             {enrollData?.secretBase32 && (
               <div className="p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] space-y-2 text-xs">
-                <p className="font-bold">Add this key in Google Authenticator / Authy / 1Password:</p>
+                <p className="font-bold">Add this key in Google Authenticator / Microsoft Authenticator / Authy:</p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Open Authenticator app → Tap <strong>+</strong> → <strong>Enter a setup key</strong> → Paste this key (Time-based), then enter the 6-digit code below.
+                </p>
                 <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[var(--bg-main)] font-mono text-[11px] break-all">
                   <span>{enrollData.secretBase32}</span>
                   <button
