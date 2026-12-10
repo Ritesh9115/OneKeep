@@ -388,10 +388,12 @@ test('Employee ID OTP login enforces anti-enumeration, email privacy, and activa
     districtId: (await repo.createDistrict({ actorUserId: 'root-1', districtCode: 'D1', name: 'D1', state: 'DL', regionId: reg.id })).id,
   });
 
+  const crypto = require('crypto');
+  const expectedChallengeKey = 'e_' + crypto.createHash('sha256').update('caresup@wynkie.in').digest('hex').slice(0, 18);
   const sentIdentifiers = [];
   const fakeUserRepo = {
     verifyOtp: async ({ phoneNumber, plaintextOtp }) => ({
-      verified: phoneNumber === 'caresup@wynkie.in' && plaintextOtp === '123456',
+      verified: phoneNumber === expectedChallengeKey && plaintextOtp === '123456',
     }),
     findUserWithRolesAndPermissions: async (userId) => ({
       user: ctx.users.get(userId),

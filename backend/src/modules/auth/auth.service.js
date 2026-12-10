@@ -2988,8 +2988,10 @@ class AuthService {
       await failLogin('NON_ADMIN_WORKFORCE_ROLE');
     }
 
+    const normalizedEmail = String(emp.privateEmail).trim().toLowerCase();
+    const challengeKey = 'e_' + crypto.createHash('sha256').update(normalizedEmail).digest('hex').slice(0, 18);
     const verifyResult = await this.userRepo.verifyOtp({
-      phoneNumber: emp.privateEmail.toLowerCase(),
+      phoneNumber: challengeKey,
       plaintextOtp: String(otp).trim(),
       purpose: 'EMPLOYEE_LOGIN',
     });
