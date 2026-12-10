@@ -92,8 +92,8 @@ export function AdminRoutes({ theme, toggleTheme }) {
       <Route path="/workforce/audit" element={wrap(<WorkforceAuditPage />)} />
 
       {/* Existing Core Admin Governance */}
-      <Route path="/kyc" element={<ProtectedAdminRoute><KycQueuePage /></ProtectedAdminRoute>} />
-      <Route path="/governance" element={<ProtectedAdminRoute><GovernancePage /></ProtectedAdminRoute>} />
+      <Route path="/kyc" element={wrap(<KycQueuePage />)} />
+      <Route path="/governance" element={wrap(<GovernancePage />)} />
 
       <Route path="*" element={<ProtectedAdminRoute><DefaultWorkspaceRedirect /></ProtectedAdminRoute>} />
     </Routes>

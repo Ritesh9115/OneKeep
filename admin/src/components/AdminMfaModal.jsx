@@ -13,15 +13,24 @@ export function AdminMfaModal({ open, onClose }) {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
+  const [statusLoading, setStatusLoading] = useState(false);
+
+  const loadStatus = () => {
     setError('');
-    setCode('');
-    setEnrollData(null);
+    setStatusLoading(true);
     adminWorkforceService
       .getMfaStatus()
       .then((res) => setStatus(res))
-      .catch((err) => setError(err?.message || 'Unable to check MFA status.'));
+      .catch((err) => setError(err?.message || 'Unable to check MFA status.'))
+      .finally(() => setStatusLoading(false));
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    setCode('');
+    setEnrollData(null);
+    setStatus(null);
+    loadStatus();
   }, [open]);
 
   if (!open) return null;
@@ -92,6 +101,18 @@ export function AdminMfaModal({ open, onClose }) {
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>Your current session is verified at AAL2 assurance.</span>
           </div>
+        ) : statusLoading && !status ? (
+          <div className="p-3.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs text-[var(--text-muted)]">
+            Checking authenticator status...
+          </div>
+        ) : !status && !enrollData ? (
+          <button
+            type="button"
+            onClick={loadStatus}
+            className="w-full py-2.5 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold"
+          >
+            Retry MFA Status Check
+          </button>
         ) : needsEnroll ? (
           <button
             type="button"

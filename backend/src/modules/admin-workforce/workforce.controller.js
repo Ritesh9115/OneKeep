@@ -26,6 +26,9 @@ class AdminWorkforceController {
     this.approveHiringRequest = this.approveHiringRequest.bind(this);
     this.rejectHiringRequest = this.rejectHiringRequest.bind(this);
     this.listAuditLogs = this.listAuditLogs.bind(this);
+    this.getMfaStatus = this.getMfaStatus.bind(this);
+    this.enrollTotpMfa = this.enrollTotpMfa.bind(this);
+    this.verifyTotpMfa = this.verifyTotpMfa.bind(this);
   }
 
   async getMyWorkspace(req, res, next) {
