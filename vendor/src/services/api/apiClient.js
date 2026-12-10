@@ -73,7 +73,8 @@ export async function refreshAccessToken() {
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const isTransientStatus = response.status === 502 || response.status === 503 || response.status === 504;
+      const isTransientStatus =
+        response.status === 409 || response.status === 502 || response.status === 503 || response.status === 504;
       if (!isTransientStatus) {
         clearAccessToken();
       }

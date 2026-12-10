@@ -30,7 +30,9 @@ class MediaController {
   async confirmUpload(req, res, next) {
     try {
       const { assetId } = req.params;
-      const isCoreAdmin = (req.user?.roles || []).some((r) => r.roleCode === 'CORE_ADMIN');
+      const isCoreAdmin =
+        Boolean(req.auth?.isCoreAdmin) ||
+        (req.user?.roles || []).some((r) => r === 'CORE_ADMIN' || r?.roleCode === 'CORE_ADMIN');
       const asset = await this.mediaService.confirmUpload(assetId, {
         ...req.body,
         requestingVendorId: req.vendorId || null,

@@ -26,7 +26,7 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
     if (!token) return;
     setSessionsLoading(true);
     try {
-      const baseUrl = import.meta.env?.VITE_API_URL || 'http://localhost:3000/api/v1';
+      const baseUrl = (import.meta.env?.VITE_API_URL || '/api/v1').replace(/\/+$/, '');
       const res = await fetch(`${baseUrl}/auth/sessions`, {
         headers: { Authorization: `Bearer ${token}`, 'X-Wynkie-Portal': 'DELIVERY' },
         credentials: 'include',
@@ -50,7 +50,7 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
     const token = typeof window !== 'undefined' ? window.localStorage?.getItem('wynkie_delivery_token') : null;
     if (!token) return;
     try {
-      const baseUrl = import.meta.env?.VITE_API_URL || 'http://localhost:3000/api/v1';
+      const baseUrl = (import.meta.env?.VITE_API_URL || '/api/v1').replace(/\/+$/, '');
       await fetch(`${baseUrl}/auth/sessions/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}`, 'X-Wynkie-Portal': 'DELIVERY' },

@@ -177,11 +177,12 @@ export const authService = {
       throw error;
     }
     const accessToken = data?.session?.access_token;
+    const refreshToken = data?.session?.refresh_token || null;
     if (!accessToken) {
       throw new Error('Email verified. Please sign in to continue.');
     }
     setAccessToken(accessToken);
-    return this.bootstrapSession(accessToken);
+    return this.bootstrapSession(accessToken, { refreshToken });
   },
 
   async logout() {
