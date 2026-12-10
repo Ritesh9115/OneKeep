@@ -991,7 +991,8 @@ export const MessagesPage = () => {
       )}
 
       {/* Main Card Container */}
-      <div className="max-w-5xl mx-auto h-[calc(100vh-100px)] sm:h-[calc(100vh-140px)] min-h-[500px] flex flex-col bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-sm">
+      <div className="w-full max-w-5xl mx-auto px-2 sm:px-4 pt-2 sm:pt-4">
+      <div className="w-full h-[calc(100dvh-168px)] md:h-[calc(100dvh-120px)] min-h-[400px] flex flex-col bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl overflow-hidden shadow-sm">
         {!isAuthenticated ? (
           <div className="m-auto p-8 text-center space-y-4 max-w-sm">
             <div className="w-16 h-16 rounded-full bg-[var(--brand-glow)] text-[var(--brand-primary)] flex items-center justify-center mx-auto">
@@ -1729,6 +1730,7 @@ export const MessagesPage = () => {
             </div>
           </div>
         )}
+      </div>
       </div>
     </div>
   );

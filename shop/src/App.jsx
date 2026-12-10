@@ -11,6 +11,7 @@ import { ProfileModal } from './features/profile/components/ProfileModal';
 
 // Navigation Components
 import { SidebarNav } from './components/navigation/SidebarNav';
+import { MobileTopBar } from './components/navigation/MobileTopBar';
 import { MobileBottomNav } from './components/navigation/MobileBottomNav';
 import { CartDrawer } from './components/cart/CartDrawer';
 import { AuthModal } from './features/auth/AuthModal';
@@ -53,18 +54,21 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 function AppLayout() {
   const location = useLocation();
-  // Determine if on full-bleed Reels view or standalone Auth view
+  // Determine if on full-bleed Reels view, Profile view, Home view, or standalone Auth view
   const isReelsView = location.pathname.startsWith('/reels') || location.pathname.startsWith('/wynks');
+  const isHomeView = location.pathname === '/' || location.pathname === '/home';
+  const isProfileView = location.pathname.startsWith('/profile') || location.pathname.startsWith('/u/');
   const isAuthView = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/callback', '/setup-password'].some((p) =>
     location.pathname.startsWith(p)
   );
+  const showSharedMobileTopBar = !isAuthView && !isReelsView && !isProfileView && !isHomeView;
 
   useLenis(!isReelsView && !isAuthView);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors">
+    <div className="flex min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors overflow-x-hidden">
       {/* 1. Desktop Persistent Vertical Navigation Sidebar (Hidden on standalone Auth pages) */}
       {!isAuthView && (
         <SidebarNav
@@ -79,7 +83,13 @@ function AppLayout() {
           isAuthView ? 'md:pl-0 pb-0' : isReelsView ? 'md:pl-20 pb-0' : 'md:pl-20 pb-24 md:pb-0'
         }`}
       >
-        <main className="flex-1 w-full">
+        {showSharedMobileTopBar && (
+          <MobileTopBar
+            onOpenCreate={() => setIsCreateModalOpen(true)}
+            onOpenNotifications={() => setIsNotificationOpen(true)}
+          />
+        )}
+        <main className="flex-1 w-full min-w-0">
           <React.Suspense
             fallback={
               <div className="min-safe-h flex items-center justify-center py-24">

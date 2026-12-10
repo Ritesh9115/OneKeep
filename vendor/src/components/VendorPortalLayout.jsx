@@ -102,7 +102,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
           onChange={(e) => {
             if (e.target.value) selectVendor(e.target.value);
           }}
-          className="text-xs font-bold px-3 py-1.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40 cursor-pointer max-w-[180px]"
+          className="text-xs font-bold px-3 py-1.5 pr-7 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40 cursor-pointer w-full md:max-w-[180px] min-w-0 truncate"
         >
           {verifiedVendorScopes.length > 1 && !activeVendorId && (
             <option value="">Select Store...</option>
@@ -132,7 +132,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
             if (e.target.value) selectBranch(e.target.value);
           }}
           disabled={availableBranches.length === 0}
-          className="text-xs font-semibold px-3 py-1.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40 cursor-pointer max-w-[200px] disabled:opacity-50"
+          className="text-xs font-semibold px-3 py-1.5 pr-7 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40 cursor-pointer w-full md:max-w-[200px] min-w-0 truncate disabled:opacity-50"
         >
           {activeVendorScope.isAllBranches !== false && availableBranches.length > 1 && (
             <option value="ALL">All Branches ({availableBranches.length})</option>
@@ -149,7 +149,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-main)]">
+    <div className="min-h-screen flex flex-col bg-[var(--bg-main)] text-[var(--text-main)] overflow-x-hidden">
       {/* Top Header */}
       <header className="sticky top-0 z-40 w-full bg-[var(--bg-card)]/90 backdrop-blur-md border-b border-[var(--border-line)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -236,9 +236,9 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
 
         {/* Mobile Store & Branch Switcher Strip */}
         {(verifiedVendorScopes.length > 0 || activeVendorScope) && (
-          <div className="md:hidden px-4 pb-2.5 flex items-center gap-2 overflow-x-auto">
-            {renderStoreSwitcher()}
-            {renderBranchSwitcher('mobile')}
+          <div className="md:hidden px-4 pb-2.5 grid grid-cols-2 gap-2">
+            <div className="min-w-0">{renderStoreSwitcher()}</div>
+            <div className="min-w-0">{renderBranchSwitcher('mobile')}</div>
           </div>
         )}
       </header>

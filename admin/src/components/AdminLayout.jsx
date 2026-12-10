@@ -194,7 +194,7 @@ export function AdminLayout({ children, theme, toggleTheme }) {
   );
 
   return (
-    <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex flex-col">
+    <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex flex-col overflow-x-hidden">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-[var(--bg-card)]/90 backdrop-blur-md border-b border-[var(--border-line)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">

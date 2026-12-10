@@ -284,23 +284,23 @@ export function InventoryPage() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display font-bold text-xl sm:text-2xl flex items-center gap-2">
-            <Boxes className="w-5 h-5 text-[#FF5722]" />
-            <span>Multi-Branch Inventory Workbench</span>
+      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 overflow-hidden">
+        <div className="min-w-0">
+          <h1 className="font-display font-bold text-lg sm:text-2xl flex items-center gap-2">
+            <Boxes className="w-5 h-5 text-[#FF5722] shrink-0" />
+            <span className="truncate">Multi-Branch Inventory Workbench</span>
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             Sellable stock = On-Hand − Reserved (5-min checkout TTL) − Transfer-Reserved − Damaged.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full lg:w-auto min-w-0">
           <select
             value={effectiveBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
             aria-label="Select inventory branch"
-            className="px-3.5 py-2 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold"
+            className="w-full lg:max-w-xs min-w-0 px-3.5 py-2 pr-8 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold truncate"
           >
             {availableBranches.map((b) => (
               <option key={b.id} value={b.id}>
@@ -312,7 +312,7 @@ export function InventoryPage() {
       </div>
 
       {/* Sub-navigation tabs */}
-      <div className="flex flex-wrap gap-1.5 p-1 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] w-fit">
+      <div className="flex flex-wrap gap-1.5 p-1 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] w-full sm:w-fit overflow-x-auto">
         {[
           { id: 'STOCK', label: `Branch Stock (${stockItems.length})`, icon: Boxes },
           { id: 'MOVEMENTS', label: 'Movement Ledger', icon: History },

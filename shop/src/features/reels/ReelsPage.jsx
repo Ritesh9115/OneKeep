@@ -1180,6 +1180,7 @@ export const ReelsPage = () => {
                     src={shouldAttachVideoSrc ? reel.videoUrl : undefined}
                     poster={reel.posterUrl || undefined}
                     preload={videoPreloadMode}
+                    autoPlay={isActiveSlide && !isVideoPaused}
                     loop
                     playsInline
                     muted={isMuted}
@@ -1188,6 +1189,13 @@ export const ReelsPage = () => {
                       if (isActiveSlide && !isVideoPaused) {
                         const vid = videoRefs.current[index];
                         vid?.play?.()?.catch?.(() => {});
+                      }
+                    }}
+                    onCanPlay={() => {
+                      setVideoReadyMap((prev) => ({ ...prev, [reel.id]: true }));
+                      if (isActiveSlide && !isVideoPaused) {
+                        const vid = videoRefs.current[index];
+                        if (vid && vid.paused) vid.play?.()?.catch?.(() => {});
                       }
                     }}
                     onError={() => {

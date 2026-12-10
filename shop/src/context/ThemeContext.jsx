@@ -76,7 +76,10 @@ export function ThemeProvider({ children }) {
     setThemePreference(theme === 'light' ? 'dark' : 'light');
   };
 
-  // Optional Shake-to-Switch Theme (Phase 5.1)
+  const themeRef = React.useRef(theme);
+  themeRef.current = theme;
+
+  // Optional 4-Shake-to-Switch Theme (persistent ON until user disables)
   useEffect(() => {
     if (!shakeToSwitchTheme || typeof window === 'undefined') return;
 
@@ -84,18 +87,24 @@ export function ThemeProvider({ children }) {
     let lastY = null;
     let lastZ = null;
     let lastUpdate = 0;
-    let lastShakeTime = 0;
-    const SHAKE_THRESHOLD = 15;
-    const COOLDOWN_MS = 1500;
+    let lastShakePeak = 0;
+    let lastToggleTime = 0;
+    let shakeCount = 0;
+    let firstShakeTime = 0;
+    const SHAKE_THRESHOLD = 14;
+    const REQUIRED_SHAKES = 4;
+    const SHAKE_WINDOW_MS = 3000;
+    const MIN_SHAKE_GAP_MS = 180;
+    const TOGGLE_COOLDOWN_MS = 1500;
 
     const handleMotion = (event) => {
-      const current = event.accelerationIncludingGravity;
-      if (!current) return;
+      const current = event.accelerationIncludingGravity || event.acceleration;
+      if (!current || current.x == null || current.y == null || current.z == null) return;
 
       const now = Date.now();
-      if (now - lastUpdate < 100) return;
+      if (now - lastUpdate < 60) return;
 
-      const diffTime = now - lastUpdate;
+      const diffTime = Math.max(1, now - lastUpdate);
       lastUpdate = now;
 
       if (lastX !== null && lastY !== null && lastZ !== null) {
@@ -104,9 +113,25 @@ export function ThemeProvider({ children }) {
         const deltaZ = Math.abs(current.z - lastZ);
         const speed = ((deltaX + deltaY + deltaZ) / diffTime) * 1000;
 
-        if (speed > SHAKE_THRESHOLD && now - lastShakeTime > COOLDOWN_MS) {
-          lastShakeTime = now;
-          toggleTheme();
+        if (
+          speed > SHAKE_THRESHOLD &&
+          now - lastShakePeak > MIN_SHAKE_GAP_MS &&
+          now - lastToggleTime > TOGGLE_COOLDOWN_MS
+        ) {
+          lastShakePeak = now;
+          if (shakeCount === 0 || now - firstShakeTime > SHAKE_WINDOW_MS) {
+            firstShakeTime = now;
+            shakeCount = 1;
+          } else {
+            shakeCount += 1;
+          }
+
+          if (shakeCount >= REQUIRED_SHAKES) {
+            shakeCount = 0;
+            firstShakeTime = 0;
+            lastToggleTime = now;
+            setThemePreference(themeRef.current === 'light' ? 'dark' : 'light');
+          }
         }
       }
 
@@ -117,7 +142,7 @@ export function ThemeProvider({ children }) {
 
     window.addEventListener('devicemotion', handleMotion, false);
     return () => window.removeEventListener('devicemotion', handleMotion, false);
-  }, [shakeToSwitchTheme, theme]);
+  }, [shakeToSwitchTheme]);
 
   useEffect(() => {
     applyTheme(theme);
