@@ -22,6 +22,11 @@ import {
   LogOut,
   Bell,
   Search,
+  BarChart3,
+  Wallet,
+  Truck,
+  Award,
+  Sliders,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { useAdminAuth } from '../context/AdminAuthContext';
@@ -32,6 +37,7 @@ export function AdminLayout({ children, theme, toggleTheme }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState({
     overview: true,
+    intelligence: true,
     operations: true,
     workforce: true,
     geography: true,
@@ -60,6 +66,17 @@ export function AdminLayout({ children, theme, toggleTheme }) {
       title: 'Workspace',
       items: [
         { to: workspaceRoute || '/core/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      ],
+    },
+    {
+      key: 'intelligence',
+      title: 'Intelligence & Control',
+      items: [
+        { to: '/intelligence/analytics', label: 'Analytics & BI', icon: BarChart3 },
+        ...(isAdminHierarchy ? [{ to: '/intelligence/finance', label: 'Finance & Payouts', icon: Wallet }] : []),
+        ...(isAdminHierarchy ? [{ to: '/intelligence/delivery', label: 'Delivery Ops', icon: Truck }] : []),
+        ...(canManageWorkforce ? [{ to: '/intelligence/performance', label: 'Workforce KPIs', icon: Award }] : []),
+        ...(isAdminHierarchy ? [{ to: '/intelligence/control', label: 'Control Center', icon: Sliders }] : []),
       ],
     },
     {

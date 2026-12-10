@@ -121,6 +121,12 @@ const USER_RELATION_MATRIX = {
     'supportTicketNote.authorUserId',
     'supportTicketHistory.actorUserId',
     'orderDisputeCase.resolvedByUserId',
+    'commissionPolicy.createdByUserId',
+    'commissionPolicy.approvedByUserId',
+    'categoryProposal.proposedByUserId',
+    'categoryProposal.reviewedByUserId',
+    'platformConfigPolicy.createdByUserId',
+    'platformConfigPolicy.approvedByUserId',
   ],
 };
 

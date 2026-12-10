@@ -222,21 +222,29 @@ class AdminOperationsRepository {
     }
 
     if (this.prisma.orderDisputeCase?.count) {
-      const dspWhere = { status: { in: ['OPEN', 'ASSIGNED', 'INVESTIGATING', 'ESCALATED'] } };
-      if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
-        dspWhere.regionId = actorContext.regionId;
-      } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN && actorContext.districtId) {
-        dspWhere.districtId = actorContext.districtId;
+      if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT) {
+        badges.disputesOpen = await this.prisma.orderDisputeCase.count({
+          where: { status: { in: ['OPEN', 'ASSIGNED', 'INVESTIGATING', 'ESCALATED'] }, assignedEmployeeId: actorContext.id },
+        }).catch(() => 0);
+      } else {
+        const dspWhere = { status: { in: ['OPEN', 'ASSIGNED', 'INVESTIGATING', 'ESCALATED'] } };
+        if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+          dspWhere.regionId = actorContext.regionId || '00000000-0000-0000-0000-000000000000';
+        } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+          dspWhere.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
+        }
+        badges.disputesOpen = await this.prisma.orderDisputeCase.count({ where: dspWhere }).catch(() => 0);
       }
-      badges.disputesOpen = await this.prisma.orderDisputeCase.count({ where: dspWhere }).catch(() => 0);
     }
 
     if (this.prisma.supportTicket?.count) {
       const tktWhere = { status: 'ESCALATED' };
-      if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
-        tktWhere.regionId = actorContext.regionId;
-      } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN && actorContext.districtId) {
-        tktWhere.districtId = actorContext.districtId;
+      if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+        tktWhere.regionId = actorContext.regionId || '00000000-0000-0000-0000-000000000000';
+      } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+        tktWhere.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
+      } else if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT) {
+        tktWhere.assignedAgentId = actorContext.id;
       }
       badges.supportEscalated = await this.prisma.supportTicket.count({ where: tktWhere }).catch(() => 0);
     }
@@ -501,41 +509,57 @@ class AdminOperationsRepository {
     if (verified === 'true') where.emailVerifiedAt = { not: null };
     if (verified === 'false') where.emailVerifiedAt = null;
 
+    const andClauses = [];
     if (search && String(search).trim()) {
       const q = String(search).trim();
-      where.OR = [
-        { displayName: { contains: q, mode: 'insensitive' } },
-        { email: { contains: q, mode: 'insensitive' } },
-        { phoneNumber: { contains: q, mode: 'insensitive' } },
-      ];
+      andClauses.push({
+        OR: [
+          { displayName: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+          { phoneNumber: { contains: q, mode: 'insensitive' } },
+        ],
+      });
     }
 
-    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
-      where.OR = [
-        {
-          vendorMemberships: {
-            some: { vendor: { branches: { some: { district: { regionId: actorContext.regionId } } } } },
+    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+      if (!actorContext.regionId) {
+        return { users: [], total: 0 };
+      }
+      andClauses.push({
+        OR: [
+          {
+            vendorMemberships: {
+              some: { vendor: { branches: { some: { district: { regionId: actorContext.regionId } } } } },
+            },
           },
-        },
-        {
-          customerOrders: {
-            some: { vendorOrders: { some: { branch: { district: { regionId: actorContext.regionId } } } } },
+          {
+            customerOrders: {
+              some: { vendorOrders: { some: { branch: { district: { regionId: actorContext.regionId } } } } },
+            },
           },
-        },
-      ];
-    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN && actorContext.districtId) {
-      where.OR = [
-        {
-          vendorMemberships: {
-            some: { vendor: { branches: { some: { district: { id: actorContext.districtId } } } } },
+        ],
+      });
+    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      if (!actorContext.districtId) {
+        return { users: [], total: 0 };
+      }
+      andClauses.push({
+        OR: [
+          {
+            vendorMemberships: {
+              some: { vendor: { branches: { some: { district: { id: actorContext.districtId } } } } },
+            },
           },
-        },
-        {
-          customerOrders: {
-            some: { vendorOrders: { some: { branch: { district: { id: actorContext.districtId } } } } },
+          {
+            customerOrders: {
+              some: { vendorOrders: { some: { branch: { district: { id: actorContext.districtId } } } } },
+            },
           },
-        },
-      ];
+        ],
+      });
+    }
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 25));
@@ -567,6 +591,54 @@ class AdminOperationsRepository {
   }
 
   async getUserDetail(targetUserId, { actorContext }) {
+    if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT) {
+      throw new AppError('Customer Care Agents may only view customer context within assigned tickets.', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN || actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      const scopedMatch = await this.prisma.user.findFirst({
+        where: {
+          id: targetUserId,
+          OR: [
+            {
+              vendorMemberships: {
+                some: {
+                  vendor: {
+                    branches: {
+                      some: {
+                        district: actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN
+                          ? { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000' }
+                          : { id: actorContext.districtId || '00000000-0000-0000-0000-000000000000' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            {
+              customerOrders: {
+                some: {
+                  vendorOrders: {
+                    some: {
+                      branch: {
+                        district: actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN
+                          ? { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000' }
+                          : { id: actorContext.districtId || '00000000-0000-0000-0000-000000000000' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+        select: { id: true },
+      });
+      if (!scopedMatch) {
+        throw new AppError('User is outside your assigned geographic scope.', 403, ErrorCodes.FORBIDDEN);
+      }
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: targetUserId },
       select: {
@@ -660,9 +732,11 @@ class AdminOperationsRepository {
       where.orderNumber = { contains: String(search).trim(), mode: 'insensitive' };
     }
 
-    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
+    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+      if (!actorContext.regionId) return { orders: [], total: 0 };
       where.vendorOrders = { some: { branch: { district: { regionId: actorContext.regionId } } } };
-    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN && actorContext.districtId) {
+    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      if (!actorContext.districtId) return { orders: [], total: 0 };
       where.vendorOrders = { some: { branch: { district: { id: actorContext.districtId } } } };
     }
 
@@ -736,9 +810,11 @@ class AdminOperationsRepository {
     if (status) where.status = String(status).toUpperCase();
     if (priority) where.priority = String(priority).toUpperCase();
 
-    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
+    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+      if (!actorContext.regionId) return { disputes: [], total: 0 };
       where.regionId = actorContext.regionId;
-    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN && actorContext.districtId) {
+    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      if (!actorContext.districtId) return { disputes: [], total: 0 };
       where.districtId = actorContext.districtId;
     }
 
@@ -781,6 +857,28 @@ class AdminOperationsRepository {
       throw new AppError('category and summary are required.', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
+    let resolvedRegionId = actorContext.regionId || null;
+    let resolvedDistrictId = actorContext.districtId || null;
+
+    if ((!resolvedRegionId || !resolvedDistrictId) && customerOrderId && this.prisma.customerOrder?.findUnique) {
+      const order = await this.prisma.customerOrder.findUnique({
+        where: { id: customerOrderId },
+        select: {
+          vendorOrders: {
+            take: 1,
+            select: {
+              branch: { select: { district: { select: { id: true, regionId: true } } } },
+            },
+          },
+        },
+      });
+      const d = order?.vendorOrders?.[0]?.branch?.district;
+      if (d) {
+        resolvedDistrictId = resolvedDistrictId || d.id;
+        resolvedRegionId = resolvedRegionId || d.regionId;
+      }
+    }
+
     const disputeNumber = `DSP-${new Date().toISOString().slice(0, 7).replace('-', '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
     const created = await this.prisma.orderDisputeCase.create({
@@ -791,8 +889,8 @@ class AdminOperationsRepository {
         vendorId,
         customerUserId,
         ticketId,
-        regionId: actorContext.regionId || null,
-        districtId: actorContext.districtId || null,
+        regionId: resolvedRegionId,
+        districtId: resolvedDistrictId,
         category: String(category).toUpperCase(),
         priority: String(priority).toUpperCase(),
         status: 'OPEN',

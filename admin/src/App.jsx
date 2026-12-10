@@ -19,6 +19,11 @@ import { VendorManagementPage } from './pages/VendorManagementPage';
 import { UserManagementPage } from './pages/UserManagementPage';
 import { OrdersDisputesPage } from './pages/OrdersDisputesPage';
 import { CustomerCarePage } from './pages/CustomerCarePage';
+import { AnalyticsIntelligencePage } from './pages/AnalyticsIntelligencePage';
+import { FinanceSettlementsPage } from './pages/FinanceSettlementsPage';
+import { DeliveryOperationsPage } from './pages/DeliveryOperationsPage';
+import { WorkforcePerformancePage } from './pages/WorkforcePerformancePage';
+import { PlatformControlCenterPage } from './pages/PlatformControlCenterPage';
 import { KycQueuePage } from './pages/KycQueuePage';
 import { GovernancePage } from './pages/GovernancePage';
 
@@ -63,6 +68,13 @@ export function AdminRoutes({ theme, toggleTheme }) {
       <Route path="/district/dashboard" element={wrap(<RoleDashboardPage expectedRole="DISTRICT_ADMIN" />)} />
       <Route path="/support/supervisor" element={wrap(<RoleDashboardPage expectedRole="CUSTOMER_CARE_SUPERVISOR" />)} />
       <Route path="/support/agent" element={wrap(<RoleDashboardPage expectedRole="CUSTOMER_CARE_AGENT" />)} />
+
+      {/* Phase 3 Intelligence, Finance, Delivery, Performance & Control Center */}
+      <Route path="/intelligence/analytics" element={wrap(<AnalyticsIntelligencePage />)} />
+      <Route path="/intelligence/finance" element={wrap(<FinanceSettlementsPage />)} />
+      <Route path="/intelligence/delivery" element={wrap(<DeliveryOperationsPage />)} />
+      <Route path="/intelligence/performance" element={wrap(<WorkforcePerformancePage />)} />
+      <Route path="/intelligence/control" element={wrap(<PlatformControlCenterPage />)} />
 
       {/* Phase 2 Business Operations & Customer Care */}
       <Route path="/ops/kyc" element={wrap(<HierarchicalKycPage />)} />

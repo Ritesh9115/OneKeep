@@ -117,6 +117,12 @@ model User {
   supportTicketHistoryActed    SupportTicketHistory[]       @relation("SupportTicketHistoryActor")
   customerDisputeCases         OrderDisputeCase[]           @relation("CustomerDisputeCases")
   resolvedDisputeCases         OrderDisputeCase[]           @relation("ResolvedDisputeCases")
+  commissionPoliciesCreated    CommissionPolicy[]           @relation("CommissionPolicyCreatedBy")
+  commissionPoliciesApproved   CommissionPolicy[]           @relation("CommissionPolicyApprovedBy")
+  categoryProposalsCreated     CategoryProposal[]           @relation("CategoryProposalProposedBy")
+  categoryProposalsReviewed    CategoryProposal[]           @relation("CategoryProposalReviewedBy")
+  platformConfigsCreated       PlatformConfigPolicy[]       @relation("PlatformConfigCreatedBy")
+  platformConfigsApproved      PlatformConfigPolicy[]       @relation("PlatformConfigApprovedBy")
 
   @@index([isActive])
   @@index([isSuspended])
@@ -431,6 +437,9 @@ model PlatformDistrict {
   hiringRequests      HiringRequest[]
   supportTickets      SupportTicket[]
   disputeCases        OrderDisputeCase[]
+  commissionPolicies  CommissionPolicy[]
+  categoryProposals   CategoryProposal[]
+  platformConfigs     PlatformConfigPolicy[]
 
   @@index([state])
   @@index([regionId])
@@ -526,6 +535,7 @@ model Vendor {
   verticalCapabilities VendorVerticalCapability[]
   supportTickets       SupportTicket[]            @relation("VendorSupportTickets")
   disputeCases         OrderDisputeCase[]         @relation("VendorDisputeCases")
+  commissionPolicies   CommissionPolicy[]
 
   @@index([status])
   @@index([businessType])
@@ -784,6 +794,7 @@ model Category {
 
   // Part 4 Relations
   trendingSnapshots DiscoveryTrendingSnapshot[]
+  categoryProposals CategoryProposal[]          @relation("CategoryProposalParent")
 
   @@index([parentId, displayOrder])
   @@index([depth])
@@ -4295,6 +4306,9 @@ model PlatformRegion {
   hiringRequests      HiringRequest[]
   supportTickets      SupportTicket[]
   disputeCases        OrderDisputeCase[]
+  commissionPolicies  CommissionPolicy[]
+  categoryProposals   CategoryProposal[]
+  platformConfigs     PlatformConfigPolicy[]
 
   @@index([countryCode])
   @@index([isActive])
@@ -4344,6 +4358,8 @@ model Employee {
   assignedTickets       SupportTicket[]      @relation("AssignedSupportTickets")
   supervisedTickets     SupportTicket[]      @relation("SupervisedSupportTickets")
   assignedDisputeCases  OrderDisputeCase[]   @relation("AssignedDisputeCases")
+  performanceReviews    EmployeePerformanceReview[] @relation("EmployeePerformanceSubject")
+  reviewsConducted      EmployeePerformanceReview[] @relation("EmployeePerformanceReviewer")
 
   @@index([primaryRole])
   @@index([status])
@@ -4555,4 +4571,132 @@ model OrderDisputeCase {
   @@index([vendorId])
   @@index([customerUserId])
   @@map("order_dispute_cases")
+}
+
+// =========================================================================
+// PHASE 3: COMMISSION POLICIES, CATEGORY PROPOSALS, PLATFORM CONFIG & WORKFORCE PERFORMANCE
+// =========================================================================
+
+model CommissionPolicy {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  policyCode       String    @map("policy_code") @db.VarChar(80)
+  version          Int       @default(1) @map("version")
+  scopeType        String    @default("GLOBAL") @map("scope_type") @db.VarChar(30)
+  verticalType     String?   @map("vertical_type") @db.VarChar(40)
+  orderType        String?   @map("order_type") @db.VarChar(40)
+  vendorId         String?   @map("vendor_id") @db.Uuid
+  regionId         String?   @map("region_id") @db.Uuid
+  districtId       String?   @map("district_id") @db.Uuid
+  commissionRate   Decimal   @map("commission_rate") @db.Decimal(5, 2)
+  minFeeAmount     Decimal?  @map("min_fee_amount") @db.Decimal(12, 2)
+  maxFeeAmount     Decimal?  @map("max_fee_amount") @db.Decimal(12, 2)
+  status           String    @default("ACTIVE") @map("status") @db.VarChar(30)
+  effectiveFrom    DateTime  @default(now()) @map("effective_from") @db.Timestamptz(6)
+  effectiveTo      DateTime? @map("effective_to") @db.Timestamptz(6)
+  notes            String?   @map("notes") @db.Text
+  createdByUserId  String?   @map("created_by_user_id") @db.Uuid
+  approvedByUserId String?   @map("approved_by_user_id") @db.Uuid
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  vendor         Vendor?           @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  region         PlatformRegion?   @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  district       PlatformDistrict? @relation(fields: [districtId], references: [id], onDelete: Restrict)
+  createdByUser  User?             @relation("CommissionPolicyCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  approvedByUser User?             @relation("CommissionPolicyApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([policyCode, version])
+  @@index([status, effectiveFrom])
+  @@index([verticalType, orderType])
+  @@index([regionId, districtId])
+  @@index([vendorId])
+  @@map("commission_policies")
+}
+
+model CategoryProposal {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  proposalNumber    String    @unique @map("proposal_number") @db.VarChar(50)
+  name              String    @map("name") @db.VarChar(100)
+  slug              String    @map("slug") @db.VarChar(120)
+  parentCategoryId  String?   @map("parent_category_id") @db.Uuid
+  verticalType      String    @default("PRODUCT") @map("vertical_type") @db.VarChar(30)
+  scopeLevel        String    @map("scope_level") @db.VarChar(20)
+  regionId          String?   @map("region_id") @db.Uuid
+  districtId        String?   @map("district_id") @db.Uuid
+  requiredApprover  String    @map("required_approver") @db.VarChar(40)
+  status            String    @default("PENDING_APPROVAL") @map("status") @db.VarChar(30)
+  rationale         String?   @map("rationale") @db.Text
+  rejectionReason   String?   @map("rejection_reason") @db.Text
+  createdCategoryId String?   @map("created_category_id") @db.Uuid
+  proposedByUserId  String?   @map("proposed_by_user_id") @db.Uuid
+  reviewedByUserId  String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt        DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  parentCategory Category?         @relation("CategoryProposalParent", fields: [parentCategoryId], references: [id], onDelete: SetNull)
+  region         PlatformRegion?   @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  district       PlatformDistrict? @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  proposedByUser User?             @relation("CategoryProposalProposedBy", fields: [proposedByUserId], references: [id], onDelete: SetNull)
+  reviewedByUser User?             @relation("CategoryProposalReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, requiredApprover])
+  @@index([regionId, districtId])
+  @@map("category_proposals")
+}
+
+model PlatformConfigPolicy {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  configKey        String    @map("config_key") @db.VarChar(80)
+  version          Int       @default(1) @map("version")
+  scopeType        String    @default("GLOBAL") @map("scope_type") @db.VarChar(20)
+  regionId         String?   @map("region_id") @db.Uuid
+  districtId       String?   @map("district_id") @db.Uuid
+  valueJson        Json      @default("{}") @map("value_json") @db.JsonB
+  status           String    @default("ACTIVE") @map("status") @db.VarChar(30)
+  effectiveFrom    DateTime  @default(now()) @map("effective_from") @db.Timestamptz(6)
+  notes            String?   @map("notes") @db.Text
+  createdByUserId  String?   @map("created_by_user_id") @db.Uuid
+  approvedByUserId String?   @map("approved_by_user_id") @db.Uuid
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  region         PlatformRegion?   @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  district       PlatformDistrict? @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  createdByUser  User?             @relation("PlatformConfigCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  approvedByUser User?             @relation("PlatformConfigApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([configKey, scopeType, version])
+  @@index([configKey, status])
+  @@index([regionId, districtId])
+  @@map("platform_config_policies")
+}
+
+model EmployeePerformanceReview {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  employeeId          String    @map("employee_id") @db.Uuid
+  reviewerEmployeeId  String?   @map("reviewer_employee_id") @db.Uuid
+  roleAtReview        String    @map("role_at_review") @db.VarChar(50)
+  periodStart         DateTime  @map("period_start") @db.Timestamptz(6)
+  periodEnd           DateTime  @map("period_end") @db.Timestamptz(6)
+  managerScore        Decimal?  @map("manager_score") @db.Decimal(4, 2)
+  metricsSnapshotJson Json      @default("{}") @map("metrics_snapshot_json") @db.JsonB
+  scoringFormulaNote  String?   @map("scoring_formula_note") @db.Text
+  managerComments     String?   @map("manager_comments") @db.Text
+  employeeComment     String?   @map("employee_comment") @db.Text
+  disputeStatus       String    @default("NONE") @map("dispute_status") @db.VarChar(30)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  employee         Employee  @relation("EmployeePerformanceSubject", fields: [employeeId], references: [id], onDelete: Restrict)
+  reviewerEmployee Employee? @relation("EmployeePerformanceReviewer", fields: [reviewerEmployeeId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, periodEnd])
+  @@map("employee_performance_reviews")
 }

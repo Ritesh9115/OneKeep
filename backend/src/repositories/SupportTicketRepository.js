@@ -174,9 +174,11 @@ class SupportTicketRepository {
         where.slaDueAt = { lt: new Date() };
         where.status = { notIn: ['RESOLVED', 'CLOSED'] };
       }
-    } else if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
+    } else if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+      if (!actorContext.regionId) return { tickets: [], total: 0 };
       where.regionId = actorContext.regionId;
-    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN && actorContext.districtId) {
+    } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      if (!actorContext.districtId) return { tickets: [], total: 0 };
       where.districtId = actorContext.districtId;
     }
 
@@ -313,6 +315,13 @@ class SupportTicketRepository {
           ? 'IN_PROGRESS'
           : ticket.status;
 
+      if (nextStatus && resolvedStatus !== ticket.status) {
+        const allowed = ALLOWED_TRANSITIONS[ticket.status] || new Set();
+        if (!allowed.has(resolvedStatus)) {
+          throw new AppError(`Invalid ticket transition from ${ticket.status} to ${resolvedStatus}`, 409, ErrorCodes.CONFLICT);
+        }
+      }
+
       const updated = await tx.supportTicket.update({
         where: { id: ticketId },
         data: {
@@ -333,6 +342,19 @@ class SupportTicketRepository {
           details: { messageId: message.id },
         },
       });
+
+      if (ticket.requesterUser?.email) {
+        await this._enqueueTicketOutbox(tx, {
+          ticket: updated,
+          eventType: 'SUPPORT_TICKET_REPLY',
+          idempotencyKey: `ticket_reply:${ticketId}:${message.id}`,
+          recipientUserId: ticket.requesterUser.id,
+          recipientEmail: ticket.requesterUser.email,
+          subject: `Update on Ticket ${updated.ticketNumber}`,
+          heading: 'New Support Reply',
+          body: `Our support team replied to your ticket ${updated.ticketNumber} (${updated.subject}).`,
+        });
+      }
 
       return { ticket: updated, message };
     });

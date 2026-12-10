@@ -113,9 +113,21 @@ class VendorController {
     }
   }
 
+  async _assertScopedAdminApplicationAccess(req, vendorId) {
+    const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+    const isCore = Boolean(req.auth?.isCoreAdmin) || roles.includes('CORE_ADMIN');
+    if (isCore) return;
+    const AdminOperationsService = require('../admin-operations/operations.service');
+    const opsService = new AdminOperationsService();
+    const actorContext = await opsService._actor(req.auth);
+    const vendor = await opsService.opsRepo.getVendorDetail(vendorId, { actorContext });
+    opsService._assertKycAuthority(actorContext, vendor);
+  }
+
   async startAdminApplicationReview(req, res, next) {
     try {
       this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
       const updated = await this.service.startAdminApplicationReview(req.params.vendorId, {
         actorUserId: req.auth.userId,
       });
@@ -128,6 +140,7 @@ class VendorController {
   async approveAdminApplication(req, res, next) {
     try {
       this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
       const updated = await this.service.approveVendorApplication(req.params.vendorId, {
         actorUserId: req.auth.userId,
         notes: req.body?.notes || null,
@@ -141,6 +154,7 @@ class VendorController {
   async requestAdminApplicationChanges(req, res, next) {
     try {
       this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
       const updated = await this.service.requestVendorApplicationChanges(req.params.vendorId, {
         actorUserId: req.auth.userId,
         reason: req.body?.reason,
@@ -156,6 +170,7 @@ class VendorController {
   async rejectAdminApplication(req, res, next) {
     try {
       this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
       const updated = await this.service.rejectVendorApplication(req.params.vendorId, {
         actorUserId: req.auth.userId,
         reason: req.body?.reason,
@@ -168,6 +183,7 @@ class VendorController {
 
   async getAdminApplication(req, res, next) {
     try {
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
       const application = await this.service.getAdminVendorApplication(req.params.vendorId);
       return res.status(200).json({ status: 'success', data: application });
     } catch (err) {

@@ -16,6 +16,8 @@ import {
   LogOut,
   KeyRound,
   RefreshCw,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { authService } from '../../../services/api/authService';
@@ -31,6 +33,9 @@ export const SecuritySection = ({ onBanner }) => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [revokeOthersOnPasswordChange, setRevokeOthersOnPasswordChange] = useState(true);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [passwordStatus, setPasswordStatus] = useState({ type: '', text: '' });
@@ -240,48 +245,81 @@ export const SecuritySection = ({ onBanner }) => {
             <label htmlFor="sec-current-pw" className="font-semibold block mb-1">
               Current Password
             </label>
-            <input
-              id="sec-current-pw"
-              type="password"
-              autoComplete="current-password"
-              placeholder="Enter current password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:border-[var(--brand-primary)]"
-              required
-            />
+            <div className="relative">
+              <input
+                id="sec-current-pw"
+                type={showCurrentPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                placeholder="Enter current password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:border-[var(--brand-primary)]"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrentPassword((p) => !p)}
+                aria-label={showCurrentPassword ? 'Hide current field' : 'Show current field'}
+                title={showCurrentPassword ? 'Hide current password' : 'Show current password'}
+                className="absolute right-2.5 top-2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <div>
             <label htmlFor="sec-new-pw" className="font-semibold block mb-1">
               New Password
             </label>
-            <input
-              id="sec-new-pw"
-              type="password"
-              autoComplete="new-password"
-              placeholder="Minimum 8 characters"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:border-[var(--brand-primary)]"
-              required
-            />
+            <div className="relative">
+              <input
+                id="sec-new-pw"
+                type={showNewPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                placeholder="Minimum 8 characters"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:border-[var(--brand-primary)]"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((p) => !p)}
+                aria-label={showNewPassword ? 'Hide new field' : 'Show new field'}
+                title={showNewPassword ? 'Hide new password' : 'Show new password'}
+                className="absolute right-2.5 top-2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <div>
             <label htmlFor="sec-confirm-pw" className="font-semibold block mb-1">
               Confirm New Password
             </label>
-            <input
-              id="sec-confirm-pw"
-              type="password"
-              autoComplete="new-password"
-              placeholder="Repeat new password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:border-[var(--brand-primary)]"
-              required
-            />
+            <div className="relative">
+              <input
+                id="sec-confirm-pw"
+                type={showConfirmPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                placeholder="Repeat new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-[var(--text-main)] focus:outline-none focus:border-[var(--brand-primary)]"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((p) => !p)}
+                aria-label={showConfirmPassword ? 'Hide confirm field' : 'Show confirm field'}
+                title={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                className="absolute right-2.5 top-2 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">

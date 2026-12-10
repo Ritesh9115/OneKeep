@@ -1,0 +1,46 @@
+// =========================================================================
+// WYNKIE Admin Phase 3 — Platform Intelligence & Control Center Routes
+// =========================================================================
+
+const express = require('express');
+const AdminIntelligenceController = require('./intelligence.controller');
+const { authenticate } = require('../../middleware/auth/authenticate');
+const { requireActiveUser, requireRole, requireMfa } = require('../../middleware/auth/authorize');
+const { sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
+
+const router = express.Router();
+const controller = new AdminIntelligenceController();
+
+const ADMIN_HIERARCHY_ROLES = ['CORE_ADMIN', 'REGIONAL_ADMIN', 'DISTRICT_ADMIN'];
+
+// 1. Central Analytics & Business Intelligence
+router.get('/analytics/overview', authenticate, requireActiveUser, controller.getAnalyticsOverview);
+router.get('/analytics/geography', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getGeographicAnalytics);
+
+// 2. Finance, Versioned Commission Policies & Settlements
+router.get('/finance/dashboard', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getFinanceDashboard);
+router.get('/finance/ledger', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listLedgerTransactions);
+router.get('/finance/commissions', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listCommissionPolicies);
+router.post('/finance/commissions', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.createCommissionPolicy);
+router.post('/finance/commissions/:policyId/approve', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.approveCommissionPolicy);
+router.get('/finance/payouts', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listPayoutRequests);
+router.post('/finance/payouts/:payoutId/action', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.processPayoutAction);
+
+// 3. Delivery Workforce & Operations
+router.get('/delivery/applications', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listDeliveryApplications);
+router.post('/delivery/applications/:applicationId/review', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.reviewDeliveryApplication);
+router.get('/delivery/operations', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryOperationsDashboard);
+
+// 4. Employee Performance & Workforce Analytics
+router.get('/workforce/performance', authenticate, requireActiveUser, controller.listEmployeePerformance);
+router.post('/workforce/performance/reviews', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN', 'CUSTOMER_CARE_SUPERVISOR'), requireMfa, sensitiveActionRateLimiter, controller.createPerformanceReview);
+
+// 5. Platform Control Center (Categories, Proposals, Coupons, Campaigns, Config)
+router.get('/control/category-proposals', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listCategoryProposals);
+router.post('/control/category-proposals', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.createCategoryProposal);
+router.post('/control/category-proposals/:proposalId/review', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.reviewCategoryProposal);
+router.get('/control/configs', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listPlatformConfigs);
+router.post('/control/configs', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.upsertPlatformConfig);
+router.get('/control/catalog-promotions', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listCouponsAndCampaigns);
+
+module.exports = router;

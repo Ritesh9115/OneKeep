@@ -343,10 +343,10 @@ class AuthController {
    */
   resendVerification = async (req, res, next) => {
     try {
-      const { email } = req.body || {};
+      const { email, portal } = req.body || {};
       const result = await this.authService.resendVerificationEmail({
         email,
-        redirectTo: resolveClientCallbackUrl(req),
+        redirectTo: resolveClientCallbackUrl(req, portal || 'SHOP'),
       });
       return sendSuccess(res, result, 200, { message: result.message });
     } catch (err) {

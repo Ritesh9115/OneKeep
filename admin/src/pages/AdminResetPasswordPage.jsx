@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock, ArrowLeft, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Lock, ArrowLeft, AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { adminKycService } from '../services/api/adminKycService';
 
@@ -14,6 +14,8 @@ export function AdminResetPasswordPage() {
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -131,12 +133,22 @@ export function AdminResetPasswordPage() {
               <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-3" />
               <input
                 id="admin-new-password"
-                type="password"
+                type={showNewPassword ? 'text' : 'password'}
+                autoComplete="new-password"
                 required
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
+                className="w-full pl-10 pr-11 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
               />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((p) => !p)}
+                aria-label={showNewPassword ? 'Hide field' : 'Show field'}
+                title={showNewPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-2.5 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
             <p className={`mt-1 text-[11px] ${policyValid ? 'text-emerald-600' : 'text-[var(--text-muted)]'}`}>
               Minimum 8 characters with uppercase, lowercase, and a number.
@@ -147,14 +159,26 @@ export function AdminResetPasswordPage() {
             <label htmlFor="admin-confirm-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
               Confirm Password
             </label>
-            <input
-              id="admin-confirm-password"
-              type="password"
-              required
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
-            />
+            <div className="relative">
+              <input
+                id="admin-confirm-password"
+                type={showConfirmPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full px-4 pr-11 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((p) => !p)}
+                aria-label={showConfirmPassword ? 'Hide confirm field' : 'Show confirm field'}
+                title={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                className="absolute right-3 top-2.5 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <button

@@ -19,6 +19,7 @@ const { healthRouter } = require('./modules/health/health.routes');
 const authRouter = require('./modules/auth/auth.routes');
 const adminWorkforceRouter = require('./modules/admin-workforce/workforce.routes');
 const adminOperationsRouter = require('./modules/admin-operations/operations.routes');
+const adminIntelligenceRouter = require('./modules/admin-intelligence/intelligence.routes');
 const userRouter = require('./modules/users/user.routes');
 const rbacRouter = require('./modules/rbac/rbac.routes');
 const vendorRouter = require('./modules/vendors/vendor.routes');
@@ -225,6 +226,7 @@ function createApp() {
   apiV1Router.use('/outbox', outboxRouter);
   apiV1Router.use('/admin/workforce', adminWorkforceRouter);
   apiV1Router.use('/admin/ops', adminOperationsRouter);
+  apiV1Router.use('/admin/intelligence', adminIntelligenceRouter);
   apiV1Router.use('/pos', posRouter);
   apiV1Router.use('/group-carts', groupCommerceRouter);
   apiV1Router.use('/system/outbox', outboxRouter);

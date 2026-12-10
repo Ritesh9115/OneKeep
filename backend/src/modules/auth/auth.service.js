@@ -765,6 +765,13 @@ class AuthService {
           ErrorCodes.RATE_LIMIT_EXCEEDED
         );
       }
+      if (Number(authResult.error.status) >= 500 || errMsg.includes('service unavailable') || errMsg.includes('timeout')) {
+        throw new AppError(
+          'Authentication provider is temporarily unavailable. Please retry in a moment.',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
       throw new AppError('Invalid email or password', 401, ErrorCodes.UNAUTHORIZED);
     }
 

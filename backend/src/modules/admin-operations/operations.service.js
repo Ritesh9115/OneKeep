@@ -93,7 +93,7 @@ class AdminOperationsService {
 
   async rejectKycApplication(auth, vendorId, data) {
     const actorContext = await this._actor(auth);
-    const vendor = await this._actor(auth).then(() => this.opsRepo.getVendorDetail(vendorId, { actorContext }));
+    const vendor = await this.opsRepo.getVendorDetail(vendorId, { actorContext });
     this._assertKycAuthority(actorContext, vendor);
     return this.vendorRepo.rejectVendorApplication(vendorId, { actorUserId: actorContext.userId, ...data });
   }
