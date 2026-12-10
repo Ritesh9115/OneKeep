@@ -198,14 +198,17 @@ async function runCleanup(prisma) {
   await prisma.story.deleteMany({
     where: { id: { in: [1, 2, 3, 4].map((i) => showcaseUuid(`story:${i}`)) } },
   }).catch(() => {});
+  await prisma.postListingTag.deleteMany({
+    where: { postId: { in: [1, 2, 3, 4, 5, 6, 7].map((i) => showcaseUuid(`post:${i}`)) } },
+  }).catch(() => {});
   await prisma.postMedia.deleteMany({
-    where: { postId: { in: [1, 2, 3, 4, 5, 6].map((i) => showcaseUuid(`post:${i}`)) } },
+    where: { postId: { in: [1, 2, 3, 4, 5, 6, 7].map((i) => showcaseUuid(`post:${i}`)) } },
   }).catch(() => {});
   await prisma.socialPost.deleteMany({
-    where: { id: { in: [1, 2, 3, 4, 5, 6].map((i) => showcaseUuid(`post:${i}`)) } },
+    where: { id: { in: [1, 2, 3, 4, 5, 6, 7].map((i) => showcaseUuid(`post:${i}`)) } },
   }).catch(() => {});
   await prisma.mediaAsset.deleteMany({
-    where: { id: { in: [1, 2, 3, 4, 5, 6].map((i) => showcaseUuid(`media:${i}`)) } },
+    where: { id: { in: [1, 2, 3, 4, 5, 6, 7].map((i) => showcaseUuid(`media:${i}`)) } },
   }).catch(() => {});
   await prisma.orderDisputeCase.deleteMany({ where: { id: { in: [showcaseUuid('dispute:1')] } } }).catch(() => {});
   await prisma.supportTicket.deleteMany({
@@ -889,7 +892,9 @@ async function runApply(prisma) {
       postType: 'REEL_VIDEO',
       caption: 'Inside FreshMart Model Town, Jalandhar! 🛒 Farm-fresh Bilona Ghee & Aged Basmati delivered in 25 mins. #Jalandhar #Wynks',
       mimeType: 'video/mp4',
-      mediaUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+      mediaUrl: 'https://res.cloudinary.com/demo/video/upload/f_mp4,q_auto/dog.mp4',
+      posterUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=900&q=80',
+      taggedListingId: showcaseUuid('listing:wynkie-showcase-freshmart:organic-basmati-rice-5kg'),
       likeCount: 64,
       commentCount: 8,
     },
@@ -900,7 +905,9 @@ async function runApply(prisma) {
       postType: 'REEL_VIDEO',
       caption: 'Unboxing Aura Smart LED Desk Lamp at VoltHub Civil Lines, Jalandhar 💡 USB-C charging + warm/cool touch modes! #JalandharTech',
       mimeType: 'video/mp4',
-      mediaUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+      mediaUrl: 'https://res.cloudinary.com/demo/video/upload/f_mp4,q_auto/sea_turtle.mp4',
+      posterUrl: 'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=900&q=80',
+      taggedListingId: showcaseUuid('listing:wynkie-showcase-electronics:smart-led-desk-lamp'),
       likeCount: 51,
       commentCount: 5,
     },
@@ -911,9 +918,24 @@ async function runApply(prisma) {
       postType: 'REEL_VIDEO',
       caption: '18-hour Hazelnut Cold Brew pouring live at Saffron Bowl, Urban Estate Jalandhar ☕🔥 #JalandharFoodies',
       mimeType: 'video/mp4',
-      mediaUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
+      mediaUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+      posterUrl: 'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=900&q=80',
+      taggedListingId: showcaseUuid('listing:wynkie-showcase-bistro:cold-brew-hazelnut-coffee'),
       likeCount: 89,
       commentCount: 12,
+    },
+    {
+      idx: 7,
+      authorUserId: showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:fixit'),
+      postType: 'REEL_VIDEO',
+      caption: 'Same-day Split AC & Laptop Thermal Care across Model Town & Civil Lines, Jalandhar! 🛠️⚡ #JalandharServices',
+      mimeType: 'video/mp4',
+      mediaUrl: 'https://res.cloudinary.com/demo/video/upload/f_mp4,q_auto/elephants.mp4',
+      posterUrl: 'https://images.unsplash.com/photo-1581092921461-eab62e97a780?auto=format&fit=crop&w=900&q=80',
+      taggedListingId: showcaseUuid('listing:wynkie-showcase-fixit:ac-foam-jet-servicing'),
+      likeCount: 42,
+      commentCount: 6,
     },
     {
       idx: 4,
@@ -955,7 +977,12 @@ async function runApply(prisma) {
     const mediaId = showcaseUuid(`media:${p.idx}`);
     await prisma.mediaAsset.upsert({
       where: { id: mediaId },
-      update: { moderationStatus: 'APPROVED' },
+      update: {
+        s3Key: p.mediaUrl,
+        mimeType: p.mimeType,
+        originalFileName: `showcase-${p.idx}.${p.mimeType === 'video/mp4' ? 'mp4' : 'jpg'}`,
+        moderationStatus: 'APPROVED',
+      },
       create: {
         id: mediaId,
         vendorId: p.authorVendorId,
@@ -989,15 +1016,32 @@ async function runApply(prisma) {
 
     await prisma.postMedia.upsert({
       where: { id: showcaseUuid(`pmedia:${p.idx}`) },
-      update: {},
+      update: {
+        mediaAssetId: mediaId,
+        aspectRatio: p.postType === 'REEL_VIDEO' ? '9:16' : '4:3',
+        mediaMetadata: p.posterUrl ? { thumbnailUrl: p.posterUrl } : undefined,
+      },
       create: {
         id: showcaseUuid(`pmedia:${p.idx}`),
         postId,
         mediaAssetId: mediaId,
         displayOrder: 0,
         aspectRatio: p.postType === 'REEL_VIDEO' ? '9:16' : '4:3',
+        mediaMetadata: p.posterUrl ? { thumbnailUrl: p.posterUrl } : undefined,
       },
     });
+
+    if (p.taggedListingId) {
+      await prisma.postListingTag.upsert({
+        where: { id: showcaseUuid(`ptag:${p.idx}`) },
+        update: { listingId: p.taggedListingId },
+        create: {
+          id: showcaseUuid(`ptag:${p.idx}`),
+          postId,
+          listingId: p.taggedListingId,
+        },
+      });
+    }
   }
 
   return {
