@@ -20,17 +20,11 @@ function showcaseUuid(tag) {
 }
 
 const SHOWCASE_REGIONS = [
-  { id: showcaseUuid('region:NORTH'), regionCode: 'SHOWCASE_NORTH', name: 'North India (Delhi NCR & UP)', countryCode: 'IN', description: 'Delhi, Noida, Gurugram, and NCR operations' },
-  { id: showcaseUuid('region:WEST'), regionCode: 'SHOWCASE_WEST', name: 'West India (Maharashtra & Gujarat)', countryCode: 'IN', description: 'Mumbai, Pune, and Ahmedabad operations' },
-  { id: showcaseUuid('region:SOUTH'), regionCode: 'SHOWCASE_SOUTH', name: 'South India (Karnataka & Telangana)', countryCode: 'IN', description: 'Bengaluru and Hyderabad operations' },
+  { id: showcaseUuid('region:NORTH'), regionCode: 'SHOWCASE_PUNJAB', name: 'Punjab & Doaba Region', countryCode: 'IN', description: 'Jalandhar, Ludhiana, and Amritsar operations' },
 ];
 
 const SHOWCASE_DISTRICTS = [
-  { id: showcaseUuid('district:DL-SOUTH'), districtCode: 'SC-DL-SOUTH', name: 'South Delhi', state: 'Delhi', regionId: showcaseUuid('region:NORTH') },
-  { id: showcaseUuid('district:UP-NOIDA'), districtCode: 'SC-UP-NOIDA', name: 'Noida & Greater Noida', state: 'Uttar Pradesh', regionId: showcaseUuid('region:NORTH') },
-  { id: showcaseUuid('district:HR-GGM'), districtCode: 'SC-HR-GGM', name: 'Gurugram Cyber City', state: 'Haryana', regionId: showcaseUuid('region:NORTH') },
-  { id: showcaseUuid('district:MH-MUM'), districtCode: 'SC-MH-MUM', name: 'Mumbai Suburban', state: 'Maharashtra', regionId: showcaseUuid('region:WEST') },
-  { id: showcaseUuid('district:KA-BLR'), districtCode: 'SC-KA-BLR', name: 'Bengaluru Central', state: 'Karnataka', regionId: showcaseUuid('region:SOUTH') },
+  { id: showcaseUuid('district:PB-JAL'), districtCode: 'SC-PB-JAL', name: 'Jalandhar', state: 'Punjab', regionId: showcaseUuid('region:NORTH') },
 ];
 
 const SHOWCASE_USERS = [
@@ -54,12 +48,12 @@ const SHOWCASE_VENDORS = [
     isVerified: true,
     verificationStatus: 'VERIFIED',
     linkPrimaryOwner: true,
-    city: 'Noida',
-    state: 'Uttar Pradesh',
-    postalCode: '201301',
-    districtCode: 'SC-UP-NOIDA',
-    lat: 28.5355,
-    lng: 77.3910,
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144003',
+    districtCode: 'SC-PB-JAL',
+    lat: 31.3095,
+    lng: 75.5794,
     listings: [
       { slug: 'organic-basmati-rice-5kg', title: 'Royal Aged Basmati Rice (5 kg)', desc: 'Long-grain aromatic basmati rice from local mandi.', mrp: 680, price: 549, sku: 'SC-GRC-RICE-5K' },
       { slug: 'cold-pressed-mustard-oil-1l', title: 'Kachi Ghani Cold-Pressed Mustard Oil (1L)', desc: 'Unrefined wood-pressed mustard oil.', mrp: 240, price: 199, sku: 'SC-GRC-OIL-1L' },
@@ -76,12 +70,12 @@ const SHOWCASE_VENDORS = [
     isVerified: true,
     verificationStatus: 'VERIFIED',
     linkPrimaryOwner: false,
-    city: 'New Delhi',
-    state: 'Delhi',
-    postalCode: '110019',
-    districtCode: 'SC-DL-SOUTH',
-    lat: 28.5494,
-    lng: 77.2519,
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144001',
+    districtCode: 'SC-PB-JAL',
+    lat: 31.3260,
+    lng: 75.5762,
     listings: [
       { slug: 'smart-led-desk-lamp', title: 'Aura Smart LED Desk Lamp (USB-C)', desc: 'Dimmable warm-to-cool study & office desk lamp.', mrp: 2499, price: 1699, sku: 'SC-RET-LAMP-01' },
       { slug: 'wireless-ergonomic-mouse', title: 'Glide Dual-Mode Wireless Mouse', desc: 'Silent click Bluetooth + 2.4GHz ergonomic mouse.', mrp: 1599, price: 1149, sku: 'SC-RET-MSE-01' },
@@ -98,12 +92,12 @@ const SHOWCASE_VENDORS = [
     isVerified: true,
     verificationStatus: 'VERIFIED',
     linkPrimaryOwner: false,
-    city: 'Gurugram',
-    state: 'Haryana',
-    postalCode: '122002',
-    districtCode: 'SC-HR-GGM',
-    lat: 28.4949,
-    lng: 77.0895,
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144022',
+    districtCode: 'SC-PB-JAL',
+    lat: 31.2950,
+    lng: 75.5950,
     listings: [
       { slug: 'paneer-tikka-rice-bowl', title: 'Charred Paneer Tikka & Herb Rice Bowl', desc: 'Freshly grilled cottage cheese with mint chutney.', mrp: 320, price: 269, sku: 'SC-FNB-PNR-01' },
       { slug: 'cold-brew-hazelnut-coffee', title: '18-Hour Hazelnut Cold Brew (300 ml)', desc: 'Slow-steeped Chikmagalur Arabica cold brew.', mrp: 220, price: 179, sku: 'SC-FNB-COF-01' },
@@ -120,12 +114,12 @@ const SHOWCASE_VENDORS = [
     isVerified: true,
     verificationStatus: 'VERIFIED',
     linkPrimaryOwner: false,
-    city: 'Noida',
-    state: 'Uttar Pradesh',
-    postalCode: '201309',
-    districtCode: 'SC-UP-NOIDA',
-    lat: 28.5823,
-    lng: 77.3267,
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144001',
+    districtCode: 'SC-PB-JAL',
+    lat: 31.3185,
+    lng: 75.5912,
     listings: [
       { slug: 'ac-foam-jet-servicing', title: 'Split AC Deep Foam-Jet Servicing', desc: 'Complete indoor + outdoor coil wash & filter check.', mrp: 899, price: 599, sku: 'SC-SRV-AC-01' },
       { slug: 'laptop-thermal-cleanup', title: 'Laptop Thermal Paste & Fan Cleanup', desc: 'At-home technician diagnostics & cooling service.', mrp: 1199, price: 799, sku: 'SC-SRV-LPT-01' },
@@ -143,12 +137,12 @@ const SHOWCASE_VENDORS = [
     isVerified: false,
     verificationStatus: 'PENDING_VERIFICATION',
     linkPrimaryOwner: false,
-    city: 'New Delhi',
-    state: 'Delhi',
-    postalCode: '110017',
-    districtCode: 'SC-DL-SOUTH',
-    lat: 28.5245,
-    lng: 77.2066,
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144001',
+    districtCode: 'SC-PB-JAL',
+    lat: 31.3292,
+    lng: 75.5811,
     listings: [],
   },
   {
@@ -161,12 +155,12 @@ const SHOWCASE_VENDORS = [
     isVerified: false,
     verificationStatus: 'PENDING_VERIFICATION',
     linkPrimaryOwner: false,
-    city: 'Noida',
-    state: 'Uttar Pradesh',
-    postalCode: '201301',
-    districtCode: 'SC-UP-NOIDA',
-    lat: 28.5700,
-    lng: 77.3210,
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144003',
+    districtCode: 'SC-PB-JAL',
+    lat: 31.3112,
+    lng: 75.5740,
     listings: [],
   },
   {
@@ -179,12 +173,12 @@ const SHOWCASE_VENDORS = [
     isVerified: false,
     verificationStatus: 'PENDING_VERIFICATION',
     linkPrimaryOwner: false,
-    city: 'Gurugram',
-    state: 'Haryana',
-    postalCode: '122001',
-    districtCode: 'SC-HR-GGM',
-    lat: 28.4652,
-    lng: 77.0422,
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144022',
+    districtCode: 'SC-PB-JAL',
+    lat: 31.2980,
+    lng: 75.5920,
     listings: [],
   },
 ];
@@ -192,8 +186,7 @@ const SHOWCASE_VENDORS = [
 async function runCleanup(prisma) {
   const vendorIds = SHOWCASE_VENDORS.map((v) => v.id);
   const userIds = SHOWCASE_USERS.map((u) => u.id);
-  const regionIds = SHOWCASE_REGIONS.map((r) => r.id);
-  const districtIds = SHOWCASE_DISTRICTS.map((d) => d.id);
+  const voIds = [showcaseUuid('vo:1'), showcaseUuid('vo:2'), showcaseUuid('vo:3')];
   const employeeIds = [
     showcaseUuid('emp:90001'),
     showcaseUuid('emp:90002'),
@@ -202,49 +195,63 @@ async function runCleanup(prisma) {
     showcaseUuid('emp:90005'),
   ];
 
-  await prisma.$transaction(async (tx) => {
-    await tx.orderDisputeCase.deleteMany({ where: { id: { in: [showcaseUuid('dispute:1')] } } }).catch(() => {});
-    await tx.supportTicket.deleteMany({
-      where: { id: { in: [showcaseUuid('ticket:1'), showcaseUuid('ticket:2'), showcaseUuid('ticket:3')] } },
-    }).catch(() => {});
-    await tx.deliveryTask.deleteMany({
-      where: { id: { in: [showcaseUuid('task:1'), showcaseUuid('task:2'), showcaseUuid('task:3')] } },
-    }).catch(() => {});
-    await tx.shipment.deleteMany({
-      where: { id: { in: [showcaseUuid('ship:1'), showcaseUuid('ship:2'), showcaseUuid('ship:3')] } },
-    }).catch(() => {});
-    await tx.orderItem.deleteMany({
-      where: { vendorOrderId: { in: [showcaseUuid('vo:1'), showcaseUuid('vo:2'), showcaseUuid('vo:3')] } },
-    }).catch(() => {});
-    await tx.vendorOrder.deleteMany({
-      where: { id: { in: [showcaseUuid('vo:1'), showcaseUuid('vo:2'), showcaseUuid('vo:3')] } },
-    }).catch(() => {});
-    await tx.customerOrder.deleteMany({
-      where: { id: { in: [showcaseUuid('co:1'), showcaseUuid('co:2'), showcaseUuid('co:3')] } },
-    }).catch(() => {});
-    await tx.couponCampaign.deleteMany({
-      where: { id: { in: [showcaseUuid('coupon:1'), showcaseUuid('coupon:2')] } },
-    }).catch(() => {});
+  await prisma.story.deleteMany({
+    where: { id: { in: [1, 2, 3, 4].map((i) => showcaseUuid(`story:${i}`)) } },
+  }).catch(() => {});
+  await prisma.postMedia.deleteMany({
+    where: { postId: { in: [1, 2, 3, 4, 5, 6].map((i) => showcaseUuid(`post:${i}`)) } },
+  }).catch(() => {});
+  await prisma.socialPost.deleteMany({
+    where: { id: { in: [1, 2, 3, 4, 5, 6].map((i) => showcaseUuid(`post:${i}`)) } },
+  }).catch(() => {});
+  await prisma.mediaAsset.deleteMany({
+    where: { id: { in: [1, 2, 3, 4, 5, 6].map((i) => showcaseUuid(`media:${i}`)) } },
+  }).catch(() => {});
+  await prisma.orderDisputeCase.deleteMany({ where: { id: { in: [showcaseUuid('dispute:1')] } } }).catch(() => {});
+  await prisma.supportTicket.deleteMany({
+    where: { id: { in: [showcaseUuid('ticket:1'), showcaseUuid('ticket:2'), showcaseUuid('ticket:3')] } },
+  }).catch(() => {});
+  await prisma.deliveryTask.deleteMany({
+    where: { vendorOrderId: { in: voIds } },
+  }).catch(() => {});
+  await prisma.shipment.deleteMany({
+    where: { vendorOrderId: { in: voIds } },
+  }).catch(() => {});
+  await prisma.orderItem.deleteMany({
+    where: { vendorOrderId: { in: voIds } },
+  }).catch(() => {});
+  await prisma.vendorOrder.deleteMany({
+    where: { id: { in: voIds } },
+  }).catch(() => {});
+  await prisma.customerOrder.deleteMany({
+    where: { id: { in: [showcaseUuid('co:1'), showcaseUuid('co:2'), showcaseUuid('co:3')] } },
+  }).catch(() => {});
+  await prisma.couponCampaign.deleteMany({
+    where: { id: { in: [showcaseUuid('coupon:1'), showcaseUuid('coupon:2')] } },
+  }).catch(() => {});
 
-    await tx.inventoryBalance.deleteMany({ where: { branch: { vendorId: { in: vendorIds } } } }).catch(() => {});
-    await tx.listingVariant.deleteMany({ where: { listing: { vendorId: { in: vendorIds } } } }).catch(() => {});
-    await tx.vendorListing.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
-    await tx.category.deleteMany({ where: { slug: { startsWith: 'wynkie-showcase-cat-' } } }).catch(() => {});
-    await tx.vendorComplianceDocument.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
-    await tx.vendorMembership.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
-    await tx.vendorRole.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
-    await tx.vendorBranch.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
-    await tx.vendor.deleteMany({ where: { id: { in: vendorIds } } }).catch(() => {});
+  await prisma.inventoryBalance.deleteMany({ where: { branch: { vendorId: { in: vendorIds } } } }).catch(() => {});
+  await prisma.listingVariant.deleteMany({ where: { listing: { vendorId: { in: vendorIds } } } }).catch(() => {});
+  await prisma.vendorListing.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
+  await prisma.category.deleteMany({ where: { slug: { startsWith: 'wynkie-showcase-cat-' } } }).catch(() => {});
+  await prisma.vendorComplianceDocument.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
+  await prisma.vendorMembership.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
+  await prisma.vendorRole.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
+  await prisma.vendorBranch.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
+  await prisma.vendor.deleteMany({ where: { id: { in: vendorIds } } }).catch(() => {});
 
-    await tx.hiringRequest.deleteMany({
-      where: { id: { in: [showcaseUuid('hr:1'), showcaseUuid('hr:2')] } },
-    }).catch(() => {});
-    await tx.employeeAssignment.deleteMany({ where: { employeeId: { in: employeeIds } } }).catch(() => {});
-    await tx.employee.deleteMany({ where: { id: { in: employeeIds } } }).catch(() => {});
-    await tx.platformDistrict.deleteMany({ where: { id: { in: districtIds } } }).catch(() => {});
-    await tx.platformRegion.deleteMany({ where: { id: { in: regionIds } } }).catch(() => {});
-    await tx.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
-  });
+  await prisma.hiringRequest.deleteMany({
+    where: { id: { in: [showcaseUuid('hr:1'), showcaseUuid('hr:2')] } },
+  }).catch(() => {});
+  await prisma.employeeAssignment.deleteMany({ where: { employeeId: { in: employeeIds } } }).catch(() => {});
+  await prisma.employee.deleteMany({ where: { id: { in: employeeIds } } }).catch(() => {});
+  await prisma.platformDistrict.deleteMany({
+    where: { districtCode: { in: ['SC-PB-JAL', 'SC-DL-SOUTH', 'SC-UP-NOIDA', 'SC-HR-GGM', 'SC-MH-MUM', 'SC-KA-BLR'] } },
+  }).catch(() => {});
+  await prisma.platformRegion.deleteMany({
+    where: { regionCode: { in: ['SHOWCASE_PUNJAB', 'SHOWCASE_NORTH', 'SHOWCASE_WEST', 'SHOWCASE_SOUTH'] } },
+  }).catch(() => {});
+  await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
 
   return { mode: 'cleanup', cleaned: true };
 }
@@ -257,15 +264,15 @@ async function runApply(prisma) {
   // 1. Regions & Districts
   for (const reg of SHOWCASE_REGIONS) {
     await prisma.platformRegion.upsert({
-      where: { regionCode: reg.regionCode },
-      update: { name: reg.name, description: reg.description, isActive: true },
+      where: { id: reg.id },
+      update: { regionCode: reg.regionCode, name: reg.name, description: reg.description, isActive: true },
       create: { ...reg, isActive: true },
     });
   }
   for (const dist of SHOWCASE_DISTRICTS) {
     await prisma.platformDistrict.upsert({
-      where: { districtCode: dist.districtCode },
-      update: { name: dist.name, state: dist.state, regionId: dist.regionId, isActive: true },
+      where: { id: dist.id },
+      update: { districtCode: dist.districtCode, name: dist.name, state: dist.state, regionId: dist.regionId, isActive: true },
       create: { ...dist, countryCode: 'IN', isActive: true },
     });
   }
@@ -282,10 +289,10 @@ async function runApply(prisma) {
   // 3. Employees + Assignments + Hiring Requests
   const employees = [
     { id: showcaseUuid('emp:90001'), employeeId: '90001', userId: showcaseUuid('user:regional'), fullName: 'Aarav Mehta', privateEmail: 'showcase-regional@wynkie.internal', primaryRole: 'REGIONAL_ADMIN', department: 'REGIONAL_OPERATIONS', scopeLevel: 'REGION', regionId: showcaseUuid('region:NORTH'), districtId: null },
-    { id: showcaseUuid('emp:90002'), employeeId: '90002', userId: showcaseUuid('user:district'), fullName: 'Priya Nair', privateEmail: 'showcase-district@wynkie.internal', primaryRole: 'DISTRICT_ADMIN', department: 'DISTRICT_OPERATIONS', scopeLevel: 'DISTRICT', regionId: showcaseUuid('region:NORTH'), districtId: showcaseUuid('district:DL-SOUTH') },
+    { id: showcaseUuid('emp:90002'), employeeId: '90002', userId: showcaseUuid('user:district'), fullName: 'Priya Nair', privateEmail: 'showcase-district@wynkie.internal', primaryRole: 'DISTRICT_ADMIN', department: 'DISTRICT_OPERATIONS', scopeLevel: 'DISTRICT', regionId: showcaseUuid('region:NORTH'), districtId: showcaseUuid('district:PB-JAL') },
     { id: showcaseUuid('emp:90003'), employeeId: '90003', userId: showcaseUuid('user:care-sup'), fullName: 'Rohan Kapoor', privateEmail: 'showcase-caresup@wynkie.internal', primaryRole: 'CUSTOMER_CARE_SUPERVISOR', department: 'CUSTOMER_CARE', scopeLevel: 'REGION', regionId: showcaseUuid('region:NORTH'), districtId: null },
-    { id: showcaseUuid('emp:90004'), employeeId: '90004', userId: showcaseUuid('user:care-agent'), fullName: 'Sneha Verma', privateEmail: 'showcase-careagent@wynkie.internal', primaryRole: 'CUSTOMER_CARE_AGENT', department: 'CUSTOMER_CARE', scopeLevel: 'DISTRICT', regionId: showcaseUuid('region:NORTH'), districtId: showcaseUuid('district:UP-NOIDA') },
-    { id: showcaseUuid('emp:90005'), employeeId: '90005', userId: showcaseUuid('user:rider'), fullName: 'Ravi Kumar', privateEmail: 'showcase-rider@wynkie.internal', primaryRole: 'DELIVERY_PARTNER', department: 'DELIVERY_OPERATIONS', scopeLevel: 'DISTRICT', regionId: showcaseUuid('region:NORTH'), districtId: showcaseUuid('district:UP-NOIDA') },
+    { id: showcaseUuid('emp:90004'), employeeId: '90004', userId: showcaseUuid('user:care-agent'), fullName: 'Sneha Verma', privateEmail: 'showcase-careagent@wynkie.internal', primaryRole: 'CUSTOMER_CARE_AGENT', department: 'CUSTOMER_CARE', scopeLevel: 'DISTRICT', regionId: showcaseUuid('region:NORTH'), districtId: showcaseUuid('district:PB-JAL') },
+    { id: showcaseUuid('emp:90005'), employeeId: '90005', userId: showcaseUuid('user:rider'), fullName: 'Ravi Kumar', privateEmail: 'showcase-rider@wynkie.internal', primaryRole: 'DELIVERY_PARTNER', department: 'DELIVERY_OPERATIONS', scopeLevel: 'DISTRICT', regionId: showcaseUuid('region:NORTH'), districtId: showcaseUuid('district:PB-JAL') },
   ];
 
   for (const emp of employees) {
@@ -342,8 +349,8 @@ async function runApply(prisma) {
       candidateEmail: 'kabir.showcase@wynkie.internal',
       scopeLevel: 'DISTRICT',
       regionId: showcaseUuid('region:NORTH'),
-      districtId: showcaseUuid('district:UP-NOIDA'),
-      justification: 'Noida Sector 62 merchant onboarding expansion',
+      districtId: showcaseUuid('district:PB-JAL'),
+      justification: 'Model Town Jalandhar merchant onboarding expansion',
       status: 'PENDING',
       requiredApproverRole: 'CORE_ADMIN',
     },
@@ -358,8 +365,8 @@ async function runApply(prisma) {
       candidateEmail: 'meera.showcase@wynkie.internal',
       scopeLevel: 'DISTRICT',
       regionId: showcaseUuid('region:NORTH'),
-      districtId: showcaseUuid('district:DL-SOUTH'),
-      justification: 'Peak-hour order escalation support',
+      districtId: showcaseUuid('district:PB-JAL'),
+      justification: 'Jalandhar peak-hour order escalation support',
       status: 'PENDING',
       requiredApproverRole: 'CORE_ADMIN',
     },
@@ -683,8 +690,8 @@ async function runApply(prisma) {
         id: o.coId,
         orderNumber: o.orderNumber,
         userId: showcaseUuid('user:customer'),
-        shippingAddressSnapshot: { fullName: 'Ananya Sharma', line1: 'Sector 15A', city: 'Noida', postalCode: '201301' },
-        billingAddressSnapshot: { fullName: 'Ananya Sharma', line1: 'Sector 15A', city: 'Noida', postalCode: '201301' },
+        shippingAddressSnapshot: { fullName: 'Ananya Sharma', line1: 'Model Town', city: 'Jalandhar', postalCode: '144003' },
+        billingAddressSnapshot: { fullName: 'Ananya Sharma', line1: 'Model Town', city: 'Jalandhar', postalCode: '144003' },
         subtotalAmount: o.amount,
         deliveryFeeAmount: 25,
         totalAmount: o.amount + 25,
@@ -759,13 +766,13 @@ async function runApply(prisma) {
         assignedRiderId: showcaseUuid('user:rider'),
         driverName: 'Ravi Kumar',
         driverPhone: '+919810099887',
-        pickupAddressSnapshot: { line1: 'Sector 18 Market', city: 'Noida' },
-        dropAddressSnapshot: { line1: 'Sector 15A', city: 'Noida' },
+        pickupAddressSnapshot: { line1: 'Model Town Market', city: 'Jalandhar' },
+        dropAddressSnapshot: { line1: 'Urban Estate Phase 2', city: 'Jalandhar' },
         deliveryFeeCharged: 25,
-        pickupLatitude: 28.5355,
-        pickupLongitude: 77.3910,
-        deliveryLatitude: 28.5780,
-        deliveryLongitude: 77.3170,
+        pickupLatitude: 31.3095,
+        pickupLongitude: 75.5794,
+        deliveryLatitude: 31.2950,
+        deliveryLongitude: 75.5950,
         deliveredAt: o.taskStatus === 'DELIVERED' ? now : null,
       },
     });
@@ -773,9 +780,9 @@ async function runApply(prisma) {
 
   // Support Tickets + Dispute Case
   const tickets = [
-    { id: showcaseUuid('ticket:1'), ticketNumber: 'TKT-SHOW-001', category: 'DELIVERY_DELAY', priority: 'HIGH', status: 'OPEN', subject: 'Rider arrival update for desk lamp order', description: 'Customer requested live ETA update for WYNK-SHOW-1002.', vendorId: showcaseUuid('vendor:electronics'), customerOrderId: showcaseUuid('co:2'), vendorOrderId: showcaseUuid('vo:2'), districtId: showcaseUuid('district:DL-SOUTH') },
-    { id: showcaseUuid('ticket:2'), ticketNumber: 'TKT-SHOW-002', category: 'VENDOR_KYC', priority: 'MEDIUM', status: 'IN_PROGRESS', subject: 'GST certificate review follow-up', description: 'Merchant uploaded GST document for Deccan Spice House.', vendorId: showcaseUuid('vendor:kyc-spice'), customerOrderId: null, vendorOrderId: null, districtId: showcaseUuid('district:DL-SOUTH') },
-    { id: showcaseUuid('ticket:3'), ticketNumber: 'TKT-SHOW-003', category: 'ORDER_ISSUE', priority: 'LOW', status: 'RESOLVED', subject: 'Invoice copy requested for Basmati Rice order', description: 'Digital invoice shared with customer.', vendorId: showcaseUuid('vendor:freshmart'), customerOrderId: showcaseUuid('co:1'), vendorOrderId: showcaseUuid('vo:1'), districtId: showcaseUuid('district:UP-NOIDA') },
+    { id: showcaseUuid('ticket:1'), ticketNumber: 'TKT-SHOW-001', category: 'DELIVERY_DELAY', priority: 'HIGH', status: 'OPEN', subject: 'Rider arrival update for desk lamp order', description: 'Customer requested live ETA update for WYNK-SHOW-1002 in Jalandhar.', vendorId: showcaseUuid('vendor:electronics'), customerOrderId: showcaseUuid('co:2'), vendorOrderId: showcaseUuid('vo:2'), districtId: showcaseUuid('district:PB-JAL') },
+    { id: showcaseUuid('ticket:2'), ticketNumber: 'TKT-SHOW-002', category: 'VENDOR_KYC', priority: 'MEDIUM', status: 'IN_PROGRESS', subject: 'GST certificate review follow-up', description: 'Merchant uploaded GST document for Deccan Spice House (Jalandhar).', vendorId: showcaseUuid('vendor:kyc-spice'), customerOrderId: null, vendorOrderId: null, districtId: showcaseUuid('district:PB-JAL') },
+    { id: showcaseUuid('ticket:3'), ticketNumber: 'TKT-SHOW-003', category: 'ORDER_ISSUE', priority: 'LOW', status: 'RESOLVED', subject: 'Invoice copy requested for Basmati Rice order', description: 'Digital invoice shared with customer.', vendorId: showcaseUuid('vendor:freshmart'), customerOrderId: showcaseUuid('co:1'), vendorOrderId: showcaseUuid('vo:1'), districtId: showcaseUuid('district:PB-JAL') },
   ];
 
   for (const t of tickets) {
@@ -805,19 +812,197 @@ async function runApply(prisma) {
       customerUserId: showcaseUuid('user:customer'),
       ticketId: showcaseUuid('ticket:1'),
       regionId: showcaseUuid('region:NORTH'),
-      districtId: showcaseUuid('district:DL-SOUTH'),
+      districtId: showcaseUuid('district:PB-JAL'),
       category: 'DELIVERY_ISSUE',
       priority: 'HIGH',
       status: 'OPEN',
       assignedToEmployeeId: showcaseUuid('emp:90003'),
-      summary: 'Package transit delay escalation under review.',
+      summary: 'Package transit delay escalation under review in Jalandhar.',
       refundRequestedAmount: 1699,
       refundRequestStatus: 'PENDING',
     },
   });
 
+  // 7. Wynks Stories & Social Posts (Reels + Product Showcase Posts)
+  const storyExpires = new Date(now.getTime() + 48 * 60 * 60 * 1000);
+  const storiesSeed = [
+    {
+      id: showcaseUuid('story:1'),
+      authorUserId: riteshUser?.id || showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:freshmart'),
+      mediaUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=900&q=80',
+      mediaType: 'IMAGE',
+      caption: 'Fresh morning organic produce & Basmati arrivals in Model Town, Jalandhar!',
+      category: 'GROCERY',
+      viewCount: 142,
+    },
+    {
+      id: showcaseUuid('story:2'),
+      authorUserId: showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:electronics'),
+      mediaUrl: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=900&q=80',
+      mediaType: 'IMAGE',
+      caption: 'VoltHub Civil Lines Jalandhar — Flat ₹800 off Aura Smart Desk Lamps today!',
+      category: 'RETAIL',
+      viewCount: 98,
+    },
+    {
+      id: showcaseUuid('story:3'),
+      authorUserId: showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:bistro'),
+      mediaUrl: 'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=900&q=80',
+      mediaType: 'IMAGE',
+      caption: 'Saffron Bowl Urban Estate Jalandhar — Fresh Wood-Fired Bowls & Cold Brews.',
+      category: 'RESTAURANT',
+      viewCount: 215,
+    },
+    {
+      id: showcaseUuid('story:4'),
+      authorUserId: showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:fixit'),
+      mediaUrl: 'https://images.unsplash.com/photo-1581092921461-eab62e97a780?auto=format&fit=crop&w=900&q=80',
+      mediaType: 'IMAGE',
+      caption: 'Same-day Laptop & AC Care anywhere in Jalandhar District!',
+      category: 'SERVICES',
+      viewCount: 74,
+    },
+  ];
+
+  for (const s of storiesSeed) {
+    await prisma.story.upsert({
+      where: { id: s.id },
+      update: { isActive: true, expiresAt: storyExpires },
+      create: {
+        ...s,
+        visibility: 'PUBLIC',
+        isActive: true,
+        expiresAt: storyExpires,
+      },
+    });
+  }
+
+  const postsSeed = [
+    {
+      idx: 1,
+      authorUserId: riteshUser?.id || showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:freshmart'),
+      postType: 'REEL_VIDEO',
+      caption: 'Inside FreshMart Model Town, Jalandhar! 🛒 Farm-fresh Bilona Ghee & Aged Basmati delivered in 25 mins. #Jalandhar #Wynks',
+      mimeType: 'video/mp4',
+      mediaUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+      likeCount: 64,
+      commentCount: 8,
+    },
+    {
+      idx: 2,
+      authorUserId: showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:electronics'),
+      postType: 'REEL_VIDEO',
+      caption: 'Unboxing Aura Smart LED Desk Lamp at VoltHub Civil Lines, Jalandhar 💡 USB-C charging + warm/cool touch modes! #JalandharTech',
+      mimeType: 'video/mp4',
+      mediaUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+      likeCount: 51,
+      commentCount: 5,
+    },
+    {
+      idx: 3,
+      authorUserId: showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:bistro'),
+      postType: 'REEL_VIDEO',
+      caption: '18-hour Hazelnut Cold Brew pouring live at Saffron Bowl, Urban Estate Jalandhar ☕🔥 #JalandharFoodies',
+      mimeType: 'video/mp4',
+      mediaUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
+      likeCount: 89,
+      commentCount: 12,
+    },
+    {
+      idx: 4,
+      authorUserId: riteshUser?.id || showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:freshmart'),
+      postType: 'PRODUCT_SHOWCASE',
+      caption: 'Weekend Grocery Essentials in Jalandhar! Use code FRESH50 for flat ₹50 off at FreshMart Neighbourhood Store.',
+      mimeType: 'image/jpeg',
+      mediaUrl: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=1000&q=80',
+      likeCount: 37,
+      commentCount: 4,
+    },
+    {
+      idx: 5,
+      authorUserId: showcaseUuid('user:applicant'),
+      authorVendorId: showcaseUuid('vendor:electronics'),
+      postType: 'PRODUCT_SHOWCASE',
+      caption: 'Upgrade your study desk in Jalandhar! Aura Smart LED Lamp + Glide Silent Mouse now in stock for express pickup or delivery.',
+      mimeType: 'image/jpeg',
+      mediaUrl: 'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=1000&q=80',
+      likeCount: 44,
+      commentCount: 6,
+    },
+    {
+      idx: 6,
+      authorUserId: showcaseUuid('user:customer'),
+      authorVendorId: null,
+      postType: 'STANDARD',
+      caption: 'Just ordered from Saffron Bowl Jalandhar via WYNKIE — super fast doorstep delivery to Model Town! 🙌',
+      mimeType: 'image/jpeg',
+      mediaUrl: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1000&q=80',
+      likeCount: 28,
+      commentCount: 3,
+    },
+  ];
+
+  for (const p of postsSeed) {
+    const postId = showcaseUuid(`post:${p.idx}`);
+    const mediaId = showcaseUuid(`media:${p.idx}`);
+    await prisma.mediaAsset.upsert({
+      where: { id: mediaId },
+      update: { moderationStatus: 'APPROVED' },
+      create: {
+        id: mediaId,
+        vendorId: p.authorVendorId,
+        uploadedByUserId: p.authorUserId,
+        s3Bucket: 'wynkie-showcase-public',
+        s3Key: p.mediaUrl,
+        originalFileName: `showcase-${p.idx}.${p.mimeType === 'video/mp4' ? 'mp4' : 'jpg'}`,
+        mimeType: p.mimeType,
+        fileSizeBytes: BigInt(102400),
+        contentSha256: crypto.createHash('sha256').update(`showcase-media-${p.idx}`).digest('hex'),
+        moderationStatus: 'APPROVED',
+      },
+    });
+
+    await prisma.socialPost.upsert({
+      where: { id: postId },
+      update: { moderationStatus: 'APPROVED', visibility: 'PUBLIC', caption: p.caption },
+      create: {
+        id: postId,
+        authorUserId: p.authorUserId,
+        authorVendorId: p.authorVendorId,
+        postType: p.postType,
+        caption: p.caption,
+        visibility: 'PUBLIC',
+        moderationStatus: 'APPROVED',
+        likeCount: p.likeCount,
+        commentCount: p.commentCount,
+        shareCount: 4,
+      },
+    });
+
+    await prisma.postMedia.upsert({
+      where: { id: showcaseUuid(`pmedia:${p.idx}`) },
+      update: {},
+      create: {
+        id: showcaseUuid(`pmedia:${p.idx}`),
+        postId,
+        mediaAssetId: mediaId,
+        displayOrder: 0,
+        aspectRatio: p.postType === 'REEL_VIDEO' ? '9:16' : '4:3',
+      },
+    });
+  }
+
   return {
     mode: 'apply',
+    districtFocus: 'Jalandhar (SC-PB-JAL)',
     regions: SHOWCASE_REGIONS.length,
     districts: SHOWCASE_DISTRICTS.length,
     employees: employees.length,
@@ -825,6 +1010,8 @@ async function runApply(prisma) {
     activeShopVendors: SHOWCASE_VENDORS.filter((v) => v.status === 'ACTIVE').length,
     pendingKycVendors: SHOWCASE_VENDORS.filter((v) => v.verificationStatus === 'PENDING_VERIFICATION').length,
     listings: SHOWCASE_VENDORS.reduce((n, v) => n + v.listings.length, 0),
+    stories: storiesSeed.length,
+    postsAndWynks: postsSeed.length,
     orders: ordersSeed.length,
     tickets: tickets.length,
     coupons: 2,

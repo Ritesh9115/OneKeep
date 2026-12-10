@@ -108,7 +108,8 @@ export function PlatformControlCenterPage() {
             className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
           >
             <option value="PRODUCT">PRODUCT</option>
-            <option value="FOOD">FOOD</option>
+            <option value="GROCERY">GROCERY</option>
+            <option value="RESTAURANT">RESTAURANT</option>
             <option value="SERVICE">SERVICE</option>
             <option value="RENTAL">RENTAL</option>
           </select>
@@ -167,6 +168,38 @@ export function PlatformControlCenterPage() {
             <span className="text-xl font-extrabold mt-1 block">{val}</span>
           </div>
         ))}
+      </div>
+
+      {/* Categories Directory */}
+      <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-extrabold font-['Outfit'] flex items-center gap-2">
+            <FolderTree className="w-4 h-4 text-[#FF5722]" />
+            <span>Active Platform Categories ({categories.length})</span>
+          </h2>
+        </div>
+        {promosQuery.isLoading ? (
+          <p className="text-xs text-[var(--text-muted)]">Loading categories...</p>
+        ) : categories.length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">No categories found yet. Use the form above to create one.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {categories.map((cat) => (
+              <div
+                key={cat.id || cat.slug}
+                className="p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-bold truncate">{cat.name}</p>
+                  <p className="text-[11px] text-[var(--text-muted)] font-mono truncate">{cat.slug}</p>
+                </div>
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FF5722]/10 text-[#FF5722]">
+                  {cat.verticalType || 'PRODUCT'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

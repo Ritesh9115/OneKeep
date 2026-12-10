@@ -108,6 +108,114 @@ export function AnalyticsIntelligencePage() {
         ))}
       </div>
 
+      {!overviewQuery.isLoading && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Chart 1: Marketplace / Support Volume Bar Chart */}
+          <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold font-['Outfit'] flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#FF5722]" />
+                <span>{isSupportOnly ? 'Ticket Volume Graph' : 'Marketplace Activity Graph'}</span>
+              </h2>
+              <span className="text-[11px] font-bold text-[var(--text-muted)]">Live DB Metrics</span>
+            </div>
+            {(() => {
+              const bars = isSupportOnly
+                ? [
+                    { label: 'Total', value: Number(kpis.totalTickets || 0), color: '#FF5722' },
+                    { label: 'Open', value: Number(kpis.openTickets || 0), color: '#F59E0B' },
+                    { label: 'Escalated', value: Number(kpis.escalatedTickets || 0), color: '#EF4444' },
+                    { label: 'Resolved', value: Number(kpis.resolvedTickets || 0), color: '#10B981' },
+                  ]
+                : [
+                    { label: 'Customers', value: Number(kpis.totalCustomers || 0), color: '#3B82F6' },
+                    { label: 'Active Stores', value: Number(kpis.activeVendors || 0), color: '#FF5722' },
+                    { label: 'Pending KYC', value: Number(kpis.pendingKyc || 0), color: '#F59E0B' },
+                    { label: 'Total Orders', value: Number(kpis.totalOrders || 0), color: '#8B5CF6' },
+                    { label: 'Completed', value: Number(kpis.completedOrders || 0), color: '#10B981' },
+                  ];
+              const maxVal = Math.max(1, ...bars.map((b) => b.value));
+              return (
+                <div className="space-y-3">
+                  <svg viewBox="0 0 420 150" className="w-full h-40 overflow-visible" role="img" aria-label="Marketplace Activity Bar Chart">
+                    {bars.map((bar, idx) => {
+                      const barW = 48;
+                      const gap = (420 - bars.length * barW) / (bars.length + 1);
+                      const x = gap + idx * (barW + gap);
+                      const barH = Math.max(6, Math.round((bar.value / maxVal) * 100));
+                      const y = 120 - barH;
+                      return (
+                        <g key={bar.label}>
+                          <rect x={x} y={y} width={barW} height={barH} rx="8" fill={bar.color} opacity="0.9" />
+                          <text x={x + barW / 2} y={y - 6} textAnchor="middle" className="fill-current text-[11px] font-bold">
+                            {bar.value.toLocaleString('en-IN')}
+                          </text>
+                          <text x={x + barW / 2} y={138} textAnchor="middle" className="fill-[var(--text-muted)] text-[10px] font-semibold">
+                            {bar.label}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Chart 2: Financial & Conversion Donut / Bars */}
+          <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold font-['Outfit'] flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[#FF5722]" />
+                <span>{isSupportOnly ? 'Resolution Rate Gauge' : 'Revenue & Fulfillment Graph'}</span>
+              </h2>
+              <span className="text-[11px] font-bold text-[var(--text-muted)]">INR / %</span>
+            </div>
+            {(() => {
+              const items = isSupportOnly
+                ? [
+                    {
+                      label: 'Resolution Rate',
+                      val: kpis.totalTickets ? Math.round((Number(kpis.resolvedTickets || 0) / Number(kpis.totalTickets)) * 100) : 0,
+                      display: kpis.totalTickets ? `${Math.round((Number(kpis.resolvedTickets || 0) / Number(kpis.totalTickets)) * 100)}%` : '0%',
+                      pct: kpis.totalTickets ? Math.round((Number(kpis.resolvedTickets || 0) / Number(kpis.totalTickets)) * 100) : 0,
+                      color: 'bg-emerald-500',
+                    },
+                  ]
+                : (() => {
+                    const gmv = Number(kpis.gmv || 0);
+                    const rev = Number(kpis.platformRevenue || 0);
+                    const comm = Number(fin?.platformCommission || 0);
+                    const payable = Number(fin?.vendorPayable || 0);
+                    const maxMoney = Math.max(1, gmv, rev, comm, payable);
+                    return [
+                      { label: 'Gross Merchandise Value (GMV)', display: `₹${gmv.toLocaleString('en-IN')}`, pct: Math.round((gmv / maxMoney) * 100), color: 'bg-[#FF5722]' },
+                      { label: 'Vendor Payable', display: `₹${payable.toLocaleString('en-IN')}`, pct: Math.round((payable / maxMoney) * 100), color: 'bg-blue-500' },
+                      { label: 'Platform Revenue', display: `₹${rev.toLocaleString('en-IN')}`, pct: Math.round((rev / maxMoney) * 100), color: 'bg-emerald-500' },
+                      { label: 'Platform Commission', display: `₹${comm.toLocaleString('en-IN')}`, pct: Math.round((comm / maxMoney) * 100), color: 'bg-violet-500' },
+                      { label: 'Delivery Completion', display: `${Number(kpis.deliveryCompletionRate || 0)}%`, pct: Math.min(100, Number(kpis.deliveryCompletionRate || 0)), color: 'bg-amber-500' },
+                    ];
+                  })();
+              return (
+                <div className="space-y-3">
+                  {items.map((item) => (
+                    <div key={item.label} className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--text-muted)] font-semibold">{item.label}</span>
+                        <span className="font-extrabold">{item.display}</span>
+                      </div>
+                      <div className="h-2.5 w-full rounded-full bg-[var(--bg-secondary)] overflow-hidden">
+                        <div className={`h-full rounded-full ${item.color} transition-all duration-500`} style={{ width: `${Math.max(item.pct > 0 ? 4 : 0, item.pct)}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {fin && (
         <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
           <h2 className="text-sm font-extrabold font-['Outfit'] flex items-center gap-2">
