@@ -461,18 +461,20 @@ export function KycQueuePage() {
                       </span>
                     </button>
 
-                    {detail.status === 'PENDING_VERIFICATION' && (
+                    {detail.status !== 'ACTIVE' && detail.status !== 'REJECTED' && (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowChangesForm((v) => !v);
-                            setShowRejectForm(false);
-                          }}
-                          className="px-3.5 py-2 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"
-                        >
-                          Request Changes
-                        </button>
+                        {detail.status === 'PENDING_VERIFICATION' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowChangesForm((v) => !v);
+                              setShowRejectForm(false);
+                            }}
+                            className="px-3.5 py-2 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"
+                          >
+                            Request Changes
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -487,6 +489,12 @@ export function KycQueuePage() {
                     )}
                   </div>
                 </div>
+
+                {detail.status === 'DRAFT' && (
+                  <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs">
+                    <strong>Draft Application:</strong> This vendor has not uploaded all mandatory KYC documents or clicked &ldquo;Submit Application for Verification&rdquo; yet. Activation unlocks once submitted and compliance checks pass, or you can reject this draft.
+                  </div>
+                )}
 
                 {showChangesForm && (
                   <form onSubmit={handleRequestChanges} className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">

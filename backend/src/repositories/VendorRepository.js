@@ -2977,7 +2977,7 @@ class VendorRepository {
       if (tx.vendorMembership?.updateMany) {
         await tx.vendorMembership.updateMany({
           where: { vendorId, status: 'PENDING' },
-          data: { status: 'ACTIVE', acceptedAt: now },
+          data: { status: 'ACTIVE', joinedAt: now },
         });
       }
 
