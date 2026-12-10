@@ -46,6 +46,86 @@ const JWKS_TIMEOUT_DURATION_MS = 5000;   // 5 seconds network timeout for JWKS f
 
 const DEV_FALLBACK_URL = 'https://wvsytgquphupjitscwoe.supabase.co';
 const ALLOWED_ALGORITHMS = ['ES256', 'RS256', 'HS256'];
+const FIRST_PARTY_ISSUER = 'wynkie-first-party';
+const FIRST_PARTY_KID = 'wynkie-es256-1';
+const P256_ORDER = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+const firstPartyKeyCache = new Map();
+
+function getFirstPartySigningKeys() {
+  const seed =
+    process.env.FIRST_PARTY_JWT_SECRET ||
+    process.env.SUPABASE_JWT_SECRET ||
+    process.env.COOKIE_SECRET ||
+    process.env.JWT_SECRET ||
+    SUPABASE_JWT_SECRET;
+  const isProduction = process.env.NODE_ENV === 'production';
+  if (!seed && isProduction) {
+    throw new AppError(
+      'Configuration error: FIRST_PARTY_JWT_SECRET, SUPABASE_JWT_SECRET, or COOKIE_SECRET is required in production.',
+      500,
+      ErrorCodes.CONFIG_ERROR
+    );
+  }
+  const effectiveSeed = seed || 'wynkie-local-dev-es256-seed';
+  if (firstPartyKeyCache.has(effectiveSeed)) {
+    return firstPartyKeyCache.get(effectiveSeed);
+  }
+  const digest = crypto.createHash('sha256').update(`wynkie-es256-p256:${effectiveSeed}`).digest();
+  const dVal = (BigInt('0x' + digest.toString('hex')) % (P256_ORDER - 1n)) + 1n;
+  const dBuf = Buffer.from(dVal.toString(16).padStart(64, '0'), 'hex');
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.setPrivateKey(dBuf);
+  const pubUncompressed = ecdh.getPublicKey();
+  const xB64 = pubUncompressed.subarray(1, 33).toString('base64url');
+  const yB64 = pubUncompressed.subarray(33, 65).toString('base64url');
+  const dB64 = dBuf.toString('base64url');
+  const privateKey = crypto.createPrivateKey({
+    key: { kty: 'EC', crv: 'P-256', x: xB64, y: yB64, d: dB64, kid: FIRST_PARTY_KID, alg: 'ES256' },
+    format: 'jwk',
+  });
+  const publicKey = crypto.createPublicKey({
+    key: { kty: 'EC', crv: 'P-256', x: xB64, y: yB64, kid: FIRST_PARTY_KID, alg: 'ES256' },
+    format: 'jwk',
+  });
+  const entry = { privateKey, publicKey, kid: FIRST_PARTY_KID };
+  firstPartyKeyCache.set(effectiveSeed, entry);
+  return entry;
+}
+
+/**
+ * Sign a production-safe first-party WYNKIE ES256 asymmetric JWT.
+ * Used for employee OTP login, AAL2 TOTP upgrades, and first-party OTP sessions.
+ */
+function signFirstPartyToken(payload, options = {}) {
+  const { privateKey, kid } = getFirstPartySigningKeys();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = payload.exp || (nowSec + (payload.expInSeconds !== undefined ? payload.expInSeconds : 3600));
+
+  const header = {
+    alg: 'ES256',
+    typ: 'JWT',
+    kid: options.kid || kid,
+  };
+
+  const fullPayload = {
+    iss: options.iss || FIRST_PARTY_ISSUER,
+    aud: options.aud || 'authenticated',
+    iat: nowSec,
+    exp: expSec,
+    sub: payload.sub || crypto.randomUUID(),
+    session_id: payload.session_id || payload.sessionId || crypto.randomUUID(),
+    aal: payload.aal || 'aal1',
+    amr: payload.amr || [{ method: 'otp', timestamp: nowSec }],
+    ...payload,
+  };
+
+  const signingInput = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(fullPayload))}`;
+  const sig = crypto.sign('sha256', Buffer.from(signingInput, 'utf8'), {
+    key: privateKey,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return `${signingInput}.${sig.toString('base64url')}`;
+}
 
 // Emergency revoked key ID denylist initialized from environment or managed at runtime
 const revokedKeyIds = new Set(
@@ -329,7 +409,22 @@ async function verifyToken(token, options = {}) {
   }
 
   // Exact verified project issuer verification (no loose arrays or unverified fallback domains)
-  const expectedIssuer = options.expectedIssuer || resolveProjectIssuer();
+  let isFirstPartyToken = false;
+  if (!options.expectedIssuer && !customKeyStore && header.alg === 'ES256' && header.kid === FIRST_PARTY_KID) {
+    try {
+      const payloadSegment = token.split('.')[1];
+      if (payloadSegment) {
+        const unverified = JSON.parse(base64UrlDecode(payloadSegment));
+        if (unverified?.iss === FIRST_PARTY_ISSUER) {
+          isFirstPartyToken = true;
+        }
+      }
+    } catch {
+      // ignore decode error; jose will reject invalid token cleanly
+    }
+  }
+
+  const expectedIssuer = isFirstPartyToken ? FIRST_PARTY_ISSUER : (options.expectedIssuer || resolveProjectIssuer());
   if (isProduction && expectedIssuer.includes('wvsytgquphupjitscwoe.supabase.co')) {
     throw new AppError(
       'Configuration error: Development Supabase project URL cannot be used in production.',
@@ -339,10 +434,17 @@ async function verifyToken(token, options = {}) {
   }
   const expectedAudience = options.expectedAudience || 'authenticated';
 
-  // 2. Resolve key: if customKeyStore is defined, use it; otherwise handle HS256 vs JWKS
+  // 2. Resolve key: if customKeyStore is defined, use it; otherwise handle first-party ES256, HS256 (dev/test), or Supabase JWKS
   let verifiedResult;
   try {
     const keyResolver = async (protectedHeader, tokenInstance) => {
+      if (isFirstPartyToken) {
+        if (protectedHeader.alg !== 'ES256') {
+          throw new AppError('First-party tokens require ES256 signature.', 401, ErrorCodes.TOKEN_INVALID);
+        }
+        return getFirstPartySigningKeys().publicKey;
+      }
+
       if (customKeyStore) {
         if (typeof customKeyStore === 'function') {
           return customKeyStore(protectedHeader, tokenInstance);
@@ -471,6 +573,9 @@ function verifyHs256Token(token, secret = SUPABASE_JWT_SECRET) {
 module.exports = {
   verifyToken,
   verifyHs256Token,
+  signFirstPartyToken,
+  FIRST_PARTY_ISSUER,
+  FIRST_PARTY_KID,
   createTestToken,
   createAsyncTestToken,
   setJwksStore,

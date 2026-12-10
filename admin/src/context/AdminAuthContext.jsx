@@ -62,6 +62,12 @@ export function AdminAuthProvider({ children }) {
     return me;
   }, []);
 
+  const refreshProfile = useCallback(async () => {
+    const me = await adminKycService.getMe();
+    setUser(me);
+    return me;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await adminKycService.logout();
@@ -102,6 +108,7 @@ export function AdminAuthProvider({ children }) {
       loginWithPassword,
       sendEmployeeOtp,
       verifyEmployeeOtp,
+      refreshProfile,
       logout,
     }),
     [
@@ -115,6 +122,7 @@ export function AdminAuthProvider({ children }) {
       loginWithPassword,
       sendEmployeeOtp,
       verifyEmployeeOtp,
+      refreshProfile,
       logout,
     ]
   );

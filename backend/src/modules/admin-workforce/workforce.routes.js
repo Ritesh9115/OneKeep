@@ -114,4 +114,9 @@ router.post(
 // 5. Workforce & Security Audit Trail
 router.get('/audit-logs', authenticate, requireActiveUser, controller.listAuditLogs);
 
+// 6. Admin Employee AAL2 TOTP MFA Enrollment & Verification
+router.get('/mfa/totp/status', authenticate, requireActiveUser, controller.getMfaStatus);
+router.post('/mfa/totp/enroll', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.enrollTotpMfa);
+router.post('/mfa/totp/verify', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.verifyTotpMfa);
+
 module.exports = router;

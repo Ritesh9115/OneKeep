@@ -165,4 +165,19 @@ export const adminWorkforceService = {
     const res = await apiRequest(`/admin/workforce/audit-logs?${params.toString()}`, { signal });
     return { logs: res?.data || [], total: res?.meta?.total ?? 0 };
   },
+
+  async getMfaStatus() {
+    const res = await apiRequest('/admin/workforce/mfa/totp/status');
+    return res?.data || res;
+  },
+
+  async enrollTotpMfa() {
+    const res = await apiRequest('/admin/workforce/mfa/totp/enroll', { method: 'POST', body: {} });
+    return res?.data || res;
+  },
+
+  async verifyTotpMfa({ code }) {
+    const res = await apiRequest('/admin/workforce/mfa/totp/verify', { method: 'POST', body: { code } });
+    return res?.data || res;
+  },
 };

@@ -80,12 +80,16 @@ class AuthController {
                 isActive: req.auth.user.isActive !== false,
                 isSuspended: Boolean(req.auth.user.isSuspended),
               },
-              req.auth.sessionId
+              req.auth.sessionId,
+              { aal: req.auth?.aal || 'aal1' }
             )
           : await this.authService.getCurrentUserProfile(
               req.auth.userId,
               req.auth.sessionId
             );
+      if (profile && !profile.aal) {
+        profile.aal = req.auth?.aal || 'aal1';
+      }
       return sendSuccess(res, profile, 200, { message: 'User profile retrieved successfully' });
     } catch (err) {
       return next(err);

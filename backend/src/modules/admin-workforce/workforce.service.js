@@ -200,6 +200,163 @@ class AdminWorkforceService {
     }
     return this.repo.listWorkforceAuditLogs(query);
   }
+
+  async getMfaStatus(auth) {
+    const actorContext = await this.resolveActorContext(auth);
+    const emp = actorContext.id
+      ? await dynamicPrisma.employee.findUnique({ where: { id: actorContext.id }, select: { id: true, employeeId: true, mfaRequired: true, mfaEnrolled: true, metadata: true } })
+      : null;
+    return {
+      mfaRequired: Boolean(emp?.mfaRequired ?? true),
+      mfaEnrolled: Boolean(emp?.mfaEnrolled),
+      hasPendingEnrollment: Boolean(emp?.metadata?.totpPendingEncrypted),
+      currentAal: auth?.aal || 'aal1',
+    };
+  }
+
+  async enrollTotpMfa(auth) {
+    const { generateTotpSecret, encryptTotpSecret } = require('./totp.helper');
+    const actorContext = await this.resolveActorContext(auth);
+    if (!actorContext.id) {
+      throw new AppError('Active employee record required for MFA enrollment.', 403, ErrorCodes.FORBIDDEN);
+    }
+    const emp = await dynamicPrisma.employee.findUnique({
+      where: { id: actorContext.id },
+      select: { id: true, employeeId: true, privateEmail: true, metadata: true, mfaEnrolled: true },
+    });
+    if (!emp) throw new AppError('Employee record not found', 404, ErrorCodes.NOT_FOUND);
+    if (emp.mfaEnrolled && emp.metadata?.totpSecretEncrypted) {
+      throw new AppError('Authenticator MFA is already enrolled. Enter a code from your authenticator app to verify.', 409, ErrorCodes.CONFLICT);
+    }
+
+    const secretBase32 = generateTotpSecret();
+    const encryptedPending = encryptTotpSecret(secretBase32, emp.id);
+    const nextMeta = {
+      ...(emp.metadata && typeof emp.metadata === 'object' ? emp.metadata : {}),
+      totpPendingEncrypted: encryptedPending,
+    };
+
+    await dynamicPrisma.employee.update({
+      where: { id: emp.id },
+      data: { metadata: nextMeta },
+    });
+
+    const label = encodeURIComponent(`WYNKIE Admin (ID ${emp.employeeId})`);
+    const issuer = encodeURIComponent('WYNKIE Admin');
+    const otpauthUrl = `otpauth://totp/${label}?secret=${secretBase32}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`;
+
+    return {
+      secretBase32,
+      otpauthUrl,
+      employeeId: emp.employeeId,
+    };
+  }
+
+  async verifyTotpMfa(auth, { code } = {}) {
+    const crypto = require('crypto');
+    const { decryptTotpSecret, verifyTotpCode } = require('./totp.helper');
+    const { signFirstPartyToken } = require('../../infrastructure/auth/supabaseAuth');
+
+    const actorContext = await this.resolveActorContext(auth);
+    if (!actorContext.id) {
+      throw new AppError('Active employee record required for MFA verification.', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const emp = await dynamicPrisma.employee.findUnique({
+      where: { id: actorContext.id },
+      select: { id: true, employeeId: true, userId: true, fullName: true, privateEmail: true, primaryRole: true, metadata: true, mfaEnrolled: true },
+    });
+    if (!emp) throw new AppError('Employee record not found', 404, ErrorCodes.NOT_FOUND);
+
+    const meta = emp.metadata && typeof emp.metadata === 'object' ? emp.metadata : {};
+    const usingPending = Boolean(!emp.mfaEnrolled && meta.totpPendingEncrypted);
+    const encryptedSecret = usingPending ? meta.totpPendingEncrypted : meta.totpSecretEncrypted;
+    if (!encryptedSecret) {
+      throw new AppError('Authenticator MFA is not set up yet. Click Setup Authenticator first.', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const secretBase32 = decryptTotpSecret(encryptedSecret, emp.id);
+    if (!secretBase32) {
+      throw new AppError('Unable to decrypt MFA secret. Please re-enroll authenticator.', 500, ErrorCodes.INTERNAL_ERROR);
+    }
+
+    const check = verifyTotpCode(secretBase32, code, {
+      windowSteps: 1,
+      lastUsedStep: meta.totpLastUsedStep ?? null,
+    });
+    if (!check.valid) {
+      throw new AppError('Invalid or already used 6-digit authenticator code.', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const existingSession =
+      auth?.sessionId && dynamicPrisma.authSession?.findUnique
+        ? await dynamicPrisma.authSession.findUnique({ where: { id: auth.sessionId } }).catch(() => null)
+        : null;
+
+    const newEmployeeRt = `wynkie_emp_rt:${crypto.randomBytes(32).toString('hex')}`;
+    const newRtHash = crypto.createHash('sha256').update(newEmployeeRt).digest('hex');
+
+    if (existingSession && dynamicPrisma.authSession?.update) {
+      await dynamicPrisma.authSession.update({
+        where: { id: existingSession.id },
+        data: { refreshTokenHash: newRtHash },
+      }).catch(() => {});
+    }
+
+    const nextMeta = {
+      ...meta,
+      totpSecretEncrypted: usingPending ? meta.totpPendingEncrypted : meta.totpSecretEncrypted,
+      totpPendingEncrypted: null,
+      totpLastUsedStep: check.step,
+      aal2SessionId: existingSession?.id || auth?.sessionId || null,
+      aal2VerifiedAt: new Date().toISOString(),
+    };
+
+    await dynamicPrisma.employee.update({
+      where: { id: emp.id },
+      data: { mfaEnrolled: true, metadata: nextMeta },
+    });
+
+    if (dynamicPrisma.securityAuditLog?.create) {
+      await dynamicPrisma.securityAuditLog.create({
+        data: {
+          actorUserId: emp.userId,
+          actorRole: emp.primaryRole,
+          action: 'ADMIN_MFA_AAL2_VERIFIED',
+          targetEntityType: 'EMPLOYEE',
+          targetEntityId: emp.id,
+          changes: {
+            employeeId: emp.employeeId,
+            sessionId: existingSession?.id || auth?.sessionId || null,
+            newlyEnrolled: usingPending,
+          },
+        },
+      }).catch(() => {});
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const token = signFirstPartyToken({
+      sub: emp.userId,
+      email: emp.privateEmail,
+      sessionId: existingSession?.providerSessionId || auth?.sessionId || crypto.randomUUID(),
+      aal: 'aal2',
+      amr: [
+        { method: 'otp', timestamp: nowSec },
+        { method: 'totp', timestamp: nowSec },
+      ],
+      userMetadata: { display_name: emp.fullName },
+    });
+
+    return {
+      token,
+      aal: 'aal2',
+      mfaEnrolled: true,
+      userId: emp.userId,
+      sessionId: existingSession?.id || auth?.sessionId || null,
+      expiresAt: existingSession?.expiresAt || null,
+      refreshToken: existingSession ? newEmployeeRt : null,
+    };
+  }
 }
 
 module.exports = AdminWorkforceService;

@@ -504,3 +504,78 @@ test('Global Google signup mandatory password setup preserves canonical User UUI
     (err) => err.statusCode === 409
   );
 });
+
+test('Phase 1 Production Fix: signFirstPartyToken issues ES256 JWTs verifiable in NODE_ENV=production', async () => {
+  const { signFirstPartyToken, verifyToken } = require('../src/infrastructure/auth/supabaseAuth');
+  const origEnv = process.env.NODE_ENV;
+  const origJwtSecret = process.env.SUPABASE_JWT_SECRET;
+  const origSupaUrl = process.env.SUPABASE_URL;
+
+  process.env.NODE_ENV = 'production';
+  process.env.SUPABASE_JWT_SECRET = 'prod-test-es256-secret-seed-2026';
+  process.env.SUPABASE_URL = 'https://urzdpqitwtliccgjrufh.supabase.co';
+
+  try {
+    const token = signFirstPartyToken({
+      sub: 'emp-user-01',
+      email: 'admin@wynkie.in',
+      sessionId: 'sess-es256-01',
+      aal: 'aal2',
+    });
+
+    const verified = await verifyToken(token);
+    assert.equal(verified.userId, 'emp-user-01');
+    assert.equal(verified.sessionId, 'sess-es256-01');
+    assert.equal(verified.aal, 'aal2');
+    assert.equal(verified.email, 'admin@wynkie.in');
+  } finally {
+    process.env.NODE_ENV = origEnv;
+    if (origJwtSecret !== undefined) process.env.SUPABASE_JWT_SECRET = origJwtSecret;
+    else delete process.env.SUPABASE_JWT_SECRET;
+    if (origSupaUrl !== undefined) process.env.SUPABASE_URL = origSupaUrl;
+    else delete process.env.SUPABASE_URL;
+  }
+});
+
+test('Phase 1 TOTP MFA: secret encryption, RFC 6238 code verification & step replay defense', () => {
+  const {
+    generateTotpSecret,
+    computeHotp,
+    verifyTotpCode,
+    encryptTotpSecret,
+    decryptTotpSecret,
+  } = require('../src/modules/admin-workforce/totp.helper');
+
+  const secret = generateTotpSecret();
+  assert.ok(secret.length >= 24);
+
+  const encrypted = encryptTotpSecret(secret, 'emp-uuid-01');
+  assert.equal(decryptTotpSecret(encrypted, 'emp-uuid-01'), secret);
+  // AAD binding rejects decryption for another employee ID
+  assert.equal(decryptTotpSecret(encrypted, 'emp-uuid-02'), null);
+
+  // Compute current step code directly from base32
+  const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (const ch of secret) {
+    value = (value << 5) | BASE32.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  const nowMs = 1_760_000_000_000;
+  const step = Math.floor(nowMs / 1000 / 30);
+  const code = computeHotp(Buffer.from(bytes), step);
+
+  const validCheck = verifyTotpCode(secret, code, { nowMs });
+  assert.equal(validCheck.valid, true);
+  assert.equal(validCheck.step, step);
+
+  // Replaying same step fails
+  const replayCheck = verifyTotpCode(secret, code, { nowMs, lastUsedStep: validCheck.step });
+  assert.equal(replayCheck.valid, false);
+});

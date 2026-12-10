@@ -226,6 +226,43 @@ class AdminWorkforceController {
       return next(err);
     }
   }
+
+  async getMfaStatus(req, res, next) {
+    try {
+      const result = await this.service.getMfaStatus(req.auth);
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async enrollTotpMfa(req, res, next) {
+    try {
+      const result = await this.service.enrollTotpMfa(req.auth);
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async verifyTotpMfa(req, res, next) {
+    try {
+      const { setRefreshCookie } = require('../auth/sessionCookie');
+      const result = await this.service.verifyTotpMfa(req.auth, { code: req.body?.code });
+      const { refreshToken, ...safeResult } = result || {};
+      if (refreshToken && safeResult.sessionId && safeResult.userId) {
+        setRefreshCookie(req, res, {
+          sessionId: safeResult.sessionId,
+          refreshToken,
+          userId: safeResult.userId,
+          expiresAt: safeResult.expiresAt,
+        });
+      }
+      return res.status(200).json({ status: 'success', data: safeResult });
+    } catch (err) {
+      return next(err);
+    }
+  }
 }
 
 module.exports = AdminWorkforceController;

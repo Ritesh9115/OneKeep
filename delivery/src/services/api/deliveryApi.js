@@ -220,7 +220,9 @@ export async function refreshDeliveryToken() {
       body: JSON.stringify({}),
     });
     if (!res.ok) {
-      clearDeliveryAccessToken();
+      if (res.status === 401 || res.status === 403) {
+        clearDeliveryAccessToken();
+      }
       return null;
     }
     const json = await res.json().catch(() => ({}));
@@ -440,7 +442,7 @@ export const deliveryApi = {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ email, password, deviceType: 'WEB' }),
+      body: JSON.stringify({ email, password, portal: 'DELIVERY', deviceType: 'WEB' }),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -451,6 +453,22 @@ export const deliveryApi = {
     const data = json?.data || json;
     if (data?.token) setDeliveryAccessToken(data.token);
     return data;
+  },
+
+  async listSessions() {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return [];
+    const json = await deliveryFetch('/api/v1/auth/sessions', {
+      headers: { 'X-Wynkie-Portal': 'DELIVERY' },
+    });
+    return Array.isArray(json?.data?.sessions) ? json.data.sessions : [];
+  },
+
+  async revokeSession(sessionId) {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    return deliveryFetch(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: { 'X-Wynkie-Portal': 'DELIVERY' },
+    });
   },
 
   async requestPasswordReset({ email }) {

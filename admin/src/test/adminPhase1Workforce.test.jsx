@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AdminLoginPage } from '../pages/AdminLoginPage';
 import { HiringGeneratorPage } from '../pages/HiringGeneratorPage';
 import { EmployeeRegistryPage } from '../pages/EmployeeRegistryPage';
+import { AdminMfaModal } from '../components/AdminMfaModal';
 import { adminWorkforceService } from '../services/api/adminWorkforceService';
 
 let mockAuthState = {
@@ -37,7 +38,9 @@ describe('WYNKIE Admin Phase 1 UI', () => {
       isAuthenticated: false,
       workspaceRoute: '/core/dashboard',
       activeRole: 'CORE_ADMIN',
+      hasAal2Mfa: false,
       employeeWorkspace: { employeeId: '01', activeRole: 'CORE_ADMIN' },
+      refreshProfile: vi.fn().mockResolvedValue({ aal: 'aal2' }),
       sendEmployeeOtp: vi.fn().mockResolvedValue({
         success: true,
         message: 'If this Employee ID is eligible for sign-in, a verification code has been sent to its registered email.',
@@ -118,6 +121,44 @@ describe('WYNKIE Admin Phase 1 UI', () => {
       expect(screen.getByText('00001')).toBeInTheDocument();
       expect(screen.getByText('Neha Verma')).toBeInTheDocument();
       expect(screen.queryByText('neha@wynkie.in')).toBeNull();
+    });
+  });
+
+  it('AdminMfaModal enrolls TOTP secret and verifies 6-digit code to upgrade session to AAL2', async () => {
+    vi.spyOn(adminWorkforceService, 'getMfaStatus').mockResolvedValue({
+      mfaRequired: true,
+      mfaEnrolled: false,
+      hasPendingEnrollment: false,
+      currentAal: 'aal1',
+    });
+    vi.spyOn(adminWorkforceService, 'enrollTotpMfa').mockResolvedValue({
+      secretBase32: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP',
+      otpauthUrl: 'otpauth://totp/test',
+      employeeId: '01',
+    });
+    vi.spyOn(adminWorkforceService, 'verifyTotpMfa').mockResolvedValue({
+      token: 'aal2-es256-jwt',
+      aal: 'aal2',
+      mfaEnrolled: true,
+    });
+    const onClose = vi.fn();
+
+    renderWithProviders(<AdminMfaModal open={true} onClose={onClose} />);
+
+    const enrollBtn = await screen.findByRole('button', { name: /Setup Authenticator App \(TOTP\)/i });
+    fireEvent.click(enrollBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/6-Digit Authenticator Code/i), { target: { value: '654321' } });
+    fireEvent.click(screen.getByRole('button', { name: /Verify & Upgrade to AAL2/i }));
+
+    await waitFor(() => {
+      expect(adminWorkforceService.verifyTotpMfa).toHaveBeenCalledWith({ code: '654321' });
+      expect(mockAuthState.refreshProfile).toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalled();
     });
   });
 });

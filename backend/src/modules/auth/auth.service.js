@@ -13,7 +13,7 @@ const {
 } = require('./sessionCookie');
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const { emailService } = require('../../infrastructure/email/email.service');
-const { createTestToken } = require('../../infrastructure/auth/supabaseAuth');
+const { createTestToken, signFirstPartyToken } = require('../../infrastructure/auth/supabaseAuth');
 const { redisManager } = require('../../infrastructure/cache/redis.client');
 const {
   supabaseAnon,
@@ -175,6 +175,7 @@ class AuthService {
       employeeWorkspace: context.employeeWorkspace || null,
       hasPasswordCredential,
       requiresPasswordSetup,
+      aal: options.aal || 'aal1',
       currentSessionId,
       isActive: context.isActive,
       isSuspended: context.isSuspended,
@@ -567,13 +568,14 @@ class AuthService {
     // 4. Resolve permissions, scopes & full canonical user profile once
     const userContext = await this.userRepo.findUserWithRolesAndPermissions(user.id);
     const userProfile = userContext
-      ? this.formatUserProfileFromContext(userContext, sessionData.sessionId)
+      ? this.formatUserProfileFromContext(userContext, sessionData.sessionId, { aal: tokenPayload?.aal || 'aal1' })
       : await this.getCurrentUserProfile(user.id, sessionData.sessionId);
 
     return {
       user: userProfile,
       session: sessionData,
       roles: userContext ? userContext.platformRoles : [],
+      aal: tokenPayload?.aal || 'aal1',
       permissions: userContext ? userContext.permissions : [],
       districtCode: userContext ? userContext.districtJurisdictionCode : null,
       vendorScopes: userContext ? userContext.vendorScopes : [],
@@ -1102,6 +1104,7 @@ class AuthService {
           let newAccessToken;
           let newRefreshToken;
           const recoveryRec = await this._loadRecoveryRotation(sessionId, incomingHash, lockedSession.tokenGeneration);
+          let resolvedAal = 'aal1';
           if (recoveryRec?.newRefreshToken && recoveryRec?.newAccessToken) {
             newAccessToken = recoveryRec.newAccessToken;
             newRefreshToken = recoveryRec.newRefreshToken;
@@ -1110,10 +1113,18 @@ class AuthService {
             const empUser = lockedSession.userId
               ? await this.userRepo.findUserById(lockedSession.userId).catch(() => null)
               : null;
-            newAccessToken = createTestToken({
+            const empRecord =
+              this.prisma?.employee?.findUnique && lockedSession.userId
+                ? await this.prisma.employee.findUnique({ where: { userId: lockedSession.userId }, select: { metadata: true } }).catch(() => null)
+                : null;
+            const isVerifiedAal2Session = empRecord?.metadata?.aal2SessionId && empRecord.metadata.aal2SessionId === lockedSession.id;
+            resolvedAal = isVerifiedAal2Session ? 'aal2' : 'aal1';
+            newAccessToken = signFirstPartyToken({
               sub: userId,
               email: empUser?.email || null,
               sessionId: lockedSession.providerSessionId || sessionId,
+              aal: resolvedAal,
+              amr: isVerifiedAal2Session ? [{ method: 'otp', timestamp: Math.floor(Date.now() / 1000) }, { method: 'totp', timestamp: Math.floor(Date.now() / 1000) }] : undefined,
               userMetadata: { display_name: empUser?.displayName || 'WYNKIE Employee' },
             });
             newRefreshToken = `wynkie_emp_rt:${crypto.randomBytes(32).toString('hex')}`;
@@ -1175,7 +1186,7 @@ class AuthService {
             throw new AppError('Account is suspended', 403, ErrorCodes.FORBIDDEN);
           }
 
-          const userProfile = this.formatUserProfileFromContext(userContext, session.id);
+          const userProfile = this.formatUserProfileFromContext(userContext, session.id, { aal: resolvedAal });
 
           const payload = {
             success: true,
@@ -2054,9 +2065,10 @@ class AuthService {
       }
     }
 
-    // Generate authenticated JWT session
+    // Generate authenticated ES256 session
     const providerSessionId = crypto.randomUUID();
-    const token = createTestToken({
+    const otpRefreshToken = `wynkie_emp_rt:${crypto.randomBytes(32).toString('hex')}`;
+    const token = signFirstPartyToken({
       sub: user.id,
       email: user.email || null,
       phone: user.phoneNumber || null,
@@ -2068,6 +2080,7 @@ class AuthService {
     const session = await this.sessionService.findOrCreateByProviderSession({
       userId: user.id,
       providerSessionId,
+      refreshTokenHash: this._hashRefreshToken(otpRefreshToken),
       deviceType: 'WEB',
       userAgent,
       ipAddress,
@@ -2078,7 +2091,7 @@ class AuthService {
     return {
       success: true,
       token,
-      refreshToken: employeeRefreshToken,
+      refreshToken: otpRefreshToken,
       user: userProfile,
       session: {
         id: session.id,
@@ -3029,7 +3042,7 @@ class AuthService {
 
     const providerSessionId = crypto.randomUUID();
     const employeeRefreshToken = `wynkie_emp_rt:${crypto.randomBytes(32).toString('hex')}`;
-    const token = createTestToken({
+    const token = signFirstPartyToken({
       sub: emp.user.id,
       email: emp.privateEmail,
       sessionId: providerSessionId,

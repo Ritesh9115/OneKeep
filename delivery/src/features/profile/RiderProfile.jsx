@@ -15,25 +15,20 @@ import {
   AlertCircle,
   Laptop
 } from 'lucide-react';
-import { DEMO_RIDERS } from '../../services/api/deliveryApi';
+import { DEMO_RIDERS, deliveryApi, getDeliveryAccessToken } from '../../services/api/deliveryApi';
 
 export function RiderProfile({ rider, onSwitchRider, onLogout }) {
   const [sessions, setSessions] = useState([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
 
   const loadSessions = async () => {
-    const token = typeof window !== 'undefined' ? window.localStorage?.getItem('wynkie_delivery_token') : null;
+    const token = getDeliveryAccessToken();
     if (!token) return;
     setSessionsLoading(true);
     try {
-      const baseUrl = (import.meta.env?.VITE_API_URL || '/api/v1').replace(/\/+$/, '');
-      const res = await fetch(`${baseUrl}/auth/sessions`, {
-        headers: { Authorization: `Bearer ${token}`, 'X-Wynkie-Portal': 'DELIVERY' },
-        credentials: 'include',
-      });
-      const json = await res.json();
-      if (Array.isArray(json?.data?.sessions)) {
-        setSessions(json.data.sessions);
+      const list = await deliveryApi.listSessions();
+      if (Array.isArray(list)) {
+        setSessions(list);
       }
     } catch {
       // Offline/demo rider fallback
@@ -47,15 +42,10 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
   }, []);
 
   const handleRevokeSession = async (sessionId) => {
-    const token = typeof window !== 'undefined' ? window.localStorage?.getItem('wynkie_delivery_token') : null;
+    const token = getDeliveryAccessToken();
     if (!token) return;
     try {
-      const baseUrl = (import.meta.env?.VITE_API_URL || '/api/v1').replace(/\/+$/, '');
-      await fetch(`${baseUrl}/auth/sessions/${encodeURIComponent(sessionId)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}`, 'X-Wynkie-Portal': 'DELIVERY' },
-        credentials: 'include',
-      });
+      await deliveryApi.revokeSession(sessionId);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     } catch {}
   };
@@ -65,7 +55,7 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
       <div className="p-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-sm text-center">
         <div className="relative inline-block mx-auto mb-3">
           <div className="w-20 h-20 rounded-3xl bg-gradient-to-tr from-[#FF5722] to-[#FF8A65] text-white flex items-center justify-center text-3xl font-extrabold shadow-lg shadow-[#FF5722]/30">
-            {rider.fullName.charAt(0)}
+            {(rider?.fullName || rider?.email || 'R').charAt(0).toUpperCase()}
           </div>
           <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-emerald-500 border-2 border-[var(--bg-card)] flex items-center justify-center text-white">
             <CheckCircle2 className="w-3.5 h-3.5" />

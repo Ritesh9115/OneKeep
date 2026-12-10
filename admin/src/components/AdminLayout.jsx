@@ -29,12 +29,14 @@ import {
   Sliders,
 } from 'lucide-react';
 import { Logo } from './Logo';
+import { AdminMfaModal } from './AdminMfaModal';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { adminOperationsService } from '../services/api/adminOperationsService';
 
 export function AdminLayout({ children, theme, toggleTheme }) {
   const { user, activeRole, employeeWorkspace, workspaceRoute, isCoreAdmin, hasAal2Mfa, logout } = useAdminAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [mfaModalOpen, setMfaModalOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState({
     overview: true,
     intelligence: true,
@@ -223,6 +225,19 @@ export function AdminLayout({ children, theme, toggleTheme }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMfaModalOpen(true)}
+              title={hasAal2Mfa ? 'AAL2 MFA Verified' : 'Verify TOTP MFA to unlock AAL2 admin actions'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                hasAal2Mfa
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-600 hover:bg-amber-500/20'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{hasAal2Mfa ? 'AAL2 Verified' : 'Verify MFA'}</span>
+            </button>
             <Link
               to="/workforce/employees"
               title="Search Employee Registry"
@@ -296,6 +311,8 @@ export function AdminLayout({ children, theme, toggleTheme }) {
 
         <main className="flex-1 min-w-0">{children}</main>
       </div>
+
+      <AdminMfaModal open={mfaModalOpen} onClose={() => setMfaModalOpen(false)} />
     </div>
   );
 }

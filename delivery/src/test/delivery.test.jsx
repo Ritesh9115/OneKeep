@@ -2,6 +2,8 @@ import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import App from '../App';
+import { DeliveryAuthPanel } from '../components/DeliveryAuthPanel';
+import { RiderProfile } from '../features/profile/RiderProfile';
 import { deliveryApi, setDeliveryAccessToken, clearDeliveryAccessToken } from '../services/api/deliveryApi';
 
 describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
@@ -215,6 +217,65 @@ describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
 
     await expect(deliveryApi.generatePodQr('task-1')).rejects.toThrow(/Authentication required/);
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer rider-jwt-123');
+    fetchMock.mockRestore();
+    clearDeliveryAccessToken();
+  });
+
+  it('DeliveryAuthPanel toggles password visibility for show/hide accessibility', () => {
+    render(
+      <DeliveryAuthPanel
+        onLoginPassword={vi.fn()}
+        onLoginGoogle={vi.fn()}
+        onSubmitApplication={vi.fn()}
+        onSendPasswordReset={vi.fn()}
+        onConfirmPasswordReset={vi.fn()}
+      />
+    );
+    const pwInput = document.getElementById('delivery-password');
+    expect(pwInput).not.toBeNull();
+    expect(pwInput.type).toBe('password');
+
+    const toggleBtn = screen.getByRole('button', { name: /Show field/i });
+    fireEvent.click(toggleBtn);
+    expect(pwInput.type).toBe('text');
+
+    const hideBtn = screen.getByRole('button', { name: /Hide field/i });
+    fireEvent.click(hideBtn);
+    expect(pwInput.type).toBe('password');
+  });
+
+  it('RiderProfile fetches active sessions using in-memory delivery access token (not dead localStorage key)', async () => {
+    vi.stubEnv('VITE_DELIVERY_DEMO_MODE', 'false');
+    setDeliveryAccessToken('in-mem-delivery-token');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: {
+          sessions: [{ id: 'sess-1', deviceType: 'MOBILE', deviceLabel: 'Pixel 8', isCurrent: true }],
+        },
+      }),
+    });
+
+    render(
+      <RiderProfile
+        rider={{
+          fullName: 'Ravi Kumar',
+          phoneNumber: '+91 98100 00001',
+          email: 'ravi@wynkie.in',
+          status: 'ONLINE',
+          vehicle: 'Honda Activa',
+          serviceArea: 'South Delhi',
+          rating: 4.9,
+        }}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Pixel 8/i)).toBeInTheDocument();
+    });
+    const sessionCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/auth/sessions'));
+    expect(sessionCall).toBeTruthy();
+    expect(sessionCall[1].headers.Authorization).toBe('Bearer in-mem-delivery-token');
     fetchMock.mockRestore();
     clearDeliveryAccessToken();
   });

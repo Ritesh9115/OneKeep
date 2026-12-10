@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { User, Mail, Lock, AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { User, Mail, Lock, AlertCircle, CheckCircle2, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { deliveryApi } from '../services/api/deliveryApi';
 
 export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
@@ -17,9 +17,12 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
   const [view, setView] = useState(initialView); // LOGIN | FORGOT | RESET
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState('');
@@ -202,12 +205,22 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                 <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-2.5" />
                 <input
                   id="delivery-password"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="w-full pl-9 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((p) => !p)}
+                  aria-label={showPassword ? 'Hide field' : 'Show field'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                >
+                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
               </div>
             </div>
             <button
@@ -297,14 +310,26 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
               <label htmlFor="delivery-new-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
                 New Password
               </label>
-              <input
-                id="delivery-new-password"
-                type="password"
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
-              />
+              <div className="relative">
+                <input
+                  id="delivery-new-password"
+                  type={showNewPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((p) => !p)}
+                  aria-label={showNewPassword ? 'Hide field' : 'Show field'}
+                  title={showNewPassword ? 'Hide new password' : 'Show new password'}
+                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                >
+                  {showNewPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
               <p className={`mt-1 text-[11px] ${policyValid ? 'text-emerald-600' : 'text-[var(--text-muted)]'}`}>
                 Min 8 chars with uppercase, lowercase, and a number.
               </p>
@@ -313,14 +338,26 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
               <label htmlFor="delivery-confirm-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
                 Confirm Password
               </label>
-              <input
-                id="delivery-confirm-password"
-                type="password"
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
-              />
+              <div className="relative">
+                <input
+                  id="delivery-confirm-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full px-3 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((p) => !p)}
+                  aria-label={showConfirmPassword ? 'Hide confirm field' : 'Show confirm field'}
+                  title={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                >
+                  {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             <button
               type="submit"
