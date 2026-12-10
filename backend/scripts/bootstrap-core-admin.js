@@ -8,7 +8,7 @@ const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 
 const { getPrismaClient } = require('../src/infrastructure/prisma/client');
-const { getSupabaseAdminClient } = require('../src/infrastructure/supabase/client');
+const { supabaseAdmin } = require('../src/config/supabase');
 const AdminWorkforceRepository = require('../src/repositories/AdminWorkforceRepository');
 
 const ROOT_ADMIN_EMAIL = 'admin@wynkie.in';
@@ -17,7 +17,6 @@ async function main() {
   const apply = process.argv.includes('--apply');
   const confirmed = process.env.CONFIRM_CORE_ADMIN_BOOTSTRAP === 'YES';
 
-  const supabaseAdmin = getSupabaseAdminClient();
   if (!supabaseAdmin?.auth?.admin?.listUsers) {
     console.error('Supabase Admin client is not configured. Check SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.');
     process.exit(1);
