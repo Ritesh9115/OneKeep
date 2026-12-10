@@ -8,6 +8,9 @@ const crypto = require('crypto');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 const { evaluateVendorCompliance } = require('../modules/compliance/compliance-evaluator');
+const { AUTHORITATIVE_LEGAL_COMPLIANCE_MATRIX } = require('../modules/compliance/authoritative-compliance-matrix');
+const { normalizeBusinessType } = require('../modules/compliance/business-types');
+const { isDemoSlug } = require('../shared/utils/demoGuard');
 const { resolveMediaAssetUrl } = require('../shared/utils/mediaUrl');
 const { formatBranchDto } = require('../shared/utils/listingHydrator');
 
@@ -17,6 +20,54 @@ class VendorRepository {
    */
   constructor(prisma) {
     this.prisma = prisma;
+  }
+
+  _formatApplicationReference(vendorId) {
+    if (!vendorId) return null;
+    return `APP-${String(vendorId).replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+  }
+
+  async _enqueueVendorLifecycleOutbox(
+    tx,
+    { vendor, eventType, subject, heading, body, idempotencyKey, actorUserId = null, metadata = {} }
+  ) {
+    if (!tx?.transactionalOutboxEvent?.create) return null;
+    // Resolve owner user ID & email safely without exposing secrets
+    const ownerMembership = await tx.vendorMembership.findFirst({
+      where: {
+        vendorId: vendor.id,
+        vendorRole: { roleCode: 'VENDOR_OWNER' },
+      },
+      include: {
+        user: { select: { id: true, email: true, displayName: true } },
+      },
+    });
+    const recipientUserId = ownerMembership?.user?.id || actorUserId || null;
+    const recipientEmail = ownerMembership?.user?.email || vendor.primaryContactEmail || null;
+
+    return tx.transactionalOutboxEvent.create({
+      data: {
+        aggregateType: 'VENDOR',
+        aggregateId: vendor.id,
+        eventType,
+        idempotencyKey,
+        payload: {
+          vendorId: vendor.id,
+          vendorName: vendor.tradeName || vendor.legalName,
+          applicationReference: this._formatApplicationReference(vendor.id),
+          recipientUserId,
+          recipientEmail,
+          actorUserId,
+          subject,
+          heading,
+          body,
+          actionUrl: 'https://vendor.wynkie.in',
+          portal: 'VENDOR',
+          isCritical: true,
+          ...metadata,
+        },
+      },
+    });
   }
 
   /**
@@ -453,12 +504,21 @@ class VendorRepository {
         },
         vendor: {
           include: {
+            branches: {
+              where: { isActive: true },
+              select: { id: true, name: true, city: true, state: true, isPrimary: true },
+              orderBy: { createdAt: 'asc' },
+            },
             complianceDocuments: {
               select: {
                 id: true,
                 documentType: true,
-                verificationStatus: true,
+                status: true,
+                mediaAssetId: true,
+                rejectionReason: true,
+                correctionNotes: true,
                 createdAt: true,
+                updatedAt: true,
               },
               orderBy: { createdAt: 'desc' },
             },
@@ -467,27 +527,98 @@ class VendorRepository {
       },
     });
 
+    const vendorIds = (memberships || []).map((m) => m.vendor?.id).filter(Boolean);
+    const auditLogs =
+      vendorIds.length > 0 && this.prisma.securityAuditLog?.findMany
+        ? await this.prisma.securityAuditLog.findMany({
+            where: {
+              targetEntityType: 'VENDOR',
+              targetEntityId: { in: vendorIds },
+              action: {
+                in: [
+                  'VENDOR_APPLICATION_SUBMITTED',
+                  'VENDOR_APPLICATION_RESUBMITTED',
+                  'VENDOR_APPLICATION_UNDER_REVIEW',
+                  'VENDOR_APPLICATION_CHANGES_REQUESTED',
+                  'VENDOR_APPLICATION_APPROVED',
+                  'VENDOR_APPLICATION_REJECTED',
+                ],
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [];
+
+    const logsByVendor = new Map();
+    for (const log of auditLogs || []) {
+      if (!logsByVendor.has(log.targetEntityId)) {
+        logsByVendor.set(log.targetEntityId, []);
+      }
+      logsByVendor.get(log.targetEntityId).push(log);
+    }
+
+    const supportEmail = process.env.RESEND_SUPPORT_REPLY_TO || process.env.RESEND_REPLY_TO || 'support@wynkie.in';
+
     return (memberships || [])
       .filter((m) => m.vendor)
       .map((m) => {
         const v = m.vendor;
+        const vLogs = logsByVendor.get(v.id) || [];
+        const latestSubmitLog = vLogs.find((l) =>
+          ['VENDOR_APPLICATION_SUBMITTED', 'VENDOR_APPLICATION_RESUBMITTED'].includes(l.action)
+        );
+        const latestChangesLog = vLogs.find((l) => l.action === 'VENDOR_APPLICATION_CHANGES_REQUESTED');
         const isApproved =
           v.status === 'ACTIVE' &&
           (v.isVerified || v.verificationStatus === 'VERIFIED' || v.verificationStatus === 'APPROVED');
+        const isUnderReview =
+          v.status === 'PENDING_VERIFICATION' &&
+          ['SUBMITTED', 'UNDER_REVIEW', 'PENDING'].includes(String(v.verificationStatus || '').toUpperCase());
+        const isChangesRequested =
+          v.status === 'CHANGES_REQUESTED' ||
+          ['CHANGES_REQUESTED', 'ACTION_REQUIRED'].includes(String(v.verificationStatus || '').toUpperCase());
+        const isRejected = v.status === 'REJECTED' || v.verificationStatus === 'REJECTED';
+
         return {
           id: v.id,
           membershipId: m.id,
           roleCode: m.vendorRole?.roleCode || 'VENDOR_OWNER',
+          applicationReference: this._formatApplicationReference(v.id),
           legalName: v.legalName,
           tradeName: v.tradeName,
           slug: v.slug,
           businessType: v.businessType,
+          primaryContactName: v.primaryContactName,
+          primaryContactEmail: v.primaryContactEmail,
+          primaryContactPhone: v.primaryContactPhone,
+          taxIdentifier: v.taxIdentifier || null,
           status: v.status,
           verificationStatus: v.verificationStatus,
+          verificationNotes: v.verificationNotes || null,
           isVerified: Boolean(v.isVerified),
           isApproved,
+          isUnderReview,
+          isChangesRequested,
+          isRejected,
+          submittedAt: latestSubmitLog?.changes?.submittedAt || latestSubmitLog?.createdAt || null,
+          requestedChanges: isChangesRequested && latestChangesLog?.changes
+            ? {
+                reason: latestChangesLog.changes.reason || v.verificationNotes || null,
+                requestedFields: Array.isArray(latestChangesLog.changes.requestedFields)
+                  ? latestChangesLog.changes.requestedFields
+                  : [],
+                requestedDocumentTypes: Array.isArray(latestChangesLog.changes.requestedDocumentTypes)
+                  ? latestChangesLog.changes.requestedDocumentTypes
+                  : [],
+                requestedAt: latestChangesLog.createdAt,
+              }
+            : null,
           rejectionReason: v.rejectionReason || v.suspensionReason || null,
+          branchesCount: Array.isArray(v.branches) ? v.branches.length : 0,
+          branches: v.branches || [],
           complianceDocumentsCount: Array.isArray(v.complianceDocuments) ? v.complianceDocuments.length : 0,
+          complianceDocuments: v.complianceDocuments || [],
+          supportEmail,
           createdAt: v.createdAt,
           updatedAt: v.updatedAt,
         };
@@ -507,30 +638,72 @@ class VendorRepository {
     limit = 50,
     offset = 0,
   } = {}) {
-    const where = {};
+    const where = {
+      NOT: {
+        OR: [
+          { verificationStatus: 'DEMO_ONLY' },
+          { slug: { startsWith: 'wynkie-demo-' } },
+        ],
+      },
+    };
     if (status) {
       where.status = String(status).toUpperCase();
     }
     if (verificationStatus) {
-      where.verificationStatus = String(verificationStatus).toUpperCase();
+      const normalizedVs = String(verificationStatus).toUpperCase();
+      if (normalizedVs === 'CHANGES_REQUESTED') {
+        where.OR = [
+          { verificationStatus: 'CHANGES_REQUESTED' },
+          { verificationStatus: 'ACTION_REQUIRED' },
+          { status: 'CHANGES_REQUESTED' },
+        ];
+      } else if (normalizedVs === 'APPROVED') {
+        where.status = 'ACTIVE';
+        where.isVerified = true;
+      } else {
+        where.verificationStatus = normalizedVs;
+      }
     }
     if (search && String(search).trim()) {
       const q = String(search).trim();
-      where.OR = [
+      const searchFilters = [
         { legalName: { contains: q, mode: 'insensitive' } },
         { tradeName: { contains: q, mode: 'insensitive' } },
         { slug: { contains: q, mode: 'insensitive' } },
         { primaryContactEmail: { contains: q, mode: 'insensitive' } },
       ];
+      if (/^APP-/i.test(q)) {
+        const prefix = q.replace(/^APP-/i, '').toLowerCase();
+        // Match UUIDs whose hex prefix matches the APP-XXXX reference
+        if (/^[0-9a-f]{1,8}$/i.test(prefix)) {
+          searchFilters.push({ id: { equals: q, mode: 'insensitive' } });
+          // We also filter in-memory if needed when prefix < 32 chars
+        }
+      }
+      if (where.OR) {
+        where.AND = [{ OR: where.OR }, { OR: searchFilters }];
+        delete where.OR;
+      } else {
+        where.OR = searchFilters;
+      }
     }
 
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
     const safeOffset = Math.max(0, Number(offset) || 0);
 
-    const [applications, total] = await Promise.all([
+    const nonDemoBaseWhere = {
+      NOT: {
+        OR: [
+          { verificationStatus: 'DEMO_ONLY' },
+          { slug: { startsWith: 'wynkie-demo-' } },
+        ],
+      },
+    };
+
+    const [applications, total, newlySubmitted, underReview, changesRequested, approved, rejected] = await Promise.all([
       this.prisma.vendor.findMany({
         where,
-        orderBy: [{ createdAt: 'desc' }],
+        orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
         take: safeLimit,
         skip: safeOffset,
         include: {
@@ -567,20 +740,60 @@ class VendorRepository {
         },
       }),
       this.prisma.vendor.count({ where }),
+      this.prisma.vendor.count({
+        where: { ...nonDemoBaseWhere, status: 'PENDING_VERIFICATION', verificationStatus: 'SUBMITTED' },
+      }),
+      this.prisma.vendor.count({
+        where: { ...nonDemoBaseWhere, status: 'PENDING_VERIFICATION', verificationStatus: 'UNDER_REVIEW' },
+      }),
+      this.prisma.vendor.count({
+        where: {
+          ...nonDemoBaseWhere,
+          OR: [
+            { status: 'CHANGES_REQUESTED' },
+            { verificationStatus: 'CHANGES_REQUESTED' },
+            { verificationStatus: 'ACTION_REQUIRED' },
+          ],
+        },
+      }),
+      this.prisma.vendor.count({
+        where: { ...nonDemoBaseWhere, status: 'ACTIVE', isVerified: true },
+      }),
+      this.prisma.vendor.count({
+        where: {
+          ...nonDemoBaseWhere,
+          OR: [{ status: 'REJECTED' }, { verificationStatus: 'REJECTED' }],
+        },
+      }),
     ]);
 
-    return { applications, total };
+    const enriched = (applications || []).map((app) => ({
+      ...app,
+      applicationReference: this._formatApplicationReference(app.id),
+    }));
+
+    return {
+      applications: enriched,
+      total,
+      summary: {
+        newlySubmitted,
+        underReview,
+        changesRequested,
+        approved,
+        rejected,
+      },
+    };
   }
 
   /**
-   * Get full vendor application + compliance documents + branches for CORE_ADMIN review.
+   * Get full vendor application + compliance documents + branches + audit history for CORE_ADMIN review.
    *
    * @param {string} vendorId
    * @returns {Promise<Object|null>}
    */
   async getAdminVendorApplicationById(vendorId) {
     if (!vendorId) return null;
-    return this.prisma.vendor.findUnique({
+    const vendor = await this.prisma.vendor.findUnique({
       where: { id: vendorId },
       include: {
         branches: {
@@ -617,6 +830,41 @@ class VendorRepository {
         },
       },
     });
+    if (!vendor) return null;
+
+    const docIds = (vendor.complianceDocuments || []).map((d) => d.id);
+    const auditLogs = this.prisma.securityAuditLog?.findMany
+      ? await this.prisma.securityAuditLog.findMany({
+          where: {
+            OR: [
+              { targetEntityType: 'VENDOR', targetEntityId: vendorId },
+              ...(docIds.length > 0
+                ? [{ targetEntityType: 'VENDOR_COMPLIANCE_DOCUMENT', targetEntityId: { in: docIds } }]
+                : []),
+            ],
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+          include: {
+            actorUser: {
+              select: { id: true, displayName: true, email: true },
+            },
+          },
+        })
+      : [];
+
+    const latestSubmit = (auditLogs || []).find((l) =>
+      ['VENDOR_APPLICATION_SUBMITTED', 'VENDOR_APPLICATION_RESUBMITTED'].includes(l.action)
+    );
+    const latestChanges = (auditLogs || []).find((l) => l.action === 'VENDOR_APPLICATION_CHANGES_REQUESTED');
+
+    return {
+      ...vendor,
+      applicationReference: this._formatApplicationReference(vendor.id),
+      submittedAt: latestSubmit?.changes?.submittedAt || latestSubmit?.createdAt || null,
+      requestedChanges: latestChanges?.changes || null,
+      auditHistory: auditLogs || [],
+    };
   }
 
   /**
@@ -708,6 +956,44 @@ class VendorRepository {
         throw new AppError('Vendor not found', 404, ErrorCodes.NOT_FOUND);
       }
 
+      if (!isCoreAdmin && existing.status === 'PENDING_VERIFICATION') {
+        throw new AppError(
+          'Your application is currently under review and locked for editing.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+
+      if (
+        !isCoreAdmin &&
+        (existing.status === 'CHANGES_REQUESTED' ||
+          ['CHANGES_REQUESTED', 'ACTION_REQUIRED'].includes(String(existing.verificationStatus || '').toUpperCase()))
+      ) {
+        const latestChangesLog = tx.securityAuditLog?.findFirst
+          ? await tx.securityAuditLog.findFirst({
+              where: {
+                targetEntityType: 'VENDOR',
+                targetEntityId: vendorId,
+                action: 'VENDOR_APPLICATION_CHANGES_REQUESTED',
+              },
+              orderBy: { createdAt: 'desc' },
+            })
+          : null;
+        const requestedFields = Array.isArray(latestChangesLog?.changes?.requestedFields)
+          ? latestChangesLog.changes.requestedFields
+          : [];
+        if (requestedFields.length > 0) {
+          const disallowed = Object.keys(updateData).filter((k) => !requestedFields.includes(k));
+          if (disallowed.length > 0) {
+            throw new AppError(
+              `Only Admin-requested fields (${requestedFields.join(', ')}) may be edited right now. Locked fields: ${disallowed.join(', ')}`,
+              403,
+              ErrorCodes.FORBIDDEN
+            );
+          }
+        }
+      }
+
       if (data.slug !== undefined) {
         const nextSlug = String(data.slug || '').trim().toLowerCase();
         const wasDemo = String(existing.slug || '').startsWith('wynkie-demo-');
@@ -796,22 +1082,32 @@ class VendorRepository {
    * @returns {Promise<Object>}
    */
   async updateVendorStatus(vendorId, { status, reason = null, actorUserId, actorRole = 'VENDOR_OWNER' }) {
-    const validStatuses = ['DRAFT', 'PENDING_VERIFICATION', 'ACTIVE', 'PAUSED', 'SUSPENDED', 'OFFBOARDING', 'CLOSED'];
+    const validStatuses = [
+      'DRAFT',
+      'PENDING_VERIFICATION',
+      'CHANGES_REQUESTED',
+      'ACTIVE',
+      'REJECTED',
+      'PAUSED',
+      'SUSPENDED',
+      'OFFBOARDING',
+      'CLOSED',
+    ];
     if (!validStatuses.includes(status)) {
       throw new AppError(`Invalid vendor status: ${status}`, 400, ErrorCodes.BAD_REQUEST);
     }
 
     if (status === 'ACTIVE' && actorRole !== 'CORE_ADMIN') {
       throw new AppError(
-        'Unauthorized: Vendor self-activation is prohibited. Only CORE_ADMIN may activate a vendor.',
+        'Unauthorized: Vendor self-activation is prohibited. Only CORE_ADMIN may transition a vendor to ACTIVE.',
         403,
         ErrorCodes.FORBIDDEN
       );
     }
 
-    if (status === 'SUSPENDED' && actorRole !== 'CORE_ADMIN') {
+    if (['SUSPENDED', 'CHANGES_REQUESTED', 'REJECTED'].includes(status) && actorRole !== 'CORE_ADMIN') {
       throw new AppError(
-        'Unauthorized: Only CORE_ADMIN may suspend a vendor account.',
+        `Unauthorized: Only CORE_ADMIN may transition a vendor to ${status}.`,
         403,
         ErrorCodes.FORBIDDEN
       );
@@ -2009,6 +2305,28 @@ class VendorRepository {
         throw new AppError('Vendor not found', 404, ErrorCodes.NOT_FOUND);
       }
 
+      if (vendor.status === 'PENDING_VERIFICATION') {
+        throw new AppError(
+          'Your application is currently under review. Additional document uploads are locked until review completes.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+
+      if (mediaAssetId && tx.mediaAsset?.findUnique) {
+        const asset = await tx.mediaAsset.findUnique({
+          where: { id: mediaAssetId },
+          select: { id: true, vendorId: true, visibility: true },
+        });
+        if (!asset || (asset.vendorId && asset.vendorId !== vendorId)) {
+          throw new AppError(
+            'Compliance media asset does not belong to this vendor.',
+            403,
+            ErrorCodes.FORBIDDEN
+          );
+        }
+      }
+
       // 2. Create compliance document
       const doc = await tx.vendorComplianceDocument.create({
         data: {
@@ -2023,13 +2341,8 @@ class VendorRepository {
         },
       });
 
-      // 3. Update vendor status to UNDER_REVIEW
-      await tx.vendor.update({
-        where: { id: vendorId },
-        data: {
-          verificationStatus: 'UNDER_REVIEW',
-        },
-      });
+      // 3. Do NOT move vendor into PENDING_VERIFICATION / UNDER_REVIEW on upload alone.
+      // Explicit "Submit Application for Verification" is required.
 
       // 4. Audit log
       await tx.securityAuditLog.create({
@@ -2335,6 +2648,498 @@ class VendorRepository {
     return this.prisma.complianceRule.findMany({
       where,
       orderBy: [{ businessType: 'asc' }, { requiredDocumentType: 'asc' }],
+    });
+  }
+
+  /**
+   * Explicit Vendor Submission: "Submit Application for Verification"
+   * Validates all business fields, branch address, declarations, and mandatory KYC documents.
+   */
+  async submitVendorApplication(vendorId, { actorUserId, declarationsAccepted = false } = {}) {
+    if (!vendorId || !actorUserId) {
+      throw new AppError('vendorId and actorUserId are required', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const vendor = await tx.vendor.findUnique({
+        where: { id: vendorId },
+        include: {
+          branches: { where: { isActive: true }, orderBy: { createdAt: 'asc' } },
+          complianceDocuments: { orderBy: { createdAt: 'desc' } },
+          memberships: { select: { userId: true, status: true } },
+        },
+      });
+      if (!vendor) {
+        throw new AppError('Vendor not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      if (isDemoSlug(vendor.slug) || vendor.verificationStatus === 'DEMO_ONLY') {
+        throw new AppError(
+          'Demo vendors cannot be submitted into the real KYC approval workflow.',
+          403,
+          'DEMO_CHECKOUT_FORBIDDEN'
+        );
+      }
+
+      if (vendor.status === 'PENDING_VERIFICATION') {
+        throw new AppError(
+          'Application has already been submitted and is currently under review.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+
+      if (vendor.status === 'ACTIVE' && vendor.isVerified) {
+        throw new AppError('Vendor store is already verified and active.', 409, ErrorCodes.CONFLICT);
+      }
+
+      if (vendor.status === 'REJECTED' || vendor.verificationStatus === 'REJECTED') {
+        throw new AppError(
+          'Rejected applications cannot be resubmitted directly. Please contact support.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+
+      const missingFields = [];
+      if (!String(vendor.legalName || '').trim()) missingFields.push('legalName');
+      if (!String(vendor.tradeName || '').trim()) missingFields.push('tradeName');
+      if (!String(vendor.slug || '').trim()) missingFields.push('slug');
+      if (!String(vendor.businessType || '').trim()) missingFields.push('businessType');
+      if (!String(vendor.primaryContactName || '').trim()) missingFields.push('primaryContactName');
+      if (!String(vendor.primaryContactEmail || '').trim()) missingFields.push('primaryContactEmail');
+      if (!String(vendor.primaryContactPhone || '').trim()) missingFields.push('primaryContactPhone');
+
+      const primaryBranch = (vendor.branches || []).find((b) => b.isPrimary) || (vendor.branches || [])[0] || null;
+      if (!primaryBranch) {
+        missingFields.push('primaryBranch');
+      } else {
+        if (!String(primaryBranch.addressLine1 || '').trim()) missingFields.push('branchAddressLine1');
+        if (!String(primaryBranch.city || '').trim()) missingFields.push('branchCity');
+        if (!String(primaryBranch.state || '').trim()) missingFields.push('branchState');
+        if (!String(primaryBranch.postalCode || '').trim()) missingFields.push('branchPostalCode');
+      }
+
+      if (declarationsAccepted !== true) {
+        missingFields.push('declarationsAccepted');
+      }
+
+      // Resolve mandatory KYC document types from ComplianceRule or authoritative matrix
+      const normalizedType = normalizeBusinessType(vendor.businessType || 'RETAIL');
+      const dbRules = tx.complianceRule?.findMany
+        ? await tx.complianceRule.findMany({
+            where: { businessType: normalizedType, isActive: true, status: 'ACTIVE', isMandatory: true },
+          })
+        : [];
+      const matrixEntry = AUTHORITATIVE_LEGAL_COMPLIANCE_MATRIX?.[normalizedType] || AUTHORITATIVE_LEGAL_COMPLIANCE_MATRIX?.RETAIL || {};
+      const requiredTypes =
+        dbRules.length > 0
+          ? dbRules.map((r) => String(r.requiredDocumentType).toUpperCase())
+          : (matrixEntry.mandatoryDocuments || []).map((d) => String(d.documentType || d).toUpperCase());
+
+      const docs = vendor.complianceDocuments || [];
+      const missingDocuments = [];
+      const actionRequiredDocuments = [];
+
+      for (const reqType of requiredTypes) {
+        const matching = docs.filter((d) => {
+          const dt = String(d.documentType || '').toUpperCase();
+          if (dt === reqType) return true;
+          if ((reqType === 'FSSAI' || reqType === 'FSSAI_LICENSE') && (dt === 'FSSAI' || dt === 'FSSAI_LICENSE')) return true;
+          if ((reqType === 'GSTIN' || reqType === 'GSTIN_CERTIFICATE') && (dt === 'GSTIN' || dt === 'GSTIN_CERTIFICATE' || dt === 'PAN_CARD')) return true;
+          if ((reqType === 'PAN' || reqType === 'PAN_CARD') && (dt === 'PAN' || dt === 'PAN_CARD')) return true;
+          return false;
+        });
+        const validUploaded = matching.find(
+          (d) =>
+            (d.mediaAssetId || d.documentUrl) &&
+            !['REJECTED', 'ACTION_REQUIRED'].includes(String(d.status || '').toUpperCase())
+        );
+        if (!validUploaded) {
+          const needsFix = matching.find((d) => ['REJECTED', 'ACTION_REQUIRED'].includes(String(d.status || '').toUpperCase()));
+          if (needsFix) {
+            actionRequiredDocuments.push(reqType);
+          } else {
+            missingDocuments.push(reqType);
+          }
+        }
+      }
+
+      if (missingFields.length > 0 || missingDocuments.length > 0 || actionRequiredDocuments.length > 0) {
+        const err = new AppError(
+          'Application is incomplete. Please complete all required details, declarations, and KYC documents before submitting.',
+          400,
+          ErrorCodes.VALIDATION_ERROR
+        );
+        err.details = {
+          missingFields,
+          missingDocuments,
+          actionRequiredDocuments,
+        };
+        throw err;
+      }
+
+      const isResubmission =
+        vendor.status === 'CHANGES_REQUESTED' ||
+        ['CHANGES_REQUESTED', 'ACTION_REQUIRED'].includes(String(vendor.verificationStatus || '').toUpperCase());
+      const submittedAt = new Date().toISOString();
+      const applicationReference = this._formatApplicationReference(vendor.id);
+
+      const lockResult = await tx.vendor.updateMany({
+        where: { id: vendorId, status: vendor.status },
+        data: {
+          status: 'PENDING_VERIFICATION',
+          verificationStatus: 'SUBMITTED',
+          verificationNotes: null,
+          rejectionReason: null,
+        },
+      });
+      if (lockResult.count === 0) {
+        throw new AppError('Application state changed concurrently. Please refresh and try again.', 409, ErrorCodes.CONFLICT);
+      }
+
+      const updated = await tx.vendor.findUnique({ where: { id: vendorId } });
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId,
+          actorRole: 'VENDOR_OWNER',
+          action: isResubmission ? 'VENDOR_APPLICATION_RESUBMITTED' : 'VENDOR_APPLICATION_SUBMITTED',
+          targetEntityType: 'VENDOR',
+          targetEntityId: vendorId,
+          changes: {
+            applicationReference,
+            submittedAt,
+            fromStatus: vendor.status,
+            toStatus: 'PENDING_VERIFICATION',
+            businessType: vendor.businessType,
+            documentIds: docs.map((d) => d.id),
+            declarationsAccepted: true,
+            isResubmission,
+          },
+        },
+      });
+
+      const submissionSeq = docs.length;
+      await this._enqueueVendorLifecycleOutbox(tx, {
+        vendor: updated,
+        eventType: 'VENDOR_APPLICATION_SUBMITTED',
+        idempotencyKey: `vendor_app_submitted:${vendorId}:${isResubmission ? 'resubmit' : 'initial'}:${submissionSeq}:${submittedAt.slice(0, 16)}`,
+        actorUserId,
+        subject: `WYNKIE Application Received (${applicationReference})`,
+        heading: isResubmission ? 'Application Resubmitted for Review' : 'Application Submitted for Verification',
+        body: `Your partner application for ${updated.tradeName || updated.legalName} (${applicationReference}) has been received and is now in our verification queue. We will notify you as soon as there is an update.`,
+        metadata: { submittedAt, isResubmission },
+      });
+
+      return {
+        ...updated,
+        applicationReference,
+        submittedAt,
+        isResubmission,
+      };
+    });
+  }
+
+  /**
+   * CORE_ADMIN: Mark submitted application as UNDER_REVIEW (idempotent).
+   */
+  async startAdminApplicationReview(vendorId, { actorUserId }) {
+    return this.prisma.$transaction(async (tx) => {
+      const vendor = await tx.vendor.findUnique({
+        where: { id: vendorId },
+        include: { memberships: { select: { userId: true } } },
+      });
+      if (!vendor) throw new AppError('Vendor application not found', 404, ErrorCodes.NOT_FOUND);
+      if (isDemoSlug(vendor.slug) || vendor.verificationStatus === 'DEMO_ONLY') {
+        throw new AppError('Demo vendors cannot enter real KYC review.', 400, ErrorCodes.BAD_REQUEST);
+      }
+      if ((vendor.memberships || []).some((m) => m.userId === actorUserId)) {
+        throw new AppError('Self-review of your own vendor application is prohibited.', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (vendor.verificationStatus === 'UNDER_REVIEW' && vendor.status === 'PENDING_VERIFICATION') {
+        return vendor;
+      }
+      if (vendor.status !== 'PENDING_VERIFICATION') {
+        throw new AppError('Only submitted applications in PENDING_VERIFICATION can enter review.', 409, ErrorCodes.CONFLICT);
+      }
+
+      const updated = await tx.vendor.update({
+        where: { id: vendorId },
+        data: { verificationStatus: 'UNDER_REVIEW' },
+      });
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId,
+          actorRole: 'CORE_ADMIN',
+          action: 'VENDOR_APPLICATION_UNDER_REVIEW',
+          targetEntityType: 'VENDOR',
+          targetEntityId: vendorId,
+          changes: { from: vendor.verificationStatus, to: 'UNDER_REVIEW' },
+        },
+      });
+
+      await this._enqueueVendorLifecycleOutbox(tx, {
+        vendor: updated,
+        eventType: 'VENDOR_APPLICATION_UNDER_REVIEW',
+        idempotencyKey: `vendor_app_under_review:${vendorId}:${new Date().toISOString().slice(0, 13)}`,
+        actorUserId,
+        subject: `WYNKIE Application Under Review (${this._formatApplicationReference(vendorId)})`,
+        heading: 'Your Application Is Under Review',
+        body: `Our compliance team has started reviewing your application for ${updated.tradeName || updated.legalName} (${this._formatApplicationReference(vendorId)}).`,
+      });
+
+      return updated;
+    });
+  }
+
+  /**
+   * CORE_ADMIN: Approve & activate a vendor application transactionally (idempotent).
+   */
+  async approveVendorApplication(vendorId, { actorUserId, notes = null }) {
+    return this.prisma.$transaction(async (tx) => {
+      const vendor = await tx.vendor.findUnique({
+        where: { id: vendorId },
+        include: { memberships: { select: { id: true, userId: true, status: true } } },
+      });
+      if (!vendor) throw new AppError('Vendor application not found', 404, ErrorCodes.NOT_FOUND);
+      if (isDemoSlug(vendor.slug) || vendor.verificationStatus === 'DEMO_ONLY') {
+        throw new AppError('Demo vendors cannot be approved through the real KYC workflow.', 400, ErrorCodes.BAD_REQUEST);
+      }
+      if ((vendor.memberships || []).some((m) => m.userId === actorUserId)) {
+        throw new AppError('Self-approval of your own vendor application is strictly prohibited.', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (vendor.status === 'ACTIVE' && vendor.isVerified && vendor.verificationStatus === 'VERIFIED') {
+        return vendor;
+      }
+      if (vendor.status !== 'PENDING_VERIFICATION') {
+        throw new AppError(
+          `Cannot approve application in status "${vendor.status}". Application must be PENDING_VERIFICATION.`,
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+
+      const evaluation = await this.evaluateCompliance(vendorId, tx);
+      if (!evaluation.isEligible) {
+        throw new AppError(
+          `Compliance checks incomplete: ${evaluation.reason || 'All mandatory KYC documents must be verified before approval.'}`,
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+
+      const now = new Date();
+      const lockResult = await tx.vendor.updateMany({
+        where: { id: vendorId, status: 'PENDING_VERIFICATION' },
+        data: {
+          status: 'ACTIVE',
+          verificationStatus: 'VERIFIED',
+          isVerified: true,
+          verifiedAt: now,
+          verifiedByUserId: actorUserId,
+          rejectionReason: null,
+          suspensionReason: null,
+          verificationNotes: notes || 'Approved by CORE_ADMIN',
+        },
+      });
+      if (lockResult.count === 0) {
+        throw new AppError('Application was modified concurrently.', 409, ErrorCodes.CONFLICT);
+      }
+
+      if (tx.vendorMembership?.updateMany) {
+        await tx.vendorMembership.updateMany({
+          where: { vendorId, status: 'PENDING' },
+          data: { status: 'ACTIVE', acceptedAt: now },
+        });
+      }
+
+      const updated = await tx.vendor.findUnique({ where: { id: vendorId } });
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId,
+          actorRole: 'CORE_ADMIN',
+          action: 'VENDOR_APPLICATION_APPROVED',
+          targetEntityType: 'VENDOR',
+          targetEntityId: vendorId,
+          changes: {
+            applicationReference: this._formatApplicationReference(vendorId),
+            fromStatus: vendor.status,
+            toStatus: 'ACTIVE',
+            verificationStatus: 'VERIFIED',
+            notes: notes || null,
+          },
+        },
+      });
+
+      await this._enqueueVendorLifecycleOutbox(tx, {
+        vendor: updated,
+        eventType: 'VENDOR_APPLICATION_APPROVED',
+        idempotencyKey: `vendor_app_approved:${vendorId}`,
+        actorUserId,
+        subject: `Congratulations! Your WYNKIE Store Is Approved (${this._formatApplicationReference(vendorId)})`,
+        heading: 'Store Approved & Activated',
+        body: `Your store "${updated.tradeName || updated.legalName}" has passed KYC verification and is now ACTIVE on WYNKIE. Sign in to the Vendor Portal to manage your catalog, inventory, and orders.`,
+      });
+
+      return updated;
+    });
+  }
+
+  /**
+   * CORE_ADMIN: Request specific corrections on an application (CHANGES_REQUESTED).
+   */
+  async requestVendorApplicationChanges(
+    vendorId,
+    { actorUserId, reason, requestedFields = [], requestedDocumentTypes = [] }
+  ) {
+    const cleanReason = String(reason || '').trim();
+    const fields = Array.isArray(requestedFields) ? requestedFields.filter(Boolean) : [];
+    const docTypes = Array.isArray(requestedDocumentTypes) ? requestedDocumentTypes.filter(Boolean) : [];
+    if (!cleanReason) {
+      throw new AppError('A specific reason is required when requesting changes.', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (fields.length === 0 && docTypes.length === 0) {
+      throw new AppError(
+        'Select at least one field or KYC document requiring correction.',
+        400,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const vendor = await tx.vendor.findUnique({
+        where: { id: vendorId },
+        include: { memberships: { select: { userId: true } } },
+      });
+      if (!vendor) throw new AppError('Vendor application not found', 404, ErrorCodes.NOT_FOUND);
+      if (isDemoSlug(vendor.slug) || vendor.verificationStatus === 'DEMO_ONLY') {
+        throw new AppError('Demo vendors cannot enter real KYC review.', 400, ErrorCodes.BAD_REQUEST);
+      }
+      if ((vendor.memberships || []).some((m) => m.userId === actorUserId)) {
+        throw new AppError('Self-review of your own vendor application is prohibited.', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (vendor.status !== 'PENDING_VERIFICATION') {
+        throw new AppError(
+          `Changes can only be requested for applications in PENDING_VERIFICATION (current: ${vendor.status}).`,
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+
+      const updated = await tx.vendor.update({
+        where: { id: vendorId },
+        data: {
+          status: 'CHANGES_REQUESTED',
+          verificationStatus: 'CHANGES_REQUESTED',
+          isVerified: false,
+          verificationNotes: cleanReason,
+        },
+      });
+
+      if (docTypes.length > 0 && tx.vendorComplianceDocument?.updateMany) {
+        await tx.vendorComplianceDocument.updateMany({
+          where: { vendorId, documentType: { in: docTypes } },
+          data: { status: 'ACTION_REQUIRED', correctionNotes: cleanReason },
+        });
+      }
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId,
+          actorRole: 'CORE_ADMIN',
+          action: 'VENDOR_APPLICATION_CHANGES_REQUESTED',
+          targetEntityType: 'VENDOR',
+          targetEntityId: vendorId,
+          changes: {
+            applicationReference: this._formatApplicationReference(vendorId),
+            reason: cleanReason,
+            requestedFields: fields,
+            requestedDocumentTypes: docTypes,
+          },
+        },
+      });
+
+      await this._enqueueVendorLifecycleOutbox(tx, {
+        vendor: updated,
+        eventType: 'VENDOR_APPLICATION_CHANGES_REQUESTED',
+        idempotencyKey: `vendor_app_changes:${vendorId}:${new Date().toISOString().slice(0, 16)}`,
+        actorUserId,
+        subject: `Action Required: Updates Requested for ${updated.tradeName || updated.legalName}`,
+        heading: 'Changes Requested on Your Application',
+        body: `Our compliance team reviewed your application (${this._formatApplicationReference(vendorId)}) and requested updates: ${cleanReason}`,
+        metadata: { reason: cleanReason, requestedFields: fields, requestedDocumentTypes: docTypes },
+      });
+
+      return updated;
+    });
+  }
+
+  /**
+   * CORE_ADMIN: Reject a vendor application with an auditable reason.
+   */
+  async rejectVendorApplication(vendorId, { actorUserId, reason }) {
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) {
+      throw new AppError('A rejection reason is required.', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const vendor = await tx.vendor.findUnique({
+        where: { id: vendorId },
+        include: { memberships: { select: { userId: true } } },
+      });
+      if (!vendor) throw new AppError('Vendor application not found', 404, ErrorCodes.NOT_FOUND);
+      if (isDemoSlug(vendor.slug) || vendor.verificationStatus === 'DEMO_ONLY') {
+        throw new AppError('Demo vendors cannot enter real KYC rejection.', 400, ErrorCodes.BAD_REQUEST);
+      }
+      if ((vendor.memberships || []).some((m) => m.userId === actorUserId)) {
+        throw new AppError('Self-rejection of your own vendor application is prohibited.', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (vendor.status === 'REJECTED' && vendor.verificationStatus === 'REJECTED') {
+        return vendor;
+      }
+
+      const updated = await tx.vendor.update({
+        where: { id: vendorId },
+        data: {
+          status: 'REJECTED',
+          verificationStatus: 'REJECTED',
+          isVerified: false,
+          rejectionReason: cleanReason,
+        },
+      });
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId,
+          actorRole: 'CORE_ADMIN',
+          action: 'VENDOR_APPLICATION_REJECTED',
+          targetEntityType: 'VENDOR',
+          targetEntityId: vendorId,
+          changes: {
+            applicationReference: this._formatApplicationReference(vendorId),
+            fromStatus: vendor.status,
+            toStatus: 'REJECTED',
+            reason: cleanReason,
+          },
+        },
+      });
+
+      await this._enqueueVendorLifecycleOutbox(tx, {
+        vendor: updated,
+        eventType: 'VENDOR_APPLICATION_REJECTED',
+        idempotencyKey: `vendor_app_rejected:${vendorId}`,
+        actorUserId,
+        subject: `Update on Your WYNKIE Application (${this._formatApplicationReference(vendorId)})`,
+        heading: 'Application Not Approved',
+        body: `Your partner application for ${updated.tradeName || updated.legalName} (${this._formatApplicationReference(vendorId)}) was not approved. Reason: ${cleanReason}`,
+        metadata: { reason: cleanReason },
+      });
+
+      return updated;
     });
   }
 

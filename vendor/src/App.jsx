@@ -11,6 +11,7 @@ import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { AccessDeniedPage } from './pages/AccessDeniedPage';
+import { PasswordSetupPage } from './pages/PasswordSetupPage';
 import { DashboardHomePage } from './pages/DashboardHomePage';
 import { OnboardingWizardPage } from './pages/OnboardingWizardPage';
 import { KycCompliancePage } from './pages/KycCompliancePage';
@@ -27,8 +28,8 @@ import { RentalsPage } from './pages/RentalsPage';
 import { PosTerminalPage } from './pages/PosTerminalPage';
 
 export function AppRoutes({ theme, toggleTheme }) {
-  const wrapProtected = (element) => (
-    <ProtectedRoute>
+  const wrapProtected = (element, options = {}) => (
+    <ProtectedRoute blockWhenUnderReview={Boolean(options.blockWhenUnderReview)}>
       <VendorPortalLayout theme={theme} toggleTheme={toggleTheme}>
         {element}
       </VendorPortalLayout>
@@ -43,12 +44,20 @@ export function AppRoutes({ theme, toggleTheme }) {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route path="/access-denied" element={<AccessDeniedPage />} />
+      <Route
+        path="/setup-password"
+        element={
+          <ProtectedRoute allowWithoutPassword>
+            <PasswordSetupPage />
+          </ProtectedRoute>
+        }
+      />
 
       <Route path="/" element={wrapProtected(<DashboardHomePage />)} />
-      <Route path="/onboarding" element={wrapProtected(<OnboardingWizardPage />)} />
-      <Route path="/onboarding/:vendorId" element={wrapProtected(<OnboardingWizardPage />)} />
-      <Route path="/onboarding/:vendorId/kyc" element={wrapProtected(<KycCompliancePage />)} />
-      <Route path="/onboarding/:vendorId/branches" element={wrapProtected(<BranchesPage />)} />
+      <Route path="/onboarding" element={wrapProtected(<OnboardingWizardPage />, { blockWhenUnderReview: true })} />
+      <Route path="/onboarding/:vendorId" element={wrapProtected(<OnboardingWizardPage />, { blockWhenUnderReview: true })} />
+      <Route path="/onboarding/:vendorId/kyc" element={wrapProtected(<KycCompliancePage />, { blockWhenUnderReview: true })} />
+      <Route path="/onboarding/:vendorId/branches" element={wrapProtected(<BranchesPage />, { blockWhenUnderReview: true })} />
       <Route path="/settings/store" element={wrapProtected(<StoreSettingsPage />)} />
       <Route path="/settings/branches" element={wrapProtected(<BranchesPage />)} />
       <Route path="/catalog" element={wrapProtected(<CatalogPage />)} />

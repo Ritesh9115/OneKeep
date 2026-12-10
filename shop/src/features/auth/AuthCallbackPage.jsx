@@ -156,8 +156,12 @@ export const AuthCallbackPage = () => {
         }
 
         if (accessToken) {
-          await loginRef.current(accessToken, refreshToken || null);
-          return { destination: consumeOAuthReturnTo(params.get('returnTo')) };
+          const bootstrapped = await loginRef.current(accessToken, refreshToken || null);
+          const returnTo = consumeOAuthReturnTo(params.get('returnTo'));
+          if (bootstrapped?.user?.requiresPasswordSetup) {
+            return { destination: '/setup-password', state: { from: returnTo } };
+          }
+          return { destination: returnTo };
         }
 
         throw new Error('Authentication callback did not contain a valid session or authorization code.');
@@ -170,7 +174,7 @@ export const AuthCallbackPage = () => {
     runCallbackSingleFlight(flightKey, executeCallback)
       .then((outcome) => {
         if (active && outcome?.destination) {
-          navigateRef.current(outcome.destination, { replace: true });
+          navigateRef.current(outcome.destination, { replace: true, state: outcome.state });
         }
       })
       .catch((err) => {

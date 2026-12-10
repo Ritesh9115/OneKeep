@@ -78,6 +78,7 @@ const USER_RELATION_MATRIX = {
     { model: 'storyView', field: 'viewerId', uniqueKeys: ['storyId', 'viewerId'], policy: 'SKIP_ON_COLLISION' },
     { model: 'notificationPreference', field: 'userId', uniqueKeys: ['userId', 'channel', 'category'], policy: 'SKIP_ON_COLLISION' },
     { model: 'contentReport', field: 'reporterUserId', uniqueKeys: ['reporterUserId', 'targetType', 'targetId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'employee', field: 'userId', uniqueKeys: ['userId'], policy: 'BLOCK_PRIVILEGED_ESCALATION' },
   ],
   // 4. Immutable Historical / Audit / Operational Actor References (NEVER reassigned)
   immutableAuditActors: [
@@ -112,6 +113,8 @@ const USER_RELATION_MATRIX = {
     'authAuditEvent.userId',
     'accountMergeAudit.canonicalUserId',
     'accountMergeAudit.mergedUserId',
+    'hiringRequest.requestedByUserId',
+    'hiringRequest.reviewedByUserId',
   ],
 };
 

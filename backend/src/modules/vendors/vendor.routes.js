@@ -30,6 +30,10 @@ router.post('/onboard', authenticate, requireActiveUser, sensitiveActionRateLimi
 // 1b. CORE_ADMIN KYC Application Queue & Details (AAL2 MFA enforced)
 router.get('/admin/applications', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, controller.listAdminApplications);
 router.get('/admin/applications/:vendorId', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, controller.getAdminApplication);
+router.post('/admin/applications/:vendorId/start-review', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.startAdminApplicationReview);
+router.post('/admin/applications/:vendorId/approve', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.approveAdminApplication);
+router.post('/admin/applications/:vendorId/request-changes', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.requestAdminApplicationChanges);
+router.post('/admin/applications/:vendorId/reject', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.rejectAdminApplication);
 
 // 1c. CORE_ADMIN Multi-Vertical Capability Governance (AAL2 MFA enforced)
 router.get('/admin/capabilities', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, controller.listAdminCapabilities);
@@ -54,6 +58,16 @@ router.patch(
 );
 
 // 5. Vendor Lifecycle Status Transition (Self-activation strictly forbidden; CORE_ADMIN + MFA required for ACTIVE)
+router.post(
+  '/:vendorId/submit-application',
+  authenticate,
+  requireActiveUser,
+  requireVendorScope('vendorId'),
+  requireVendorRole('VENDOR_OWNER'),
+  sensitiveActionRateLimiter,
+  controller.submitApplication
+);
+
 router.post(
   '/:vendorId/status',
   authenticate,

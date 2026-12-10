@@ -14,6 +14,7 @@ import { useVendor } from '../context/VendorContext';
 import { VendorDashboard } from '../components/VendorDashboard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { VendorCenteredLoader } from '../components/VendorCenteredLoader';
+import { ApplicationUnderReviewView } from '../components/ApplicationUnderReviewView';
 import { getBusinessTypeMeta } from '../constants/businessTypes';
 
 export function DashboardHomePage() {
@@ -22,6 +23,8 @@ export function DashboardHomePage() {
     activeBranch,
     availableBranches,
     pendingApplications,
+    underReviewApplication,
+    changesRequestedApplication,
     isApplicationsLoading,
   } = useVendor();
 
@@ -84,6 +87,11 @@ export function DashboardHomePage() {
     );
   }
 
+  // Under Review View — hides onboarding wizard & KYC forms
+  if (!activeVendorScope && underReviewApplication) {
+    return <ApplicationUnderReviewView application={underReviewApplication} />;
+  }
+
   // Restricted Pending / Draft Onboarding Home
   return (
     <div className="space-y-6">
@@ -114,6 +122,67 @@ export function DashboardHomePage() {
           </Link>
         </div>
       </div>
+
+      {changesRequestedApplication && (
+        <div className="rounded-3xl bg-amber-500/10 border border-amber-500/30 p-5 sm:p-6 space-y-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1.5 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-base text-amber-800 dark:text-amber-300">
+                  Changes Requested on Your Application ({changesRequestedApplication.applicationReference || 'Draft'})
+                </h2>
+                <StatusBadge status="CHANGES_REQUESTED" label="CHANGES REQUESTED" />
+              </div>
+              <p className="text-xs text-[var(--text-main)]">
+                <strong>Admin Feedback:</strong>{' '}
+                {changesRequestedApplication.requestedChanges?.reason ||
+                  changesRequestedApplication.verificationNotes ||
+                  'Please update the requested items and resubmit.'}
+              </p>
+              {(changesRequestedApplication.requestedChanges?.requestedFields?.length > 0 ||
+                changesRequestedApplication.requestedChanges?.requestedDocumentTypes?.length > 0) && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {(changesRequestedApplication.requestedChanges?.requestedFields || []).map((f) => (
+                    <span
+                      key={f}
+                      className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-semibold"
+                    >
+                      Field: {f}
+                    </span>
+                  ))}
+                  {(changesRequestedApplication.requestedChanges?.requestedDocumentTypes || []).map((d) => (
+                    <span
+                      key={d}
+                      className="px-2.5 py-0.5 rounded-full bg-[#FF5722]/15 text-[#FF5722] text-[11px] font-semibold"
+                    >
+                      Document: {d.replace(/_/g, ' ')}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="pt-2 flex flex-wrap gap-2">
+                {(changesRequestedApplication.requestedChanges?.requestedFields?.length > 0 ||
+                  !changesRequestedApplication.requestedChanges?.requestedDocumentTypes?.length) && (
+                  <Link
+                    to={`/onboarding/${changesRequestedApplication.id}`}
+                    className="px-3.5 py-2 rounded-xl border border-amber-500/40 text-xs font-bold hover:bg-amber-500/10"
+                  >
+                    Update Business Details
+                  </Link>
+                )}
+                <Link
+                  to={`/onboarding/${changesRequestedApplication.id}/kyc`}
+                  className="px-4 py-2 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <span>Update KYC & Resubmit</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {pendingApplications.length > 0 && (
         <div className="space-y-4">

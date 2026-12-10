@@ -25,6 +25,12 @@ export function KycQueuePage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [reviewNotes, setReviewNotes] = useState({});
+  const [changesReason, setChangesReason] = useState('');
+  const [requestedFields, setRequestedFields] = useState([]);
+  const [requestedDocumentTypes, setRequestedDocumentTypes] = useState([]);
+  const [rejectReason, setRejectReason] = useState('');
+  const [showChangesForm, setShowChangesForm] = useState(false);
+  const [showRejectForm, setShowRejectForm] = useState(false);
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
   const [busyId, setBusyId] = useState(null);
@@ -74,9 +80,22 @@ export function KycQueuePage() {
     );
   }
 
-  const applications = Array.isArray(queueQuery.data) ? queueQuery.data : [];
+  const applications = Array.isArray(queueQuery.data?.applications)
+    ? queueQuery.data.applications
+    : Array.isArray(queueQuery.data)
+      ? queueQuery.data
+      : [];
+  const summary = queueQuery.data?.summary || null;
   const detail = detailQuery.data;
   const evaluation = evalQuery.data;
+
+  const refreshSelected = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['admin-kyc-detail', selectedVendorId] }),
+      queryClient.invalidateQueries({ queryKey: ['admin-kyc-eval', selectedVendorId] }),
+      queryClient.invalidateQueries({ queryKey: ['admin-kyc-applications'] }),
+    ]);
+  };
 
   const handleReviewDocument = async (documentId, decision) => {
     setActionError('');
@@ -108,17 +127,73 @@ export function KycQueuePage() {
     setActionSuccess('');
     setBusyId('activate');
     try {
-      await adminKycService.updateVendorStatus(selectedVendorId, {
-        status: 'ACTIVE',
-        reason: 'KYC compliance verified and approved by CORE_ADMIN',
+      await adminKycService.approveApplication(selectedVendorId, {
+        notes: 'KYC compliance verified and approved by CORE_ADMIN',
       });
-      setActionSuccess('Vendor store activated successfully.');
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['admin-kyc-detail', selectedVendorId] }),
-        queryClient.invalidateQueries({ queryKey: ['admin-kyc-applications'] }),
-      ]);
+      setActionSuccess('Vendor application approved and store activated.');
+      await refreshSelected();
     } catch (err) {
-      setActionError(err?.message || 'Vendor activation failed.');
+      setActionError(err?.message || 'Vendor approval failed.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleStartReview = async () => {
+    if (!selectedVendorId) return;
+    setActionError('');
+    setActionSuccess('');
+    setBusyId('start-review');
+    try {
+      await adminKycService.startReview(selectedVendorId);
+      setActionSuccess('Application marked as Under Review.');
+      await refreshSelected();
+    } catch (err) {
+      setActionError(err?.message || 'Unable to start review.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRequestChanges = async (e) => {
+    e.preventDefault();
+    if (!selectedVendorId) return;
+    setActionError('');
+    setActionSuccess('');
+    setBusyId('request-changes');
+    try {
+      await adminKycService.requestChanges(selectedVendorId, {
+        reason: changesReason,
+        requestedFields,
+        requestedDocumentTypes,
+      });
+      setActionSuccess('Changes requested and vendor notified.');
+      setShowChangesForm(false);
+      setChangesReason('');
+      setRequestedFields([]);
+      setRequestedDocumentTypes([]);
+      await refreshSelected();
+    } catch (err) {
+      setActionError(err?.message || 'Unable to request changes.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectApplication = async (e) => {
+    e.preventDefault();
+    if (!selectedVendorId) return;
+    setActionError('');
+    setActionSuccess('');
+    setBusyId('reject');
+    try {
+      await adminKycService.rejectApplication(selectedVendorId, { reason: rejectReason });
+      setActionSuccess('Vendor application rejected.');
+      setShowRejectForm(false);
+      setRejectReason('');
+      await refreshSelected();
+    } catch (err) {
+      setActionError(err?.message || 'Unable to reject application.');
     } finally {
       setBusyId(null);
     }
@@ -197,6 +272,32 @@ export function KycQueuePage() {
           </div>
         )}
 
+        {summary && (
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {[
+              { label: 'Newly Submitted', value: summary.newlySubmitted, filter: 'SUBMITTED', tone: 'text-[#FF5722]' },
+              { label: 'Under Review', value: summary.underReview, filter: 'UNDER_REVIEW', tone: 'text-amber-600' },
+              { label: 'Changes Requested', value: summary.changesRequested, filter: 'CHANGES_REQUESTED', tone: 'text-amber-700' },
+              { label: 'Approved', value: summary.approved, filter: 'APPROVED', tone: 'text-emerald-600' },
+              { label: 'Rejected', value: summary.rejected, filter: 'REJECTED', tone: 'text-rose-600' },
+            ].map((card) => (
+              <button
+                key={card.label}
+                type="button"
+                onClick={() => setStatusFilter((prev) => (prev === card.filter ? '' : card.filter))}
+                className={`text-left p-4 rounded-2xl border transition-all ${
+                  statusFilter === card.filter
+                    ? 'border-[#FF5722] bg-[#FF5722]/10'
+                    : 'border-[var(--border-line)] bg-[var(--bg-card)] hover:border-[#FF5722]/40'
+                }`}
+              >
+                <p className="text-[11px] font-bold text-[var(--text-muted)]">{card.label}</p>
+                <p className={`text-2xl font-display font-bold mt-1 ${card.tone}`}>{card.value ?? 0}</p>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Queue List */}
           <section className="lg:col-span-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-4">
@@ -219,7 +320,7 @@ export function KycQueuePage() {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search store or email..."
+                  placeholder="Search store, email, or APP-..."
                   className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
                 />
               </div>
@@ -230,8 +331,10 @@ export function KycQueuePage() {
                 className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-semibold"
               >
                 <option value="">All Statuses</option>
-                <option value="PENDING_VERIFICATION">Pending Verification</option>
-                <option value="VERIFIED">Verified</option>
+                <option value="SUBMITTED">Newly Submitted</option>
+                <option value="UNDER_REVIEW">Under Review</option>
+                <option value="CHANGES_REQUESTED">Changes Requested</option>
+                <option value="APPROVED">Approved</option>
                 <option value="REJECTED">Rejected</option>
               </select>
             </div>
@@ -260,7 +363,7 @@ export function KycQueuePage() {
                       </span>
                     </div>
                     <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                      {app.businessType} • {app.complianceDocuments?.length || 0} doc(s)
+                      {app.applicationReference || app.id.slice(0, 8)} • {app.businessType} • {app.complianceDocuments?.length || 0} doc(s)
                     </p>
                   </button>
                 ))}
@@ -281,53 +384,194 @@ export function KycQueuePage() {
               <>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border-line)]">
                   <div>
-                    <h2 className="font-display font-bold text-xl">{detail.tradeName || detail.legalName}</h2>
-                    <p className="text-xs text-[var(--text-muted)]">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="font-display font-bold text-xl">{detail.tradeName || detail.legalName}</h2>
+                      <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-lg bg-[var(--bg-secondary)]">
+                        {detail.applicationReference || detail.id.slice(0, 8)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
                       Legal: {detail.legalName} • Type: {detail.businessType} • Status: {detail.status} /{' '}
                       {detail.verificationStatus}
+                      {detail.submittedAt ? ` • Submitted: ${new Date(detail.submittedAt).toLocaleString()}` : ''}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={
-                      busyId === 'activate' ||
-                      detail.status === 'ACTIVE' ||
-                      !evaluation?.isCompliant
-                    }
-                    onClick={handleActivateVendor}
-                    className="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
-                    title={
-                      !evaluation?.isCompliant
-                        ? 'All mandatory compliance rules must pass before activation'
-                        : 'Activate Vendor Store (Requires AAL2 MFA)'
-                    }
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>
-                      {detail.status === 'ACTIVE'
-                        ? 'Store Active'
-                        : busyId === 'activate'
-                        ? 'Activating...'
-                        : 'Activate Vendor'}
-                    </span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detail.status === 'PENDING_VERIFICATION' && detail.verificationStatus === 'SUBMITTED' && (
+                      <button
+                        type="button"
+                        disabled={busyId === 'start-review'}
+                        onClick={handleStartReview}
+                        className="px-3.5 py-2 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold hover:border-[#FF5722]/40"
+                      >
+                        {busyId === 'start-review' ? 'Starting...' : 'Start Review'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={
+                        busyId === 'activate' ||
+                        detail.status === 'ACTIVE' ||
+                        detail.status !== 'PENDING_VERIFICATION' ||
+                        !(evaluation?.isEligible ?? evaluation?.isCompliant)
+                      }
+                      onClick={handleActivateVendor}
+                      className="px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
+                      title={
+                        !(evaluation?.isEligible ?? evaluation?.isCompliant)
+                          ? 'All mandatory compliance rules must pass before approval'
+                          : 'Approve & Activate Store (Requires AAL2 MFA)'
+                      }
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        {detail.status === 'ACTIVE'
+                          ? 'Store Active'
+                          : busyId === 'activate'
+                          ? 'Activating...'
+                          : 'Activate Vendor'}
+                      </span>
+                    </button>
+
+                    {detail.status === 'PENDING_VERIFICATION' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowChangesForm((v) => !v);
+                            setShowRejectForm(false);
+                          }}
+                          className="px-3.5 py-2 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"
+                        >
+                          Request Changes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowRejectForm((v) => !v);
+                            setShowChangesForm(false);
+                          }}
+                          className="px-3.5 py-2 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
+
+                {showChangesForm && (
+                  <form onSubmit={handleRequestChanges} className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
+                    <h3 className="font-bold text-xs text-amber-800 dark:text-amber-300">Request Corrections from Vendor</h3>
+                    <textarea
+                      required
+                      value={changesReason}
+                      onChange={(e) => setChangesReason(e.target.value)}
+                      placeholder="Explain specifically what needs to be corrected..."
+                      rows={2}
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-line)] text-xs"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
+                      <div>
+                        <p className="font-bold mb-1">Business Fields to Unlock:</p>
+                        <div className="flex flex-wrap gap-2">
+                          {['legalName', 'tradeName', 'taxIdentifier', 'primaryContactPhone', 'primaryContactEmail'].map((f) => (
+                            <label key={f} className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={requestedFields.includes(f)}
+                                onChange={(e) =>
+                                  setRequestedFields((prev) =>
+                                    e.target.checked ? [...prev, f] : prev.filter((x) => x !== f)
+                                  )
+                                }
+                              />
+                              <span>{f}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="font-bold mb-1">Documents Requiring Re-upload:</p>
+                        <div className="flex flex-wrap gap-2">
+                          {(detail.complianceDocuments || []).map((d) => (
+                            <label key={d.id} className="inline-flex items-center gap-1 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={requestedDocumentTypes.includes(d.documentType)}
+                                onChange={(e) =>
+                                  setRequestedDocumentTypes((prev) =>
+                                    e.target.checked
+                                      ? [...prev, d.documentType]
+                                      : prev.filter((x) => x !== d.documentType)
+                                  )
+                                }
+                              />
+                              <span>{d.documentType}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowChangesForm(false)} className="px-3 py-1.5 rounded-xl text-xs font-bold">
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busyId === 'request-changes'}
+                        className="px-4 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {busyId === 'request-changes' ? 'Sending...' : 'Send Change Request'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {showRejectForm && (
+                  <form onSubmit={handleRejectApplication} className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 space-y-3">
+                    <h3 className="font-bold text-xs text-rose-700 dark:text-rose-300">Reject Vendor Application</h3>
+                    <textarea
+                      required
+                      value={rejectReason}
+                      onChange={(e) => setRejectReason(e.target.value)}
+                      placeholder="Mandatory rejection reason (recorded in audit log and sent to vendor)..."
+                      rows={2}
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-line)] text-xs"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowRejectForm(false)} className="px-3 py-1.5 rounded-xl text-xs font-bold">
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busyId === 'reject'}
+                        className="px-4 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {busyId === 'reject' ? 'Rejecting...' : 'Confirm Rejection'}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {evaluation && (
                   <div
                     className={`p-3.5 rounded-2xl border text-xs ${
-                      evaluation.isCompliant
+                      (evaluation.isEligible ?? evaluation.isCompliant)
                         ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700'
                         : 'bg-amber-500/10 border-amber-500/25 text-amber-700'
                     }`}
                   >
-                    {evaluation.isCompliant ? (
-                      <strong>Compliance Check Passed: All mandatory documents approved.</strong>
+                    {(evaluation.isEligible ?? evaluation.isCompliant) ? (
+                      <strong>Compliance Check Passed: All mandatory documents verified.</strong>
                     ) : (
                       <div>
-                        <strong>Compliance Incomplete:</strong> Missing or unapproved:{' '}
-                        {(evaluation.missingRequired || []).join(', ') || 'Mandatory documents pending'}
+                        <strong>Compliance Incomplete:</strong>{' '}
+                        {evaluation.reason ||
+                          (evaluation.missingDocuments || evaluation.missingRequired || []).join(', ') ||
+                          'Mandatory documents pending'}
                       </div>
                     )}
                   </div>
@@ -385,7 +629,7 @@ export function KycQueuePage() {
                           <button
                             type="button"
                             disabled={busyId === doc.id}
-                            onClick={() => handleReviewDocument(doc.id, 'APPROVED')}
+                            onClick={() => handleReviewDocument(doc.id, 'VERIFIED')}
                             className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -412,6 +656,33 @@ export function KycQueuePage() {
                         </div>
                       </div>
                     ))
+                  )}
+                </div>
+
+                {/* Application Audit History */}
+                <div className="space-y-2.5 pt-3 border-t border-[var(--border-line)]">
+                  <h3 className="font-display font-bold text-sm">Application Audit History</h3>
+                  {(detail.auditHistory || []).length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)]">No audit events recorded yet.</p>
+                  ) : (
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {detail.auditHistory.map((evt) => (
+                        <div
+                          key={evt.id}
+                          className="p-2.5 rounded-xl bg-[var(--bg-secondary)]/40 border border-[var(--border-line)] text-[11px] flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-bold">{evt.action}</span>
+                            {evt.actorUser?.email && (
+                              <span className="text-[var(--text-muted)]"> • {evt.actorUser.email}</span>
+                            )}
+                          </div>
+                          <span className="text-[var(--text-muted)] shrink-0">
+                            {new Date(evt.createdAt).toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </>

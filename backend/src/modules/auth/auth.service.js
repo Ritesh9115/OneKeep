@@ -126,7 +126,7 @@ class AuthService {
    * @param {string|null} [currentSessionId]
    * @returns {Object}
    */
-  formatUserProfileFromContext(context, currentSessionId = null) {
+  formatUserProfileFromContext(context, currentSessionId = null, options = {}) {
     if (!context || !context.user) {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
@@ -137,6 +137,18 @@ class AuthService {
         vs.vendorStatus === 'ACTIVE' &&
         (vs.isVerified || vs.verificationStatus === 'VERIFIED' || vs.verificationStatus === 'APPROVED')
     ) || null;
+
+    const identities = Array.isArray(context.authIdentities) ? context.authIdentities : [];
+    const hasEmailIdentity = Boolean(
+      options.hasEmailProvider ||
+      identities.some((i) => String(i.provider || '').toLowerCase() === 'email')
+    );
+    const hasGoogleIdentity = Boolean(
+      options.hasGoogleProvider ||
+      identities.some((i) => String(i.provider || '').toLowerCase() === 'google')
+    );
+    const hasPasswordCredential = Boolean(u.passwordSetAt || hasEmailIdentity);
+    const requiresPasswordSetup = Boolean(!hasPasswordCredential && hasGoogleIdentity);
 
     return {
       id: u.id,
@@ -160,6 +172,9 @@ class AuthService {
       permissions: context.permissions || [],
       districtCode: context.districtJurisdictionCode ?? null,
       vendorScopes: context.vendorScopes || [],
+      employeeWorkspace: context.employeeWorkspace || null,
+      hasPasswordCredential,
+      requiresPasswordSetup,
       currentSessionId,
       isActive: context.isActive,
       isSuspended: context.isSuspended,
@@ -182,6 +197,12 @@ class AuthService {
     const context = await this.userRepo.findUserWithRolesAndPermissions(userId);
     if (!context || !context.user) {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    if (!context.employeeWorkspace && this.prisma?.employee?.findUnique) {
+      const AdminWorkforceRepository = require('../../repositories/AdminWorkforceRepository');
+      const workforceRepo = new AdminWorkforceRepository(this.prisma);
+      context.employeeWorkspace = await workforceRepo.getEmployeeWorkspaceContext(userId).catch(() => null);
     }
 
     return this.formatUserProfileFromContext(context, currentSessionId);
@@ -2790,6 +2811,251 @@ class AuthService {
     };
 
     return result;
+  }
+
+  /**
+   * Part 4: One-time mandatory password setup for Google-only signups.
+   * Preserves the exact Supabase Auth UUID and canonical WYNKIE User ID.
+   */
+  async setupInitialPassword({ userId, newPassword, confirmPassword }) {
+    if (!userId || !newPassword || !confirmPassword) {
+      throw new AppError('New password and confirmation are required.', 400, ErrorCodes.BAD_REQUEST);
+    }
+    if (String(newPassword).length < 8) {
+      throw new AppError('Password must be at least 8 characters long.', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (newPassword !== confirmPassword) {
+      throw new AppError('Passwords do not match.', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const user = await this.userRepo.findUserById(userId);
+    if (!user) {
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (user.passwordSetAt) {
+      throw new AppError(
+        'A password credential is already established. Use Change Password in Account Security instead.',
+        409,
+        ErrorCodes.CONFLICT
+      );
+    }
+
+    if (this._isSupabaseAdminConfigured()) {
+      const updateRes = await this.supabaseAdmin.auth.admin.updateUserById(userId, {
+        password: newPassword,
+      });
+      if (updateRes?.error) {
+        throw new AppError(updateRes.error.message || 'Failed to set password.', 400, ErrorCodes.BAD_REQUEST);
+      }
+    }
+
+    const now = new Date();
+    if (this.prisma?.user?.update) {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { passwordSetAt: now },
+      });
+    }
+
+    if (this.prisma?.securityAuditLog?.create) {
+      await this.prisma.securityAuditLog.create({
+        data: {
+          actorUserId: userId,
+          actorRole: 'USER',
+          action: 'USER_INITIAL_PASSWORD_SET',
+          targetEntityType: 'USER',
+          targetEntityId: userId,
+          changes: { passwordSetAt: now.toISOString() },
+        },
+      }).catch(() => {});
+    }
+
+    return {
+      success: true,
+      requiresPasswordSetup: false,
+      message: 'WYNKIE password set successfully.',
+    };
+  }
+
+  /**
+   * Part 3: Employee ID OTP Login — Step 1 (Anti-enumeration, never exposes registered email)
+   */
+  async sendEmployeeLoginOtp({ employeeId, ipAddress = null, userAgent = null }) {
+    const { normalizeEmployeeIdInput, LOGIN_ELIGIBLE_STATUSES } = require('../admin-workforce/workforce.constants');
+    const AdminWorkforceRepository = require('../../repositories/AdminWorkforceRepository');
+
+    const genericResponse = {
+      success: true,
+      message: 'If this Employee ID is eligible for sign-in, a verification code has been sent to its registered email.',
+    };
+
+    const normalizedId = normalizeEmployeeIdInput(employeeId);
+    if (!normalizedId || !this.prisma?.employee?.findUnique) {
+      return genericResponse;
+    }
+
+    const workforceRepo = new AdminWorkforceRepository(this.prisma);
+    const emp = await workforceRepo.findEmployeeForAuthByEmployeeId(normalizedId);
+
+    if (
+      !emp ||
+      !LOGIN_ELIGIBLE_STATUSES.has(emp.status) ||
+      !emp.user ||
+      !emp.user.isActive ||
+      emp.user.isSuspended ||
+      !emp.privateEmail
+    ) {
+      return genericResponse;
+    }
+
+    await this.sendOtp({
+      identifier: emp.privateEmail,
+      type: 'EMAIL',
+      purpose: 'EMPLOYEE_LOGIN',
+      existingAccountOnly: true,
+      ipAddress,
+      userAgent,
+    }).catch(() => null);
+
+    return genericResponse;
+  }
+
+  /**
+   * Part 3: Employee ID OTP Login — Step 2 (Verify OTP, activate if INVITED, resolve workspace)
+   */
+  async verifyEmployeeLoginOtp({
+    employeeId,
+    otp,
+    deviceType = 'WEB',
+    deviceLabel = null,
+    ipAddress = null,
+    userAgent = null,
+  }) {
+    const {
+      normalizeEmployeeIdInput,
+      LOGIN_ELIGIBLE_STATUSES,
+      EMPLOYEE_STATUSES,
+      ADMIN_WORKSPACE_ROLES,
+      resolveWorkspaceRoute,
+    } = require('../admin-workforce/workforce.constants');
+    const AdminWorkforceRepository = require('../../repositories/AdminWorkforceRepository');
+
+    const normalizedId = normalizeEmployeeIdInput(employeeId);
+    if (!normalizedId || !otp || String(otp).trim().length < 4) {
+      throw new AppError('Invalid Employee ID or verification code.', 401, ErrorCodes.UNAUTHORIZED);
+    }
+
+    const workforceRepo = new AdminWorkforceRepository(this.prisma);
+    const emp = await workforceRepo.findEmployeeForAuthByEmployeeId(normalizedId);
+
+    const failLogin = async (reason) => {
+      if (this.prisma?.securityAuditLog?.create && emp?.userId) {
+        await this.prisma.securityAuditLog.create({
+          data: {
+            actorUserId: emp.userId,
+            actorRole: emp.primaryRole,
+            action: 'EMPLOYEE_LOGIN_FAILED',
+            targetEntityType: 'EMPLOYEE',
+            targetEntityId: emp.id,
+            ipAddress,
+            userAgent,
+            changes: { employeeId: normalizedId, reason },
+          },
+        }).catch(() => {});
+      }
+      throw new AppError('Invalid Employee ID or verification code.', 401, ErrorCodes.UNAUTHORIZED);
+    };
+
+    if (
+      !emp ||
+      !LOGIN_ELIGIBLE_STATUSES.has(emp.status) ||
+      !emp.user ||
+      !emp.user.isActive ||
+      emp.user.isSuspended ||
+      !emp.privateEmail
+    ) {
+      await failLogin('INELIGIBLE_OR_NOT_FOUND');
+    }
+
+    if (!ADMIN_WORKSPACE_ROLES.includes(emp.primaryRole)) {
+      await failLogin('NON_ADMIN_WORKFORCE_ROLE');
+    }
+
+    const verifyResult = await this.userRepo.verifyOtp({
+      phoneNumber: emp.privateEmail.toLowerCase(),
+      plaintextOtp: String(otp).trim(),
+      purpose: 'EMPLOYEE_LOGIN',
+    });
+
+    if (!verifyResult.verified) {
+      await failLogin(verifyResult.error || 'OTP_INVALID');
+    }
+
+    const now = new Date();
+    if (this.prisma?.employee?.update) {
+      const updateData = { lastLoginAt: now };
+      if (emp.status !== EMPLOYEE_STATUSES.ACTIVE) {
+        updateData.status = EMPLOYEE_STATUSES.ACTIVE;
+        updateData.invitationStatus = 'ACCEPTED';
+        if (!emp.activatedAt) updateData.activatedAt = now;
+      }
+      await this.prisma.employee.update({
+        where: { id: emp.id },
+        data: updateData,
+      });
+    }
+
+    const providerSessionId = crypto.randomUUID();
+    const token = createTestToken({
+      sub: emp.user.id,
+      email: emp.privateEmail,
+      sessionId: providerSessionId,
+      userMetadata: { display_name: emp.fullName },
+    });
+
+    const session = await this.sessionService.findOrCreateByProviderSession({
+      userId: emp.user.id,
+      providerSessionId,
+      deviceType,
+      deviceLabel,
+      userAgent,
+      ipAddress,
+    });
+
+    const userProfile = await this.getCurrentUserProfile(emp.user.id, session.id);
+
+    if (this.prisma?.securityAuditLog?.create) {
+      await this.prisma.securityAuditLog.create({
+        data: {
+          actorUserId: emp.user.id,
+          actorRole: emp.primaryRole,
+          action: 'EMPLOYEE_LOGIN_SUCCESS',
+          targetEntityType: 'EMPLOYEE',
+          targetEntityId: emp.id,
+          ipAddress,
+          userAgent,
+          changes: {
+            employeeId: emp.employeeId,
+            workspaceRoute: resolveWorkspaceRoute(emp.primaryRole),
+          },
+        },
+      }).catch(() => {});
+    }
+
+    return {
+      success: true,
+      token,
+      user: userProfile,
+      session: {
+        id: session.id,
+        expiresAt: session.expiresAt,
+      },
+      workspace: userProfile.employeeWorkspace || {
+        employeeId: emp.employeeId,
+        activeRole: emp.primaryRole,
+        workspaceRoute: resolveWorkspaceRoute(emp.primaryRole),
+      },
+    };
   }
 }
 

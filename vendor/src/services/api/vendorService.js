@@ -46,4 +46,13 @@ export const vendorService = {
     });
     return res?.data || res;
   },
+
+  async submitApplication(vendorId, { declarationsAccepted = true } = {}) {
+    const res = await apiRequest(`/vendors/${vendorId}/submit-application`, {
+      method: 'POST',
+      body: { declarationsAccepted },
+      headers: { 'x-vendor-id': vendorId },
+    });
+    return res?.data || res;
+  },
 };

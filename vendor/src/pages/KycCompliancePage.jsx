@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ShieldCheck,
@@ -14,15 +14,22 @@ import {
 import { vendorService } from '../services/api/vendorService';
 import { complianceService } from '../services/api/complianceService';
 import { mediaService } from '../services/api/mediaService';
+import { useVendor } from '../context/VendorContext';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { ApplicationUnderReviewView } from '../components/ApplicationUnderReviewView';
 
 export function KycCompliancePage() {
   const { vendorId } = useParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { applications = [], refetchApplications } = useVendor();
 
   const [uploadingType, setUploadingType] = useState(null);
   const [docIdentifiers, setDocIdentifiers] = useState({});
   const [docExpiries, setDocExpiries] = useState({});
+  const [declarationsAccepted, setDeclarationsAccepted] = useState(false);
+  const [submittingApplication, setSubmittingApplication] = useState(false);
+  const [submissionDetails, setSubmissionDetails] = useState(null);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [previewUrl, setPreviewUrl] = useState(null);
@@ -73,7 +80,8 @@ export function KycCompliancePage() {
         mediaAssetId,
       });
 
-      setSuccessMsg(`${documentType.replace(/_/g, ' ')} uploaded and submitted for admin review.`);
+      setSuccessMsg(`${documentType.replace(/_/g, ' ')} uploaded. Click "Submit Application for Verification" once all documents are ready.`);
+      setSubmissionDetails(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['vendor-compliance-docs', vendorId] }),
         queryClient.invalidateQueries({ queryKey: ['vendor-compliance-eval', vendorId] }),
@@ -102,6 +110,30 @@ export function KycCompliancePage() {
     }
   };
 
+  const handleSubmitApplication = async () => {
+    if (!vendorId) return;
+    setError('');
+    setSuccessMsg('');
+    setSubmissionDetails(null);
+    setSubmittingApplication(true);
+    try {
+      await vendorService.submitApplication(vendorId, { declarationsAccepted });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['vendor-detail', vendorId] }),
+        queryClient.invalidateQueries({ queryKey: ['my-vendor-applications'] }),
+        refetchApplications(),
+      ]);
+      navigate('/', { replace: true });
+    } catch (err) {
+      setError(err?.message || 'Unable to submit application for verification.');
+      if (err?.details) {
+        setSubmissionDetails(err.details);
+      }
+    } finally {
+      setSubmittingApplication(false);
+    }
+  };
+
   if (vendorQuery.isLoading || docsQuery.isLoading) {
     return (
       <div className="space-y-4">
@@ -125,6 +157,11 @@ export function KycCompliancePage() {
         </button>
       </div>
     );
+  }
+
+  const matchedApp = (applications || []).find((a) => a.id === vendorId);
+  if (vendor?.status === 'PENDING_VERIFICATION' || matchedApp?.status === 'PENDING_VERIFICATION') {
+    return <ApplicationUnderReviewView application={matchedApp || vendor} />;
   }
 
   const submittedDocs = Array.isArray(docsQuery.data) ? docsQuery.data : [];
@@ -303,6 +340,75 @@ export function KycCompliancePage() {
           );
         })}
       </div>
+
+      {vendor?.status !== 'ACTIVE' && (
+        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4">
+          <div className="space-y-1">
+            <h2 className="font-display font-bold text-base">
+              {vendor?.status === 'CHANGES_REQUESTED'
+                ? 'Resubmit Application for Verification'
+                : 'Final Submission & Merchant Declaration'}
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Your application enters the WYNKIE Compliance review queue only after you explicitly submit it below.
+            </p>
+          </div>
+
+          {vendor?.status === 'CHANGES_REQUESTED' && (
+            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-1">
+              <p className="font-bold text-amber-800 dark:text-amber-300">Admin Requested Changes</p>
+              <p className="text-[var(--text-main)]">
+                {matchedApp?.requestedChanges?.reason || vendor?.verificationNotes || 'Please review the requested documents above and resubmit.'}
+              </p>
+            </div>
+          )}
+
+          {submissionDetails && (
+            <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 space-y-1">
+              {submissionDetails.missingFields?.length > 0 && (
+                <p>Missing business/branch fields: <strong>{submissionDetails.missingFields.join(', ')}</strong></p>
+              )}
+              {submissionDetails.missingDocuments?.length > 0 && (
+                <p>Missing mandatory KYC documents: <strong>{submissionDetails.missingDocuments.join(', ')}</strong></p>
+              )}
+              {submissionDetails.actionRequiredDocuments?.length > 0 && (
+                <p>Documents needing re-upload: <strong>{submissionDetails.actionRequiredDocuments.join(', ')}</strong></p>
+              )}
+            </div>
+          )}
+
+          <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={declarationsAccepted}
+              onChange={(e) => setDeclarationsAccepted(e.target.checked)}
+              className="mt-0.5 accent-[#FF5722]"
+            />
+            <span>
+              I declare that all business details, branch locations, and KYC compliance documents submitted for{' '}
+              <strong>{vendor?.tradeName || vendor?.legalName}</strong> are true, accurate, and authentic.
+            </span>
+          </label>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={!declarationsAccepted || submittingApplication}
+              onClick={handleSubmitApplication}
+              className="px-6 py-3 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>
+                {submittingApplication
+                  ? 'Submitting Application...'
+                  : vendor?.status === 'CHANGES_REQUESTED'
+                    ? 'Resubmit Application for Verification'
+                    : 'Submit Application for Verification'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {previewUrl && (
         <div

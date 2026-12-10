@@ -3,8 +3,8 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { WynkieLoader } from '../ui';
 
-export const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, isLoading } = useAuth();
+export const ProtectedRoute = ({ children, allowWithoutPassword = false }) => {
+  const { user, isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -19,6 +19,11 @@ export const ProtectedRoute = ({ children }) => {
     // Redirect unauthenticated user directly to the full-screen Login page, preserving full intended path + query
     const fullTarget = `${location.pathname || '/'}${location.search || ''}${location.hash || ''}`;
     return <Navigate to="/login" state={{ from: fullTarget }} replace />;
+  }
+
+  if (!allowWithoutPassword && user?.requiresPasswordSetup) {
+    const fullTarget = `${location.pathname || '/'}${location.search || ''}${location.hash || ''}`;
+    return <Navigate to="/setup-password" state={{ from: fullTarget }} replace />;
   }
 
   return children;

@@ -132,6 +132,14 @@ export const authService = {
     return res.data;
   },
 
+  async setupInitialPassword({ newPassword, confirmPassword }) {
+    const res = await apiRequest('/auth/password/setup', {
+      method: 'POST',
+      body: JSON.stringify({ newPassword, confirmPassword }),
+    });
+    return res.data;
+  },
+
   /**
    * Request password reset instructions via email
    */
