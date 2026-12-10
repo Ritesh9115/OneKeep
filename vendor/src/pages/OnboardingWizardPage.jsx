@@ -11,7 +11,9 @@ import {
   MapPin,
   Clock,
   FileCheck,
+  Crosshair,
 } from 'lucide-react';
+import { requestBrowserLocation } from '../lib/geolocation';
 import { useAuth } from '../context/AuthContext';
 import { useVendor } from '../context/VendorContext';
 import { vendorService } from '../services/api/vendorService';
@@ -832,6 +834,28 @@ export function OnboardingWizardPage() {
                     onChange={(e) => updateField('longitude', e.target.value)}
                     className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
                   />
+                </div>
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError('');
+                      try {
+                        const coords = await requestBrowserLocation();
+                        updateField('latitude', coords.latitude);
+                        updateField('longitude', coords.longitude);
+                      } catch (geoErr) {
+                        setError(geoErr?.message || 'Unable to detect location.');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] hover:border-[#FF5722]/50 text-xs font-bold transition-colors"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 text-[#FF5722]" />
+                    <span>Use Current Store Location</span>
+                  </button>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Used only for branch delivery radius; district jurisdiction remains platform-verified.
+                  </span>
                 </div>
               </div>
             )}

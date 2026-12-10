@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ApiError, apiRequest, setAccessToken, getAccessToken } from '../services/api/apiClient';
+import { requestBrowserLocation } from '../lib/geolocation';
 import { LoginPage } from '../pages/LoginPage';
 
 const mockAuthState = {
@@ -76,6 +77,34 @@ describe('Vendor Phase 3 Auth Reliability (503 handling & Show/Hide password)', 
 
     await waitFor(() => {
       expect(screen.getByText(/Temporary service interruption detected/i)).toBeInTheDocument();
+    });
+  });
+
+  it('resolves Vendor browser geolocation on explicit user action and handles permission denial', async () => {
+    const origGeo = navigator.geolocation;
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (success) =>
+          success({ coords: { latitude: 30.901, longitude: 75.8573, accuracy: 25 } }),
+      },
+    });
+
+    const coords = await requestBrowserLocation();
+    expect(coords.latitude).toBe('30.901000');
+    expect(coords.longitude).toBe('75.857300');
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (_s, err) => err({ code: 1 }),
+      },
+    });
+    await expect(requestBrowserLocation()).rejects.toThrow(/Location permission was denied/i);
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: origGeo,
     });
   });
 });
