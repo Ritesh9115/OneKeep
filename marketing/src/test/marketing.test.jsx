@@ -100,4 +100,28 @@ describe('WYNKIE Marketing Website (wynkie.in)', () => {
     fireEvent.click(themeBtns[0]);
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
   });
+
+  it('handles denied browser geolocation gracefully and preserves manual availability check', () => {
+    const origGeo = navigator.geolocation;
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (_success, error) => error({ code: 1 }),
+      },
+    });
+
+    render(<App />);
+    const locBtn = screen.getByRole('button', { name: /Use my location/i });
+    fireEvent.click(locBtn);
+    expect(screen.getByText(/Location permission declined/i)).toBeInTheDocument();
+
+    const cityInput = screen.getByLabelText(/Enter city or PIN code/i);
+    fireEvent.change(cityInput, { target: { value: '141001' } });
+    expect(cityInput.value).toBe('141001');
+
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: origGeo,
+    });
+  });
 });

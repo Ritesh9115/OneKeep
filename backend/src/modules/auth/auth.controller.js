@@ -343,10 +343,10 @@ class AuthController {
    */
   resendVerification = async (req, res, next) => {
     try {
-      const { email } = req.body || {};
+      const { email, portal } = req.body || {};
       const result = await this.authService.resendVerificationEmail({
         email,
-        redirectTo: resolveClientCallbackUrl(req),
+        redirectTo: resolveClientCallbackUrl(req, portal || 'SHOP'),
       });
       return sendSuccess(res, result, 200, { message: result.message });
     } catch (err) {
@@ -666,6 +666,62 @@ class AuthController {
       });
       clearRefreshCookie(req, res);
       return sendSuccess(res, result, 200, { message: 'Administrator MFA recovery completed; please sign in and re-enroll MFA' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/password/setup
+   * Mandatory one-time password setup for Google-only signups.
+   */
+  setupInitialPassword = async (req, res, next) => {
+    try {
+      const { newPassword, confirmPassword } = req.body || {};
+      const result = await this.authService.setupInitialPassword({
+        userId: req.auth.userId,
+        newPassword,
+        confirmPassword,
+      });
+      return sendSuccess(res, result, 200, { message: result.message });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/employee/otp/send
+   * Anti-enumeration Employee ID OTP dispatch (never discloses registered email).
+   */
+  sendEmployeeLoginOtp = async (req, res, next) => {
+    try {
+      const { employeeId } = req.body || {};
+      const result = await this.authService.sendEmployeeLoginOtp({
+        employeeId,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+        userAgent: req.headers['user-agent'] || null,
+      });
+      return sendSuccess(res, result, 200, { message: result.message });
+    } catch (err) {
+      return next(err);
+    }
+  };
+
+  /**
+   * POST /api/v1/auth/employee/otp/verify
+   */
+  verifyEmployeeLoginOtp = async (req, res, next) => {
+    try {
+      const { employeeId, otp, deviceType, deviceLabel } = req.body || {};
+      const result = await this.authService.verifyEmployeeLoginOtp({
+        employeeId,
+        otp,
+        deviceType: deviceType || 'WEB',
+        deviceLabel: deviceLabel || null,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || null,
+        userAgent: req.headers['user-agent'] || null,
+      });
+      return sendSuccess(res, result, 200, { message: 'Employee authenticated successfully' });
     } catch (err) {
       return next(err);
     }

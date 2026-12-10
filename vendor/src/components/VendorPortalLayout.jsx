@@ -44,6 +44,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
     selectVendor,
     selectBranch,
     pendingApplications,
+    isUnderReviewOnly,
   } = useVendor();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -51,7 +52,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
   const primaryOnboardingId = activeVendorId || pendingApplications[0]?.id || null;
 
   const navItems = [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/', label: isUnderReviewOnly ? 'Application Status' : 'Dashboard', icon: LayoutDashboard, end: true },
     { to: '/pos', label: 'POS Terminal', icon: Monitor, disabled: !activeVendorId },
     { to: '/orders', label: 'Orders & POD', icon: ShoppingBag, disabled: !activeVendorId },
     { to: '/catalog', label: 'Catalog', icon: Package, disabled: !activeVendorId },
@@ -65,16 +66,19 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
       to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}` : '/onboarding',
       label: 'Onboarding',
       icon: ClipboardCheck,
+      disabled: isUnderReviewOnly,
     },
     {
       to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}/kyc` : '/onboarding',
       label: 'KYC & Compliance',
       icon: ShieldCheck,
+      disabled: isUnderReviewOnly,
     },
     {
       to: activeVendorId ? '/settings/branches' : primaryOnboardingId ? `/onboarding/${primaryOnboardingId}/branches` : '/onboarding',
       label: 'Branches',
       icon: MapPin,
+      disabled: isUnderReviewOnly,
     },
     {
       to: '/settings/store',
@@ -286,14 +290,16 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
                     </NavLink>
                   );
                 })}
-                <Link
-                  to="/onboarding"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-semibold text-[var(--text-muted)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-main)]"
-                >
-                  <PlusCircle className="w-4 h-4 shrink-0" />
-                  <span>New Store Application</span>
-                </Link>
+                {!isUnderReviewOnly && (
+                  <Link
+                    to="/onboarding"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-semibold text-[var(--text-muted)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-main)]"
+                  >
+                    <PlusCircle className="w-4 h-4 shrink-0" />
+                    <span>New Store Application</span>
+                  </Link>
+                )}
               </nav>
             </div>
 
@@ -344,15 +350,17 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
               );
             })}
 
-            <div className="pt-2 mt-2 border-t border-[var(--border-line)]">
-              <Link
-                to="/onboarding"
-                className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-[#FF5722] hover:bg-[#FF5722]/10 transition-colors"
-              >
-                <PlusCircle className="w-4 h-4 shrink-0" />
-                <span>Register Another Store</span>
-              </Link>
-            </div>
+            {!isUnderReviewOnly && (
+              <div className="pt-2 mt-2 border-t border-[var(--border-line)]">
+                <Link
+                  to="/onboarding"
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs font-bold text-[#FF5722] hover:bg-[#FF5722]/10 transition-colors"
+                >
+                  <PlusCircle className="w-4 h-4 shrink-0" />
+                  <span>Register Another Store</span>
+                </Link>
+              </div>
+            )}
           </nav>
         </aside>
 

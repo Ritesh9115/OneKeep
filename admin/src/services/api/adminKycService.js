@@ -54,7 +54,25 @@ export const adminKycService = {
     if (search) params.set('search', search);
     const qs = params.toString();
     const res = await apiRequest(`/vendors/admin/applications${qs ? `?${qs}` : ''}`, { signal });
-    return res?.data || [];
+    const list = Array.isArray(res?.data) ? res.data : [];
+    if (res?.meta?.summary) {
+      list.summary = res.meta.summary;
+    }
+    return list;
+  },
+
+  async listApplicationsQueue({ status, verificationStatus, search, signal } = {}) {
+    const params = new URLSearchParams();
+    if (status) params.set('status', status);
+    if (verificationStatus) params.set('verificationStatus', verificationStatus);
+    if (search) params.set('search', search);
+    const qs = params.toString();
+    const res = await apiRequest(`/vendors/admin/applications${qs ? `?${qs}` : ''}`, { signal });
+    return {
+      applications: res?.data || [],
+      summary: res?.meta?.summary || null,
+      total: res?.meta?.total ?? (res?.data?.length || 0),
+    };
   },
 
   async getApplicationDetail(vendorId, { signal } = {}) {
@@ -90,6 +108,38 @@ export const adminKycService = {
       method: 'POST',
       headers: { 'x-vendor-id': vendorId },
       body: { status, reason },
+    });
+    return res?.data || res;
+  },
+
+  async startReview(vendorId) {
+    const res = await apiRequest(`/vendors/admin/applications/${vendorId}/start-review`, {
+      method: 'POST',
+      body: {},
+    });
+    return res?.data || res;
+  },
+
+  async approveApplication(vendorId, { notes = null } = {}) {
+    const res = await apiRequest(`/vendors/admin/applications/${vendorId}/approve`, {
+      method: 'POST',
+      body: { notes },
+    });
+    return res?.data || res;
+  },
+
+  async requestChanges(vendorId, { reason, requestedFields = [], requestedDocumentTypes = [] }) {
+    const res = await apiRequest(`/vendors/admin/applications/${vendorId}/request-changes`, {
+      method: 'POST',
+      body: { reason, requestedFields, requestedDocumentTypes },
+    });
+    return res?.data || res;
+  },
+
+  async rejectApplication(vendorId, { reason }) {
+    const res = await apiRequest(`/vendors/admin/applications/${vendorId}/reject`, {
+      method: 'POST',
+      body: { reason },
     });
     return res?.data || res;
   },

@@ -256,4 +256,13 @@ export const authService = {
     });
     return res?.data || res;
   },
+
+  async setupInitialPassword({ newPassword, confirmPassword }) {
+    const res = await apiRequest('/auth/password/setup', {
+      method: 'POST',
+      body: { newPassword, confirmPassword },
+      omitVendorScope: true,
+    });
+    return res?.data || res;
+  },
 };

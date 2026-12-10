@@ -52,6 +52,34 @@ export function VendorProvider({ children }) {
     [applications]
   );
 
+  const underReviewApplication = useMemo(
+    () =>
+      applications.find(
+        (app) => !app.isApproved && app.status === 'PENDING_VERIFICATION'
+      ) || null,
+    [applications]
+  );
+
+  const changesRequestedApplication = useMemo(
+    () =>
+      applications.find(
+        (app) => !app.isApproved && (app.status === 'CHANGES_REQUESTED' || app.isChangesRequested)
+      ) || null,
+    [applications]
+  );
+
+  const rejectedApplication = useMemo(
+    () =>
+      applications.find(
+        (app) => !app.isApproved && (app.status === 'REJECTED' || app.isRejected)
+      ) || null,
+    [applications]
+  );
+
+  const isUnderReviewOnly = Boolean(
+    verifiedVendorScopes.length === 0 && underReviewApplication
+  );
+
   // Determine authoritative activeVendorId
   useEffect(() => {
     if (!isAuthenticated) {
@@ -199,6 +227,10 @@ export function VendorProvider({ children }) {
       activeVendorId: activeVendorScope?.vendorId || null,
       applications,
       pendingApplications,
+      underReviewApplication,
+      changesRequestedApplication,
+      rejectedApplication,
+      isUnderReviewOnly,
       isApplicationsLoading: applicationsQuery.isLoading,
       refetchApplications: applicationsQuery.refetch,
       availableBranches,
@@ -216,6 +248,10 @@ export function VendorProvider({ children }) {
       activeVendorScope,
       applications,
       pendingApplications,
+      underReviewApplication,
+      changesRequestedApplication,
+      rejectedApplication,
+      isUnderReviewOnly,
       applicationsQuery.isLoading,
       applicationsQuery.refetch,
       availableBranches,

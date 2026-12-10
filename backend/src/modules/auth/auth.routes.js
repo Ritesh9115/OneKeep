@@ -23,10 +23,13 @@ router.post('/refresh', authRateLimiter, controller.refreshSession);
 router.post('/resend-verification', authRateLimiter, controller.resendVerification);
 router.post('/otp/send', authRateLimiter, controller.sendOtp);
 router.post('/otp/verify', authRateLimiter, controller.verifyOtp);
+router.post('/employee/otp/send', authRateLimiter, controller.sendEmployeeLoginOtp);
+router.post('/employee/otp/verify', authRateLimiter, controller.verifyEmployeeLoginOtp);
 
 // 1c. Password Recovery, Reset & Authenticated Change
 router.post('/password/reset-request', authRateLimiter, controller.requestPasswordReset);
 router.post('/password/reset-confirm', authRateLimiter, sensitiveActionRateLimiter, controller.confirmPasswordReset);
+router.post('/password/setup', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.setupInitialPassword);
 router.post('/password/change', authenticate, requireActiveUser, requireStepUp('PASSWORD_CHANGE', { allowRecentAuthWhenLowRisk: true }), sensitiveActionRateLimiter, controller.changePassword);
 
 // 1d. Authorized Cross-Portal SSO Handoff (vendor.wynkie.in / delivery.wynkie.in)

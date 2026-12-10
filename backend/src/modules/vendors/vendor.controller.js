@@ -17,6 +17,11 @@ class VendorController {
     this.listMyApplications = this.listMyApplications.bind(this);
     this.listAdminApplications = this.listAdminApplications.bind(this);
     this.getAdminApplication = this.getAdminApplication.bind(this);
+    this.submitApplication = this.submitApplication.bind(this);
+    this.startAdminApplicationReview = this.startAdminApplicationReview.bind(this);
+    this.approveAdminApplication = this.approveAdminApplication.bind(this);
+    this.requestAdminApplicationChanges = this.requestAdminApplicationChanges.bind(this);
+    this.rejectAdminApplication = this.rejectAdminApplication.bind(this);
     this.getVendor = this.getVendor.bind(this);
     this.listPublicVendors = this.listPublicVendors.bind(this);
     this.getPublicStorefront = this.getPublicStorefront.bind(this);
@@ -67,8 +72,110 @@ class VendorController {
       return res.status(200).json({
         status: 'success',
         data: result.applications,
-        meta: { total: result.total },
+        meta: { total: result.total, summary: result.summary || null },
       });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async submitApplication(req, res, next) {
+    try {
+      const declarationsAccepted = Boolean(req.body?.declarationsAccepted);
+      const result = await this.service.submitVendorApplication(req.params.vendorId, {
+        actorUserId: req.auth.userId,
+        declarationsAccepted,
+      });
+      return res.status(200).json({ status: 'success', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  _assertCoreAdminAal2(req) {
+    const AppError = require('../../shared/errors/AppError');
+    const { ErrorCodes } = require('../../shared/errors/constants');
+    const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+    const hasAdminHierarchyRole =
+      Boolean(req.auth?.isCoreAdmin) ||
+      roles.includes('CORE_ADMIN') ||
+      roles.includes('REGIONAL_ADMIN') ||
+      roles.includes('DISTRICT_ADMIN');
+    if (!hasAdminHierarchyRole) {
+      throw new AppError('Unauthorized: Admin hierarchy role required.', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (req.auth?.aal !== 'aal2') {
+      throw new AppError(
+        'Privileged operation requires multi-factor authentication (AAL2 assurance).',
+        403,
+        ErrorCodes.MFA_REQUIRED
+      );
+    }
+  }
+
+  async _assertScopedAdminApplicationAccess(req, vendorId) {
+    const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+    const isCore = Boolean(req.auth?.isCoreAdmin) || roles.includes('CORE_ADMIN');
+    if (isCore) return;
+    const AdminOperationsService = require('../admin-operations/operations.service');
+    const opsService = new AdminOperationsService();
+    const actorContext = await opsService._actor(req.auth);
+    const vendor = await opsService.opsRepo.getVendorDetail(vendorId, { actorContext });
+    opsService._assertKycAuthority(actorContext, vendor);
+  }
+
+  async startAdminApplicationReview(req, res, next) {
+    try {
+      this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
+      const updated = await this.service.startAdminApplicationReview(req.params.vendorId, {
+        actorUserId: req.auth.userId,
+      });
+      return res.status(200).json({ status: 'success', data: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async approveAdminApplication(req, res, next) {
+    try {
+      this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
+      const updated = await this.service.approveVendorApplication(req.params.vendorId, {
+        actorUserId: req.auth.userId,
+        notes: req.body?.notes || null,
+      });
+      return res.status(200).json({ status: 'success', data: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async requestAdminApplicationChanges(req, res, next) {
+    try {
+      this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
+      const updated = await this.service.requestVendorApplicationChanges(req.params.vendorId, {
+        actorUserId: req.auth.userId,
+        reason: req.body?.reason,
+        requestedFields: req.body?.requestedFields,
+        requestedDocumentTypes: req.body?.requestedDocumentTypes,
+      });
+      return res.status(200).json({ status: 'success', data: updated });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async rejectAdminApplication(req, res, next) {
+    try {
+      this._assertCoreAdminAal2(req);
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
+      const updated = await this.service.rejectVendorApplication(req.params.vendorId, {
+        actorUserId: req.auth.userId,
+        reason: req.body?.reason,
+      });
+      return res.status(200).json({ status: 'success', data: updated });
     } catch (err) {
       return next(err);
     }
@@ -76,6 +183,7 @@ class VendorController {
 
   async getAdminApplication(req, res, next) {
     try {
+      await this._assertScopedAdminApplicationAccess(req, req.params.vendorId);
       const application = await this.service.getAdminVendorApplication(req.params.vendorId);
       return res.status(200).json({ status: 'success', data: application });
     } catch (err) {

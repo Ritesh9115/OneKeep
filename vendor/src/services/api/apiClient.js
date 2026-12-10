@@ -10,6 +10,7 @@ export class ApiError extends Error {
     this.isAuthError = status === 401;
     this.isForbidden = status === 403;
     this.isValidationError = status === 400 || status === 422;
+    this.isTransient = status === 502 || status === 503 || status === 504 || code === 'SERVICE_UNAVAILABLE';
     this.isMfaRequired = code === 'MFA_REQUIRED';
   }
 }
@@ -72,12 +73,19 @@ export async function refreshAccessToken() {
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      clearAccessToken();
+      const isTransientStatus = response.status === 502 || response.status === 503 || response.status === 504;
+      if (!isTransientStatus) {
+        clearAccessToken();
+      }
       throw new ApiError(
-        payload?.message || payload?.error?.message || 'Session expired. Please sign in again.',
+        isTransientStatus
+          ? payload?.message || payload?.error?.message || 'Service is waking up or temporarily unavailable. Please retry in a few seconds.'
+          : payload?.message || payload?.error?.message || 'Session expired. Please sign in again.',
         {
           status: response.status,
-          code: payload?.code || payload?.error?.code || 'SESSION_EXPIRED',
+          code: isTransientStatus
+            ? 'SERVICE_UNAVAILABLE'
+            : payload?.code || payload?.error?.code || 'SESSION_EXPIRED',
           details: payload?.details || null,
         }
       );
@@ -175,12 +183,21 @@ export async function apiRequest(path, options = {}) {
     : await response.text().catch(() => '');
 
   if (!response.ok) {
+    const isTransientStatus = response.status === 502 || response.status === 503 || response.status === 504;
     const errMessage =
       (typeof payload === 'object' && (payload?.message || payload?.error?.message)) ||
-      `Request failed with status ${response.status}`;
+      (isTransientStatus
+        ? `WYNKIE backend is waking up or temporarily unavailable (HTTP ${response.status}). Please retry in a few seconds.`
+        : `Request failed with status ${response.status}`);
     const errCode =
       (typeof payload === 'object' && (payload?.code || payload?.error?.code)) ||
-      (response.status === 401 ? 'AUTH_REQUIRED' : response.status === 403 ? 'FORBIDDEN' : 'API_ERROR');
+      (isTransientStatus
+        ? 'SERVICE_UNAVAILABLE'
+        : response.status === 401
+          ? 'AUTH_REQUIRED'
+          : response.status === 403
+            ? 'FORBIDDEN'
+            : 'API_ERROR');
     const errDetails = typeof payload === 'object' ? payload?.details || payload?.error?.details || null : null;
 
     throw new ApiError(errMessage, {

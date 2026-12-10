@@ -41,8 +41,8 @@ router.get(
   controller.listVendorDocuments
 );
 
-// 3. Review & Adjudicate Compliance Document (Core Admin + MFA only)
-router.post('/documents/:documentId/review', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.reviewDocument);
+// 3. Review & Adjudicate Compliance Document (Core/Regional/District Admin + MFA only)
+router.post('/documents/:documentId/review', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN', 'DISTRICT_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.reviewDocument);
 
 // 4. List Compliance Rules
 router.get('/rules', authenticate, requireActiveUser, controller.listRules);

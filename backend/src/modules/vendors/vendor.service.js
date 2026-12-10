@@ -56,6 +56,46 @@ class VendorService {
   }
 
   /**
+   * Explicit vendor submission for KYC verification
+   */
+  async submitVendorApplication(vendorId, { actorUserId, declarationsAccepted = false }) {
+    return this.vendorRepo.submitVendorApplication(vendorId, { actorUserId, declarationsAccepted });
+  }
+
+  /**
+   * CORE_ADMIN: Mark application as UNDER_REVIEW
+   */
+  async startAdminApplicationReview(vendorId, { actorUserId }) {
+    return this.vendorRepo.startAdminApplicationReview(vendorId, { actorUserId });
+  }
+
+  /**
+   * CORE_ADMIN: Approve & activate vendor application
+   */
+  async approveVendorApplication(vendorId, { actorUserId, notes = null }) {
+    return this.vendorRepo.approveVendorApplication(vendorId, { actorUserId, notes });
+  }
+
+  /**
+   * CORE_ADMIN: Request specific changes on vendor application
+   */
+  async requestVendorApplicationChanges(vendorId, { actorUserId, reason, requestedFields, requestedDocumentTypes }) {
+    return this.vendorRepo.requestVendorApplicationChanges(vendorId, {
+      actorUserId,
+      reason,
+      requestedFields,
+      requestedDocumentTypes,
+    });
+  }
+
+  /**
+   * CORE_ADMIN: Reject vendor application
+   */
+  async rejectVendorApplication(vendorId, { actorUserId, reason }) {
+    return this.vendorRepo.rejectVendorApplication(vendorId, { actorUserId, reason });
+  }
+
+  /**
    * Get detailed vendor application for CORE_ADMIN KYC review
    */
   async getAdminVendorApplication(vendorId) {

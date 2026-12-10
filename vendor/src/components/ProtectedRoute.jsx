@@ -4,10 +4,15 @@ import { useAuth } from '../context/AuthContext';
 import { useVendor } from '../context/VendorContext';
 import { VendorCenteredLoader } from './VendorCenteredLoader';
 
-export function ProtectedRoute({ children, requireVerifiedVendor = false }) {
+export function ProtectedRoute({
+  children,
+  requireVerifiedVendor = false,
+  blockWhenUnderReview = false,
+  allowWithoutPassword = false,
+}) {
   const location = useLocation();
-  const { isAuthenticated, isBootstrapping } = useAuth();
-  const { verifiedVendorScopes, isApplicationsLoading } = useVendor();
+  const { user, isAuthenticated, isBootstrapping } = useAuth();
+  const { verifiedVendorScopes, isApplicationsLoading, isUnderReviewOnly } = useVendor();
 
   if (isBootstrapping) {
     return (
@@ -21,6 +26,14 @@ export function ProtectedRoute({ children, requireVerifiedVendor = false }) {
 
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (!allowWithoutPassword && user?.requiresPasswordSetup) {
+    return <Navigate to="/setup-password" state={{ from: location }} replace />;
+  }
+
+  if (blockWhenUnderReview && !isApplicationsLoading && isUnderReviewOnly) {
+    return <Navigate to="/" replace />;
   }
 
   if (requireVerifiedVendor && !isApplicationsLoading && verifiedVendorScopes.length === 0) {

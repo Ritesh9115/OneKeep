@@ -44,6 +44,7 @@ const SignupPage = React.lazy(() => import('./features/auth/SignupPage'));
 const ForgotPasswordPage = React.lazy(() => import('./features/auth/ForgotPasswordPage'));
 const ResetPasswordPage = React.lazy(() => import('./features/auth/ResetPasswordPage'));
 const AuthCallbackPage = React.lazy(() => import('./features/auth/AuthCallbackPage'));
+const PasswordSetupPage = React.lazy(() => import('./features/auth/PasswordSetupPage'));
 
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { WynkieLoader } from './components/ui';
@@ -54,7 +55,7 @@ function AppLayout() {
   const location = useLocation();
   // Determine if on full-bleed Reels view or standalone Auth view
   const isReelsView = location.pathname.startsWith('/reels') || location.pathname.startsWith('/wynks');
-  const isAuthView = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/callback'].some((p) =>
+  const isAuthView = ['/login', '/signup', '/forgot-password', '/reset-password', '/auth/callback', '/setup-password'].some((p) =>
     location.pathname.startsWith(p)
   );
 
@@ -93,6 +94,14 @@ function AppLayout() {
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/auth/callback" element={<AuthCallbackPage />} />
+              <Route
+                path="/setup-password"
+                element={
+                  <ProtectedRoute allowWithoutPassword>
+                    <PasswordSetupPage />
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Protected Routes (Authentication Mandatory on shop.wynkie.in) */}
               <Route

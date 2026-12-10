@@ -1,0 +1,112 @@
+import { apiRequest } from './apiClient';
+
+function qs(params = {}) {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+  });
+  const str = sp.toString();
+  return str ? `?${str}` : '';
+}
+
+export const adminIntelligenceService = {
+  // Analytics
+  async getAnalyticsOverview(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/analytics/overview${qs(params)}`, { signal });
+    return res?.data || res;
+  },
+  async getGeographicAnalytics(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/analytics/geography${qs(params)}`, { signal });
+    return res?.data || res;
+  },
+
+  // Finance & Settlements
+  async getFinanceDashboard(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/finance/dashboard${qs(params)}`, { signal });
+    return res?.data || res;
+  },
+  async listLedgerTransactions(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/finance/ledger${qs(params)}`, { signal });
+    return { entries: res?.data || [], total: res?.meta?.total || 0 };
+  },
+  async listCommissionPolicies(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/finance/commissions${qs(params)}`, { signal });
+    return res?.data || [];
+  },
+  async createCommissionPolicy(payload) {
+    const res = await apiRequest('/admin/intelligence/finance/commissions', { method: 'POST', body: payload });
+    return res?.data || res;
+  },
+  async approveCommissionPolicy(policyId) {
+    const res = await apiRequest(`/admin/intelligence/finance/commissions/${policyId}/approve`, { method: 'POST', body: {} });
+    return res?.data || res;
+  },
+  async listPayoutRequests(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/finance/payouts${qs(params)}`, { signal });
+    return { payouts: res?.data || [], total: res?.meta?.total || 0 };
+  },
+  async processPayoutAction(payoutId, payload, idempotencyKey = null) {
+    const res = await apiRequest(`/admin/intelligence/finance/payouts/${payoutId}/action`, {
+      method: 'POST',
+      body: payload,
+      headers: idempotencyKey ? { 'x-idempotency-key': idempotencyKey } : {},
+    });
+    return res?.data || res;
+  },
+
+  // Delivery
+  async listDeliveryApplications(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications${qs(params)}`, { signal });
+    return { applications: res?.data || [], total: res?.meta?.total || 0 };
+  },
+  async reviewDeliveryApplication(applicationId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/review`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
+  async getDeliveryOperationsDashboard({ signal } = {}) {
+    const res = await apiRequest('/admin/intelligence/delivery/operations', { signal });
+    return res?.data || res;
+  },
+
+  // Workforce Performance
+  async listEmployeePerformance(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/workforce/performance${qs(params)}`, { signal });
+    return { employees: res?.data || [], total: res?.meta?.total || 0 };
+  },
+  async createPerformanceReview(payload) {
+    const res = await apiRequest('/admin/intelligence/workforce/performance/reviews', { method: 'POST', body: payload });
+    return res?.data || res;
+  },
+
+  // Platform Control Center
+  async listCategoryProposals(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/control/category-proposals${qs(params)}`, { signal });
+    return res?.data || [];
+  },
+  async createCategoryProposal(payload) {
+    const res = await apiRequest('/admin/intelligence/control/category-proposals', { method: 'POST', body: payload });
+    return res?.data || res;
+  },
+  async reviewCategoryProposal(proposalId, payload) {
+    const res = await apiRequest(`/admin/intelligence/control/category-proposals/${proposalId}/review`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
+  async listPlatformConfigs(params = {}, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/control/configs${qs(params)}`, { signal });
+    return res?.data || [];
+  },
+  async upsertPlatformConfig(payload) {
+    const res = await apiRequest('/admin/intelligence/control/configs', { method: 'POST', body: payload });
+    return res?.data || res;
+  },
+  async listCouponsAndCampaigns({ signal } = {}) {
+    const res = await apiRequest('/admin/intelligence/control/catalog-promotions', { signal });
+    return res?.data || { coupons: [], campaigns: [], categories: [], brands: [] };
+  },
+};

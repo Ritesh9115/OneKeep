@@ -92,8 +92,8 @@ describe('Vendor Onboarding, KYC & Branch Management', () => {
       legalName: 'Gupta Sweets Pvt Ltd',
       tradeName: 'Gupta Sweets',
       businessType: 'FOOD_BEVERAGE',
-      status: 'PENDING_VERIFICATION',
-      verificationStatus: 'PENDING_VERIFICATION',
+      status: 'CHANGES_REQUESTED',
+      verificationStatus: 'CHANGES_REQUESTED',
     });
     vi.spyOn(complianceService, 'listVendorDocuments').mockResolvedValue([
       {

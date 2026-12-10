@@ -10,6 +10,8 @@ import {
   Sparkles,
   UserCheck,
   ClipboardPaste,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../context/AuthContext';
@@ -49,6 +51,8 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
   const [existingVendorNotice, setExistingVendorNotice] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [transientRetryable, setTransientRetryable] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [businessType, setBusinessType] = useState('RETAIL');
@@ -155,6 +159,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
           'If you already have a WYNKIE account, sign in below to continue your Vendor registration.'
         );
       } else {
+        setTransientRetryable(Boolean(err?.isTransient || err?.status === 503 || err?.code === 'SERVICE_UNAVAILABLE'));
         setError(err?.message || 'Authentication failed. Please check your credentials.');
       }
     } finally {
@@ -568,15 +573,30 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
                 <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-3" />
                 <input
                   id="auth-password"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   minLength={8}
+                  autoComplete={mode === 'SIGNUP' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Minimum 8 characters"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
+                  className="w-full pl-10 pr-11 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF5722]/40"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide field' : 'Show field'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-2.5 p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
+              {transientRetryable && (
+                <p className="mt-1.5 text-[11px] font-medium text-amber-500">
+                  Temporary service interruption detected. Your credentials were not rejected — click Sign In to retry.
+                </p>
+              )}
             </div>
 
             <button

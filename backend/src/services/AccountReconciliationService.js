@@ -59,6 +59,8 @@ const USER_RELATION_MATRIX = {
     { model: 'stockReservation', field: 'userId', category: 'INVENTORY_RESERVATION' },
     { model: 'aiInteractionSession', field: 'userId', category: 'AI_SESSION' },
     { model: 'aiSearchQueryLog', field: 'userId', category: 'AI_HISTORY' },
+    { model: 'supportTicket', field: 'requesterUserId', category: 'SUPPORT_TICKET' },
+    { model: 'orderDisputeCase', field: 'customerUserId', category: 'DISPUTE' },
   ],
   // 3. Unique / 1:1 / Role-sensitive / Social graph relationships requiring collision & self-reference handling
   uniqueOrPrivileged: [
@@ -78,6 +80,7 @@ const USER_RELATION_MATRIX = {
     { model: 'storyView', field: 'viewerId', uniqueKeys: ['storyId', 'viewerId'], policy: 'SKIP_ON_COLLISION' },
     { model: 'notificationPreference', field: 'userId', uniqueKeys: ['userId', 'channel', 'category'], policy: 'SKIP_ON_COLLISION' },
     { model: 'contentReport', field: 'reporterUserId', uniqueKeys: ['reporterUserId', 'targetType', 'targetId'], policy: 'SKIP_ON_COLLISION' },
+    { model: 'employee', field: 'userId', uniqueKeys: ['userId'], policy: 'BLOCK_PRIVILEGED_ESCALATION' },
   ],
   // 4. Immutable Historical / Audit / Operational Actor References (NEVER reassigned)
   immutableAuditActors: [
@@ -112,6 +115,18 @@ const USER_RELATION_MATRIX = {
     'authAuditEvent.userId',
     'accountMergeAudit.canonicalUserId',
     'accountMergeAudit.mergedUserId',
+    'hiringRequest.requestedByUserId',
+    'hiringRequest.reviewedByUserId',
+    'supportTicketMessage.senderUserId',
+    'supportTicketNote.authorUserId',
+    'supportTicketHistory.actorUserId',
+    'orderDisputeCase.resolvedByUserId',
+    'commissionPolicy.createdByUserId',
+    'commissionPolicy.approvedByUserId',
+    'categoryProposal.proposedByUserId',
+    'categoryProposal.reviewedByUserId',
+    'platformConfigPolicy.createdByUserId',
+    'platformConfigPolicy.approvedByUserId',
   ],
 };
 

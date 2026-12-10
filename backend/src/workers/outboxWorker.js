@@ -217,6 +217,9 @@ class OutboxWorker {
             heading: payload.heading || `${eventType}: ${payload.title || 'Update'}`,
             message: payload.body || payload.message || 'You have an update regarding your transaction.',
             actionUrl: payload.actionUrl || null,
+            actionText:
+              payload.actionText ||
+              (String(eventType || '').startsWith('VENDOR_APPLICATION_') ? 'Open Vendor Portal' : undefined),
           });
         }
       }

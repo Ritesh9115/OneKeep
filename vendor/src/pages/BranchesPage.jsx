@@ -10,7 +10,9 @@ import {
   AlertCircle,
   Edit3,
   Power,
+  Crosshair,
 } from 'lucide-react';
+import { requestBrowserLocation } from '../lib/geolocation';
 import { useVendor } from '../context/VendorContext';
 import { branchService } from '../services/api/branchService';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -300,6 +302,27 @@ export function BranchesPage() {
                 onChange={(e) => setBranchForm((p) => ({ ...p, longitude: e.target.value }))}
                 className="w-full px-4 py-2 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
               />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  setFeedback('');
+                  try {
+                    const coords = await requestBrowserLocation();
+                    setBranchForm((p) => ({ ...p, latitude: coords.latitude, longitude: coords.longitude }));
+                  } catch (geoErr) {
+                    setFeedback(geoErr?.message || 'Unable to detect location.');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] hover:border-[#FF5722]/50 text-xs font-bold transition-colors"
+              >
+                <Crosshair className="w-3.5 h-3.5 text-[#FF5722]" />
+                <span>Use Current Location</span>
+              </button>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Optional GPS helper; manual latitude/longitude entry is always supported.
+              </span>
             </div>
           </div>
 

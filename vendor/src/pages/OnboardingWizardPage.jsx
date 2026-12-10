@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -11,7 +11,9 @@ import {
   MapPin,
   Clock,
   FileCheck,
+  Crosshair,
 } from 'lucide-react';
+import { requestBrowserLocation } from '../lib/geolocation';
 import { useAuth } from '../context/AuthContext';
 import { useVendor } from '../context/VendorContext';
 import { vendorService } from '../services/api/vendorService';
@@ -22,6 +24,7 @@ import {
   getBusinessTypeMeta,
 } from '../constants/businessTypes';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { ApplicationUnderReviewView } from '../components/ApplicationUnderReviewView';
 import {
   clearPendingVendorRegistrationDraft,
   readPendingVendorRegistrationDraft,
@@ -61,7 +64,14 @@ export function OnboardingWizardPage() {
   const { vendorId } = useParams();
   const navigate = useNavigate();
   const { user, refreshProfile } = useAuth();
-  const { refetchApplications, refetchBranches } = useVendor();
+  const {
+    applications = [],
+    underReviewApplication,
+    changesRequestedApplication,
+    isApplicationsLoading,
+    refetchApplications,
+    refetchBranches,
+  } = useVendor();
 
   const draftStorageKey = `wynkie_vendor_onboarding_draft_${user?.id || 'anon'}_${vendorId || 'new'}`;
 
@@ -313,7 +323,7 @@ export function OnboardingWizardPage() {
         );
         targetVendorId = createdVendor.id;
       } else {
-        const updatePayload = {
+        const allProfileFields = {
           tradeName: form.tradeName.trim(),
           description: form.description?.trim() || undefined,
           primaryContactName: form.primaryContactName.trim(),
@@ -321,13 +331,29 @@ export function OnboardingWizardPage() {
           primaryContactPhone: form.primaryContactPhone.trim(),
         };
         if (!isIdentityLocked) {
-          updatePayload.legalName = form.legalName.trim();
-          updatePayload.businessType = form.businessType;
+          allProfileFields.legalName = form.legalName.trim();
+          allProfileFields.businessType = form.businessType;
           if (form.taxIdentifier?.trim()) {
-            updatePayload.taxIdentifier = form.taxIdentifier.trim();
+            allProfileFields.taxIdentifier = form.taxIdentifier.trim();
           }
         }
-        await vendorService.updateVendorProfile(targetVendorId, updatePayload);
+        const matchedApp = applications.find((a) => a.id === targetVendorId);
+        const reqFields = matchedApp?.requestedChanges?.requestedFields || [];
+        let updatePayload = allProfileFields;
+        if (
+          (existingVendor?.status === 'CHANGES_REQUESTED' || matchedApp?.status === 'CHANGES_REQUESTED') &&
+          reqFields.length > 0
+        ) {
+          updatePayload = {};
+          for (const key of reqFields) {
+            if (allProfileFields[key] !== undefined) {
+              updatePayload[key] = allProfileFields[key];
+            }
+          }
+        }
+        if (Object.keys(updatePayload).length > 0) {
+          await vendorService.updateVendorProfile(targetVendorId, updatePayload);
+        }
       }
 
       // Create primary branch if none exists yet
@@ -392,16 +418,48 @@ export function OnboardingWizardPage() {
     }
   };
 
-  if (loadingExisting) {
+  if (loadingExisting || isApplicationsLoading) {
     return (
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 animate-pulse h-80" />
     );
   }
 
+  const matchedVendorApp = vendorId ? (applications || []).find((a) => a.id === vendorId) : null;
+  const blockedUnderReviewApp =
+    (existingVendor?.status === 'PENDING_VERIFICATION' ? (matchedVendorApp || existingVendor) : null) ||
+    (matchedVendorApp?.status === 'PENDING_VERIFICATION' ? matchedVendorApp : null) ||
+    (!vendorId && underReviewApplication ? underReviewApplication : null);
+
+  if (blockedUnderReviewApp) {
+    return <ApplicationUnderReviewView application={blockedUnderReviewApp} />;
+  }
+
+  const activeChangesApp =
+    matchedVendorApp?.status === 'CHANGES_REQUESTED'
+      ? matchedVendorApp
+      : existingVendor?.status === 'CHANGES_REQUESTED'
+        ? changesRequestedApplication || existingVendor
+        : null;
+
   const businessMeta = getBusinessTypeMeta(form.businessType);
 
   return (
     <div className="space-y-6">
+      {activeChangesApp && (
+        <div className="rounded-3xl bg-amber-500/10 border border-amber-500/30 p-5 space-y-2">
+          <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+            Changes Requested by WYNKIE Compliance
+          </p>
+          <p className="text-xs text-[var(--text-main)]">
+            {activeChangesApp.requestedChanges?.reason || activeChangesApp.verificationNotes || 'Please update the requested fields and resubmit.'}
+          </p>
+          {activeChangesApp.requestedChanges?.requestedFields?.length > 0 && (
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Editable fields requested: <strong>{activeChangesApp.requestedChanges.requestedFields.join(', ')}</strong>
+            </p>
+          )}
+        </div>
+      )}
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -776,6 +834,28 @@ export function OnboardingWizardPage() {
                     onChange={(e) => updateField('longitude', e.target.value)}
                     className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
                   />
+                </div>
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError('');
+                      try {
+                        const coords = await requestBrowserLocation();
+                        updateField('latitude', coords.latitude);
+                        updateField('longitude', coords.longitude);
+                      } catch (geoErr) {
+                        setError(geoErr?.message || 'Unable to detect location.');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] hover:border-[#FF5722]/50 text-xs font-bold transition-colors"
+                  >
+                    <Crosshair className="w-3.5 h-3.5 text-[#FF5722]" />
+                    <span>Use Current Store Location</span>
+                  </button>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Used only for branch delivery radius; district jurisdiction remains platform-verified.
+                  </span>
                 </div>
               </div>
             )}

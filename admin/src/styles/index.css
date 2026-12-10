@@ -4,6 +4,7 @@
 
 :root {
   --brand-primary: #FF5722;
+  --brand-peach: #FF8A65;
   --brand-primary-hover: #E64A19;
   --brand-glow: rgba(255, 87, 34, 0.15);
   --bg-main: #FFF8F6;
@@ -15,15 +16,16 @@
 }
 
 .dark {
-  --brand-primary: #FF7043;
+  --brand-primary: #FF5722;
+  --brand-peach: #FF8A65;
   --brand-primary-hover: #FF8A65;
-  --brand-glow: rgba(255, 112, 67, 0.2);
-  --bg-main: #121216;
-  --bg-card: #1B1B22;
-  --bg-secondary: #24242E;
-  --text-main: #F4F4F6;
-  --text-muted: #A0A0B0;
-  --border-line: rgba(255, 255, 255, 0.08);
+  --brand-glow: rgba(255, 87, 34, 0.22);
+  --bg-main: #121212;
+  --bg-card: #1C1C1C;
+  --bg-secondary: #262626;
+  --text-main: #F5F5F5;
+  --text-muted: #A3A3A3;
+  --border-line: #383838;
 }
 
 body {
@@ -32,3 +34,6 @@ body {
   font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
+.font-display {
+  font-family: 'Outfit', system-ui, sans-serif;
+}
