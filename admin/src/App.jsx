@@ -14,6 +14,11 @@ import { HiringGeneratorPage } from './pages/HiringGeneratorPage';
 import { HiringRequestsPage } from './pages/HiringRequestsPage';
 import { GeographyPage } from './pages/GeographyPage';
 import { WorkforceAuditPage } from './pages/WorkforceAuditPage';
+import { HierarchicalKycPage } from './pages/HierarchicalKycPage';
+import { VendorManagementPage } from './pages/VendorManagementPage';
+import { UserManagementPage } from './pages/UserManagementPage';
+import { OrdersDisputesPage } from './pages/OrdersDisputesPage';
+import { CustomerCarePage } from './pages/CustomerCarePage';
 import { KycQueuePage } from './pages/KycQueuePage';
 import { GovernancePage } from './pages/GovernancePage';
 
@@ -58,6 +63,13 @@ export function AdminRoutes({ theme, toggleTheme }) {
       <Route path="/district/dashboard" element={wrap(<RoleDashboardPage expectedRole="DISTRICT_ADMIN" />)} />
       <Route path="/support/supervisor" element={wrap(<RoleDashboardPage expectedRole="CUSTOMER_CARE_SUPERVISOR" />)} />
       <Route path="/support/agent" element={wrap(<RoleDashboardPage expectedRole="CUSTOMER_CARE_AGENT" />)} />
+
+      {/* Phase 2 Business Operations & Customer Care */}
+      <Route path="/ops/kyc" element={wrap(<HierarchicalKycPage />)} />
+      <Route path="/ops/vendors" element={wrap(<VendorManagementPage />)} />
+      <Route path="/ops/users" element={wrap(<UserManagementPage />)} />
+      <Route path="/ops/orders" element={wrap(<OrdersDisputesPage />)} />
+      <Route path="/ops/support" element={wrap(<CustomerCarePage />)} />
 
       {/* Phase 1 Workforce & Geography */}
       <Route path="/workforce/employees" element={wrap(<EmployeeRegistryPage />)} />

@@ -59,6 +59,8 @@ const USER_RELATION_MATRIX = {
     { model: 'stockReservation', field: 'userId', category: 'INVENTORY_RESERVATION' },
     { model: 'aiInteractionSession', field: 'userId', category: 'AI_SESSION' },
     { model: 'aiSearchQueryLog', field: 'userId', category: 'AI_HISTORY' },
+    { model: 'supportTicket', field: 'requesterUserId', category: 'SUPPORT_TICKET' },
+    { model: 'orderDisputeCase', field: 'customerUserId', category: 'DISPUTE' },
   ],
   // 3. Unique / 1:1 / Role-sensitive / Social graph relationships requiring collision & self-reference handling
   uniqueOrPrivileged: [
@@ -115,6 +117,10 @@ const USER_RELATION_MATRIX = {
     'accountMergeAudit.mergedUserId',
     'hiringRequest.requestedByUserId',
     'hiringRequest.reviewedByUserId',
+    'supportTicketMessage.senderUserId',
+    'supportTicketNote.authorUserId',
+    'supportTicketHistory.actorUserId',
+    'orderDisputeCase.resolvedByUserId',
   ],
 };
 

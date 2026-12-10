@@ -95,8 +95,14 @@ class VendorController {
   _assertCoreAdminAal2(req) {
     const AppError = require('../../shared/errors/AppError');
     const { ErrorCodes } = require('../../shared/errors/constants');
-    if (!req.auth?.isCoreAdmin) {
-      throw new AppError('Unauthorized: CORE_ADMIN role required.', 403, ErrorCodes.FORBIDDEN);
+    const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+    const hasAdminHierarchyRole =
+      Boolean(req.auth?.isCoreAdmin) ||
+      roles.includes('CORE_ADMIN') ||
+      roles.includes('REGIONAL_ADMIN') ||
+      roles.includes('DISTRICT_ADMIN');
+    if (!hasAdminHierarchyRole) {
+      throw new AppError('Unauthorized: Admin hierarchy role required.', 403, ErrorCodes.FORBIDDEN);
     }
     if (req.auth?.aal !== 'aal2') {
       throw new AppError(

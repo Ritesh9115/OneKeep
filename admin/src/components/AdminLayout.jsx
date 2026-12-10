@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { NavLink, Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   Users,
@@ -9,6 +10,9 @@ import {
   ShieldCheck,
   FileCheck2,
   SlidersHorizontal,
+  Store,
+  ShoppingBag,
+  Headphones,
   ChevronDown,
   ChevronRight,
   Menu,
@@ -21,22 +25,34 @@ import {
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { useAdminAuth } from '../context/AdminAuthContext';
+import { adminOperationsService } from '../services/api/adminOperationsService';
 
 export function AdminLayout({ children, theme, toggleTheme }) {
   const { user, activeRole, employeeWorkspace, workspaceRoute, isCoreAdmin, hasAal2Mfa, logout } = useAdminAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState({
     overview: true,
+    operations: true,
     workforce: true,
     geography: true,
     governance: true,
   });
 
+  const badgesQuery = useQuery({
+    queryKey: ['admin-ops-badges', activeRole],
+    queryFn: ({ signal }) => adminOperationsService.getBadges({ signal }),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  const badges = badgesQuery.data || { kycPending: 0, hiringPending: 0, disputesOpen: 0, supportEscalated: 0 };
+
   const toggleGroup = (key) => setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
 
+  const isAdminHierarchy = ['CORE_ADMIN', 'REGIONAL_ADMIN', 'DISTRICT_ADMIN'].includes(activeRole);
+  const isSupportRole = ['CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'].includes(activeRole);
   const canManageWorkforce = ['CORE_ADMIN', 'REGIONAL_ADMIN', 'DISTRICT_ADMIN', 'CUSTOMER_CARE_SUPERVISOR'].includes(activeRole);
-  const canViewGeo = ['CORE_ADMIN', 'REGIONAL_ADMIN', 'DISTRICT_ADMIN'].includes(activeRole);
-  const canViewAudit = ['CORE_ADMIN', 'REGIONAL_ADMIN', 'DISTRICT_ADMIN'].includes(activeRole);
+  const canViewGeo = isAdminHierarchy;
+  const canViewAudit = isAdminHierarchy;
 
   const navGroups = [
     {
@@ -44,6 +60,28 @@ export function AdminLayout({ children, theme, toggleTheme }) {
       title: 'Workspace',
       items: [
         { to: workspaceRoute || '/core/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      ],
+    },
+    {
+      key: 'operations',
+      title: 'Operations & Care',
+      items: [
+        ...(isAdminHierarchy ? [{ to: '/ops/vendors', label: 'Vendor Management', icon: Store }] : []),
+        ...(isAdminHierarchy ? [{ to: '/ops/kyc', label: 'KYC & Approvals', icon: FileCheck2, badge: badges.kycPending }] : []),
+        ...(isAdminHierarchy ? [{ to: '/ops/users', label: 'Users & Customers', icon: Users }] : []),
+        ...(isAdminHierarchy || activeRole === 'CUSTOMER_CARE_SUPERVISOR'
+          ? [{ to: '/ops/orders', label: 'Orders & Disputes', icon: ShoppingBag, badge: badges.disputesOpen }]
+          : []),
+        ...(isAdminHierarchy || isSupportRole
+          ? [
+              {
+                to: '/ops/support',
+                label: isSupportRole ? 'Support Workspace' : 'Customer Care',
+                icon: Headphones,
+                badge: badges.supportEscalated,
+              },
+            ]
+          : []),
       ],
     },
     ...(canManageWorkforce
@@ -54,7 +92,7 @@ export function AdminLayout({ children, theme, toggleTheme }) {
             items: [
               { to: '/workforce/employees', label: 'Employee Registry', icon: Users },
               { to: '/workforce/hiring', label: 'Hiring Generator', icon: UserPlus },
-              { to: '/workforce/requests', label: 'Hiring Requests', icon: ClipboardList },
+              { to: '/workforce/requests', label: 'Hiring Requests', icon: ClipboardList, badge: badges.hiringPending },
             ],
           },
         ]
@@ -74,7 +112,7 @@ export function AdminLayout({ children, theme, toggleTheme }) {
       key: 'governance',
       title: 'Governance & Audit',
       items: [
-        ...(isCoreAdmin ? [{ to: '/kyc', label: 'Vendor KYC Queue', icon: FileCheck2 }] : []),
+        ...(isCoreAdmin ? [{ to: '/kyc', label: 'Flat KYC Queue', icon: FileCheck2 }] : []),
         ...(isCoreAdmin ? [{ to: '/governance', label: 'Verticals & Coupons', icon: SlidersHorizontal }] : []),
         ...(canViewAudit ? [{ to: '/workforce/audit', label: 'Security Audit', icon: ShieldCheck }] : []),
       ],
@@ -119,7 +157,12 @@ export function AdminLayout({ children, theme, toggleTheme }) {
                       }
                     >
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {Number(item.badge) > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
+                          {item.badge}
+                        </span>
+                      )}
                     </NavLink>
                   );
                 })}
