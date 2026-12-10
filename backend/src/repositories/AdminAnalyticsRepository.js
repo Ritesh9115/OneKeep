@@ -216,13 +216,13 @@ class AdminAnalyticsRepository {
           }).catch(() => 0)
         : 0,
       this.prisma.customerOrder.count({ where: orderWhere }).catch(() => 0),
-      this.prisma.customerOrder.count({ where: { ...orderWhere, status: { in: ['DELIVERED', 'COMPLETED'] } } }).catch(() => 0),
-      this.prisma.customerOrder.count({ where: { ...orderWhere, status: { in: ['CANCELLED', 'REFUNDED'] } } }).catch(() => 0),
-      this.prisma.customerOrder.count({ where: { ...orderWhere, status: { in: ['PAYMENT_FAILED', 'DISPUTED', 'ISSUE_REPORTED'] } } }).catch(() => 0),
+      this.prisma.customerOrder.count({ where: { ...orderWhere, orderStatus: { in: ['DELIVERED', 'COMPLETED'] } } }).catch(() => 0),
+      this.prisma.customerOrder.count({ where: { ...orderWhere, orderStatus: { in: ['CANCELLED', 'REFUNDED'] } } }).catch(() => 0),
+      this.prisma.customerOrder.count({ where: { ...orderWhere, orderStatus: { in: ['PAYMENT_FAILED', 'DISPUTED', 'ISSUE_REPORTED'] } } }).catch(() => 0),
       this.prisma.customerOrder.aggregate({
         where: orderWhere,
-        _sum: { grandTotal: true, discountTotal: true },
-      }).catch(() => ({ _sum: { grandTotal: 0, discountTotal: 0 } })),
+        _sum: { totalAmount: true, discountAmount: true },
+      }).catch(() => ({ _sum: { totalAmount: 0, discountAmount: 0 } })),
       this.prisma.vendorLedgerEntry?.findMany
         ? this.prisma.vendorLedgerEntry.findMany({
             where: {
@@ -319,8 +319,8 @@ class AdminAnalyticsRepository {
       }
     }
 
-    const gmv = Number(orderAgg?._sum?.grandTotal || 0);
-    const totalDiscounts = Number(orderAgg?._sum?.discountTotal || 0);
+    const gmv = Number(orderAgg?._sum?.totalAmount ?? orderAgg?._sum?.grandTotal ?? 0);
+    const totalDiscounts = Number(orderAgg?._sum?.discountAmount ?? orderAgg?._sum?.discountTotal ?? 0);
     const deliveryCompletionRate =
       deliveryTasksTotal > 0 ? Number(((deliveryTasksCompleted / deliveryTasksTotal) * 100).toFixed(2)) : null;
 
@@ -411,8 +411,8 @@ class AdminAnalyticsRepository {
               vendorOrders: { some: { vendor: NON_DEMO_VENDOR_FILTER, branch: { district: { id: d.id } } } },
             },
             _count: { id: true },
-            _sum: { grandTotal: true },
-          }).catch(() => ({ _count: { id: 0 }, _sum: { grandTotal: 0 } })),
+            _sum: { totalAmount: true },
+          }).catch(() => ({ _count: { id: 0 }, _sum: { totalAmount: 0 } })),
           this.prisma.orderDisputeCase?.count
             ? this.prisma.orderDisputeCase.count({
                 where: { districtId: d.id, createdAt: { gte: dateRange.from, lte: dateRange.to } },
@@ -433,7 +433,7 @@ class AdminAnalyticsRepository {
           vendorCount,
           activeVendorCount,
           orderCount: orderAgg?._count?.id || 0,
-          gmv: Number(orderAgg?._sum?.grandTotal || 0),
+          gmv: Number(orderAgg?._sum?.totalAmount ?? orderAgg?._sum?.grandTotal ?? 0),
           disputeCount,
           ticketCount,
         });

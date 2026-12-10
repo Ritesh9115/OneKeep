@@ -143,6 +143,10 @@ export function OrdersDisputesPage() {
           <section className="lg:col-span-6 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4 text-xs">
             {!selectedOrderId ? (
               <p className="text-[var(--text-muted)] text-center py-16">Select an order to view items, splits, and dispute options.</p>
+            ) : orderDetailQuery.isLoading ? (
+              <p className="text-[var(--text-muted)] text-center py-16 animate-pulse">Loading order details...</p>
+            ) : orderDetailQuery.isError ? (
+              <p className="text-rose-600 text-center py-16 font-semibold">{orderDetailQuery.error?.message || 'Unable to load order detail.'}</p>
             ) : orderDetail ? (
               <>
                 <h2 className="font-display font-bold text-lg">{orderDetail.orderNumber}</h2>

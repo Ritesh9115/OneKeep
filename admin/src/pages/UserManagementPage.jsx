@@ -101,22 +101,84 @@ export function UserManagementPage() {
         <section className="lg:col-span-6 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4">
           {!selectedUserId ? (
             <p className="text-xs text-[var(--text-muted)] text-center py-16">Select a user to view profile, orders, and tickets.</p>
+          ) : detailQuery.isLoading ? (
+            <div className="space-y-3 animate-pulse py-6">
+              <div className="h-5 w-48 rounded bg-[var(--bg-secondary)]" />
+              <div className="h-3 w-64 rounded bg-[var(--bg-secondary)]" />
+              <div className="h-20 rounded-2xl bg-[var(--bg-secondary)]" />
+            </div>
+          ) : detailQuery.isError ? (
+            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs space-y-2">
+              <p className="font-bold">{detailQuery.error?.message || 'Unable to load user profile.'}</p>
+              <button
+                type="button"
+                onClick={() => detailQuery.refetch()}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold"
+              >
+                Retry
+              </button>
+            </div>
           ) : detail ? (
             <div className="space-y-4 text-xs">
-              <div>
-                <h2 className="font-display font-bold text-lg">{detail.displayName || detail.email}</h2>
-                <p className="text-[var(--text-muted)]">
-                  ID: {detail.id} • Active Sessions: {detail.authSessions?.length || 0}
-                </p>
-              </div>
-              <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50">
-                <p className="font-bold">Vendor Associations ({detail.vendorMemberships?.length || 0})</p>
-                {(detail.vendorMemberships || []).map((m) => (
-                  <p key={m.id} className="text-[var(--text-muted)] mt-1">
-                    {m.vendor?.tradeName} ({m.vendorRole?.roleCode}) — {m.vendor?.status}
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-display font-bold text-lg">{detail.displayName || detail.email || 'Unnamed User'}</h2>
+                  <p className="text-[var(--text-muted)]">
+                    {detail.email || 'No email'}{detail.phoneNumber ? ` • ${detail.phoneNumber}` : ''}
                   </p>
-                ))}
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    ID: {detail.id} • Active Sessions: {detail.authSessions?.length || 0}
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                    detail.isSuspended ? 'bg-rose-500/15 text-rose-600' : 'bg-emerald-500/15 text-emerald-700'
+                  }`}
+                >
+                  {detail.isSuspended ? 'SUSPENDED' : 'ACTIVE'}
+                </span>
               </div>
+
+              <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 space-y-1">
+                <p className="font-bold">Vendor Associations ({detail.vendorMemberships?.length || 0})</p>
+                {(detail.vendorMemberships || []).length === 0 ? (
+                  <p className="text-[var(--text-muted)]">No vendor stores linked.</p>
+                ) : (
+                  (detail.vendorMemberships || []).map((m) => (
+                    <p key={m.id} className="text-[var(--text-muted)]">
+                      {m.vendor?.tradeName} ({m.vendorRole?.roleCode}) — {m.vendor?.status}
+                    </p>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 space-y-1">
+                <p className="font-bold">Recent Orders ({detail.customerOrders?.length || 0})</p>
+                {(detail.customerOrders || []).length === 0 ? (
+                  <p className="text-[var(--text-muted)]">No customer orders yet.</p>
+                ) : (
+                  (detail.customerOrders || []).slice(0, 5).map((o) => (
+                    <p key={o.id} className="text-[var(--text-muted)] flex justify-between gap-2">
+                      <span>{o.orderNumber} — {o.status || o.orderStatus}</span>
+                      <span className="font-semibold text-[var(--text-main)]">₹{Number(o.grandTotal ?? o.totalAmount ?? 0).toFixed(2)}</span>
+                    </p>
+                  ))
+                )}
+              </div>
+
+              <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 space-y-1">
+                <p className="font-bold">Support Tickets ({detail.supportTicketsRequested?.length || 0})</p>
+                {(detail.supportTicketsRequested || []).length === 0 ? (
+                  <p className="text-[var(--text-muted)]">No support tickets.</p>
+                ) : (
+                  (detail.supportTicketsRequested || []).slice(0, 5).map((t) => (
+                    <p key={t.id} className="text-[var(--text-muted)]">
+                      {t.ticketNumber}: {t.subject} ({t.status})
+                    </p>
+                  ))
+                )}
+              </div>
+
               {isCoreAdmin && (
                 <div className="pt-2 border-t border-[var(--border-line)] space-y-2">
                   <input

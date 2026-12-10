@@ -662,7 +662,7 @@ class AdminOperationsRepository {
         customerOrders: {
           orderBy: { createdAt: 'desc' },
           take: 15,
-          select: { id: true, orderNumber: true, status: true, grandTotal: true, createdAt: true },
+          select: { id: true, orderNumber: true, orderStatus: true, totalAmount: true, paymentStatus: true, createdAt: true },
         },
         supportTicketsRequested: {
           orderBy: { createdAt: 'desc' },
@@ -676,7 +676,14 @@ class AdminOperationsRepository {
       },
     });
     if (!user) throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
-    return user;
+    return {
+      ...user,
+      customerOrders: (user.customerOrders || []).map((o) => ({
+        ...o,
+        status: o.orderStatus || o.status,
+        grandTotal: o.totalAmount ?? o.grandTotal ?? 0,
+      })),
+    };
   }
 
   async updateUserAccountStatus(targetUserId, { actorContext, action, reason }) {
@@ -727,7 +734,7 @@ class AdminOperationsRepository {
 
   async listOrders({ actorContext, search = '', status = null, limit = 25, offset = 0 }) {
     const where = {};
-    if (status) where.status = String(status).toUpperCase();
+    if (status) where.orderStatus = String(status).toUpperCase();
     if (search && String(search).trim()) {
       where.orderNumber = { contains: String(search).trim(), mode: 'insensitive' };
     }
@@ -750,7 +757,7 @@ class AdminOperationsRepository {
         take: safeLimit,
         skip: safeOffset,
         include: {
-          customer: { select: { id: true, displayName: true } },
+          user: { select: { id: true, displayName: true } },
           vendorOrders: {
             include: {
               vendor: { select: { id: true, tradeName: true } },
@@ -768,14 +775,23 @@ class AdminOperationsRepository {
       this.prisma.customerOrder.count({ where }),
     ]);
 
-    return { orders: orders || [], total };
+    return {
+      orders: (orders || []).map((o) => ({
+        ...o,
+        customer: o.customer || o.user || null,
+        customerId: o.customerId || o.userId || null,
+        status: o.orderStatus || o.status,
+        grandTotal: o.totalAmount ?? o.grandTotal ?? 0,
+      })),
+      total,
+    };
   }
 
   async getOrderDetail(orderId, { actorContext }) {
     const order = await this.prisma.customerOrder.findUnique({
       where: { id: orderId },
       include: {
-        customer: { select: { id: true, displayName: true, email: true, phoneNumber: true } },
+        user: { select: { id: true, displayName: true, email: true, phoneNumber: true } },
         vendorOrders: {
           include: {
             vendor: { select: { id: true, tradeName: true } },
@@ -802,7 +818,15 @@ class AdminOperationsRepository {
       ? await this.prisma.supportTicket.findMany({ where: { customerOrderId: orderId }, orderBy: { createdAt: 'desc' } })
       : [];
 
-    return { ...order, disputes, relatedTickets: tickets };
+    return {
+      ...order,
+      customer: order.customer || order.user || null,
+      customerId: order.customerId || order.userId || null,
+      status: order.orderStatus || order.status,
+      grandTotal: order.totalAmount ?? order.grandTotal ?? 0,
+      disputes,
+      relatedTickets: tickets,
+    };
   }
 
   async listDisputes({ actorContext, status = null, priority = null, limit = 25, offset = 0 }) {
