@@ -10,6 +10,7 @@ import { authService, resolveVendorOAuthRedirectTo } from '../services/api/authS
 import { vendorService } from '../services/api/vendorService';
 import { complianceService } from '../services/api/complianceService';
 import { savePendingOAuthIntent, savePendingVendorRegistrationDraft } from '../lib/vendorRegistrationDraft';
+import { vendorSupabaseStorage } from '../lib/supabaseStorage';
 
 const mockAuthState = {
   isAuthenticated: false,
@@ -315,5 +316,46 @@ describe('Vendor Registration, Shop Account Linking & Google OAuth Flow', () => 
       returnTo: '/onboarding',
       flow: 'VENDOR_REGISTER',
     });
+  });
+
+  it('vendorSupabaseStorage recovers PKCE code-verifier even if sessionStorage is cleared, keeps tokens memory-only, and cleans up on removeItem', () => {
+    const verifierKey = 'sb-urzdpqitwtliccgjrufh-auth-token-code-verifier';
+    const tokenKey = 'sb-urzdpqitwtliccgjrufh-auth-token';
+
+    vendorSupabaseStorage.setItem(verifierKey, '"pkce-verifier-value/oauth"');
+    vendorSupabaseStorage.setItem(tokenKey, '{"access_token":"secret-jwt"}');
+
+    // Tokens must NEVER touch sessionStorage/localStorage
+    expect(window.sessionStorage.getItem(tokenKey)).toBeNull();
+    expect(window.localStorage.getItem(tokenKey)).toBeNull();
+
+    // Simulate opening in another tab / cleared sessionStorage + cold memoryStore by clearing sessionStorage and memory
+    window.sessionStorage.clear();
+    // Bypass memoryStore for token check (cannot simulate separate module memory directly here without wiping sessionStorage; verify fallback storage holds verifier)
+    expect(window.localStorage.getItem(`wynkie_pkce_tmp:${verifierKey}`)).toContain('pkce-verifier-value');
+
+    vendorSupabaseStorage.removeItem(verifierKey);
+    expect(vendorSupabaseStorage.getItem(verifierKey)).toBeNull();
+    expect(window.localStorage.getItem(`wynkie_pkce_tmp:${verifierKey}`)).toBeNull();
+
+    vendorSupabaseStorage.removeItem(tokenKey);
+  });
+
+  it('AuthCallbackPage renders friendly recovery message instead of SSR framework instructions on missing PKCE verifier', async () => {
+    mockAuthState.handleOAuthCallback.mockRejectedValueOnce(
+      new Error('PKCE code verifier not found in storage. For SSR frameworks (Next.js, SvelteKit, etc.), use @supabase/ssr')
+    );
+
+    renderWithRouter(
+      <Routes>
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      </Routes>,
+      ['/auth/callback?code=stale-code-123']
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Please click Back to Sign In and try Continue with Google again/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Next\.js/i)).toBeNull();
   });
 });

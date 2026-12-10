@@ -93,6 +93,20 @@ export function AuthProvider({ children }) {
           return;
         }
 
+        // Defer silent refresh when landing on OAuth/email confirmation callback with active params
+        // so AuthCallbackPage owns token bootstrap cleanly without competing 401 token wipes.
+        const isActiveAuthCallback =
+          typeof window !== 'undefined' &&
+          window.location?.pathname === '/auth/callback' &&
+          Boolean(
+            window.location?.search?.includes('code=') ||
+              window.location?.search?.includes('token_hash=') ||
+              window.location?.hash?.includes('access_token=')
+          );
+        if (isActiveAuthCallback) {
+          return;
+        }
+
         // Silent cookie-backed session restore
         const refreshed = await authService.refreshSession().catch(() => null);
         if (!active) return;

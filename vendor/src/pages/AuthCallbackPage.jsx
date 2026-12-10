@@ -12,6 +12,24 @@ import {
   sanitizeVendorReturnTo,
 } from '../lib/vendorRegistrationDraft';
 
+// Module-level single-flight deduplication so authorization codes are never exchanged twice
+const inFlightVendorCallbacks = new Map();
+
+function formatVendorCallbackError(err) {
+  const raw = String(err?.message || '').trim();
+  if (!raw) return 'Failed to complete sign-in.';
+  if (/pkce code verifier not found|code verifier/i.test(raw)) {
+    return 'Your Google sign-in verification state expired or was already used. Please click Back to Sign In and try Continue with Google again.';
+  }
+  if (/access_denied|user denied|cancelled/i.test(raw)) {
+    return 'Google sign-in was cancelled. Please try again when ready.';
+  }
+  if (/expired|invalid grant|already been used|flow state|bad_oauth_callback/i.test(raw)) {
+    return 'This Google sign-in link has expired or was already used. Please return to Sign In and try again.';
+  }
+  return raw;
+}
+
 export function AuthCallbackPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -79,13 +97,22 @@ export function AuthCallbackPage() {
       return;
     }
 
-    const completeCallback = code
-      ? handleOAuthCallback(code)
-      : handleEmailConfirmationCallback({
-          tokenHash,
-          type: callbackType,
-          accessToken: hashAccessToken,
-        });
+    const flightKey = code ? `pkce:${code}` : `cb:${tokenHash || hashAccessToken}`;
+    let completeCallback = inFlightVendorCallbacks.get(flightKey);
+    if (!completeCallback) {
+      completeCallback = (
+        code
+          ? handleOAuthCallback(code)
+          : handleEmailConfirmationCallback({
+              tokenHash,
+              type: callbackType,
+              accessToken: hashAccessToken,
+            })
+      ).finally(() => {
+        inFlightVendorCallbacks.delete(flightKey);
+      });
+      inFlightVendorCallbacks.set(flightKey, completeCallback);
+    }
 
     completeCallback
       .then(() => resolvePostOAuthRoute())
@@ -93,7 +120,7 @@ export function AuthCallbackPage() {
         navigate(target, { replace: true });
       })
       .catch((err) => {
-        setError(err?.message || 'Failed to complete sign-in.');
+        setError(formatVendorCallbackError(err));
       });
   }, [searchParams, handleOAuthCallback, handleEmailConfirmationCallback, isAuthenticated, navigate, resolvePostOAuthRoute]);
 

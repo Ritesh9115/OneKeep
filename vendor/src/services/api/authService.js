@@ -134,6 +134,7 @@ export const authService = {
       provider: 'google',
       options: {
         redirectTo,
+        skipBrowserRedirect: true,
         queryParams: {
           access_type: 'offline',
           prompt: 'select_account',
@@ -142,6 +143,9 @@ export const authService = {
     });
     if (error) {
       throw error;
+    }
+    if (data?.url && typeof window !== 'undefined' && window.location?.assign) {
+      window.location.assign(data.url);
     }
     return data;
   },
