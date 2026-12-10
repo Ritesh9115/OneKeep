@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -37,6 +37,12 @@ export function AdminLayout({ children, theme, toggleTheme }) {
   const { user, activeRole, employeeWorkspace, workspaceRoute, isCoreAdmin, hasAal2Mfa, logout } = useAdminAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mfaModalOpen, setMfaModalOpen] = useState(false);
+
+  useEffect(() => {
+    const handleOpenMfa = () => setMfaModalOpen(true);
+    window.addEventListener('wynkie:open-admin-mfa', handleOpenMfa);
+    return () => window.removeEventListener('wynkie:open-admin-mfa', handleOpenMfa);
+  }, []);
   const [expandedGroups, setExpandedGroups] = useState({
     overview: true,
     intelligence: true,

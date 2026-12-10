@@ -431,11 +431,19 @@ export function OnboardingWizardPage() {
     );
   }
 
+  const isAppUnderReview = (app) =>
+    Boolean(
+      app &&
+        !app.isApproved &&
+        (app.status === 'PENDING_VERIFICATION' ||
+          app.isUnderReview ||
+          ['SUBMITTED', 'UNDER_REVIEW'].includes(String(app.verificationStatus || '').toUpperCase()))
+    );
   const matchedVendorApp = vendorId ? (applications || []).find((a) => a.id === vendorId) : null;
   const blockedUnderReviewApp =
-    (existingVendor?.status === 'PENDING_VERIFICATION' ? (matchedVendorApp || existingVendor) : null) ||
-    (matchedVendorApp?.status === 'PENDING_VERIFICATION' ? matchedVendorApp : null) ||
-    (!vendorId && underReviewApplication ? underReviewApplication : null);
+    (isAppUnderReview(existingVendor) ? (matchedVendorApp || existingVendor) : null) ||
+    (isAppUnderReview(matchedVendorApp) ? matchedVendorApp : null) ||
+    (underReviewApplication || null);
 
   if (blockedUnderReviewApp) {
     return <ApplicationUnderReviewView application={blockedUnderReviewApp} />;

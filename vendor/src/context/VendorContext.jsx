@@ -55,7 +55,11 @@ export function VendorProvider({ children }) {
   const underReviewApplication = useMemo(
     () =>
       applications.find(
-        (app) => !app.isApproved && app.status === 'PENDING_VERIFICATION'
+        (app) =>
+          !app.isApproved &&
+          (app.status === 'PENDING_VERIFICATION' ||
+            app.isUnderReview ||
+            ['SUBMITTED', 'UNDER_REVIEW'].includes(String(app.verificationStatus || '').toUpperCase()))
       ) || null,
     [applications]
   );
@@ -284,7 +288,7 @@ export function VendorProvider({ children }) {
       changesRequestedApplication,
       rejectedApplication,
       isUnderReviewOnly,
-      isApplicationsLoading: applicationsQuery.isLoading,
+      isApplicationsLoading: applicationsQuery.isLoading || (isAuthenticated && applicationsQuery.isPending),
       refetchApplications: applicationsQuery.refetch,
       availableBranches,
       isBranchesLoading: branchesQuery.isLoading,

@@ -157,9 +157,18 @@ export function HierarchicalKycPage() {
       </div>
 
       {!hasAal2Mfa && (
-        <div role="alert" className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 text-xs font-semibold flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>AAL2 MFA assurance is required to approve, request changes, or reject KYC applications.</span>
+        <div role="alert" className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 text-xs font-semibold flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>AAL2 MFA assurance is required to approve, request changes, or reject KYC applications. Verify your 6-digit Authenticator code to unlock approvals.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('wynkie:open-admin-mfa'))}
+            className="px-3 py-1.5 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold shrink-0"
+          >
+            Verify MFA Now
+          </button>
         </div>
       )}
 

@@ -6,6 +6,7 @@ import { Logo } from '../components/Logo';
 import { VendorCenteredLoader } from '../components/VendorCenteredLoader';
 import { vendorService } from '../services/api/vendorService';
 import {
+  clearPendingVendorRegistrationDraft,
   consumePendingOAuthIntent,
   peekPendingOAuthIntent,
   readPendingVendorRegistrationDraft,
@@ -45,9 +46,23 @@ export function AuthCallbackPage() {
 
     const apps = await vendorService.listMyApplications().catch(() => []);
     if (Array.isArray(apps) && apps.length > 0) {
+      const approved = apps.find((app) => app.isApproved || (app.status === 'ACTIVE' && app.isVerified));
+      const underReview = apps.find(
+        (app) =>
+          !app.isApproved &&
+          (app.status === 'PENDING_VERIFICATION' ||
+            app.isUnderReview ||
+            ['SUBMITTED', 'UNDER_REVIEW'].includes(String(app.verificationStatus || '').toUpperCase()))
+      );
+      if (approved || underReview) {
+        clearPendingVendorRegistrationDraft();
+        return '/';
+      }
+      const changesRequested = apps.find((app) => app.status === 'CHANGES_REQUESTED' || app.isChangesRequested);
       const incomplete = apps.find((app) => app.status === 'DRAFT');
-      if (incomplete && wantsVendorOnboarding) {
-        return `/onboarding/${incomplete.id}`;
+      const resumeApp = changesRequested || incomplete;
+      if (resumeApp && wantsVendorOnboarding) {
+        return `/onboarding/${resumeApp.id}`;
       }
       return '/';
     }

@@ -19,6 +19,7 @@ import { isSupabaseConfigured } from '../lib/supabaseClient';
 import { CANONICAL_BUSINESS_TYPES } from '../constants/businessTypes';
 import { vendorService } from '../services/api/vendorService';
 import {
+  clearPendingVendorRegistrationDraft,
   readPendingVendorRegistrationDraft,
   savePendingVendorRegistrationDraft,
 } from '../lib/vendorRegistrationDraft';
@@ -70,12 +71,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
   const fromPath = location.state?.from?.pathname || '/';
 
   if (!isBootstrapping && isAuthenticated && !submitting && !existingVendorNotice) {
-    const defaultTarget =
-      fromPath === '/login' || fromPath === '/register'
-        ? readPendingVendorRegistrationDraft()
-          ? '/onboarding'
-          : '/'
-        : fromPath;
+    const defaultTarget = fromPath === '/login' || fromPath === '/register' ? '/' : fromPath;
     return <Navigate to={defaultTarget} replace />;
   }
 
@@ -95,16 +91,45 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
   const resolveAuthenticatedVendorNavigation = async ({ fromRegistration = false } = {}) => {
     const apps = await vendorService.listMyApplications().catch(() => []);
     if (Array.isArray(apps) && apps.length > 0) {
+      const approved = apps.find((app) => app.isApproved || (app.status === 'ACTIVE' && app.isVerified));
+      const underReview = apps.find(
+        (app) =>
+          !app.isApproved &&
+          (app.status === 'PENDING_VERIFICATION' ||
+            app.isUnderReview ||
+            ['SUBMITTED', 'UNDER_REVIEW'].includes(String(app.verificationStatus || '').toUpperCase()))
+      );
+      const changesRequested = apps.find((app) => app.status === 'CHANGES_REQUESTED' || app.isChangesRequested);
       const incomplete = apps.find((app) => app.status === 'DRAFT');
+
+      if (approved || underReview) {
+        clearPendingVendorRegistrationDraft();
+      }
+
+      const targetPath =
+        approved || underReview
+          ? '/'
+          : changesRequested
+            ? `/onboarding/${changesRequested.id}`
+            : incomplete
+              ? `/onboarding/${incomplete.id}`
+              : '/';
+
       if (fromRegistration) {
         setExistingVendorNotice({
-          message: 'A Vendor account already exists for this WYNKIE account. Please sign in to continue.',
-          targetPath: incomplete ? `/onboarding/${incomplete.id}` : '/',
-          actionLabel: incomplete ? 'Resume Vendor Application' : 'Go to Vendor Dashboard',
+          message: underReview
+            ? 'Your KYC application has already been submitted and is waiting for verification.'
+            : 'A Vendor account already exists for this WYNKIE account. Please sign in to continue.',
+          targetPath,
+          actionLabel: underReview
+            ? 'View KYC Status'
+            : targetPath.startsWith('/onboarding')
+              ? 'Resume Vendor Application'
+              : 'Go to Vendor Dashboard',
         });
         return;
       }
-      navigate(incomplete ? `/onboarding/${incomplete.id}` : '/', { replace: true });
+      navigate(targetPath, { replace: true });
       return;
     }
 

@@ -251,13 +251,22 @@ export function KycQueuePage() {
         {!hasAal2Mfa && (
           <div
             role="alert"
-            className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-2.5"
+            className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-semibold flex flex-wrap items-center justify-between gap-3"
           >
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>
-              MFA Assurance (AAL2) is required to approve/reject KYC documents or activate vendor stores. Current session
-              is AAL1 — privileged actions will be rejected by backend enforcement.
-            </span>
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                MFA Assurance (AAL2) is required to approve/reject KYC documents or activate vendor stores. Current session
+                is AAL1 — privileged actions will be rejected by backend enforcement.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('wynkie:open-admin-mfa'))}
+              className="px-3 py-1.5 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold shrink-0"
+            >
+              Verify MFA Now
+            </button>
           </div>
         )}
 

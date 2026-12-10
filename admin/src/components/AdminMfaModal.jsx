@@ -124,6 +124,22 @@ export function AdminMfaModal({ open, onClose }) {
               </div>
             )}
 
+            {status?.hasPendingEnrollment && !enrollData?.secretBase32 && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs space-y-2">
+                <p className="text-[var(--text-main)]">
+                  Enter the 6-digit code from your Authenticator app, or generate a fresh setup key if you haven&apos;t added it yet.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleEnroll}
+                  disabled={loading}
+                  className="text-[#FF5722] font-bold hover:underline disabled:opacity-50"
+                >
+                  {loading ? 'Generating Key...' : 'Show / Regenerate Setup Key'}
+                </button>
+              </div>
+            )}
+
             <div>
               <label htmlFor="admin-totp-code" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
                 6-Digit Authenticator Code

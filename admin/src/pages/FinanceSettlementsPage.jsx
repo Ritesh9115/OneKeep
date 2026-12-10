@@ -74,9 +74,18 @@ export function FinanceSettlementsPage() {
       </div>
 
       {!hasAal2Mfa && (
-        <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-500 text-xs flex items-center gap-2">
-          <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span>AAL2 MFA assurance is required to create commission policies or approve vendor payouts.</span>
+        <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-500 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>AAL2 MFA assurance is required to create commission policies or approve vendor payouts.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('wynkie:open-admin-mfa'))}
+            className="px-3 py-1.5 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold shrink-0"
+          >
+            Verify MFA Now
+          </button>
         </div>
       )}
 
