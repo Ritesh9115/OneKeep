@@ -953,9 +953,9 @@ async function runDemoSeed({
 
 if (require.main === module) {
   require('dotenv').config();
-  const { PrismaClient } = require('@prisma/client');
+  const { getPrismaClient } = require('../src/infrastructure/prisma/client');
   const { createClient } = require('@supabase/supabase-js');
-  const prisma = new PrismaClient();
+  const prisma = getPrismaClient();
   const supabaseAdmin =
     process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
       ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {

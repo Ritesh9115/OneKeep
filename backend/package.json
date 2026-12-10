@@ -41,6 +41,8 @@
     "postinstall": "prisma generate",
     "seed": "node prisma/seed.js",
     "seed:demo": "node prisma/seed-demo.js",
+    "seed:showcase": "node prisma/seed-showcase.js --apply",
+    "seed:showcase:cleanup": "node prisma/seed-showcase.js --cleanup",
     "test:emails": "node --test tests/wynkie-email-templates.test.js",
     "test:auth-flow": "node --test tests/wynkie-auth-otp-flow.test.js",
     "frontend": "npm --prefix frontend run dev",
