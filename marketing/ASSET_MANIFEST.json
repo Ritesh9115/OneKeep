@@ -1,0 +1,545 @@
+{
+  "coordinateReference": "WGS84 lat/lon on unit sphere; north +Y; longitude 0 at +X; east toward -Z; north-up equirectangular textures",
+  "imageryUsage": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+  "master": {
+    "path": "/Users/jitinyadav/KathaForge-Blender-Test/WYNKIE-3D-Studio/Globe/wynkie_earth_master.blend",
+    "blender": "5.3.0",
+    "role": "Existing editable reference master; opened read-only with startup scripts disabled"
+  },
+  "sources": {
+    "earth.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-topography-bathymetry/july/world.topo.bathy.200407.3x5400x2700.jpg",
+      "credit": "NASA Earth Observatory, Reto St\u00f6ckli and MODIS teams, Blue Marble Next Generation July 2004"
+    },
+    "clouds.tif": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/content-feature/bluemarble/images/cloud_combined_2048.tif",
+      "credit": "NASA GSFC, Reto St\u00f6ckli, Blue Marble 2002 cloud composite"
+    },
+    "night.jpg": {
+      "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897/BlackMarble_2016_01deg_gray.jpg",
+      "credit": "NASA Earth Observatory and Black Marble team, NASA/NOAA VIIRS 2016"
+    },
+    "india-satellite.jpg": {
+      "derivedFrom": "NASA Blue Marble July 2004 topography and bathymetry (21600 \u00d7 10800 composite)",
+      "url": "https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/",
+      "credit": "NASA Earth Observatory, Reto St\u00f6ckli and MODIS teams"
+    },
+    "terrarium": {
+      "url": "https://registry.opendata.aws/terrain-tiles/",
+      "attribution": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+      "tiles": "z5 x21\u201324 y12\u201313",
+      "credit": "Mapzen Terrain Tiles and contributing agencies including USGS and SRTM sources"
+    }
+  },
+  "assets": [
+    {
+      "path": "public/earth/day-low.jpg",
+      "source": "earth.jpg",
+      "width": 1024,
+      "height": 512,
+      "bytes": 175201,
+      "sha256": "1e1255d4a12df2648004e255cac37b70243fd276911c7feec86d1b0e92870db3"
+    },
+    {
+      "path": "public/earth/day-medium.jpg",
+      "source": "earth.jpg",
+      "width": 2048,
+      "height": 1024,
+      "bytes": 601577,
+      "sha256": "aa39a36c7aa3d28884b952ff509d3944002d034faf92377e00daa05dea23deac"
+    },
+    {
+      "path": "public/earth/day-high.jpg",
+      "source": "earth.jpg",
+      "width": 4096,
+      "height": 2048,
+      "bytes": 2014743,
+      "sha256": "874ce28b3c4ecae0a17ccdb5bd9252c113f6de9ab5c65d19de6b4f0195221ebf"
+    },
+    {
+      "path": "public/earth/clouds.jpg",
+      "source": "clouds.tif",
+      "width": 2048,
+      "height": 1024,
+      "bytes": 1005499,
+      "sha256": "bc7030f2ab12793ecbf6658d31a1ba0760c83e84a5ab055272225fdd7088249f"
+    },
+    {
+      "path": "public/earth/clouds-low.jpg",
+      "source": "clouds.tif",
+      "width": 1024,
+      "height": 512,
+      "bytes": 238318,
+      "sha256": "1bdd8534abd83932221bca54a9a49c3069a132b392edafd391aa28f5bcb19bc2"
+    },
+    {
+      "path": "public/earth/night.jpg",
+      "source": "night.jpg",
+      "width": 2048,
+      "height": 1024,
+      "bytes": 162426,
+      "sha256": "2c2c0099abbdc5858f13908ede78bc94233cd1ce8f1997b941cfa23e8ce23460"
+    },
+    {
+      "path": "public/earth/night-low.jpg",
+      "source": "night.jpg",
+      "width": 1024,
+      "height": 512,
+      "bytes": 48691,
+      "sha256": "779677bbc5de680ecd1fa8cbb26886d971144d9aa9129db7fe631d55f5e1aa46"
+    },
+    {
+      "path": "public/earth/india.jpg",
+      "source": "india-satellite.jpg",
+      "width": 2340,
+      "height": 2280,
+      "bytes": 1317659,
+      "sha256": "84fda5261abbb8d5c5e056204016ecd02b56b56b80b308c5212b15e3fb389d0a",
+      "boundsWsen": [
+        58,
+        5,
+        97,
+        43
+      ]
+    },
+    {
+      "path": "public/earth/india-relief.png",
+      "source": "terrarium",
+      "width": 768,
+      "height": 336,
+      "bytes": 411958,
+      "sha256": "ba90a85e109e66590704337ef26883ea0a77b543be876cf5f4c67743ebbf022c",
+      "boundsWsen": [
+        58,
+        23,
+        97,
+        40
+      ]
+    },
+    {
+      "path": "public/earth/night-high.jpg",
+      "source": "night.jpg",
+      "width": 3600,
+      "height": 1800,
+      "bytes": 365655,
+      "sha256": "4d2158f59123dadf0696a1cf8909c45018a1de8d0daab40da04122a5aa7f27c6"
+    }
+  ],
+  "locationData": {
+    "jalandhar": "Prior Globe/locations.json city reference",
+    "otherCities": "Natural Earth v5.1.2 ne_10m_populated_places_simple.geojson, public domain"
+  },
+  "phase2": {
+    "engine": "Three.js 0.185.1, single renderer. No paid runtime API.",
+    "route": "src/earth/route.js",
+    "coverage": [
+      {
+        "id": "global",
+        "data": "NASA Earth Observatory Blue Marble Next Generation",
+        "coverage": "WGS84 global",
+        "sampling": "5400 x 2700 source; desktop 4096 x 2048 derivative",
+        "terms": "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+      },
+      {
+        "id": "india",
+        "data": "NASA Blue Marble 21600 x 10800 composite geographic crop",
+        "bboxWsen": [
+          58,
+          5,
+          97,
+          43
+        ],
+        "sampling": "2340 x 2280, roughly 1.6\u20131.9 km in this region",
+        "terms": "https://www.nasa.gov/nasa-brand-center/images-and-media/"
+      },
+      {
+        "id": "punjab",
+        "data": "NASA/USGS HLS S30 v2.0, ESA Sentinel-2 observation product",
+        "bboxWsen": [
+          73.3,
+          29.8,
+          77.5,
+          33.5
+        ],
+        "sampling": "1480 x 1510 service output, approximately 250\u2013270 m, sourced from 30 m HLS",
+        "terms": "https://doi.org/10.5067/HLS/HLSS30.002",
+        "source": "https://gis.earthdata.nasa.gov/portal/rest/services/C2021957295-LPCLOUD/HLSS30_V02/ImageServer"
+      },
+      {
+        "id": "jalandhar",
+        "data": "Sentinel-2C L2A TCI S2C_43REQ_20260215_0_L2A",
+        "bboxWsen": [
+          75.5,
+          31.26,
+          75.65,
+          31.39
+        ],
+        "sampling": "10 m nominal source, 1430 x 1440 EPSG:4326 crop",
+        "source": "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/43/R/EQ/2026/2/S2C_43REQ_20260215_0_L2A/TCI.tif",
+        "terms": "https://cds.climate.copernicus.eu/licences/ec-sentinel",
+        "attribution": "Contains modified Copernicus Sentinel data (2026)"
+      },
+      {
+        "id": "northern-relief",
+        "data": "Mapzen Terrain Tiles z5; source providers in the tile attribution record",
+        "sampling": "regional 768 x 336 derivative; bare-earth surface slope shading",
+        "terms": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+      },
+      {
+        "id": "osm",
+        "data": "OpenStreetMap cached API extract, rendered as selective outlines",
+        "source": "https://api.openstreetmap.org/api/0.6/map?bbox=75.568%2C31.303%2C75.590%2C31.328",
+        "license": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "\u00a9 OpenStreetMap contributors"
+      }
+    ],
+    "representativeLocality": {
+      "source": "Project-authored geometry refined from the pre-existing WYNKIE Blender concept; no merchant listings and no inferred actual architecture",
+      "master": "assets/locality/jalandhar.blend",
+      "export": "assets/locality/jalandhar.glb",
+      "coordinateConvention": "Metres; Blender east/north/up to glTF east/up/south; Model Town spherical Earth anchor"
+    },
+    "files": [
+      {
+        "path": "assets/descent-phase2/jalandhar/0-0.jpg",
+        "bytes": 276883,
+        "sha256": "a0e7d83693c6f7fde4c02ca064cc4671577cf5318d0debdf32956783c9b30d7b"
+      },
+      {
+        "path": "assets/descent-phase2/jalandhar/0-1.jpg",
+        "bytes": 276465,
+        "sha256": "7915f34d4784c95ae6de52cdfeedb0959ceb04275027faa31330ebf605645819"
+      },
+      {
+        "path": "assets/descent-phase2/jalandhar/1-0.jpg",
+        "bytes": 261402,
+        "sha256": "6b7a8bfc9457cdded0090f3037fe7656401223210ca09ac0fb7ef5728a9127c9"
+      },
+      {
+        "path": "assets/descent-phase2/jalandhar/1-1.jpg",
+        "bytes": 300821,
+        "sha256": "8af8326d2cde3366bd7fdc451c5c5d860bf26edbc1357095cfc142dc955c9fd3"
+      },
+      {
+        "path": "assets/descent-phase2/jalandhar-osm.json",
+        "bytes": 126556,
+        "sha256": "7127641b05ca9ceda9fec8c696aeafda2305094523cfcd1efefc6bbc4fd0ad72"
+      },
+      {
+        "path": "assets/descent-phase2/punjab/0-0.jpg",
+        "bytes": 279559,
+        "sha256": "4600ec6edb6392bb8438ac20f492bb0c94fa060e3e9c247eaa67be7712aea91e"
+      },
+      {
+        "path": "assets/descent-phase2/punjab/0-1.jpg",
+        "bytes": 458710,
+        "sha256": "2ad87fa7526a4bb2e627f16a5ef6a95faf25ed4537fd66d3446dee838e5ec822"
+      },
+      {
+        "path": "assets/descent-phase2/punjab/1-0.jpg",
+        "bytes": 308437,
+        "sha256": "6e074a5529163a172f56075debe5be14d8f434adc9701f8829f12a6b4ca797b7"
+      },
+      {
+        "path": "assets/descent-phase2/punjab/1-1.jpg",
+        "bytes": 331203,
+        "sha256": "a130d1ce3ee32f9d7039f91beb383fd934a9db96227b568f2a605cee82f93452"
+      },
+      {
+        "path": "assets/locality/jalandhar.glb",
+        "bytes": 1643264,
+        "sha256": "a53830b0a96c2ba3c64d5cc1faabce37379d9456b21800b4060b85014136e5dd"
+      },
+      {
+        "path": "assets/locality/jalandhar.blend",
+        "bytes": 1892874,
+        "sha256": "6ee40cc288eb90249267b408142493843598cf2cb111fdf501794a59f6d0eff0"
+      }
+    ]
+  },
+  "recovery": {
+    "assetReview": "asset-review/index.html",
+    "cityCapAltitudeM": 26000,
+    "projection": "One geographic Earth surface; analytic ray intersection during the close approach",
+    "files": [
+      {
+        "path": "assets/recovery-geography/punjab.jpg",
+        "width": 1480,
+        "height": 1510,
+        "bytes": 598245,
+        "sha256": "a6fd76bf91247072bf3796cce73f987c46ab25367e980e3f97cae2e8bf9eecb5"
+      },
+      {
+        "path": "assets/recovery-geography/jalandhar.jpg",
+        "width": 1430,
+        "height": 1440,
+        "bytes": 811274,
+        "sha256": "5319f7c40e24977f77682519fc4c13defd8a66391d9701f4882ad90f84250858"
+      }
+    ]
+  },
+  "phase21": {
+    "scheme": "EPSG:4326 geographic quadtree, origin northwest. At z, 2^(z+1) columns and 2^z rows.",
+    "generator": "tools/build-geographic-tiles.py",
+    "coverage": "src/earth/tile-coverage.json",
+    "encoding": "256 x 256 samples with 2 pixels of gutter on each edge; JPEG at 260 x 260",
+    "count": 590,
+    "bytes": 9781275,
+    "sources": [
+      "global",
+      "india",
+      "punjab",
+      "jalandhar"
+    ],
+    "maximumAltitudeDetail": {
+      "altitudeMetres": 26000,
+      "jalandharSensorSamplingMetres": 10
+    },
+    "heightModel": "WGS84 reference ellipsoid",
+    "runtimeOrigin": "same-origin static tiles"
+  },
+  "phase22": {
+    "cameraCapMetres": 30000,
+    "geography": "Inherits Phase 2.1 EPSG:4326 tiles and attribution",
+    "locality": {
+      "creator": "WYNKIE project-authored procedural Blender geometry and material maps",
+      "realPlace": false,
+      "coordinateSystem": "metres; Blender Z-up, glTF Y-up; street runs east-west",
+      "artSource": "tools/build-delivery-scene.py",
+      "review": "assets/delivery/review/"
+    },
+    "files": [
+      {
+        "path": "assets/delivery/market-street.blend",
+        "bytes": 5917799,
+        "sha256": "51df25f38bf8e7ece29d2f71b307e5c6e83eb0ecc84885a4d4848d9e34cfca54"
+      },
+      {
+        "path": "assets/delivery/archive/market-street.glb",
+        "bytes": 7450168,
+        "sha256": "be638171c50a578af0a6a67ca21046614f63db69e1205f39e13a9f99dba7d79a"
+      },
+      {
+        "path": "assets/delivery/archive/market-street.glb.gz",
+        "bytes": 3886252,
+        "sha256": "fb3d6a5dbfc8085a4fc7782506af0e49a4e34060926125ce8ac0aa446aee4799"
+      }
+    ]
+  },
+  "phase23": {
+    "scene": "Original representative marketplace block; no real merchant listings",
+    "geometry": "WYNKIE-authored Blender meshes. Scooter primitives, pivots and delivery timeline logic adapted from the archived project.",
+    "materialAtlas": {
+      "generator": "Built-in image generation tool",
+      "usage": "Generated material albedo only. No generated scenes streamed or used for motion.",
+      "prompt": "Asset type: production material atlas for realistic real-time architectural visualization. Generate one seamless-looking contact sheet, 2x2 equal square quadrants with no gutters, absolutely no words, each quadrant an orthographic ultra-detailed photograph of a single diffuse flat construction material. Upper left: warm light Indian honed Dholpur sandstone, finely pitted with subtle mineral bands, no masonry lines. Upper right: desaturated ivory hand-trowelled lime plaster with very fine real natural variation and age marks. Lower left: dark grey asphalt with fine aggregate speckles, worn drive surface, no painted lines. Lower right: matt medium gray brushed granite concrete sidewalk stone, genuine rich texture and subtle speckle. Full-bleed continuous material patches with flat cloudy overcast illumination, no cast shadows, no glare, no frames, no perspective, no props, no signage, neutral product albedo. The atlas will be cropped into four independent texture samples."
+    },
+    "files": [
+      {
+        "path": "assets/market/marketplace.blend",
+        "bytes": 5705799,
+        "sha256": "6cb2fe35aca184cae738cdbd67a3111d6c00c2a68af1a1e77618229f8257a1f0"
+      },
+      {
+        "path": "assets/market/material-atlas.png",
+        "bytes": 3770230,
+        "sha256": "d4a207bb0092c030c1d399b260b27e79d22aa5ccfb040cdda590ae656eb3d570"
+      },
+      {
+        "path": "assets/market/materials/asphalt-normal.jpg",
+        "bytes": 123879,
+        "sha256": "d60003799c6a0ca6d1e4779ad86d74831429ce4ff2d05566c24484d95d2a521d"
+      },
+      {
+        "path": "assets/market/materials/asphalt.jpg",
+        "bytes": 138658,
+        "sha256": "3c976af11098571ac9fd765ec658c23b2c7bacf1f780a713f0d178e4c3cab3ae"
+      },
+      {
+        "path": "assets/market/materials/paving-normal.jpg",
+        "bytes": 149574,
+        "sha256": "b31778158018419f5b3046508147b6908f505eb5f4f5866e0eaf1a01aabaf7bc"
+      },
+      {
+        "path": "assets/market/materials/paving.jpg",
+        "bytes": 158163,
+        "sha256": "8651ccf5a219703716c0e33d706b23e4afd47d280fa62759fee8eee8640b36a1"
+      },
+      {
+        "path": "assets/market/materials/plaster-normal.jpg",
+        "bytes": 74750,
+        "sha256": "939c10b889289dac8d176d6e60cdbb70b74eddf7bada67ca62fdc05f60a4fbb5"
+      },
+      {
+        "path": "assets/market/materials/plaster.jpg",
+        "bytes": 97941,
+        "sha256": "521da1f6b1fac53da0175f6839dd15cf0f584d249e79b285e89eb9e762a6eb61"
+      },
+      {
+        "path": "assets/market/materials/sandstone-normal.jpg",
+        "bytes": 91930,
+        "sha256": "73b3b9eec3a063f77ebb69e8069416ef800ccaf1322b57780c57949f22d074b3"
+      },
+      {
+        "path": "assets/market/materials/sandstone.jpg",
+        "bytes": 116182,
+        "sha256": "66f2f8c778be1a97a41b9f35f446c845036d22eb326ecf1052ab70c56d62ad1e"
+      },
+      {
+        "path": "assets/market/archive/marketplace.glb",
+        "bytes": 7655636,
+        "sha256": "adc6bb6da3e5917b66b901af370ab8b71abbc228d771a00f1f9dffd0d5528b86"
+      },
+      {
+        "path": "assets/market/archive/marketplace.glb.gz",
+        "bytes": 3803428,
+        "sha256": "aa5be4bdb618c5cddbefc3c0d2fa8ac2288c355590ac756145c2ed70bdc5eb5b"
+      }
+    ]
+  },
+  "animatedStyle": {
+    "source": "tools/build-story-block.py",
+    "materials": "WYNKIE-authored material colours and procedural diffuse variation",
+    "units": "metres; Blender Z up, glTF Y up",
+    "artifacts": [
+      {
+        "path": "assets/story/wynkie-block.blend",
+        "bytes": 5034970,
+        "sha256": "f3549d7ff0031cae5aacf15b57003c5a4756a6851e1f03adc4f0050c3776bf66"
+      },
+      {
+        "path": "assets/story/archive/wynkie-block.glb",
+        "bytes": 7019184,
+        "sha256": "f1d022ec85f536dd0fb46e50b24032062e8b4e6ed20cd8970693b10ca73a7a34"
+      },
+      {
+        "path": "assets/story/archive/wynkie-block.glb.gz",
+        "bytes": 3037513,
+        "sha256": "827ee50a449c9e79fa670d65b20680ff3eb20631b1269f37074a1e22b44573c6"
+      }
+    ]
+  },
+  "brandBenchmark": {
+    "status": "Isolated review asset. Excluded from the marketing build.",
+    "source": "Project-authored assets/story/wynkie-block.blend, with new Blender materials and architectural trim.",
+    "license": "Project-authored derived asset. No third-party asset was added.",
+    "attribution": "No new third-party attribution.",
+    "master": "assets/brand-benchmark/brand-benchmark.blend",
+    "export": "assets/brand-benchmark/brand-benchmark.glb",
+    "exportBytes": 1061332,
+    "triangles": 40581,
+    "primitives": 57,
+    "textures": {
+      "count": 3,
+      "resolution": "128x128",
+      "format": "PNG"
+    },
+    "geometryCompression": "EXT_meshopt_compression",
+    "coordinateConvention": "Metres. Blender Z-up, glTF Y-up.",
+    "animation": "Separate translation pivots for the paired entrance doors and round wheel pivots. No skin or baked clips."
+  },
+  "cinematicStreet": {
+    "source": "tools/refine-cinematic-kirana.py, project-authored street, trim and delivery case masters",
+    "license": "Project-authored derived work with no additional third-party assets or attribution.",
+    "coordinateConvention": "metres, Blender Z-up, glTF Y-up",
+    "triangles": 241119,
+    "artifacts": [
+      {
+        "path": "assets/story/wynkie-cinematic.blend",
+        "bytes": 5017565,
+        "sha256": "2aa5542f3d7f2851cae5c45d0685097135f0e035b5421ae12e7888c29e585b32"
+      },
+      {
+        "path": "public/story/wynkie-cinematic.glb",
+        "bytes": 7038000,
+        "sha256": "4e020bf5505cd5b89123c4f6fb17cd449b71fb7b3b81fe18cb499d806c6a8a05"
+      },
+      {
+        "path": "public/story/wynkie-cinematic.glb.gz",
+        "bytes": 3039757,
+        "sha256": "17cf8c94e1d20758ccf36ef5cf4a8e110e1e775a06faf5c60ec34bcfda00a937"
+      }
+    ]
+  },
+  "homepageBrandSymbol": {
+    "source": "OneKeep origin/main 3d0e57747d1f3a013290c3bfd104acbd1b4c8fb5, shop/public/assets/wynkie-logo-dark.webp",
+    "license": "Existing first-party WYNKIE brand asset reused in the WYNKIE homepage.",
+    "path": "assets/homepage/wynkie-symbol.webp",
+    "width": 160,
+    "height": 129,
+    "bytes": 2648,
+    "sha256": "0a27dc0d45611ea86330eee7a343320e851cd7bff9290c3ad68e102be1977e5d"
+  },
+  "homepagePhotography": {
+    "source": "Original photography-style images generated for this project with the built-in ImageGen tool. People and storefronts are fictional and images do not represent live listings. Category images are crops of the six-tile editorial contact sheet. No third-party photos were incorporated.",
+    "prompts": {
+      "customer": "Photorealistic editorial lifestyle commercial photo, landscape 3:2. An Indian woman in a contemporary cream linen overshirt using her smartphone as she browses fresh citrus and greens at a beautiful neighborhood market in urban north India. Cropped at waist, character at the left third, richly textured produce stretching across right, late afternoon daylight, shot on a 50mm lens. Natural candid expression, understated amber and green, authentic real space. No text or logos or visible phone screen. Premium editorial photography, no borders.",
+      "vendor": "Photorealistic commercial editorial photograph, a tall portrait 4:5 composition. An Indian independent grocery shop owner in his 30s standing in the open doorway of an attractive real contemporary Indian neighborhood kirana, surrounded by wooden shelves, produce crates and neatly organized goods. Full natural face in the upper middle, folded linen apron and dark olive shirt, warm sunlight from the doorway, lightly textured off-white masonry and charcoal framing. Adult fictitious subject, documentary realism, premium warm color grading, no typography, no readable brand names, no logos, no signage text, no watermark.",
+      "delivery": "Photorealistic editorial wide landscape photograph, 3:2. An Indian delivery partner in warm clear dusk sunlight beside a modern graphite scooter at the curb of a believable north Indian residential street. Adult fictitious subject wearing restrained burnt orange jacket and charcoal trousers, orange and graphite helmet, practical unbranded charcoal transport box. Rider and scooter in right half, front three-quarter profile, the left half has quieter warm stucco, atmospheric architectural depth, natural candid stance, grounded realistic scooter proportions, premium lifestyle campaign. No logos, text or watermark.",
+      "categories": "Produce one photographic contact-sheet artwork for a website category mosaic. Exact 3 columns by 2 rows, six equal rectangular photographic tiles, perfectly straight grid cuts at 1/3 and 2/3 width and 1/2 height, absolutely no gaps, dividers, margins, labels or borders. Landscape 3:2 overall. Row 1 left: premium folded linen shirts and terracotta accessories on a local retail shelf; middle: vivid fresh tomatoes, okra, greens and oranges in a striped market crate; right: orderly Indian pharmacy shelf, plain generic white and orange packaging, no legible text. Row 2 left: real Indian street caf\u00e9 table, samosas with chutney and iced chai, top-down; middle: professional Indian electronics repair technician hands working with precision tools on an open phone, no identifiable branding; right: neat rental-ready compact camera and lenses with a charcoal carry case, photographed at a gear rental counter. All images real-looking editorial photos, coordinated warm natural lighting, legible subjects centered within each individual tile, premium commercial photography, no watermarks or readable brands."
+    },
+    "usage": "The homepage uses the responsive customer, vendor and delivery variants. The grocery crop appears as illustrative product photography inside the customer Reels preview. Five previously unused crops make up the community editorial collage.",
+    "variants": [
+      {
+        "path": "public/homepage/customer-1200.webp",
+        "bytes": 132668,
+        "sha256": "a0755630322f34ced15cabd15c5dfe5e7dbd5a9cbb49b80f83d4a0fb1a4707a7"
+      },
+      {
+        "path": "public/homepage/customer-640.webp",
+        "bytes": 45810,
+        "sha256": "dbb4724798cbba789065726b82fcf7ee7fdd54c039cf4ec9b7b4b3e5ef7342fa"
+      },
+      {
+        "path": "public/homepage/delivery-1200.webp",
+        "bytes": 147508,
+        "sha256": "5116165c6afc3be04dc13e47b71913dc61c55e382a82dd0b85d983faf75090e5"
+      },
+      {
+        "path": "public/homepage/delivery-640.webp",
+        "bytes": 45552,
+        "sha256": "df3cb6ac87f57e259642120fb86c8cd074b3229ba2e2b94628c0eb4aa96d3716"
+      },
+      {
+        "path": "public/homepage/food.webp",
+        "bytes": 47674,
+        "sha256": "dbb5934ab692fdeef0186a0aab00c5fa7b277bd927c3c8a4571ae396ce095f2a"
+      },
+      {
+        "path": "public/homepage/grocery.webp",
+        "bytes": 59122,
+        "sha256": "fd75a0f816ac7a1e45cc4af9ad827d38f0dfecf5039164f37aeaa9600a0f324f"
+      },
+      {
+        "path": "public/homepage/pharmacy.webp",
+        "bytes": 15420,
+        "sha256": "281a5dd4364eb4315e4f2dfdcd56467f8423a97693ffe030d127b794b1d05c7a"
+      },
+      {
+        "path": "public/homepage/rentals.webp",
+        "bytes": 30038,
+        "sha256": "68116bdaf5a336754c7cbd0208726a2672db833e0ae903869e5dae45dff9289c"
+      },
+      {
+        "path": "public/homepage/retail.webp",
+        "bytes": 45914,
+        "sha256": "9d24c46da2543c10def070605d54ac8065fe28ca754f55e2e3cb50589745d8a2"
+      },
+      {
+        "path": "public/homepage/services.webp",
+        "bytes": 31870,
+        "sha256": "0b159d836847cd9e1d0628e282dce1274f855da34167f91be64c3dd15581f382"
+      },
+      {
+        "path": "public/homepage/vendor-640.webp",
+        "bytes": 72852,
+        "sha256": "8a009070e3ceeb6f4582c5f23c0696b53dd9a1ba39928671beb5cc86de9d380e"
+      },
+      {
+        "path": "public/homepage/vendor-960.webp",
+        "bytes": 164094,
+        "sha256": "f15d183a7a0219f8950da2c9378b33e3845bef3197d0bc2baedf20640b7710b8"
+      }
+    ]
+  }
+}

@@ -1,20 +1,450 @@
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/assets/Bubbly Orange-Yellow W Logo.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="robots" content="noindex, nofollow" />
-    <title>WYNKIE — Your whole neighbourhood. One search.</title>
-    <meta name="description" content="Discover nearby shops, food, groceries, repairs, rentals and services. Connect with local businesses and shop your neighbourhood in one place." />
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet" />
-  </head>
-  <body class="bg-[var(--bg-main)] text-[var(--text-main)] font-body selection:bg-[#FF5A1F]/20 selection:text-[#FF5A1F]">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
-</html>
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Discover local shops, products, groceries, services and rentals with WYNKIE. Learn how to register your business or apply as a delivery partner.">
+  <meta name="theme-color" content="#121212">
+  <title>WYNKIE — Local Shopping, Vendor Registration &amp; Delivery Partners</title>
+  <meta property="og:title" content="WYNKIE — Your whole neighbourhood. One search.">
+  <meta property="og:description" content="Discover local shops, products, services and rentals. Bring your business online or apply to join the WYNKIE delivery network.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://wynkie.in/">
+  <script>
+    try {
+      if ((localStorage.getItem('wynkie-theme') ?? localStorage.getItem('wynkie_marketing_theme')) === 'light') {
+        document.documentElement.dataset.theme = 'light';
+        document.querySelector('meta[name="theme-color"]').content = '#faf7f4';
+      }
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div id="header-sentinel" aria-hidden="true"></div>
+  <header class="header" id="site-header">
+    <a class="wordmark brand-link" href="#main" aria-label="WYNKIE home"><img src="/assets/homepage/wynkie-symbol.webp" width="34" height="27" alt=""><span class="brand-name">WYNKIE<sup aria-hidden="true">TM</sup></span></a>
+    <div class="mobile-nav-controls" hidden>
+      <button class="button outline nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" hidden>Menu</button>
+    </div>
+    <nav id="site-nav" aria-label="Main navigation">
+      <a href="#ecosystem">Explore</a>
+      <a href="https://shop.wynkie.in/search?category=all">Categories</a>
+      <a href="#how-it-works">How It Works</a>
+      <a href="#vendors">Become a Vendor</a>
+      <a href="#delivery">Delivery Partners</a>
+      <button class="button outline theme-toggle" type="button" aria-label="Light theme" aria-pressed="false" title="Switch to light theme" hidden>
+        <svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 15a8.7 8.7 0 0 1-11.6-11.6A9 9 0 1 0 20.6 15Z"/></svg>
+        <svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+      </button>
+      <details class="portal-menu">
+        <summary class="button outline">Sign In</summary>
+        <div>
+          <a href="https://shop.wynkie.in/login">Customer sign in</a>
+          <a href="https://shop.wynkie.in/settings?section=partner">Partner Access</a>
+        </div>
+      </details>
+      <a class="button primary" href="https://shop.wynkie.in">Start Shopping</a>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="journey" aria-label="Earth from orbit" id="journey">
+      <div class="stage">
+        <div class="space" aria-hidden="true"><div id="earth"></div></div>
+        <div class="hero-copy">
+          <h1>Your whole neighbourhood. <em>One search.</em></h1>
+          <p>Discover nearby shops, food, groceries, repairs, rentals and services. Connect with local businesses and shop your neighbourhood in one place.</p>
+          <div class="actions hero-actions">
+            <a class="button primary" href="https://shop.wynkie.in">Explore WYNKIE</a>
+            <a class="button outline" href="#vendors">Become a Vendor</a>
+            <a class="hero-partner" href="#delivery">Join as Delivery Partner</a>
+          </div>
+          <p class="hero-support">One platform connecting customers, local businesses and delivery partners.</p>
+        </div>
+        <div id="street-veil" aria-hidden="true" hidden></div>
+        <div id="locality-handoff" class="locality-handoff" hidden inert>
+          <div>
+            <p class="eyebrow">Jalandhar · Punjab</p>
+            <h2>From the city to the neighbourhood.</h2>
+            <p>The neighbourhood scene is temporarily unavailable. You can continue to the WYNKIE ecosystem.</p>
+            <a class="button outline" href="#ecosystem">Explore the WYNKIE ecosystem</a>
+          </div>
+        </div>
+        <aside id="vendor-panel" class="vendor-panel" hidden aria-label="Demonstration storefronts">
+          <div id="vendor-card" hidden aria-live="polite">
+            <img id="vendor-photo" hidden loading="lazy" decoding="async" alt="">
+            <p id="vendor-placement" class="vendor-placement"></p>
+            <p id="vendor-name" class="vendor-name"></p>
+            <p id="vendor-type" class="vendor-type"></p>
+            <p id="vendor-description" hidden></p>
+            <a id="vendor-visit" class="button primary vendor-visit" href="https://shop.wynkie.in" aria-describedby="vendor-type">Explore WYNKIE Shop</a>
+          </div>
+          <div id="vendor-choices" class="vendor-choices" aria-label="Explore storefronts"></div>
+        </aside>
+        <p id="story-caption" class="story-caption" hidden></p>
+        <div id="cinematic-finale" class="cinematic-finale" hidden>
+          <p class="wordmark">WYNKIE<span>.</span></p>
+          <p class="finale-title">Your world. <em>Your marketplace.</em></p>
+        </div>
+        <button id="pin" class="pin" type="button" aria-controls="location-controls" aria-expanded="false" hidden>
+          <span id="pin-label">Jalandhar, Punjab (demo)</span>
+        </button>
+        <div id="imagery-credit" class="imagery-credit" hidden>
+          <span>Contains modified Copernicus Sentinel data (2026)</span>
+        </div>
+        <div class="stage-footer">
+          <p id="scroll-cue" hidden><span aria-hidden="true"></span><a id="explore" href="#ecosystem">Scroll to explore</a></p>
+          <details id="location-controls" hidden>
+            <summary><span id="location-name">Jalandhar · Demo</span></summary>
+            <div class="location-options">
+              <label for="place">Choose a city</label>
+              <select id="place">
+                <option value="jalandhar">Jalandhar, Punjab (demo)</option>
+                <option value="delhi">Delhi</option>
+                <option value="mumbai">Mumbai, Maharashtra</option>
+                <option value="bengaluru">Bengaluru, Karnataka</option>
+              </select>
+              <button type="button" id="use-location">Use my location</button>
+              <p>Device coordinates stay on this page.</p>
+              <p role="status" id="location-status"></p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+    <div id="ecosystem">
+    <section id="customers" class="editorial split-section" aria-labelledby="customers-title">
+      <div id="what-is-wynkie" class="split-layout">
+        <div class="split-copy">
+          <p class="eyebrow">For Customers</p>
+          <h2 id="customers-title">Discover More Around You.</h2>
+          <p>Discover nearby businesses, explore products and services, browse rentals and shop locally. WYNKIE brings search, social discovery and local fulfilment into one shopping experience.</p>
+          <ul class="marketing-list">
+            <li>Find local products and services with natural-language search.</li>
+            <li>Explore Reels, tagged products and direct shop messages.</li>
+            <li>Shop multiple stores in one basket and choose doorstep UPI QR payment where offered.</li>
+          </ul>
+          <div class="split-actions">
+            <div class="actions"><a class="button primary" href="https://shop.wynkie.in">Start Shopping</a><a class="button outline" href="#availability">Check Availability</a></div>
+            <button id="customer-more" class="dialog-trigger" type="button" data-dialog-open="customer-more-dialog" aria-haspopup="dialog" aria-controls="customer-more-dialog">View More</button>
+          </div>
+        </div>
+        <figure class="split-media" data-editorial-motion>
+          <picture class="split-photo"><img src="/homepage/customer-640.webp" srcset="/homepage/customer-640.webp 640w, /homepage/customer-1200.webp 1200w" sizes="(min-width: 64rem) 416px, (min-width: 48rem) 42vw, (min-width: 32rem) 448px, calc(100vw - 36px)" width="1200" height="800" loading="lazy" decoding="async" alt="Illustrative scene of a shopper using her phone at a produce market"></picture>
+          <figcaption class="split-preview"><img src="/assets/homepage/wynkie-symbol.webp" width="24" height="19" alt=""><span><strong>WYNKIE Shop</strong><small>Search and Discover</small></span></figcaption>
+        </figure>
+      </div>
+    </section>
 
+    </div>
+
+    <section id="vendors" class="editorial split-section" data-image-position="left" aria-labelledby="vendors-title">
+      <div id="for-businesses" class="split-layout">
+        <div class="split-copy">
+          <p class="eyebrow">Empowering Independent Merchants</p>
+          <h2 id="vendors-title">Your Business Has More Places to Grow.</h2>
+          <p>WYNKIE helps local retailers, restaurants and service providers build a digital storefront, connect with nearby customers and manage everyday operations.</p>
+          <ul class="marketing-list" id="vendor-features">
+            <li>Reach nearby shoppers under your own business name.</li>
+            <li>Manage branch orders and inventory in the Vendor Portal.</li>
+          </ul>
+          <div class="split-actions">
+            <div class="actions"><a class="button primary" href="https://shop.wynkie.in/settings?section=partner">Register Your Business</a><a class="button outline" href="https://shop.wynkie.in/settings?section=partner">Already registered? Vendor Login</a></div>
+            <button id="business-registration" class="dialog-trigger" type="button" data-dialog-open="business-registration-dialog" aria-haspopup="dialog" aria-controls="business-registration-dialog">View More About Vendor Registration</button>
+          </div>
+        </div>
+        <figure class="split-media split-media--vendor" data-editorial-motion>
+          <picture class="split-photo"><img src="/homepage/vendor-640.webp" srcset="/homepage/vendor-640.webp 640w, /homepage/vendor-960.webp 960w" sizes="(min-width: 64rem) 416px, (min-width: 48rem) 42vw, (min-width: 32rem) 448px, calc(100vw - 36px)" width="960" height="1199" loading="lazy" decoding="async" alt="Illustrative portrait of a neighbourhood grocery shop owner"></picture>
+          <figcaption class="split-preview"><span><strong>Vendor Portal</strong><small>Orders and branch inventory</small></span></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="delivery" class="editorial split-section" aria-labelledby="delivery-title">
+      <div class="split-layout">
+        <div class="split-copy">
+          <p class="eyebrow">For Delivery Partners</p>
+          <h2 id="delivery-title">Be Part of Something That Moves.</h2>
+          <p>Local businesses need reliable delivery support. Join WYNKIE as a Delivery Partner to help fulfil orders in your assigned service area.</p>
+          <div class="split-actions">
+            <div class="actions"><a class="button primary" href="https://shop.wynkie.in/settings?section=partner">Apply Now</a><a class="button outline" href="https://shop.wynkie.in/settings?section=partner">Already a partner? Partner Login</a></div>
+            <button id="delivery-application" class="dialog-trigger" type="button" data-dialog-open="delivery-application-dialog" aria-haspopup="dialog" aria-controls="delivery-application-dialog">Application and onboarding</button>
+          </div>
+        </div>
+        <figure class="split-media split-media--delivery" data-editorial-motion>
+          <picture class="split-photo"><img src="/homepage/delivery-640.webp" srcset="/homepage/delivery-640.webp 640w, /homepage/delivery-1200.webp 1200w" sizes="(min-width: 64rem) 416px, (min-width: 48rem) 42vw, (min-width: 32rem) 448px, calc(100vw - 36px)" width="1200" height="800" loading="lazy" decoding="async" alt="Illustrative scene of a delivery rider beside a graphite scooter"></picture>
+          <figcaption class="split-preview"><span><strong>Delivery Partner Portal</strong><small>Pickup, delivery and OTP verification</small></span></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="editorial workflow" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">How WYNKIE Works.</h2>
+      <div class="workflow-list" data-tabs>
+        <div class="journey-tabs" data-tab-list hidden aria-label="How WYNKIE works"></div>
+        <article id="workflow-customer" data-tab-title="Customers">
+          <div class="workflow-copy">
+            <h3>Customers</h3>
+          <ol class="workflow-steps customer-steps">
+            <li><strong>Search or Discover</strong>Search in your own words or browse nearby stores.</li>
+            <li><strong>Experience Through Video</strong>Explore tagged products in creator and merchant reels.</li>
+            <li><strong>One Universal Cart</strong>Combine eligible items from different stores at checkout.</li>
+            <li><strong>Digital Pay &amp; Receive</strong>Use the payment methods offered for your order, including doorstep UPI QR where available.</li>
+          </ol>
+          <a href="https://shop.wynkie.in">Start Shopping</a>
+          </div>
+          <figure class="workflow-visual workflow-shop">
+            <figcaption>Shopping in WYNKIE</figcaption>
+            <div class="workflow-search">Search local shops and products</div>
+            <div class="workflow-shop-tiles"><span>Nearby shops</span><span>Product reels</span></div>
+            <div class="workflow-basket">One basket <span>Multiple stores</span></div>
+          </figure>
+        </article>
+        <article id="workflow-vendor" data-tab-title="Vendors">
+          <div class="workflow-copy">
+            <h3>Vendors</h3><ol class="workflow-steps"><li>Register</li><li>Verify</li><li>Set up business</li><li>Manage operations</li></ol><p>Apply in Partner Access. Once approved, use the Vendor Portal to organise your business and manage orders.</p><a href="https://vendor.wynkie.in">Open Vendor Portal</a>
+          </div>
+          <figure class="workflow-visual">
+            <figcaption>Vendor workspace</figcaption>
+            <dl class="workflow-board"><div><dt>Business application</dt><dd>Verification</dd></div><div><dt>Branch inventory</dt><dd>Review stock</dd></div><div><dt>Order queue</dt><dd>Prepare pickup</dd></div></dl>
+          </figure>
+        </article>
+        <article id="workflow-delivery" data-tab-title="Delivery Partners">
+          <div class="workflow-copy">
+            <h3>Delivery Partners</h3><ol class="workflow-steps"><li>Apply</li><li>Verify</li><li>Get onboarded</li><li>Fulfil tasks</li></ol><p>Submit the delivery application, complete review and onboarding, then use the Delivery Partner Portal for assigned tasks.</p><a href="https://delivery.wynkie.in">Open Delivery Partner Platform</a>
+          </div>
+          <figure class="workflow-visual">
+            <figcaption>Delivery task</figcaption>
+            <ol class="workflow-route"><li><strong>Collect from merchant</strong><span>Confirm pickup</span></li><li><strong>Deliver to customer</strong><span>Follow your assigned task</span></li><li><strong>Complete handover</strong><span>Verify the delivery OTP</span></li></ol>
+          </figure>
+        </article>
+      </div>
+    </section>
+
+    <section id="availability" class="editorial availability" aria-labelledby="availability-title">
+      <h2 id="availability-title">Is WYNKIE Available Near You?</h2>
+      <form id="availability-form" aria-describedby="availability-status">
+        <p>Enter your city or PIN code to check local availability.</p>
+        <label for="availability-location">City or PIN code</label>
+        <div class="availability-input">
+          <input id="availability-location" placeholder="Enter city or PIN code" required maxlength="100">
+          <button class="button primary" type="submit">Check Availability</button>
+        </div>
+        <button class="button outline" id="availability-geolocation" type="button">Use My Location</button>
+        <p id="availability-status" role="status">Online availability checks are currently unavailable.</p>
+      </form>
+    </section>
+
+    <section id="trust" class="editorial compact-section" aria-labelledby="trust-title">
+      <div class="compact-inner">
+        <h2 id="trust-title">Safety, Payments &amp; Privacy</h2>
+        <dl class="trust-list">
+          <div id="digital-pod"><dt><svg class="trust-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM3 10h18m-14 4h3"/></svg>Digital Pay on Delivery</dt><dd>Use a doorstep UPI QR payment when Digital Pay on Delivery is offered at checkout.</dd></div>
+          <div><dt><svg class="trust-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10zm-3-10 2 2 4-4"/></svg>Data protection</dt><dd>Use Shop settings to manage account security and profile visibility. Merchant payout account details are masked in account displays.</dd></div>
+          <div><dt><svg class="trust-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11h10a5 5 0 0 1 0 10M4 11l5-5m-5 5 5 5"/></svg>Returns and cancellations</dt><dd>Eligibility and return windows depend on the policy recorded for the order. Check Your Orders or ask support about a specific purchase.</dd></div>
+          <div><dt><svg class="trust-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6m-6 4h6"/></svg>Invoices and bills of supply</dt><dd>The platform supports tax invoices and bills of supply according to the merchant’s tax registration.</dd></div>
+          <div><dt><svg class="trust-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l2-6h14l2 6M3 10h18v10H3zm7 5 2 2 3-3"/></svg>Merchant verification</dt><dd>Vendor applications are submitted for business identity and document review.</dd></div>
+          <div><dt><svg class="trust-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13v-1a8 8 0 0 1 16 0v1M4 12h3v6H4zm13 0h3v6h-3zm3 6c0 2-2 3-5 3"/></svg>Local support</dt><dd>Email <a href="mailto:support@wynkie.in">support@wynkie.in</a> for help with orders, deliveries and returns.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="community" class="editorial community" aria-labelledby="community-title">
+      <div class="community-copy">
+        <h2 id="community-title">Growing Together, Locally.</h2>
+        <p>Local businesses give neighbourhoods their character. WYNKIE gives those businesses another way to be found and gives customers a place to discover what is nearby. Delivery partners help connect the two when local delivery is available.</p>
+        <small class="photo-disclosure">AI-generated editorial images. People and storefronts are illustrative.</small>
+      </div>
+      <div class="community-collage" data-editorial-motion>
+        <picture><img src="/homepage/food.webp" width="512" height="512" loading="lazy" decoding="async" alt="Chai and samosas on a neighbourhood café table"></picture>
+        <picture><img src="/homepage/services.webp" width="512" height="512" loading="lazy" decoding="async" alt="A repair technician working on a phone"></picture>
+        <picture><img src="/homepage/retail.webp" width="512" height="512" loading="lazy" decoding="async" alt="Folded clothing in a local retail shop"></picture>
+        <picture><img src="/homepage/pharmacy.webp" width="512" height="512" loading="lazy" decoding="async" alt="Shelves inside a neighbourhood pharmacy"></picture>
+        <picture><img src="/homepage/rentals.webp" width="512" height="512" loading="lazy" decoding="async" alt="Camera equipment at a rental counter"></picture>
+      </div>
+    </section>
+
+    <section id="faq" class="editorial faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Frequently Asked Questions</h2>
+      <div class="faq-columns">
+        <section class="faq-group">
+          <h3>Customers</h3>
+          <details><summary>What is WYNKIE?</summary><p>WYNKIE connects customers, local businesses and delivery partners through a local marketplace and dedicated partner portals.</p></details>
+          <details><summary>How can I start shopping?</summary><p>Open <a href="https://shop.wynkie.in">WYNKIE Shop</a> and sign in to explore the marketplace.</p></details>
+          <details><summary>What categories are available?</summary><p>The marketplace covers Retail, Grocery, Pharmacy, Food &amp; Beverage, Services and Rentals. Specific listings depend on the businesses you find.</p></details>
+          <details><summary>How can I find nearby businesses?</summary><p>Use <a href="https://shop.wynkie.in/discover">Discover in WYNKIE Shop</a> to browse local businesses. The homepage availability check is currently unavailable.</p></details>
+          <details><summary>What payment options are supported?</summary><p>Check the options shown at checkout for your order. The checkout interface includes online payment and a digital UPI option on delivery, where offered. Cash payment is not supported by the current checkout flow.</p></details>
+        </section>
+        <section class="faq-group">
+          <h3>Vendors</h3>
+          <details><summary>How do I register my business?</summary><p>Sign in and open <a href="https://shop.wynkie.in/settings?section=partner">Partner Access</a>. Choose the vendor registration option and submit your business details.</p></details>
+          <details><summary>What documents are required?</summary><p>Start with your legal and trading names, business type and contact details. Follow the document requests shown during verification for your application.</p></details>
+          <details><summary>How does Vendor verification work?</summary><p>Your application is submitted for KYC review. Check its status in Partner Access. Approved users can open the Vendor Portal from there.</p></details>
+          <details><summary>Can I manage multiple branches?</summary><p>The Vendor Portal lets you select an operating branch and view branch inventory. Available branches depend on your business setup and access.</p></details>
+          <details><summary>How do I manage my products and inventory?</summary><p>Open the Vendor Portal, select the operating branch and open Branch Inventory. Review the product, category, on-hand stock and status shown for that branch.</p></details>
+        </section>
+        <section class="faq-group">
+          <h3>Delivery Partners</h3>
+          <details><summary>How can I apply?</summary><p>Open <a href="#delivery-application">Partner Application</a>, sign in to WYNKIE Partner Access and select <strong>Become a Delivery Partner</strong>.</p></details>
+          <details><summary>What documents are required?</summary><p>The application asks for your name, phone number and city. A driving licence number is required for motorised vehicle types. Follow any further requirements communicated during review.</p></details>
+          <details><summary>How does verification work?</summary><p>Submit your application for review. Check its status in Partner Access. Portal access requires approval.</p></details>
+          <details><summary>How do I access delivery tasks?</summary><p>After approval, use Partner Access to open the Delivery Partner Portal. Assigned tasks appear in the task list.</p></details>
+          <details><summary>When can I start operating?</summary><p>Start once your application is approved, onboarding is complete and you have access to assigned tasks in your operating area.</p></details>
+        </section>
+      </div>
+    </section>
+    <section class="editorial compact-section final-cta" aria-labelledby="final-title">
+      <div class="compact-inner">
+        <h2 id="final-title">Shop your neighbourhood in one place.</h2>
+        <p>From emergency repairs and fresh groceries to local food reels, discover what your local district has to offer.</p>
+        <div class="actions"><a class="button primary" href="https://shop.wynkie.in">Explore WYNKIE Now</a><a class="button outline" href="https://shop.wynkie.in/settings?section=partner">Join as Merchant</a></div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="footer-brand">
+      <a class="wordmark brand-link" href="#main"><img src="/assets/homepage/wynkie-symbol.webp" width="40" height="32" alt="">WYNKIE</a>
+      <p class="footer-tagline">Your whole neighbourhood. One search.</p>
+      <p>Connecting local merchants, creators and shoppers through local discovery and connected commerce.</p>
+    </div>
+    <nav aria-label="Footer navigation">
+      <div><h2>Platform</h2><a href="https://shop.wynkie.in">Shop App</a><a href="https://shop.wynkie.in/reels">Reels Feed</a><a href="https://shop.wynkie.in/search">AI Search</a><a href="https://shop.wynkie.in/cart">Multi-Vendor Cart</a><a href="#how-it-works">How It Works</a></div>
+      <div><h2>Five-in-One Services</h2><a href="https://shop.wynkie.in/search?category=all">Shop · Retail &amp; Tech</a><a href="https://shop.wynkie.in/search?category=restaurants">Eat · Restaurants &amp; Food</a><a href="https://shop.wynkie.in/search?category=services">Book · Local Services</a><a href="https://shop.wynkie.in/search?category=rentals">Rent · Gear &amp; Fashion</a><a href="#five-in-one">Deliver · Hyperlocal Courier</a></div>
+      <div><h2>Businesses &amp; Legal</h2><a href="https://vendor.wynkie.in">Merchant Partner Hub</a><a href="https://shop.wynkie.in/settings?section=partner">Register Store</a><a href="#digital-pod">Digital Pay on Delivery</a><a href="#trust">Safety, Payments &amp; Privacy</a><a href="https://shop.wynkie.in/settings?section=privacy">Privacy Settings</a></div>
+      <div><h2>Delivery Partners</h2><a href="#delivery">Become a Delivery Partner</a><a href="#how-it-works">How Delivery Works</a><a href="#delivery-application">Partner Application</a><a href="https://delivery.wynkie.in">Delivery Partner Portal</a></div>
+      <div><h2>Customer Support</h2><a href="mailto:support@wynkie.in">Email Support</a><a href="https://shop.wynkie.in/orders">View Your Orders</a><a href="#faq">Frequently Asked Questions</a></div>
+      <div><h2>Company</h2><a href="#community">Our Mission</a></div>
+    </nav>
+    <div class="footer-credits">
+      <p>© 2026 WYNKIE. All rights reserved.</p>
+      <p>Imagery by NASA Earth Observatory and NASA/USGS Harmonized Landsat Sentinel-2. Elevation from Mapzen Terrain Tiles and contributing agencies.</p>
+    </div>
+  </footer>
+  <dialog class="info-dialog" id="customer-more-dialog" aria-labelledby="customer-more-title" aria-describedby="customer-more-intro">
+    <div class="dialog-shell customer-guide" data-tabs>
+      <header class="dialog-header">
+        <div class="dialog-heading">
+          <img src="/assets/homepage/wynkie-symbol.webp" width="30" height="24" alt="">
+          <div>
+            <h2 id="customer-more-title">Explore more with WYNKIE.</h2>
+            <p id="customer-more-intro">Your whole neighbourhood. One search.</p>
+          </div>
+        </div>
+        <form method="dialog">
+          <button class="button outline dialog-close" aria-label="Close dialogue" autofocus>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </form>
+      </header>
+      <div class="journey-tabs" data-tab-list hidden aria-label="Explore WYNKIE Shop features"></div>
+      <div class="dialog-body">
+        <article id="five-in-one" data-tab-title="Five-in-one">
+          <h3>Five ways to explore local commerce</h3>
+          <p>Browse the first four experiences in Shop. Listings depend on the businesses serving your area.</p>
+          <dl class="feature-rows">
+            <div><dt><a href="https://shop.wynkie.in/search?category=all">Shop · Retail &amp; Essentials</a></dt><dd>Browse retail listings for items such as electronics, clothing, stationery and home essentials.</dd></div>
+            <div><dt><a href="https://shop.wynkie.in/search?category=restaurants">Eat · Food &amp; Cafés</a></dt><dd>Look for local food outlets, bakeries and cafés.</dd></div>
+            <div><dt><a href="https://shop.wynkie.in/search?category=services">Book · Local Services</a></dt><dd>Explore local services such as electrical repairs, plumbing, cleaning and salon services.</dd></div>
+            <div><dt><a href="https://shop.wynkie.in/search?category=rentals">Rent · Equipment &amp; Fashion</a></dt><dd>Look for rental listings for cameras, tools, event equipment or clothing.</dd></div>
+            <div><dt>Deliver · Hyperlocal Courier</dt><dd>Delivery partner workflows support eligible Shop orders. Standalone parcel, key and document bookings are unconfirmed.</dd></div>
+          </dl>
+        </article>
+        <article id="ai-discovery" data-tab-title="AI search">
+          <h3>AI-Powered Local Discovery</h3>
+          <p>Type in your own words or use voice input where your browser supports it. Include what you need, your budget, location or timing.</p>
+          <div class="shop-demo" data-search-demo>
+            <small>Illustrative search preview</small>
+            <label for="search-example">Try an example query</label>
+            <select id="search-example">
+              <option data-context="Phone accessory · Under ₹500 · Indirapuram" data-result="Phone cases and accessories">iPhone 15 cover under ₹500 in Indirapuram.</option>
+              <option data-context="Groceries and bakery · Tonight" data-result="Paneer and sourdough listings">Fresh organic paneer and sourdough bread for tonight.</option>
+              <option data-context="Camera rental · This weekend · Wedding" data-result="Camera rental listings">Camera for rent this weekend for wedding shoot.</option>
+              <option data-context="Plumbing service · Urgent" data-result="Local plumbing service listings">Emergency plumber needed right now for leaky tap.</option>
+            </select>
+            <div class="search-example-result" aria-live="polite">
+              <p><strong>Example context</strong><span data-example-context>Phone accessory · Under ₹500 · Indirapuram</span></p>
+              <p><strong>Example result type</strong><span data-example-result>Phone cases and accessories</span></p>
+            </div>
+          </div>
+          <a class="split-link" href="https://shop.wynkie.in/search" data-live-search>Search Live in WYNKIE Shop</a>
+        </article>
+        <article id="social-discovery" data-tab-title="Reels">
+          <h3>Discover Through Shops, Stories &amp; Reels</h3>
+          <p>Discover food, apparel and products through short creator or merchant videos. Open tagged products in quick view, add eligible items to your cart and save favourite reels.</p>
+          <figure class="shop-demo reels-demo">
+            <img src="/homepage/grocery.webp" width="512" height="512" loading="lazy" decoding="async" alt="Illustrative selection of fresh produce">
+            <figcaption><small>Illustrative product tag</small><strong>Fresh produce</strong><span>Tagged product · Quick view</span></figcaption>
+          </figure>
+          <a class="split-link" href="https://shop.wynkie.in/reels">Open Reels</a>
+        </article>
+        <article id="multi-vendor-cart" data-tab-title="Multi-vendor cart">
+          <h3>One Multi-Vendor Shopping Cart</h3>
+          <p>Combine eligible products from different local businesses in one basket. Review the delivery and payment options for your order at checkout.</p>
+          <div class="shop-demo cart-demo">
+            <small>Illustrative checkout preview</small>
+            <ul>
+              <li><span><strong>MagSafe Fast Charger Cable</strong><small>Sharma Electronics</small></span><span>₹699</span></li>
+              <li><span><strong>2 × Fresh Malai Paneer 250g</strong><small>Organic Greens &amp; Dairy</small></span><span>₹240</span></li>
+            </ul>
+            <dl>
+              <div><dt>Items total</dt><dd>₹939</dd></div>
+              <div><dt>Example delivery fee</dt><dd>₹35</dd></div>
+              <div><dt>Taxes</dt><dd>₹24</dd></div>
+              <div><dt><strong>Total payable</strong></dt><dd><strong>₹998</strong></dd></div>
+            </dl>
+          </div>
+          <a class="split-link" href="https://shop.wynkie.in/cart">Open Shopping Cart</a>
+        </article>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="info-dialog" id="business-registration-dialog" aria-labelledby="business-registration-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <div>
+          <h2 id="business-registration-title">Vendor registration</h2>
+        </div>
+        <form method="dialog">
+          <button class="button outline dialog-close" aria-label="Close dialogue" autofocus>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </form>
+      </header>
+      <div class="dialog-body" tabindex="0">
+        <div>
+          <h3>Get your store online</h3>
+          <ol class="feature-rows merchant-steps">
+            <li><strong>Verification &amp; KYC.</strong> Start the Vendor Application in Partner Access. Submit your legal and trading names, store handle and contact details. Follow the document requests during review.</li>
+            <li><strong>Catalog &amp; inventory.</strong> Set up your listings and operating branch. Review product and stock information in Branch Inventory.</li>
+            <li><strong>Accept orders &amp; pack.</strong> Follow incoming orders, prepare items and coordinate pickup through the supported order workflow.</li>
+            <li><strong>Payments &amp; settlements.</strong> Eligible orders are processed through the platform’s settlement workflow.</li>
+          </ol>
+          <p>Shop messaging gives customers a way to ask merchants about products, availability and orders.</p>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="info-dialog" id="delivery-application-dialog" aria-labelledby="delivery-application-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <div>
+          <h2 id="delivery-application-title">Application and onboarding</h2>
+        </div>
+        <form method="dialog">
+          <button class="button outline dialog-close" aria-label="Close dialogue" autofocus>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </form>
+      </header>
+      <div class="dialog-body" tabindex="0">
+        <div><p>Sign in to Partner Access and choose <strong>Become a Delivery Partner</strong>. Enter your contact details, city and vehicle type. The form requires a driving licence number for motorised vehicles. Complete the verification steps requested during review and check your application status in Partner Access. After approval and onboarding, open the Delivery Partner Portal to manage assigned tasks, confirm pickup and verify handover.</p></div>
+      </div>
+    </div>
+  </dialog>
+  <script type="module" src="/src/homepage.js"></script>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

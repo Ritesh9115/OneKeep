@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run && node --test src/delivery/*.test.js src/earth/*.test.js asset-review/*.test.js",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -15,7 +15,8 @@
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^2.5.5"
+    "tailwind-merge": "^2.5.5",
+    "three": "0.185.1"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",
@@ -30,4 +31,3 @@
     "vitest": "^5.1.0"
   }
 }
-
