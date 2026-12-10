@@ -19,7 +19,7 @@ export function getSupabaseClient() {
       storage: vendorSupabaseStorage,
       flowType: 'pkce',
       autoRefreshToken: false,
-      persistSession: false,
+      persistSession: true,
       detectSessionInUrl: false,
     },
   });
