@@ -67,7 +67,7 @@ class AdminFinanceRepository {
               vendor: vendorWhere,
               ...(hasDate ? { createdAt: createdAtFilter } : {}),
             },
-            select: { entryType: true, amount: true, commissionAmount: true, netPayableAmount: true, metadata: true },
+            select: { entryType: true, accountType: true, amount: true, referenceType: true },
           }).catch(() => [])
         : [],
       this.prisma.payoutRequest?.count
@@ -94,11 +94,12 @@ class AdminFinanceRepository {
 
     for (const row of ledgerEntries || []) {
       const type = String(row.entryType || '').toUpperCase();
+      const acct = String(row.accountType || '').toUpperCase();
       const amt = Number(row.amount || 0);
-      if (type === 'ORDER_CREDIT' || type === 'SALE') {
+      if (type === 'ORDER_CREDIT' || type === 'SALE' || acct.includes('COMMISSION') || acct.includes('PAYABLE')) {
         grossSales += amt;
-        platformCommission += Number(row.commissionAmount || 0);
-        vendorPayable += Number(row.netPayableAmount || 0);
+        platformCommission += Number(row.commissionAmount ?? (acct.includes('COMMISSION') ? Math.abs(amt) : 0));
+        vendorPayable += Number(row.netPayableAmount ?? (acct.includes('PAYABLE') ? amt : 0));
       } else if (type === 'REFUND' || type === 'REFUND_DEBIT') {
         refunds += Math.abs(amt);
       } else if (type === 'ADJUSTMENT') {
@@ -308,13 +309,28 @@ class AdminFinanceRepository {
           vendor: { select: { id: true, tradeName: true, slug: true } },
           settlementBatch: { select: { id: true, batchNumber: true, status: true } },
           // Mask bank account details — never expose full account numbers
-          payoutAccount: { select: { id: true, bankName: true, accountHolderName: true, accountLast4: true, isVerified: true } },
+          payoutAccount: {
+            select: { id: true, bankName: true, accountHolderName: true, accountNumberMasked: true, verificationStatus: true },
+          },
         },
       }),
       this.prisma.payoutRequest.count({ where }),
     ]);
 
-    return { payouts: payouts || [], total };
+    return {
+      payouts: (payouts || []).map((p) => ({
+        ...p,
+        payoutAccount: p.payoutAccount
+          ? {
+              ...p.payoutAccount,
+              accountLast4: p.payoutAccount.accountLast4 || String(p.payoutAccount.accountNumberMasked || '').slice(-4),
+              isVerified:
+                p.payoutAccount.isVerified ?? p.payoutAccount.verificationStatus === 'VERIFIED',
+            }
+          : null,
+      })),
+      total,
+    };
   }
 
   async processPayoutAction(payoutId, { actorContext, action, idempotencyKey = null, reason = null }) {

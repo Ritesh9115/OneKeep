@@ -114,20 +114,20 @@ class AdminDeliveryControlRepository {
           : {};
 
     const [unassigned, assigned, pickedUp, inTransit, failed, delivered, activePartners] = await Promise.all([
-      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, status: 'PENDING_ASSIGNMENT' } }).catch(() => 0),
-      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, status: 'ASSIGNED' } }).catch(() => 0),
-      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, status: 'PICKED_UP' } }).catch(() => 0),
-      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, status: 'IN_TRANSIT' } }).catch(() => 0),
-      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, status: 'FAILED' } }).catch(() => 0),
-      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, status: 'DELIVERED' } }).catch(() => 0),
+      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, taskStatus: 'PENDING_ASSIGNMENT' } }).catch(() => 0),
+      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, taskStatus: 'ASSIGNED' } }).catch(() => 0),
+      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, taskStatus: 'PICKED_UP' } }).catch(() => 0),
+      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, taskStatus: 'IN_TRANSIT' } }).catch(() => 0),
+      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, taskStatus: 'FAILED' } }).catch(() => 0),
+      this.prisma.deliveryTask.count({ where: { ...branchGeoWhere, taskStatus: 'DELIVERED' } }).catch(() => 0),
       this.prisma.employee.count({
         where: {
           primaryRole: EMPLOYEE_ROLES.DELIVERY_PARTNER,
           status: 'ACTIVE',
           ...(actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN
-            ? { assignments: { some: { districtId: actorContext.districtId || '00000000-0000-0000-0000-000000000000', isCurrent: true } } }
+            ? { assignments: { some: { districtId: actorContext.districtId || '00000000-0000-0000-0000-000000000000', isActive: true } } }
             : actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN
-              ? { assignments: { some: { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000', isCurrent: true } } }
+              ? { assignments: { some: { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000', isActive: true } } }
               : {}),
         },
       }).catch(() => 0),
@@ -145,7 +145,7 @@ class AdminDeliveryControlRepository {
 
     return {
       summary: { unassigned, assigned, pickedUp, inTransit, failed, delivered, activePartners },
-      recentTasks,
+      recentTasks: (recentTasks || []).map((t) => ({ ...t, status: t.taskStatus || t.status })),
     };
   }
 
@@ -161,9 +161,9 @@ class AdminDeliveryControlRepository {
     const where = {};
     if (role) where.primaryRole = String(role).toUpperCase();
     if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
-      where.assignments = { some: { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000', isCurrent: true } };
+      where.assignments = { some: { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000', isActive: true } };
     } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
-      where.assignments = { some: { districtId: actorContext.districtId || '00000000-0000-0000-0000-000000000000', isCurrent: true } };
+      where.assignments = { some: { districtId: actorContext.districtId || '00000000-0000-0000-0000-000000000000', isActive: true } };
     } else if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_SUPERVISOR) {
       where.primaryRole = EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT;
     }
@@ -178,7 +178,7 @@ class AdminDeliveryControlRepository {
         take: safeLimit,
         skip: safeOffset,
         include: {
-          assignments: { where: { isCurrent: true }, take: 1, include: { region: true, district: true } },
+          assignments: { where: { isActive: true }, take: 1, include: { region: true, district: true } },
           performanceReviews: { orderBy: { periodEnd: 'desc' }, take: 3 },
           _count: { select: { assignedTickets: true, assignedDisputeCases: true } },
         },

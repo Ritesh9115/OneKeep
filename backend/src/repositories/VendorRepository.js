@@ -531,7 +531,7 @@ class VendorRepository {
           include: {
             branches: {
               where: { isActive: true },
-              select: { id: true, name: true, city: true, state: true, isPrimary: true },
+              select: { id: true, name: true, city: true, state: true },
               orderBy: { createdAt: 'asc' },
             },
             complianceDocuments: {
@@ -832,8 +832,9 @@ class VendorRepository {
                 id: true,
                 mimeType: true,
                 fileSizeBytes: true,
-                visibility: true,
-                status: true,
+                moderationStatus: true,
+                s3Key: true,
+                originalFileName: true,
                 createdAt: true,
               },
             },

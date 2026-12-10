@@ -166,6 +166,19 @@ export function CustomerCarePage() {
         <section className="lg:col-span-7 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4 text-xs">
           {!selectedTicketId ? (
             <p className="text-[var(--text-muted)] text-center py-16">Select a support ticket to view conversation and actions.</p>
+          ) : detailQuery.isLoading ? (
+            <div className="h-48 rounded-2xl bg-[var(--bg-secondary)] animate-pulse" />
+          ) : detailQuery.isError ? (
+            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs space-y-2">
+              <p className="font-bold">{detailQuery.error?.message || 'Unable to load support ticket.'}</p>
+              <button
+                type="button"
+                onClick={() => detailQuery.refetch()}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold"
+              >
+                Retry
+              </button>
+            </div>
           ) : detail ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-line)]">

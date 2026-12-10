@@ -175,9 +175,35 @@ export function HierarchicalKycPage() {
       {error && <div role="alert" className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs font-semibold">{error}</div>}
       {success && <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 text-xs font-semibold">{success}</div>}
 
-      {/* Step 1: Regions (Core Admin) */}
-      {!selectedRegionId && !showUnassigned && activeRole === 'CORE_ADMIN' && (
+      {hierarchyQuery.isLoading && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-28 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] animate-pulse" />
+          ))}
+        </div>
+      )}
+
+      {hierarchyQuery.isError && (
+        <div role="alert" className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs flex items-center justify-between gap-3">
+          <span className="font-semibold">{hierarchyQuery.error?.message || 'Unable to load KYC hierarchy.'}</span>
+          <button
+            type="button"
+            onClick={() => hierarchyQuery.refetch()}
+            className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Step 1: Regions (Core Admin) */}
+      {!hierarchyQuery.isLoading && !hierarchyQuery.isError && !selectedRegionId && !showUnassigned && activeRole === 'CORE_ADMIN' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {regions.length === 0 && !hierarchy.unassignedCount && (
+            <div className="sm:col-span-2 lg:col-span-3 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 text-center text-xs text-[var(--text-muted)]">
+              No active regions or pending KYC applications found.
+            </div>
+          )}
           {regions.map((region) => (
             <button
               key={region.id}
@@ -304,6 +330,17 @@ export function HierarchicalKycPage() {
               </div>
             ) : detailQuery.isLoading ? (
               <div className="h-48 rounded-2xl bg-[var(--bg-secondary)] animate-pulse" />
+            ) : detailQuery.isError ? (
+              <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs space-y-2">
+                <p className="font-bold">{detailQuery.error?.message || 'Unable to load application detail.'}</p>
+                <button
+                  type="button"
+                  onClick={() => detailQuery.refetch()}
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold"
+                >
+                  Retry
+                </button>
+              </div>
             ) : detail ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-line)]">

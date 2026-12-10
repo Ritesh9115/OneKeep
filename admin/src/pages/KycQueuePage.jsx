@@ -395,6 +395,17 @@ export function KycQueuePage() {
               </div>
             ) : detailQuery.isLoading ? (
               <div className="h-64 rounded-2xl bg-[var(--bg-secondary)] animate-pulse" />
+            ) : detailQuery.isError ? (
+              <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs space-y-2">
+                <p className="font-bold">{detailQuery.error?.message || 'Unable to load application details.'}</p>
+                <button
+                  type="button"
+                  onClick={() => detailQuery.refetch()}
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold"
+                >
+                  Retry
+                </button>
+              </div>
             ) : detail ? (
               <>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border-line)]">

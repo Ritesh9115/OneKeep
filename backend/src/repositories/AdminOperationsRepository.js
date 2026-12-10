@@ -144,8 +144,8 @@ class AdminOperationsRepository {
         id: true,
         branches: {
           where: { isActive: true },
+          orderBy: { createdAt: 'asc' },
           select: {
-            isPrimary: true,
             district: { select: { id: true, regionId: true } },
           },
         },
@@ -311,12 +311,12 @@ class AdminOperationsRepository {
         skip: safeOffset,
         include: {
           branches: {
+            orderBy: { createdAt: 'asc' },
             select: {
               id: true,
               name: true,
               city: true,
               state: true,
-              isPrimary: true,
               isActive: true,
               district: {
                 select: {

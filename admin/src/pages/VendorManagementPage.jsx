@@ -113,24 +113,41 @@ export function VendorManagementPage() {
           </div>
 
           <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-1">
-            {vendors.map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => setSelectedVendorId(v.id)}
-                className={`w-full text-left p-4 rounded-2xl border text-xs ${
-                  selectedVendorId === v.id ? 'border-[#FF5722] bg-[#FF5722]/10' : 'border-[var(--border-line)] bg-[var(--bg-secondary)]/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-sm">{v.tradeName}</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-card)]">{v.status}</span>
-                </div>
-                <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                  {v.applicationReference} • {v.businessType} • {v.geography?.districtName || 'Unassigned'} • {v.branchCount} branch(es)
-                </p>
-              </button>
-            ))}
+            {listQuery.isLoading ? (
+              <div className="h-40 rounded-2xl bg-[var(--bg-secondary)] animate-pulse" />
+            ) : listQuery.isError ? (
+              <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs space-y-2">
+                <p className="font-bold">{listQuery.error?.message || 'Unable to load vendors.'}</p>
+                <button
+                  type="button"
+                  onClick={() => listQuery.refetch()}
+                  className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : vendors.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] text-center py-8">No vendors found matching these filters.</p>
+            ) : (
+              vendors.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setSelectedVendorId(v.id)}
+                  className={`w-full text-left p-4 rounded-2xl border text-xs ${
+                    selectedVendorId === v.id ? 'border-[#FF5722] bg-[#FF5722]/10' : 'border-[var(--border-line)] bg-[var(--bg-secondary)]/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm">{v.tradeName}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-card)]">{v.status}</span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                    {v.applicationReference} • {v.businessType} • {v.geography?.districtName || 'Unassigned'} • {v.branchCount} branch(es)
+                  </p>
+                </button>
+              ))
+            )}
           </div>
         </section>
 
@@ -139,6 +156,17 @@ export function VendorManagementPage() {
             <p className="text-xs text-[var(--text-muted)] text-center py-16">Select a vendor to inspect details and lifecycle actions.</p>
           ) : detailQuery.isLoading ? (
             <div className="h-48 rounded-2xl bg-[var(--bg-secondary)] animate-pulse" />
+          ) : detailQuery.isError ? (
+            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs space-y-2">
+              <p className="font-bold">{detailQuery.error?.message || 'Unable to load vendor detail.'}</p>
+              <button
+                type="button"
+                onClick={() => detailQuery.refetch()}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold"
+              >
+                Retry
+              </button>
+            </div>
           ) : detail ? (
             <>
               <div>

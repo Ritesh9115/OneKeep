@@ -210,7 +210,7 @@ class AdminAnalyticsRepository {
       this.prisma.vendorListing?.count
         ? this.prisma.vendorListing.count({
             where: {
-              isPublished: true,
+              listingStatus: 'PUBLISHED',
               vendor: vendorWhere,
             },
           }).catch(() => 0)
@@ -229,7 +229,7 @@ class AdminAnalyticsRepository {
               createdAt: createdAtFilter,
               vendor: vendorWhere,
             },
-            select: { entryType: true, amount: true, commissionAmount: true, netPayableAmount: true, metadata: true },
+            select: { entryType: true, accountType: true, amount: true, referenceType: true },
           }).catch(() => [])
         : [],
       this.prisma.deliveryTask?.count
@@ -248,7 +248,7 @@ class AdminAnalyticsRepository {
         ? this.prisma.deliveryTask.count({
             where: {
               createdAt: createdAtFilter,
-              status: 'DELIVERED',
+              taskStatus: 'DELIVERED',
               ...(scope.districtId
                 ? { branch: { district: { id: scope.districtId } } }
                 : scope.regionId
@@ -263,9 +263,9 @@ class AdminAnalyticsRepository {
               primaryRole: EMPLOYEE_ROLES.DELIVERY_PARTNER,
               status: 'ACTIVE',
               ...(scope.districtId
-                ? { assignments: { some: { districtId: scope.districtId, isCurrent: true } } }
+                ? { assignments: { some: { districtId: scope.districtId, isActive: true } } }
                 : scope.regionId
-                  ? { assignments: { some: { regionId: scope.regionId, isCurrent: true } } }
+                  ? { assignments: { some: { regionId: scope.regionId, isActive: true } } }
                   : {}),
             },
           }).catch(() => 0)
@@ -298,10 +298,11 @@ class AdminAnalyticsRepository {
 
     for (const entry of ledgerEntries || []) {
       const amt = Number(entry.amount || 0);
-      const comm = Number(entry.commissionAmount || 0);
-      const net = Number(entry.netPayableAmount || 0);
+      const acct = String(entry.accountType || '').toUpperCase();
+      const comm = Number(entry.commissionAmount ?? (acct.includes('COMMISSION') ? Math.abs(amt) : 0));
+      const net = Number(entry.netPayableAmount ?? (acct.includes('PAYABLE') ? amt : 0));
       const type = String(entry.entryType || '').toUpperCase();
-      if (type === 'ORDER_CREDIT' || type === 'SALE') {
+      if (type === 'ORDER_CREDIT' || type === 'SALE' || acct.includes('COMMISSION') || acct.includes('PAYABLE')) {
         platformCommission += comm;
         vendorPayable += net;
       } else if (type === 'REFUND' || type === 'REFUND_DEBIT') {
