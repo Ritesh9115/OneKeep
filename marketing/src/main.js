@@ -1,3 +1,4 @@
+// WYNKIE marketing experience entrypoint
 import { PLACEMENT, VENDORS, visitShop } from './delivery/vendors.js';
 import { beat, localPosition } from './earth/math.js';
 import { JALANDHAR } from './earth/route.js';
