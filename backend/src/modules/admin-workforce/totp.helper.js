@@ -88,18 +88,32 @@ function verifyTotpCode(secretBase32, code, { windowSteps = 1, nowMs = Date.now(
   return { valid: false, step: null };
 }
 
-function resolveTotpEncryptionKey() {
-  const seed =
-    process.env.MFA_TOTP_ENCRYPTION_KEY ||
-    process.env.SESSION_COOKIE_SECRET ||
-    process.env.COOKIE_SECRET ||
-    process.env.FIRST_PARTY_JWT_SECRET ||
-    process.env.JWT_SECRET ||
-    process.env.SUPABASE_JWT_SECRET;
-  if (!seed && process.env.NODE_ENV === 'production') {
-    throw new Error('Configuration error: MFA_TOTP_ENCRYPTION_KEY, SESSION_COOKIE_SECRET, or SUPABASE_JWT_SECRET is required in production.');
+function getTotpSeedCandidates() {
+  const candidates = [
+    process.env.MFA_TOTP_ENCRYPTION_KEY,
+    process.env.COOKIE_SECRET,
+    process.env.JWT_SECRET,
+    process.env.SUPABASE_JWT_SECRET,
+    process.env.SESSION_COOKIE_SECRET,
+    process.env.FIRST_PARTY_JWT_SECRET,
+  ].filter(Boolean);
+
+  if (candidates.length === 0 && process.env.NODE_ENV === 'production') {
+    throw new Error('Configuration error: MFA_TOTP_ENCRYPTION_KEY, COOKIE_SECRET, or SUPABASE_JWT_SECRET is required in production.');
   }
-  return crypto.createHash('sha256').update(`wynkie-admin-totp:${seed || 'dev-fallback-totp-key'}`).digest();
+  if (process.env.NODE_ENV !== 'production') {
+    candidates.push('dev-fallback-totp-key');
+  }
+  return Array.from(new Set(candidates));
+}
+
+function deriveAesKey(seed) {
+  return crypto.createHash('sha256').update(`wynkie-admin-totp:${seed}`).digest();
+}
+
+function resolveTotpEncryptionKey() {
+  const [primarySeed] = getTotpSeedCandidates();
+  return deriveAesKey(primarySeed);
 }
 
 function encryptTotpSecret(secretBase32, employeeId) {
@@ -116,17 +130,21 @@ function decryptTotpSecret(payload, employeeId) {
   if (!payload || typeof payload !== 'string') return null;
   const parts = payload.split('.');
   if (parts.length !== 3) return null;
-  try {
-    const [ivHex, tagHex, dataHex] = parts;
-    const key = resolveTotpEncryptionKey();
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
-    decipher.setAAD(Buffer.from(String(employeeId || ''), 'utf8'));
-    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-    const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
-    return decrypted.toString('utf8');
-  } catch {
-    return null;
+  const [ivHex, tagHex, dataHex] = parts;
+
+  for (const seed of getTotpSeedCandidates()) {
+    try {
+      const key = deriveAesKey(seed);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+      decipher.setAAD(Buffer.from(String(employeeId || ''), 'utf8'));
+      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      const decrypted = Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]);
+      return decrypted.toString('utf8');
+    } catch {
+      // Try next configured key candidate
+    }
   }
+  return null;
 }
 
 module.exports = {

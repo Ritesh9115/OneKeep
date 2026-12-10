@@ -86,7 +86,7 @@ export function AdminMfaModal({ open, onClose }) {
         </div>
 
         <p className="text-xs text-[var(--text-muted)]">
-          Privileged operations (KYC approvals, hiring, commissions, payouts, and platform config) require AAL2 Authenticator verification.
+          Privileged operations (KYC approvals, hiring, commissions, payouts, and platform config) require AAL2 Authenticator verification. Setup is one-time only — once linked, future sessions only need your 6-digit OTP code.
         </p>
 
         {error && (
@@ -148,10 +148,10 @@ export function AdminMfaModal({ open, onClose }) {
               </div>
             )}
 
-            {status?.hasPendingEnrollment && !enrollData?.secretBase32 && (
+            {( (status?.hasPendingEnrollment && !enrollData?.secretBase32) || /decrypt|re-enroll/i.test(error) ) && (
               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs space-y-2">
                 <p className="text-[var(--text-main)]">
-                  Enter the 6-digit code from your Authenticator app, or generate a fresh setup key if you haven&apos;t added it yet.
+                  Enter the 6-digit code from your Authenticator app, or generate a fresh setup key if you haven&apos;t linked this key yet.
                 </p>
                 <button
                   type="button"
