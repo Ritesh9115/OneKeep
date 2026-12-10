@@ -65,6 +65,8 @@ export const SearchPage = () => {
   // Results
   const [results, setResults] = useState(savedContext?.results || []);
   const [matchedShops, setMatchedShops] = useState(savedContext?.matchedShops || []);
+  const [relatedSuggestions, setRelatedSuggestions] = useState([]);
+  const [otherSuggestions, setOtherSuggestions] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
   const [providerDegraded, setProviderDegraded] = useState(false);
@@ -122,10 +124,43 @@ export const SearchPage = () => {
           vendorPromise,
         ]);
 
-        setResults(data.results || []);
-        setMatchedShops(vRes?.vendors || []);
+        const nextResults = data.results || [];
+        const nextShops = vRes?.vendors || [];
+        setResults(nextResults);
+        setMatchedShops(nextShops);
         setProviderDegraded(Boolean(data.providerDegraded));
         setSearchError(null);
+
+        if (nextResults.length === 0 && nextShops.length === 0) {
+          const [catRes, allRes] = await Promise.all([
+            hasCat
+              ? searchService.search({ q: '', category: cat, limit: 8 }).catch(() => ({ results: [] }))
+              : Promise.resolve({ results: [] }),
+            searchService.search({ q: '', limit: 16 }).catch(() => ({ results: [] })),
+          ]);
+          const catItems = catRes?.results || [];
+          const allItems = allRes?.results || [];
+          const tokens = trimmed.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+          const isRelated = (item) => {
+            if (catItems.some((c) => c.id === item.id)) return true;
+            if (tokens.length === 0) return false;
+            const hay = `${item.title || ''} ${item.description || ''} ${item.category?.name || ''} ${item.vendor?.businessType || ''}`.toLowerCase();
+            return tokens.some((t) => hay.includes(t));
+          };
+          const deduped = [];
+          const seenIds = new Set();
+          for (const it of [...catItems, ...allItems]) {
+            if (it?.id && !seenIds.has(it.id)) {
+              seenIds.add(it.id);
+              deduped.push(it);
+            }
+          }
+          setRelatedSuggestions(deduped.filter(isRelated).slice(0, 8));
+          setOtherSuggestions(deduped.filter((it) => !isRelated(it)).slice(0, 8));
+        } else {
+          setRelatedSuggestions([]);
+          setOtherSuggestions([]);
+        }
       } catch (err) {
         setSearchError(err.message || 'Search service temporarily unavailable');
         setResults([]);
@@ -475,12 +510,56 @@ export const SearchPage = () => {
             </button>
           </div>
         ) : displayedProducts.length === 0 && matchedShops.length === 0 ? (
-          <div className="p-12 text-center bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl space-y-3">
-            <ShoppingBag className="w-10 h-10 text-[var(--text-muted)] mx-auto opacity-40" />
-            <h4 className="font-bold text-base text-[var(--text-main)]">No matches found</h4>
-            <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
-              Try searching with broader terms, check the category filter, or switch to AI mode for natural language query interpretation.
-            </p>
+          <div className="space-y-8">
+            <div className="p-8 sm:p-10 text-center bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl space-y-3">
+              <ShoppingBag className="w-10 h-10 text-[var(--brand-primary)] mx-auto opacity-75" />
+              <h4 className="font-bold text-base sm:text-lg text-[var(--text-main)]">
+                {query.trim()
+                  ? `Sorry, we couldn't find "${query.trim()}"`
+                  : 'Sorry, no exact matches found'}
+              </h4>
+              <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto">
+                No exact item matched your search right now. Here are available items from local stores you can explore instead.
+              </p>
+            </div>
+
+            {relatedSuggestions.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="font-display font-bold text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Related Available Items ({relatedSuggestions.length})</span>
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                  {relatedSuggestions.map((item) => (
+                    <ListingCard
+                      key={item.id}
+                      item={item}
+                      onOpenDetail={(product) => setSelectedProduct(product)}
+                      onOpenVendor={(vId) => openProfile(vId || item.vendor?.id, 'VENDOR')}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {otherSuggestions.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="font-display font-bold text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                  <ShoppingBag className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>More Available Nearby ({otherSuggestions.length})</span>
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                  {otherSuggestions.map((item) => (
+                    <ListingCard
+                      key={item.id}
+                      item={item}
+                      onOpenDetail={(product) => setSelectedProduct(product)}
+                      onOpenVendor={(vId) => openProfile(vId || item.vendor?.id, 'VENDOR')}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-8">

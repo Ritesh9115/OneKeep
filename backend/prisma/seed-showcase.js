@@ -55,9 +55,9 @@ const SHOWCASE_VENDORS = [
     lat: 31.3095,
     lng: 75.5794,
     listings: [
-      { slug: 'organic-basmati-rice-5kg', title: 'Royal Aged Basmati Rice (5 kg)', desc: 'Long-grain aromatic basmati rice from local mandi.', mrp: 680, price: 549, sku: 'SC-GRC-RICE-5K' },
-      { slug: 'cold-pressed-mustard-oil-1l', title: 'Kachi Ghani Cold-Pressed Mustard Oil (1L)', desc: 'Unrefined wood-pressed mustard oil.', mrp: 240, price: 199, sku: 'SC-GRC-OIL-1L' },
-      { slug: 'farm-fresh-a2-ghee-500ml', title: 'Desi Bilona A2 Cow Ghee (500 ml)', desc: 'Small-batch artisanal bilona ghee.', mrp: 799, price: 699, sku: 'SC-GRC-GHEE-500' },
+      { slug: 'organic-basmati-rice-5kg', title: 'Royal Aged Basmati Rice (5 kg)', desc: 'Long-grain aromatic basmati rice from local mandi.', mrp: 680, price: 549, sku: 'SC-GRC-RICE-5K', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-4.jpg' },
+      { slug: 'cold-pressed-mustard-oil-1l', title: 'Kachi Ghani Cold-Pressed Mustard Oil (1L)', desc: 'Unrefined wood-pressed mustard oil.', mrp: 240, price: 199, sku: 'SC-GRC-OIL-1L', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-5.jpg' },
+      { slug: 'farm-fresh-a2-ghee-500ml', title: 'Desi Bilona A2 Cow Ghee (500 ml)', desc: 'Small-batch artisanal bilona ghee.', mrp: 799, price: 699, sku: 'SC-GRC-GHEE-500', imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1312461204/sample.jpg' },
     ],
   },
   {
@@ -77,9 +77,9 @@ const SHOWCASE_VENDORS = [
     lat: 31.3260,
     lng: 75.5762,
     listings: [
-      { slug: 'smart-led-desk-lamp', title: 'Aura Smart LED Desk Lamp (USB-C)', desc: 'Dimmable warm-to-cool study & office desk lamp.', mrp: 2499, price: 1699, sku: 'SC-RET-LAMP-01' },
-      { slug: 'wireless-ergonomic-mouse', title: 'Glide Dual-Mode Wireless Mouse', desc: 'Silent click Bluetooth + 2.4GHz ergonomic mouse.', mrp: 1599, price: 1149, sku: 'SC-RET-MSE-01' },
-      { slug: 'gan-fast-charger-65w', title: 'VoltHub 65W GaN 3-Port Fast Charger', desc: 'Compact laptop + phone Type-C fast charger.', mrp: 2999, price: 2199, sku: 'SC-RET-CHG-65W' },
+      { slug: 'smart-led-desk-lamp', title: 'Aura Smart LED Desk Lamp (USB-C)', desc: 'Dimmable warm-to-cool study & office desk lamp.', mrp: 2499, price: 1699, sku: 'SC-RET-LAMP-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-3.jpg' },
+      { slug: 'wireless-ergonomic-mouse', title: 'Glide Dual-Mode Wireless Mouse', desc: 'Silent click Bluetooth + 2.4GHz ergonomic mouse.', mrp: 1599, price: 1149, sku: 'SC-RET-MSE-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-5.jpg' },
+      { slug: 'gan-fast-charger-65w', title: 'VoltHub 65W GaN 3-Port Fast Charger', desc: 'Compact laptop + phone Type-C fast charger.', mrp: 2999, price: 2199, sku: 'SC-RET-CHG-65W', imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1312461204/sample.jpg' },
     ],
   },
   {
@@ -99,9 +99,9 @@ const SHOWCASE_VENDORS = [
     lat: 31.2950,
     lng: 75.5950,
     listings: [
-      { slug: 'paneer-tikka-rice-bowl', title: 'Charred Paneer Tikka & Herb Rice Bowl', desc: 'Freshly grilled cottage cheese with mint chutney.', mrp: 320, price: 269, sku: 'SC-FNB-PNR-01' },
-      { slug: 'cold-brew-hazelnut-coffee', title: '18-Hour Hazelnut Cold Brew (300 ml)', desc: 'Slow-steeped Chikmagalur Arabica cold brew.', mrp: 220, price: 179, sku: 'SC-FNB-COF-01' },
-      { slug: 'loaded-peri-peri-wrap', title: 'Crispy Peri-Peri Paneer Tortilla Wrap', desc: 'Grilled whole-wheat wrap with chipotle dip.', mrp: 240, price: 199, sku: 'SC-FNB-WRP-01' },
+      { slug: 'paneer-tikka-rice-bowl', title: 'Charred Paneer Tikka & Herb Rice Bowl', desc: 'Freshly grilled cottage cheese with mint chutney.', mrp: 320, price: 269, sku: 'SC-FNB-PNR-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-4.jpg' },
+      { slug: 'cold-brew-hazelnut-coffee', title: '18-Hour Hazelnut Cold Brew (300 ml)', desc: 'Slow-steeped Chikmagalur Arabica cold brew.', mrp: 220, price: 179, sku: 'SC-FNB-COF-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1312461204/sample.jpg' },
+      { slug: 'loaded-peri-peri-wrap', title: 'Crispy Peri-Peri Paneer Tortilla Wrap', desc: 'Grilled whole-wheat wrap with chipotle dip.', mrp: 240, price: 199, sku: 'SC-FNB-WRP-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-4.jpg' },
     ],
   },
   {
@@ -121,9 +121,9 @@ const SHOWCASE_VENDORS = [
     lat: 31.3185,
     lng: 75.5912,
     listings: [
-      { slug: 'ac-foam-jet-servicing', title: 'Split AC Deep Foam-Jet Servicing', desc: 'Complete indoor + outdoor coil wash & filter check.', mrp: 899, price: 599, sku: 'SC-SRV-AC-01' },
-      { slug: 'laptop-thermal-cleanup', title: 'Laptop Thermal Paste & Fan Cleanup', desc: 'At-home technician diagnostics & cooling service.', mrp: 1199, price: 799, sku: 'SC-SRV-LPT-01' },
-      { slug: 'home-electrical-inspection', title: 'Home Switchboard & MCB Safety Audit', desc: 'Certified electrician checkup up to 3BHK.', mrp: 499, price: 349, sku: 'SC-SRV-ELC-01' },
+      { slug: 'ac-foam-jet-servicing', title: 'Split AC Deep Foam-Jet Servicing', desc: 'Complete indoor + outdoor coil wash & filter check.', mrp: 899, price: 599, sku: 'SC-SRV-AC-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-3.jpg' },
+      { slug: 'laptop-thermal-cleanup', title: 'Laptop Thermal Paste & Fan Cleanup', desc: 'At-home technician diagnostics & cooling service.', mrp: 1199, price: 799, sku: 'SC-SRV-LPT-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-5.jpg' },
+      { slug: 'home-electrical-inspection', title: 'Home Switchboard & MCB Safety Audit', desc: 'Certified electrician checkup up to 3BHK.', mrp: 499, price: 349, sku: 'SC-SRV-ELC-01', imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1312461204/sample.jpg' },
     ],
   },
   // Pending KYC applications for Admin KYC & Approvals Queue
@@ -234,8 +234,10 @@ async function runCleanup(prisma) {
   }).catch(() => {});
 
   await prisma.inventoryBalance.deleteMany({ where: { branch: { vendorId: { in: vendorIds } } } }).catch(() => {});
+  await prisma.listingMedia.deleteMany({ where: { listing: { vendorId: { in: vendorIds } } } }).catch(() => {});
   await prisma.listingVariant.deleteMany({ where: { listing: { vendorId: { in: vendorIds } } } }).catch(() => {});
   await prisma.vendorListing.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
+  await prisma.mediaAsset.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
   await prisma.category.deleteMany({ where: { slug: { startsWith: 'wynkie-showcase-cat-' } } }).catch(() => {});
   await prisma.vendorComplianceDocument.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
   await prisma.vendorMembership.deleteMany({ where: { vendorId: { in: vendorIds } } }).catch(() => {});
@@ -546,6 +548,38 @@ async function runApply(prisma) {
           publishedAt: now,
         },
       });
+
+      if (lDef.imageUrl) {
+        const lMediaAssetId = showcaseUuid(`lmedia-asset:${vDef.slug}:${lDef.slug}`);
+        const listingS3Key = `${lDef.imageUrl}?item=${lDef.slug}`;
+        await prisma.mediaAsset.upsert({
+          where: { id: lMediaAssetId },
+          update: { s3Key: listingS3Key, mimeType: 'image/jpeg', moderationStatus: 'APPROVED' },
+          create: {
+            id: lMediaAssetId,
+            vendorId: vDef.id,
+            uploadedByUserId: ownerUserId,
+            s3Bucket: 'wynkie-showcase-public',
+            s3Key: listingS3Key,
+            originalFileName: `${lDef.slug}.jpg`,
+            mimeType: 'image/jpeg',
+            fileSizeBytes: BigInt(81920),
+            contentSha256: crypto.createHash('sha256').update(`listing-img-${lDef.slug}`).digest('hex'),
+            moderationStatus: 'APPROVED',
+          },
+        });
+        await prisma.listingMedia.upsert({
+          where: { id: showcaseUuid(`lmedia:${vDef.slug}:${lDef.slug}`) },
+          update: { mediaAssetId: lMediaAssetId, isPrimary: true },
+          create: {
+            id: showcaseUuid(`lmedia:${vDef.slug}:${lDef.slug}`),
+            listingId: listing.id,
+            mediaAssetId: lMediaAssetId,
+            displayOrder: 0,
+            isPrimary: true,
+          },
+        });
+      }
 
       const variantId = showcaseUuid(`variant:${lDef.sku}`);
       variantIdsBySku[lDef.sku] = variantId;
@@ -944,7 +978,7 @@ async function runApply(prisma) {
       postType: 'PRODUCT_SHOWCASE',
       caption: 'Weekend Grocery Essentials in Jalandhar! Use code FRESH50 for flat ₹50 off at FreshMart Neighbourhood Store.',
       mimeType: 'image/jpeg',
-      mediaUrl: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=1000&q=80',
+      mediaUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-4.jpg',
       likeCount: 37,
       commentCount: 4,
     },
@@ -955,7 +989,7 @@ async function runApply(prisma) {
       postType: 'PRODUCT_SHOWCASE',
       caption: 'Upgrade your study desk in Jalandhar! Aura Smart LED Lamp + Glide Silent Mouse now in stock for express pickup or delivery.',
       mimeType: 'image/jpeg',
-      mediaUrl: 'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=1000&q=80',
+      mediaUrl: 'https://res.cloudinary.com/demo/image/upload/w_800,q_auto,f_auto/cld-sample-3.jpg',
       likeCount: 44,
       commentCount: 6,
     },
@@ -966,7 +1000,7 @@ async function runApply(prisma) {
       postType: 'STANDARD',
       caption: 'Just ordered from Saffron Bowl Jalandhar via WYNKIE — super fast doorstep delivery to Model Town! 🙌',
       mimeType: 'image/jpeg',
-      mediaUrl: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1000&q=80',
+      mediaUrl: 'https://res.cloudinary.com/demo/image/upload/v1312461204/sample.jpg',
       likeCount: 28,
       commentCount: 3,
     },
