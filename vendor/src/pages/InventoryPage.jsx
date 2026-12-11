@@ -10,9 +10,13 @@ import {
   CheckCircle2,
   History,
   SlidersHorizontal,
+  Plus,
+  X,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
 import { inventoryService } from '../services/api/inventoryService';
+import { catalogService } from '../services/api/catalogService';
 import { StatusBadge } from '../components/ui/StatusBadge';
 
 function computeSellableQty(item) {
@@ -69,6 +73,26 @@ export function InventoryPage() {
   const [csvFileName, setCsvFileName] = useState('');
   const [cycleForm, setCycleForm] = useState({ listingVariantId: '', countedQty: '', notes: '' });
 
+  // Single-item / product addition modal
+  const [showSingleAddModal, setShowSingleAddModal] = useState(false);
+  const [singleAddMode, setSingleAddMode] = useState('NEW'); // NEW | EXISTING
+  const [singleItemForm, setSingleItemForm] = useState({
+    title: '',
+    categoryId: '',
+    subcategory: '',
+    description: '',
+    sellingMode: 'UNIT',
+    unitLabel: 'PCS',
+    sku: '',
+    barcode: '',
+    sellingPrice: '',
+    mrp: '',
+    openingStockQty: '1',
+    existingVariantId: '',
+    existingAddQty: '1',
+    reason: 'Initial opening stock',
+  });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -111,6 +135,34 @@ export function InventoryPage() {
     queryFn: ({ signal }) => inventoryService.listReconciliations(activeVendorId, { signal }),
     enabled: Boolean(activeVendorId && tab === 'RECONCILE'),
   });
+
+  const categoriesQuery = useQuery({
+    queryKey: ['catalog-categories'],
+    queryFn: ({ signal }) => catalogService.getCategories({ signal }),
+    enabled: Boolean(showSingleAddModal && singleAddMode === 'NEW'),
+    staleTime: 5 * 60_000,
+  });
+
+  const existingListingsQuery = useQuery({
+    queryKey: ['vendor-listings-for-inventory', activeVendorId],
+    queryFn: ({ signal }) => catalogService.getVendorListings({ vendorId: activeVendorId, limit: 100, signal }),
+    enabled: Boolean(activeVendorId && showSingleAddModal && singleAddMode === 'EXISTING'),
+  });
+
+  const categories = Array.isArray(categoriesQuery.data) ? categoriesQuery.data : [];
+  const existingVariants = useMemo(() => {
+    const listings = existingListingsQuery.data?.listings || [];
+    const out = [];
+    for (const l of listings) {
+      for (const v of l.variants || []) {
+        out.push({
+          id: v.id,
+          label: `${l.title} — ${v.variantTitle || v.title || 'Default'} (${v.vendorSku || v.sku || 'No SKU'})`,
+        });
+      }
+    }
+    return out;
+  }, [existingListingsQuery.data]);
 
   const refreshInventory = async () => {
     await Promise.all([
@@ -185,7 +237,11 @@ export function InventoryPage() {
   };
 
   const handleDownloadCsvTemplate = () => {
-    const csv = 'sku,quantity,action,reason\nSKU-EXAMPLE-01,25.000,SET_BALANCE,Opening stock\n';
+    const csv = [
+      'sku,quantity,action,reason',
+      'SKU-EXAMPLE-01,25.000,SET_BALANCE,Opening morning stock',
+      'SKU-EXAMPLE-02,10.000,ADJUST_DELTA,Supplier restock batch',
+    ].join('\n') + '\n';
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -193,6 +249,151 @@ export function InventoryPage() {
     a.download = 'wynkie-inventory-template.csv';
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadBranchSkusCsv = () => {
+    const rows = (Array.isArray(stockQuery.data) ? stockQuery.data : []).map((item) => {
+      const sku = item.listingVariant?.vendorSku || item.listingVariant?.sku || item.sku || '';
+      const qty = Number(item.onHandQty ?? 0).toFixed(3);
+      return `${sku},${qty},SET_BALANCE,Branch stock update`;
+    });
+    const csv = ['sku,quantity,action,reason', ...rows].join('\n') + '\n';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'wynkie-branch-stock.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSingleItemSubmit = async (e) => {
+    e.preventDefault();
+    if (!activeVendorId || !effectiveBranchId) return;
+    setError('');
+    setSuccessMsg('');
+    setBusy(true);
+    try {
+      if (singleAddMode === 'EXISTING') {
+        if (!singleItemForm.existingVariantId) {
+          setError('Select an existing product variant to stock.');
+          setBusy(false);
+          return;
+        }
+        const qtyDelta = Number(singleItemForm.existingAddQty);
+        if (!Number.isFinite(qtyDelta) || qtyDelta === 0) {
+          setError('Enter a valid non-zero stock quantity.');
+          setBusy(false);
+          return;
+        }
+        await inventoryService.adjustStock(activeVendorId, effectiveBranchId, {
+          listingVariantId: singleItemForm.existingVariantId,
+          adjustmentType: 'MANUAL_ADJUSTMENT',
+          quantityDelta: qtyDelta,
+          reason: singleItemForm.reason.trim() || 'Single item stock entry',
+        });
+        setSuccessMsg('Stock updated for selected product.');
+      } else {
+        const title = singleItemForm.title.trim();
+        const sellingPrice = Number(singleItemForm.sellingPrice);
+        const mrp = singleItemForm.mrp ? Number(singleItemForm.mrp) : sellingPrice;
+        const openingQty = Number(singleItemForm.openingStockQty || 0);
+        const catId = singleItemForm.categoryId || categories[0]?.id;
+
+        if (!title) {
+          setError('Product name is required.');
+          setBusy(false);
+          return;
+        }
+        if (!catId) {
+          setError('Select a product category.');
+          setBusy(false);
+          return;
+        }
+        if (!Number.isFinite(sellingPrice) || sellingPrice <= 0) {
+          setError('Enter a valid selling price greater than zero.');
+          setBusy(false);
+          return;
+        }
+        if (!Number.isFinite(openingQty) || openingQty < 0) {
+          setError('Opening stock quantity cannot be negative.');
+          setBusy(false);
+          return;
+        }
+
+        const listing = await catalogService.saveDraft(activeVendorId, {
+          categoryId: catId,
+          title,
+          description: singleItemForm.description.trim() || undefined,
+        });
+
+        if (listing?.id) {
+          const branchIds = availableBranches.map((b) => b.id).filter(Boolean);
+          if (branchIds.length > 0) {
+            await catalogService.associateBranches(activeVendorId, listing.id, branchIds).catch(() => null);
+          }
+
+          const variant = await catalogService.createVariant(activeVendorId, listing.id, {
+            vendorSku: singleItemForm.sku.trim() || `SKU-${Date.now()}`,
+            variantTitle: `${title} (${singleItemForm.unitLabel})`,
+            sellingPrice,
+            mrp: Math.max(mrp, sellingPrice),
+            quantityUnit: singleItemForm.unitLabel,
+            isWeighted: singleItemForm.sellingMode === 'WEIGHT',
+            attributesJson: {
+              ...(singleItemForm.subcategory.trim()
+                ? { subcategory: singleItemForm.subcategory.trim() }
+                : {}),
+              sellingMode: singleItemForm.sellingMode,
+            },
+          });
+
+          if (variant?.id && singleItemForm.barcode.trim()) {
+            await catalogService
+              .registerVariantIdentifier(activeVendorId, variant.id, {
+                idType: /^\d{13}$/.test(singleItemForm.barcode.trim()) ? 'EAN13' : 'CUSTOM_BARCODE',
+                idValue: singleItemForm.barcode.trim(),
+                isPrimary: true,
+              })
+              .catch(() => null);
+          }
+
+          if (variant?.id && openingQty > 0) {
+            await inventoryService.adjustStock(activeVendorId, effectiveBranchId, {
+              listingVariantId: variant.id,
+              adjustmentType: 'MANUAL_ADJUSTMENT',
+              quantityDelta: openingQty,
+              reason: 'Initial stock on single item creation',
+            });
+          }
+        }
+        setSuccessMsg(`Added "${title}" with ${openingQty} unit(s) into branch inventory.`);
+      }
+
+      setSingleItemForm({
+        title: '',
+        categoryId: '',
+        subcategory: '',
+        description: '',
+        sellingMode: 'UNIT',
+        unitLabel: 'PCS',
+        sku: '',
+        barcode: '',
+        sellingPrice: '',
+        mrp: '',
+        openingStockQty: '1',
+        existingVariantId: '',
+        existingAddQty: '1',
+        reason: 'Initial opening stock',
+      });
+      setShowSingleAddModal(false);
+      await refreshInventory();
+      await queryClient.invalidateQueries({ queryKey: ['vendor-listings', activeVendorId] });
+    } catch (err) {
+      setError(err?.message || 'Unable to add item to inventory.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCsvFileSelected = async (file) => {
@@ -295,12 +496,12 @@ export function InventoryPage() {
           </p>
         </div>
 
-        <div className="w-full lg:w-auto min-w-0">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto min-w-0">
           <select
             value={effectiveBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
             aria-label="Select inventory branch"
-            className="w-full lg:max-w-xs min-w-0 px-3.5 py-2 pr-8 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold truncate"
+            className="flex-1 lg:flex-none lg:max-w-xs min-w-0 px-3.5 py-2 pr-8 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold truncate"
           >
             {availableBranches.map((b) => (
               <option key={b.id} value={b.id}>
@@ -308,6 +509,14 @@ export function InventoryPage() {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={() => setShowSingleAddModal(true)}
+            className="px-4 py-2 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Single Item</span>
+          </button>
         </div>
       </div>
 
@@ -391,19 +600,44 @@ export function InventoryPage() {
               <tbody className="divide-y divide-[var(--border-line)]">
                 {stockItems.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-[var(--text-muted)]">
-                      No inventory records found for this branch.
+                    <td colSpan={7} className="p-8 text-center text-[var(--text-muted)] space-y-3">
+                      <p>No inventory records found for this branch.</p>
+                      <button
+                        type="button"
+                        onClick={() => setShowSingleAddModal(true)}
+                        className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Your First Product / Item</span>
+                      </button>
                     </td>
                   </tr>
                 ) : (
                   stockItems.map((item) => {
                     const available = computeSellableQty(item);
                     const isLow = item.lowStockThreshold != null && available <= Number(item.lowStockThreshold);
+                    const variant = item.listingVariant || {};
+                    const displayTitle = variant.variantTitle || variant.title || item.variantTitle || item.sku;
+                    const displaySku = variant.vendorSku || variant.sku || item.sku;
+                    const categoryName = variant.listing?.category?.name || variant.listing?.catalogProduct?.category?.name;
+                    const customSubcategory = variant.attributesJson?.subcategory;
                     return (
                       <tr key={item.id || item.listingVariantId}>
                         <td className="p-4">
-                          <p className="font-bold">{item.listingVariant?.title || item.variantTitle || item.sku}</p>
-                          <p className="text-[11px] text-[var(--text-muted)] font-mono">{item.listingVariant?.sku || item.sku}</p>
+                          <p className="font-bold">{displayTitle}</p>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span className="text-[11px] text-[var(--text-muted)] font-mono">{displaySku}</span>
+                            {categoryName && (
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--bg-secondary)] text-[10px] font-semibold text-[var(--text-muted)]">
+                                {categoryName}
+                              </span>
+                            )}
+                            {customSubcategory && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#FF5722]/10 text-[10px] font-semibold text-[#FF5722]">
+                                {customSubcategory}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-4 font-semibold">{Number(item.onHandQty ?? 0)}</td>
                         <td className="p-4 text-amber-600">{Number(item.reservedQty ?? 0)}</td>
@@ -447,17 +681,25 @@ export function InventoryPage() {
             <p className="text-xs text-[var(--text-muted)] py-6">No stock movements recorded for this branch yet.</p>
           ) : (
             <div className="space-y-2">
-              {movements.map((m) => (
-                <div key={m.id} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-bold">{m.movementType} • {m.reasonCode || 'SYSTEM'}</p>
-                    <p className="text-[11px] text-[var(--text-muted)]">{m.notes || m.referenceType || 'Ledger entry'}</p>
+              {movements.map((m) => {
+                const delta = Number(m.quantityDelta ?? m.deltaQty ?? 0);
+                return (
+                  <div key={m.id} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">
+                    <div>
+                      <p className="font-bold">
+                        {m.movementType}
+                        {m.listingVariant?.variantTitle ? ` • ${m.listingVariant.variantTitle}` : ''}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {m.reason || m.notes || m.referenceDocumentType || 'Ledger entry'}
+                      </p>
+                    </div>
+                    <span className={`font-mono font-bold ${delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {delta >= 0 ? `+${delta}` : delta}
+                    </span>
                   </div>
-                  <span className={`font-mono font-bold ${Number(m.deltaQty) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                    {Number(m.deltaQty) >= 0 ? `+${m.deltaQty}` : m.deltaQty}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -557,22 +799,70 @@ export function InventoryPage() {
 
       {/* CSV IMPORT TAB */}
       {tab === 'CSV' && (
-        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4">
+        <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-display font-bold text-base">Bulk CSV Inventory Import</h2>
-              <p className="text-xs text-[var(--text-muted)]">
+              <h2 className="font-display font-bold text-base flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-[#FF5722]" />
+                <span>Bulk CSV Inventory Import</span>
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
                 Preview validates rows without mutating stock. Inventory updates only on explicit confirmation.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleDownloadCsvTemplate}
-              className="px-3.5 py-2 rounded-xl border border-[var(--border-line)] text-xs font-bold inline-flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download Template</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadCsvTemplate}
+                className="px-3.5 py-2 rounded-xl bg-[#FF5722]/10 text-[#FF5722] border border-[#FF5722]/30 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Sample CSV Format</span>
+              </button>
+              {stockItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleDownloadBranchSkusCsv}
+                  className="px-3.5 py-2 rounded-xl border border-[var(--border-line)] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Branch SKUs CSV</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)] p-4 space-y-2.5 text-xs">
+            <p className="font-bold">Required CSV Column Format (UTF-8 `.csv`):</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left font-mono text-[11px] border border-[var(--border-line)] rounded-xl overflow-hidden">
+                <thead className="bg-[var(--bg-card)] text-[var(--text-muted)]">
+                  <tr>
+                    <th className="p-2 border-b border-[var(--border-line)]">sku</th>
+                    <th className="p-2 border-b border-[var(--border-line)]">quantity</th>
+                    <th className="p-2 border-b border-[var(--border-line)]">action</th>
+                    <th className="p-2 border-b border-[var(--border-line)]">reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-line)]">
+                  <tr>
+                    <td className="p-2">SKU-EXAMPLE-01</td>
+                    <td className="p-2">25.000</td>
+                    <td className="p-2">SET_BALANCE</td>
+                    <td className="p-2 font-sans">Opening morning stock (sets exact stock)</td>
+                  </tr>
+                  <tr>
+                    <td className="p-2">SKU-EXAMPLE-02</td>
+                    <td className="p-2">10.000</td>
+                    <td className="p-2">ADJUST_DELTA</td>
+                    <td className="p-2 font-sans">Supplier restock batch (adds or subtracts)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              • <strong>sku</strong> must match an existing Product Variant SKU in your Catalog (or use <strong>+ Add Single Item</strong> to add 1–2 new products directly without CSV).
+            </p>
           </div>
 
           <label className="block p-6 rounded-2xl border-2 border-dashed border-[var(--border-line)] text-center cursor-pointer hover:border-[#FF5722]">
@@ -594,9 +884,41 @@ export function InventoryPage() {
               <div className="flex items-center justify-between">
                 <strong>Preview: {csvFileName}</strong>
                 <span>
-                  Valid: {csvPreview.validCount ?? 0} • Invalid: {csvPreview.invalidCount ?? 0}
+                  Valid: {csvPreview.validCount ?? csvPreview.validRows ?? 0} • Invalid: {csvPreview.invalidCount ?? csvPreview.invalidRows ?? 0}
                 </span>
               </div>
+              {Array.isArray(csvPreview.rows) && csvPreview.rows.length > 0 && (
+                <div className="overflow-x-auto max-h-56 border border-[var(--border-line)] rounded-xl">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-[var(--bg-card)] text-[var(--text-muted)]">
+                      <tr>
+                        <th className="p-2">#</th>
+                        <th className="p-2">SKU</th>
+                        <th className="p-2">Product</th>
+                        <th className="p-2">New Stock</th>
+                        <th className="p-2">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-line)]">
+                      {csvPreview.rows.map((r) => (
+                        <tr key={r.rowNumber}>
+                          <td className="p-2">{r.rowNumber}</td>
+                          <td className="p-2 font-mono">{r.sku}</td>
+                          <td className="p-2">{r.variantTitle || '—'}</td>
+                          <td className="p-2">{r.projectedOnHand}</td>
+                          <td className="p-2">
+                            {r.status === 'VALIDATED' ? (
+                              <span className="text-emerald-600 font-bold">VALID</span>
+                            ) : (
+                              <span className="text-rose-600 font-bold">{r.errorMessage || 'ERROR'}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <button
                 type="button"
                 disabled={busy}
@@ -731,6 +1053,257 @@ export function InventoryPage() {
               </button>
               <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
                 Apply Adjustment
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Single Item / Product Add Modal */}
+      {showSingleAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <form
+            onSubmit={handleSingleItemSubmit}
+            className="w-full max-w-lg rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display font-bold text-lg">Add Single Item to Inventory</h3>
+              <button
+                type="button"
+                onClick={() => setShowSingleAddModal(false)}
+                aria-label="Close modal"
+                className="p-1.5 rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-secondary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex gap-2 p-1 rounded-2xl bg-[var(--bg-secondary)] text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setSingleAddMode('NEW')}
+                className={`flex-1 py-2 rounded-xl ${
+                  singleAddMode === 'NEW' ? 'bg-[#FF5722] text-white' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                Create New Product (1-by-1)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSingleAddMode('EXISTING')}
+                className={`flex-1 py-2 rounded-xl ${
+                  singleAddMode === 'EXISTING' ? 'bg-[#FF5722] text-white' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                Stock Existing Catalog Item
+              </button>
+            </div>
+
+            {singleAddMode === 'EXISTING' ? (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label htmlFor="si-existing-variant" className="block font-bold mb-1">
+                    Select Catalog Product Variant *
+                  </label>
+                  <select
+                    id="si-existing-variant"
+                    required
+                    value={singleItemForm.existingVariantId}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, existingVariantId: e.target.value }))}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  >
+                    <option value="">Choose a product from your Catalog...</option>
+                    {existingVariants.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="si-existing-qty" className="block font-bold mb-1">
+                    Quantity to Add *
+                  </label>
+                  <input
+                    id="si-existing-qty"
+                    type="number"
+                    step="0.001"
+                    required
+                    value={singleItemForm.existingAddQty}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, existingAddQty: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="si-existing-reason" className="block font-bold mb-1">
+                    Reason
+                  </label>
+                  <input
+                    id="si-existing-reason"
+                    type="text"
+                    value={singleItemForm.reason}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, reason: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="sm:col-span-2">
+                  <label htmlFor="si-title" className="block font-bold mb-1">
+                    Product Name *
+                  </label>
+                  <input
+                    id="si-title"
+                    type="text"
+                    required
+                    placeholder="e.g. Fresh Chocolate Truffle Cake"
+                    value={singleItemForm.title}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, title: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="si-category" className="block font-bold mb-1">
+                    Category *
+                  </label>
+                  <select
+                    id="si-category"
+                    value={singleItemForm.categoryId}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, categoryId: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  >
+                    <option value="">Default Category</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="si-subcategory" className="block font-bold mb-1">
+                    Custom Subcategory (Optional)
+                  </label>
+                  <input
+                    id="si-subcategory"
+                    type="text"
+                    placeholder="e.g. Artisan Cakes, Cold Beverages"
+                    value={singleItemForm.subcategory}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, subcategory: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="si-price" className="block font-bold mb-1">
+                    Selling Price (₹) *
+                  </label>
+                  <input
+                    id="si-price"
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={singleItemForm.sellingPrice}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, sellingPrice: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="si-mrp" className="block font-bold mb-1">
+                    MRP (₹)
+                  </label>
+                  <input
+                    id="si-mrp"
+                    type="number"
+                    step="0.01"
+                    value={singleItemForm.mrp}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, mrp: e.target.value }))}
+                    placeholder="Same as selling price if blank"
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="si-qty" className="block font-bold mb-1">
+                    Opening Stock Qty *
+                  </label>
+                  <input
+                    id="si-qty"
+                    type="number"
+                    step="0.001"
+                    min="0"
+                    required
+                    value={singleItemForm.openingStockQty}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, openingStockQty: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="si-unit" className="block font-bold mb-1">
+                    Unit
+                  </label>
+                  <select
+                    id="si-unit"
+                    value={singleItemForm.unitLabel}
+                    onChange={(e) =>
+                      setSingleItemForm((p) => ({
+                        ...p,
+                        unitLabel: e.target.value,
+                        sellingMode: ['KG', 'GRAM', 'LITER'].includes(e.target.value) ? 'WEIGHT' : 'UNIT',
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  >
+                    <option value="PCS">PCS (Pieces)</option>
+                    <option value="PACK">PACK</option>
+                    <option value="BOX">BOX</option>
+                    <option value="KG">KG</option>
+                    <option value="GRAM">GRAM</option>
+                    <option value="LITER">LITER</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="si-sku" className="block font-bold mb-1">
+                    SKU (Auto if blank)
+                  </label>
+                  <input
+                    id="si-sku"
+                    type="text"
+                    placeholder="e.g. CAKE-TRUFFLE-1"
+                    value={singleItemForm.sku}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, sku: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="si-barcode" className="block font-bold mb-1">
+                    Barcode (Optional)
+                  </label>
+                  <input
+                    id="si-barcode"
+                    type="text"
+                    value={singleItemForm.barcode}
+                    onChange={(e) => setSingleItemForm((p) => ({ ...p, barcode: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-line)]">
+              <button
+                type="button"
+                onClick={() => setShowSingleAddModal(false)}
+                className="px-4 py-2 rounded-xl border border-[var(--border-line)] text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-5 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
+              >
+                {busy ? 'Saving...' : singleAddMode === 'EXISTING' ? 'Add Stock' : 'Save Item & Stock'}
               </button>
             </div>
           </form>

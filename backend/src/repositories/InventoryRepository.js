@@ -737,21 +737,23 @@ class InventoryRepository {
     }
 
     if (search) {
-      where.variant = {
+      where.listingVariant = {
         OR: [
-          { sku: { contains: search, mode: 'insensitive' } },
-          { title: { contains: search, mode: 'insensitive' } },
+          { vendorSku: { contains: search, mode: 'insensitive' } },
+          { variantTitle: { contains: search, mode: 'insensitive' } },
+          { listing: { title: { contains: search, mode: 'insensitive' } } },
         ],
       };
     }
 
     if (categoryId) {
-      where.variant = {
-        ...where.variant,
+      where.listingVariant = {
+        ...where.listingVariant,
         listing: {
-          catalogProduct: {
-            categoryId,
-          },
+          OR: [
+            { categoryId },
+            { catalogProduct: { categoryId } },
+          ],
         },
       };
     }
@@ -761,21 +763,27 @@ class InventoryRepository {
       this.prisma.inventoryBalance.findMany({
         where,
         include: {
-          variant: {
+          listingVariant: {
             select: {
               id: true,
-              sku: true,
-              title: true,
+              vendorSku: true,
+              variantTitle: true,
+              quantityUnit: true,
               mrp: true,
               sellingPrice: true,
+              attributesJson: true,
               listing: {
                 select: {
                   id: true,
                   vendorId: true,
+                  title: true,
+                  category: {
+                    select: { id: true, name: true, slug: true },
+                  },
                   catalogProduct: {
                     select: {
                       id: true,
-                      title: true,
+                      canonicalTitle: true,
                       brand: true,
                       category: {
                         select: { id: true, name: true, slug: true },
@@ -807,11 +815,12 @@ class InventoryRepository {
       const transferReserved = new Prisma.Decimal(item.transferReservedQty);
       const damaged = new Prisma.Decimal(item.damagedQty);
       const availableQty = onHand.minus(reserved).minus(transferReserved).minus(damaged);
-      const safetyStock = new Prisma.Decimal(item.safetyStockQty);
+      const safetyStock = new Prisma.Decimal(item.reorderThresholdQty ?? item.safetyStockQty ?? 0);
 
       return {
         ...item,
         availableQty,
+        lowStockThreshold: item.reorderThresholdQty ?? item.safetyStockQty ?? null,
         isLowStock: availableQty.lte(safetyStock),
       };
     });
@@ -943,11 +952,11 @@ class InventoryRepository {
       this.prisma.inventoryMovement.findMany({
         where,
         include: {
-          variant: {
-            select: { id: true, sku: true, title: true },
+          listingVariant: {
+            select: { id: true, vendorSku: true, variantTitle: true },
           },
-          performedByUser: {
-            select: { id: true, fullName: true, email: true },
+          performedBy: {
+            select: { id: true, displayName: true, email: true },
           },
         },
         orderBy: { createdAt: 'desc' },

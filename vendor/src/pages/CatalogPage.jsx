@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
 import { catalogService } from '../services/api/catalogService';
+import { inventoryService } from '../services/api/inventoryService';
 import { mediaService } from '../services/api/mediaService';
 import { StatusBadge } from '../components/ui/StatusBadge';
 
@@ -54,6 +55,7 @@ export function CatalogPage() {
   const [customForm, setCustomForm] = useState({
     title: '',
     categoryId: '',
+    subcategory: '',
     description: '',
     sellingMode: 'UNIT', // UNIT | WEIGHT
     unitLabel: 'PCS',
@@ -62,6 +64,7 @@ export function CatalogPage() {
     sku: '',
     sellingPrice: '',
     mrp: '',
+    openingStockQty: '',
     barcode: '',
     imageFile: null,
   });
@@ -282,12 +285,33 @@ export function CatalogPage() {
         }
 
         const variant = await catalogService.createVariant(activeVendorId, listingId, {
-          sku: customForm.sku.trim() || `SKU-${Date.now()}`,
-          title: `${customForm.title.trim()} (${customForm.unitLabel})`,
+          vendorSku: customForm.sku.trim() || `SKU-${Date.now()}`,
+          variantTitle: `${customForm.title.trim()} (${customForm.unitLabel})`,
           sellingPrice: Number(customForm.sellingPrice),
           mrp: customForm.mrp ? Number(customForm.mrp) : Number(customForm.sellingPrice),
-          unit: customForm.unitLabel,
+          quantityUnit: customForm.unitLabel,
+          isWeighted: customForm.sellingMode === 'WEIGHT',
+          attributesJson: {
+            ...(customForm.subcategory?.trim() ? { subcategory: customForm.subcategory.trim() } : {}),
+            sellingMode: customForm.sellingMode,
+            minOrderQty: minNum,
+            stepQty: stepNum,
+          },
         });
+
+        const initialQty = Number(customForm.openingStockQty);
+        const targetBranchId =
+          activeBranchId && activeBranchId !== 'ALL' ? activeBranchId : availableBranches[0]?.id;
+        if (variant?.id && targetBranchId && Number.isFinite(initialQty) && initialQty > 0) {
+          await inventoryService
+            .adjustStock(activeVendorId, targetBranchId, {
+              listingVariantId: variant.id,
+              adjustmentType: 'MANUAL_ADJUSTMENT',
+              quantityDelta: initialQty,
+              reason: 'Initial opening stock during product creation',
+            })
+            .catch(() => null);
+        }
 
         if (variant?.id && customForm.barcode.trim()) {
           await catalogService
@@ -314,6 +338,7 @@ export function CatalogPage() {
       setCustomForm({
         title: '',
         categoryId: '',
+        subcategory: '',
         description: '',
         sellingMode: 'UNIT',
         unitLabel: 'PCS',
@@ -322,6 +347,7 @@ export function CatalogPage() {
         sku: '',
         sellingPrice: '',
         mrp: '',
+        openingStockQty: '',
         barcode: '',
         imageFile: null,
       });
@@ -888,6 +914,36 @@ export function CatalogPage() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <label htmlFor="cp-subcategory" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+                Custom Subcategory (Optional)
+              </label>
+              <input
+                id="cp-subcategory"
+                type="text"
+                value={customForm.subcategory}
+                onChange={(e) => setCustomForm((p) => ({ ...p, subcategory: e.target.value }))}
+                placeholder="e.g. Organic Grains, Bakery Bestsellers"
+                className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="cp-opening-stock" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+                Opening Stock Qty (Optional)
+              </label>
+              <input
+                id="cp-opening-stock"
+                type="number"
+                step="0.001"
+                min="0"
+                value={customForm.openingStockQty}
+                onChange={(e) => setCustomForm((p) => ({ ...p, openingStockQty: e.target.value }))}
+                placeholder="e.g. 25"
+                className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
+              />
             </div>
 
             <div>

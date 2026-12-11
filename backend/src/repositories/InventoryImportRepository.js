@@ -54,12 +54,12 @@ class InventoryImportRepository {
       const skus = rows.map((r) => r.sku?.trim()).filter(Boolean);
       const variants = await tx.listingVariant.findMany({
         where: {
-          sku: { in: skus },
+          vendorSku: { in: skus },
           listing: { vendorId },
         },
-        select: { id: true, sku: true, title: true },
+        select: { id: true, vendorSku: true, variantTitle: true },
       });
-      const variantMap = new Map(variants.map((v) => [v.sku, v]));
+      const variantMap = new Map(variants.map((v) => [v.vendorSku || v.sku, v]));
 
       // 3. Pre-fetch existing balances for this branch
       const balances = await tx.inventoryBalance.findMany({
@@ -156,7 +156,7 @@ class InventoryImportRepository {
           rowNumber: rowNum,
           sku,
           variantId: variantMap.get(sku)?.id || null,
-          variantTitle: variantMap.get(sku)?.title || null,
+          variantTitle: variantMap.get(sku)?.variantTitle || variantMap.get(sku)?.title || null,
           action,
           quantity: rawQty,
           projectedDelta: delta.toString(),
@@ -167,14 +167,18 @@ class InventoryImportRepository {
         });
 
         importRowInserts.push({
-          rowNumber: rowNum,
-          rawPayloadJson: row,
-          status: status === 'VALIDATED' ? 'PENDING' : 'FAILED',
-          errorMessage,
+          rowIndex: rowNum,
+          rawDataJson: row,
+          status: status === 'VALIDATED' ? 'PENDING' : 'ERROR',
+          matchedEntityType: variantMap.get(sku) ? 'LISTING_VARIANT' : null,
+          matchedEntityId: variantMap.get(sku)?.id || null,
+          validationErrorsJson: errorMessage ? { error: errorMessage } : null,
         });
       }
 
       const previewSummaryJson = {
+        fileName: fileName || 'import.csv',
+        fileFormat: fileFormat || 'CSV',
         totalRows: rows.length,
         validRows: validRowCount,
         invalidRows: invalidRowCount,
@@ -183,17 +187,17 @@ class InventoryImportRepository {
         previewRows: previewRows.slice(0, 100), // First 100 rows in preview summary
       };
 
-      // 5. Create import_jobs record with status PREVIEW_READY
+      // 5. Create import_jobs record with status VALIDATED (satisfied by chk_ij_status)
       const importJob = await tx.importJob.create({
         data: {
           vendorId,
-          jobType: 'INVENTORY_IMPORT',
-          fileUrl: fileName, // stored identifier or URL
+          branchId,
+          jobType: 'INVENTORY_BALANCES',
           totalRows: rows.length,
           processedRows: 0,
           successfulRows: 0,
           failedRows: invalidRowCount,
-          status: 'PREVIEW_READY',
+          status: 'VALIDATED',
           previewSummaryJson,
           createdByUserId: userId,
           rows: {
@@ -205,6 +209,9 @@ class InventoryImportRepository {
       return {
         importJobId: importJob.id,
         status: importJob.status,
+        validCount: validRowCount,
+        invalidCount: invalidRowCount,
+        rows: previewSummaryJson.previewRows,
         preview: previewSummaryJson,
       };
     });
@@ -228,7 +235,7 @@ class InventoryImportRepository {
       });
 
       if (!job) throw new Error('Import job not found');
-      if (job.status !== 'PREVIEW_READY') {
+      if (!['VALIDATED', 'PREVIEW_READY'].includes(job.status)) {
         throw new Error(`Import job cannot be confirmed from status '${job.status}'`);
       }
 
@@ -254,7 +261,8 @@ class InventoryImportRepository {
         }
 
         try {
-          const payload = row.rawPayloadJson;
+          const payload = row.rawDataJson || row.rawPayloadJson || {};
+          const rowNum = row.rowIndex ?? row.rowNumber;
           const sku = payload.sku?.trim();
           const action = payload.action?.trim()?.toUpperCase() || 'SET_BALANCE';
           const reason = payload.reason || `Import job ${job.id}`;
@@ -262,7 +270,7 @@ class InventoryImportRepository {
 
           // Find variant
           const variant = await tx.listingVariant.findFirst({
-            where: { sku, listing: { vendorId } },
+            where: { vendorSku: sku, listing: { vendorId } },
           });
 
           if (!variant) throw new Error(`SKU ${sku} not found`);
@@ -328,22 +336,22 @@ class InventoryImportRepository {
               balanceAfterDamaged: updatedBal.damagedQty,
               referenceDocumentType: 'IMPORT_JOB',
               referenceDocumentId: job.id,
-              reason: `${reason} (Row ${row.rowNumber})`,
+              reason: `${reason} (Row ${rowNum})`,
               performedByUserId: confirmedByUserId,
-              idempotencyKey: `IMPORT-${job.id}-${row.rowNumber}`,
+              idempotencyKey: `IMPORT-${job.id}-${rowNum}`,
             },
           });
 
           await tx.importRow.update({
             where: { id: row.id },
-            data: { status: 'PROCESSED' },
+            data: { status: 'MATCHED_CANONICAL' },
           });
 
           successfulRows++;
         } catch (err) {
           await tx.importRow.update({
             where: { id: row.id },
-            data: { status: 'FAILED', errorMessage: err.message },
+            data: { status: 'ERROR', validationErrorsJson: { error: err.message } },
           });
           failedRows++;
         }
@@ -353,7 +361,7 @@ class InventoryImportRepository {
       const finalJob = await tx.importJob.update({
         where: { id: importJobId },
         data: {
-          status: failedRows === 0 ? 'COMPLETED' : 'PARTIALLY_COMPLETED',
+          status: failedRows === 0 ? 'COMPLETED' : 'PARTIALLY_FAILED',
           processedRows: successfulRows + failedRows,
           successfulRows,
           failedRows,
@@ -378,7 +386,7 @@ class InventoryImportRepository {
     return this.prisma.importJob.findFirst({
       where: { id: importJobId, vendorId },
       include: {
-        createdByUser: { select: { id: true, fullName: true, email: true } },
+        createdBy: { select: { id: true, displayName: true, email: true } },
       },
     });
   }
@@ -387,7 +395,7 @@ class InventoryImportRepository {
    * List import jobs for a vendor/branch.
    */
   async listImportJobs({ vendorId, limit = 20, offset = 0 }) {
-    const where = { vendorId, jobType: 'INVENTORY_IMPORT' };
+    const where = { vendorId, jobType: { in: ['INVENTORY_BALANCES', 'INVENTORY_IMPORT'] } };
     const [total, jobs] = await Promise.all([
       this.prisma.importJob.count({ where }),
       this.prisma.importJob.findMany({

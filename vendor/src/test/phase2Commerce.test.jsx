@@ -181,4 +181,63 @@ describe('Phase 2 Retail Commerce UI', () => {
     });
     expect(screen.getByText(/Effective Commission Rate: Not configured/i)).toBeInTheDocument();
   });
+
+  it('InventoryPage lets vendor add 1 single product with custom subcategory & stock, and shows CSV format guide', async () => {
+    vi.spyOn(inventoryService, 'getBranchInventory').mockResolvedValue([]);
+    vi.spyOn(catalogService, 'getCategories').mockResolvedValue([{ id: 'cat-1', name: 'Bakery' }]);
+    const draftSpy = vi.spyOn(catalogService, 'saveDraft').mockResolvedValue({ id: 'lst-new' });
+    const assocSpy = vi.spyOn(catalogService, 'associateBranches').mockResolvedValue({});
+    const varSpy = vi.spyOn(catalogService, 'createVariant').mockResolvedValue({ id: 'var-new' });
+    const stockSpy = vi.spyOn(inventoryService, 'adjustStock').mockResolvedValue({ success: true });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <InventoryPage />
+      </QueryClientProvider>
+    );
+
+    // CSV format guide visible on CSV Import tab
+    fireEvent.click(screen.getByRole('button', { name: /CSV Import/i }));
+    expect(screen.getByText(/Required CSV Column Format/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Download Sample CSV Format/i })).toBeInTheDocument();
+
+    // Add single product 1-by-1 with custom subcategory directly from Inventory
+    fireEvent.click(screen.getByRole('button', { name: /Add Single Item/i }));
+    await waitFor(() => expect(screen.getByLabelText(/Product Name \*/i)).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/Product Name \*/i), {
+      target: { value: 'Truffle Cake 500g' },
+    });
+    fireEvent.change(screen.getByLabelText(/Custom Subcategory/i), {
+      target: { value: 'Artisan Cakes' },
+    });
+    fireEvent.change(screen.getByLabelText(/Selling Price/i), {
+      target: { value: '450' },
+    });
+    fireEvent.change(screen.getByLabelText(/Opening Stock Qty/i), {
+      target: { value: '6' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save Item & Stock/i }));
+
+    await waitFor(() => {
+      expect(draftSpy).toHaveBeenCalledTimes(1);
+      expect(assocSpy).toHaveBeenCalledTimes(1);
+      expect(varSpy).toHaveBeenCalledWith(
+        'v-1',
+        'lst-new',
+        expect.objectContaining({
+          attributesJson: expect.objectContaining({ subcategory: 'Artisan Cakes' }),
+        })
+      );
+      expect(stockSpy).toHaveBeenCalledWith(
+        'v-1',
+        'b-1',
+        expect.objectContaining({
+          listingVariantId: 'var-new',
+          quantityDelta: 6,
+        })
+      );
+    });
+  });
 });

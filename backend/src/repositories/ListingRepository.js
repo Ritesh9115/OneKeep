@@ -377,21 +377,44 @@ class ListingRepository {
 
   async createListingVariant(listingId, {
     catalogVariantId = null,
-    vendorSku,
+    vendorSku = null,
+    sku = null,
     variantTitle = null,
     variantName = null,
+    title = null,
     currency = 'INR',
     mrp,
     sellingPrice,
     costPrice = null,
-    quantityUnit = 'PCS',
+    quantityUnit = null,
+    unit = null,
     isWeighted = false,
     attributesJson = {},
     isActive = true,
   }, actorVendorId = null) {
     await this._assertListingOwnership(listingId, actorVendorId);
-    const resolvedTitle = variantTitle || variantName;
-    if (!listingId || !vendorSku || !resolvedTitle || mrp == null || sellingPrice == null) {
+    const resolvedSku = (vendorSku || sku || '').trim();
+    const resolvedTitle = (variantTitle || variantName || title || '').trim();
+    const rawUnit = String(quantityUnit || unit || 'UNIT').trim().toUpperCase();
+    const unitAliases = {
+      PCS: 'PIECE',
+      PC: 'PIECE',
+      PIECES: 'PIECE',
+      LITER: 'LITRE',
+      LITERS: 'LITRE',
+      LITRES: 'LITRE',
+      L: 'LITRE',
+      GRAMS: 'GRAM',
+      G: 'GRAM',
+      KGS: 'KG',
+      BOX: 'PACK',
+      BOXES: 'PACK',
+      UNITS: 'UNIT',
+    };
+    const allowedUnits = new Set(['UNIT', 'KG', 'GRAM', 'LITRE', 'ML', 'PIECE', 'PACK', 'HOUR', 'DAY']);
+    const mappedUnit = unitAliases[rawUnit] || rawUnit;
+    const resolvedUnit = allowedUnits.has(mappedUnit) ? mappedUnit : 'UNIT';
+    if (!listingId || !resolvedSku || !resolvedTitle || mrp == null || sellingPrice == null) {
       throw new AppError('listingId, vendorSku, variantTitle (or variantName), mrp, and sellingPrice are required', 400, ErrorCodes.BAD_REQUEST);
     }
 
@@ -409,13 +432,13 @@ class ListingRepository {
       data: {
         listingId,
         catalogVariantId,
-        vendorSku,
+        vendorSku: resolvedSku,
         variantTitle: resolvedTitle,
         currency,
         mrp: numMrp,
         sellingPrice: numSelling,
         costPrice: costPrice != null ? Number(costPrice) : null,
-        quantityUnit,
+        quantityUnit: resolvedUnit,
         isWeighted,
         attributesJson,
         isActive,

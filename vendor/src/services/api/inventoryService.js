@@ -10,7 +10,8 @@ export const inventoryService = {
       signal,
       headers: { 'x-vendor-id': vendorId, 'x-branch-id': branchId },
     });
-    return res?.data || [];
+    if (Array.isArray(res?.data?.items)) return res.data.items;
+    return Array.isArray(res?.data) ? res.data : [];
   },
 
   async getVariantStock(vendorId, variantId, { signal } = {}) {
@@ -29,7 +30,8 @@ export const inventoryService = {
       signal,
       headers: { 'x-vendor-id': vendorId, 'x-branch-id': branchId },
     });
-    return res?.data || [];
+    if (Array.isArray(res?.data?.movements)) return res.data.movements;
+    return Array.isArray(res?.data) ? res.data : [];
   },
 
   async adjustStock(vendorId, branchId, payload) {

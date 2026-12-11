@@ -54,22 +54,24 @@ function createPart5MockPrisma() {
       findFirst: async ({ where }) => {
         for (const v of state.variants.values()) {
           let match = true;
+          const targetSku = where.vendorSku || where.sku;
           if (where.id && v.id !== where.id) match = false;
-          if (where.sku && v.sku !== where.sku) match = false;
+          if (targetSku && (v.vendorSku || v.sku) !== targetSku) match = false;
           if (where.listing && where.listing.vendorId) {
             if (v.vendorId !== where.listing.vendorId) match = false;
           }
-          if (match) return { ...v };
+          if (match) return { ...v, vendorSku: v.vendorSku || v.sku, variantTitle: v.variantTitle || v.title };
         }
         return null;
       },
       findMany: async ({ where }) => {
         const results = [];
+        const skuFilter = where.vendorSku || where.sku;
         for (const v of state.variants.values()) {
           let match = true;
-          if (where.sku && where.sku.in && !where.sku.in.includes(v.sku)) match = false;
+          if (skuFilter && skuFilter.in && !skuFilter.in.includes(v.vendorSku || v.sku)) match = false;
           if (where.listing && where.listing.vendorId && v.vendorId !== where.listing.vendorId) match = false;
-          if (match) results.push({ ...v });
+          if (match) results.push({ ...v, vendorSku: v.vendorSku || v.sku, variantTitle: v.variantTitle || v.title });
         }
         return results;
       },
@@ -340,8 +342,8 @@ function createPart5MockPrisma() {
         const record = {
           id,
           vendorId: data.vendorId,
+          branchId: data.branchId || null,
           jobType: data.jobType,
-          fileUrl: data.fileUrl,
           totalRows: data.totalRows,
           processedRows: data.processedRows,
           successfulRows: data.successfulRows,
@@ -360,10 +362,10 @@ function createPart5MockPrisma() {
             state.importRows.set(rowId, {
               id: rowId,
               importJobId: id,
-              rowNumber: r.rowNumber,
-              rawPayloadJson: r.rawPayloadJson,
+              rowIndex: r.rowIndex,
+              rawDataJson: r.rawDataJson,
               status: r.status,
-              errorMessage: r.errorMessage,
+              validationErrorsJson: r.validationErrorsJson,
             });
           }
         }
@@ -1350,7 +1352,7 @@ describe('ONE KEEP — Part 5: Inventory, Stock Reservations, Transfers & POS', 
         userId: user1,
       });
 
-      assert.strictEqual(previewRes.status, 'PREVIEW_READY');
+      assert.strictEqual(previewRes.status, 'VALIDATED');
       assert.strictEqual(previewRes.preview.totalRows, 2);
       assert.strictEqual(previewRes.preview.canConfirm, true);
 
