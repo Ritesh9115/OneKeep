@@ -6,14 +6,17 @@ import { UniversalSearchBar } from '../features/discovery/components/UniversalSe
 import { SearchPage } from '../features/search/SearchPage';
 import { LanguageProvider } from '../context/LanguageContext';
 import { searchService } from '../services/api/searchService';
+import { userService } from '../services/api/userService';
 
+const mockOpenProfile = vi.fn();
 vi.mock('../context/ProfileModalContext', () => ({
-  useProfileModal: () => ({ openProfile: vi.fn() }),
+  useProfileModal: () => ({ openProfile: mockOpenProfile }),
 }));
 
 vi.mock('../services/api/userService', () => ({
   userService: {
     listPublicVendors: vi.fn().mockResolvedValue({ vendors: [] }),
+    searchPublicUsers: vi.fn().mockResolvedValue({ users: [] }),
   },
 }));
 
@@ -141,6 +144,48 @@ describe('WYNKIE — Universal Search Bar', () => {
       expect(screen.getByText(/More Available Nearby/i)).toBeInTheDocument();
       expect(screen.getByText('Royal Aged Basmati Rice (5 kg)')).toBeInTheDocument();
       expect(screen.getByText('Belgian Chocolate Truffle Cake')).toBeInTheDocument();
+    });
+  });
+
+  it('finds matching vendors & public user profiles and opens their profiles, plus re-runs AI Mode search', async () => {
+    userService.listPublicVendors.mockResolvedValue({
+      vendors: [{ id: 'vnd-glory', tradeName: 'Glory shop', businessType: 'RETAIL', city: 'Jalandhar' }],
+      total: 1,
+    });
+    userService.searchPublicUsers.mockResolvedValue({
+      users: [{ id: 'usr-ananya', displayName: 'Ananya Sharma', username: 'ananya_sharma', postsCount: 2, followersCount: 5 }],
+      total: 1,
+    });
+    searchService.search.mockResolvedValue({
+      query: 'glory',
+      results: [],
+      parsedIntent: { normalizedKeywords: 'glory', maxPrice: 500 },
+      total: 0,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/search?q=glory']}>
+        <LanguageProvider>
+          <SearchPage />
+        </LanguageProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Glory shop')).toBeInTheDocument();
+      expect(screen.getByText('Ananya Sharma')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Glory shop'));
+    expect(mockOpenProfile).toHaveBeenCalledWith('vnd-glory', 'VENDOR');
+
+    fireEvent.click(screen.getByText('Ananya Sharma'));
+    expect(mockOpenProfile).toHaveBeenCalledWith('usr-ananya', 'USER');
+
+    fireEvent.click(screen.getByRole('button', { name: /AI Mode/i }));
+    await waitFor(() => {
+      expect(searchService.search).toHaveBeenCalledWith(expect.objectContaining({ useGenerative: true }));
+      expect(screen.getByText(/AI Mode understood:/i)).toBeInTheDocument();
     });
   });
 });

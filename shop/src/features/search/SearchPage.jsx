@@ -65,6 +65,8 @@ export const SearchPage = () => {
   // Results
   const [results, setResults] = useState(savedContext?.results || []);
   const [matchedShops, setMatchedShops] = useState(savedContext?.matchedShops || []);
+  const [matchedUsers, setMatchedUsers] = useState(savedContext?.matchedUsers || []);
+  const [parsedIntent, setParsedIntent] = useState(savedContext?.parsedIntent || null);
   const [relatedSuggestions, setRelatedSuggestions] = useState([]);
   const [otherSuggestions, setOtherSuggestions] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -97,18 +99,30 @@ export const SearchPage = () => {
           })
           .catch(() => ({ vendors: [] }));
 
+        const userPromise =
+          typeof userService.searchPublicUsers === 'function'
+            ? userService
+                .searchPublicUsers({
+                  search: trimmed || undefined,
+                  limit: 15,
+                })
+                .catch(() => ({ users: [] }))
+            : Promise.resolve({ users: [] });
+
         if (!trimmed && !hasCat) {
           setHasSearched(false);
           setResults([]);
-          const vRes = await vendorPromise;
+          setParsedIntent(null);
+          const [vRes, uRes] = await Promise.all([vendorPromise, userPromise]);
           setMatchedShops(vRes?.vendors || []);
+          setMatchedUsers(uRes?.users || []);
           setSearchError(null);
           return;
         }
 
         setHasSearched(true);
         const fullQuery = trimmed || (hasCat ? cat : '');
-        const [data, vRes] = await Promise.all([
+        const [data, vRes, uRes] = await Promise.all([
           searchService.search({
             q: fullQuery,
             category: hasCat ? cat : undefined,
@@ -122,16 +136,20 @@ export const SearchPage = () => {
             limit: 40,
           }),
           vendorPromise,
+          userPromise,
         ]);
 
         const nextResults = data.results || [];
         const nextShops = vRes?.vendors || [];
+        const nextUsers = uRes?.users || [];
         setResults(nextResults);
         setMatchedShops(nextShops);
+        setMatchedUsers(nextUsers);
+        setParsedIntent(data.parsedIntent || null);
         setProviderDegraded(Boolean(data.providerDegraded));
         setSearchError(null);
 
-        if (nextResults.length === 0 && nextShops.length === 0) {
+        if (nextResults.length === 0 && nextShops.length === 0 && nextUsers.length === 0) {
           const [catRes, allRes] = await Promise.all([
             hasCat
               ? searchService.search({ q: '', category: cat, limit: 8 }).catch(() => ({ results: [] }))
@@ -185,8 +203,10 @@ export const SearchPage = () => {
       inStockOnly,
       results,
       matchedShops,
+      matchedUsers,
+      parsedIntent,
     });
-  }, [query, selectedCategory, activeTab, useGenerative, sortBy, minPrice, maxPrice, minRating, inStockOnly, results, matchedShops]);
+  }, [query, selectedCategory, activeTab, useGenerative, sortBy, minPrice, maxPrice, minRating, inStockOnly, results, matchedShops, matchedUsers, parsedIntent]);
 
   useEffect(() => {
     executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly, minRating);
@@ -262,7 +282,13 @@ export const SearchPage = () => {
               {/* AI Natural Language Toggle with Rotating Active Border Ring (Phase 5.1) */}
               <button
                 type="button"
-                onClick={() => setUseGenerative((prev) => !prev)}
+                onClick={() => {
+                  const nextGen = !useGenerative;
+                  setUseGenerative(nextGen);
+                  if (query.trim() || selectedCategory !== 'all') {
+                    executeSearch(query, selectedCategory, nextGen, sortBy, minPrice, maxPrice, inStockOnly, minRating);
+                  }
+                }}
                 className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl text-xs font-bold transition-all relative ${
                   useGenerative
                     ? 'ai-active-ring text-[var(--brand-primary)] shadow-md'
@@ -321,7 +347,7 @@ export const SearchPage = () => {
 
         {/* View Tabs & Advanced Filters Row */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-2 bg-[var(--bg-secondary)] p-1 rounded-2xl border border-[var(--border-line)] text-xs font-semibold">
+          <div className="flex items-center flex-wrap gap-1.5 bg-[var(--bg-secondary)] p-1 rounded-2xl border border-[var(--border-line)] text-xs font-semibold">
             <button
               onClick={() => setActiveTab('ALL')}
               className={`px-3.5 py-1.5 rounded-xl transition-all ${
@@ -330,7 +356,7 @@ export const SearchPage = () => {
                   : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
               }`}
             >
-              All Results ({filteredProducts.length + matchedShops.length})
+              All Results ({filteredProducts.length + matchedShops.length + matchedUsers.length})
             </button>
             <button
               onClick={() => setActiveTab('PRODUCTS')}
@@ -351,6 +377,16 @@ export const SearchPage = () => {
               }`}
             >
               Shops ({matchedShops.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('PEOPLE')}
+              className={`px-3.5 py-1.5 rounded-xl transition-all ${
+                activeTab === 'PEOPLE'
+                  ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              }`}
+            >
+              Profiles ({matchedUsers.length})
             </button>
           </div>
 
@@ -490,6 +526,34 @@ export const SearchPage = () => {
           </div>
         )}
 
+        {/* AI Mode Parsed Intent Bar */}
+        {useGenerative && parsedIntent && !isSearching && !searchError && hasSearched && (
+          <div className="px-4 py-2.5 rounded-2xl bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/25 text-xs flex flex-wrap items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+            <span className="font-bold text-[var(--brand-primary)]">AI Mode understood:</span>
+            {parsedIntent.normalizedKeywords && (
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-line)] font-semibold">
+                Keywords: {parsedIntent.normalizedKeywords}
+              </span>
+            )}
+            {parsedIntent.detectedCategory && (
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-line)]">
+                Category: {parsedIntent.detectedCategory}
+              </span>
+            )}
+            {parsedIntent.maxPrice != null && (
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-line)]">
+                Max ₹{parsedIntent.maxPrice}
+              </span>
+            )}
+            {parsedIntent.minPrice != null && (
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-line)]">
+                Min ₹{parsedIntent.minPrice}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Content Region */}
         {isSearching ? (
           <div className="py-16 flex justify-center">
@@ -509,7 +573,12 @@ export const SearchPage = () => {
               Retry Search
             </button>
           </div>
-        ) : displayedProducts.length === 0 && matchedShops.length === 0 ? (
+        ) : (
+            (activeTab === 'ALL' && displayedProducts.length === 0 && matchedShops.length === 0 && matchedUsers.length === 0) ||
+            (activeTab === 'PRODUCTS' && displayedProducts.length === 0) ||
+            (activeTab === 'SHOPS' && matchedShops.length === 0) ||
+            (activeTab === 'PEOPLE' && matchedUsers.length === 0)
+          ) ? (
           <div className="space-y-8">
             <div className="p-8 sm:p-10 text-center bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl space-y-3">
               <ShoppingBag className="w-10 h-10 text-[var(--brand-primary)] mx-auto opacity-75" />
@@ -621,6 +690,50 @@ export const SearchPage = () => {
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+
+            {/* Matched Public User Profiles Section */}
+            {(activeTab === 'ALL' || activeTab === 'PEOPLE') && matchedUsers.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="font-display font-bold text-sm text-[var(--text-main)] flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
+                  <span>Public Profiles ({matchedUsers.length})</span>
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {matchedUsers.map((person) => (
+                    <div
+                      key={person.id}
+                      onClick={() => openProfile(person.id, 'USER')}
+                      className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:border-[var(--brand-primary)] transition-all cursor-pointer flex items-center gap-3.5 group shadow-sm"
+                    >
+                      <div className="w-12 h-12 rounded-full overflow-hidden border border-[var(--border-line)] bg-[var(--bg-secondary)] shrink-0 flex items-center justify-center font-bold text-sm text-[var(--brand-primary)]">
+                        {person.avatarUrl ? (
+                          <SafeImage
+                            src={person.avatarUrl}
+                            alt={person.displayName}
+                            placeholderType="user"
+                            className="w-full h-full object-cover"
+                            targetWidth={128}
+                          />
+                        ) : (
+                          <span>{(person.displayName || 'W').charAt(0).toUpperCase()}</span>
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h4 className="font-bold text-xs sm:text-sm text-[var(--text-main)] truncate group-hover:text-[var(--brand-primary)] transition-colors">
+                          {person.displayName}
+                        </h4>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">
+                          @{person.username}{person.location ? ` • ${person.location}` : ''}
+                        </p>
+                        <p className="text-[10px] text-[var(--text-muted)] pt-0.5">
+                          {person.postsCount || 0} posts • {person.followersCount || 0} followers
+                        </p>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

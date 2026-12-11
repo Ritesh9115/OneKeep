@@ -80,6 +80,24 @@ export const userService = {
   },
 
   /**
+   * Search public community profiles by name or username handle
+   */
+  async searchPublicUsers(params = {}, signal) {
+    const res = await apiRequest('/users/public', {
+      method: 'GET',
+      params: {
+        search: params.search,
+        limit: params.limit ?? 15,
+        offset: params.offset ?? 0,
+      },
+      signal,
+    });
+    const users = Array.isArray(res?.data) ? res.data : (res?.data?.users || []);
+    const total = res?.meta?.total ?? res?.data?.total ?? users.length;
+    return { users, total };
+  },
+
+  /**
    * Get public profile for a user by UUID or canonical username
    */
   async getUserPublicProfile(userIdOrUsername, signal) {
@@ -111,15 +129,15 @@ export const userService = {
         search: params.search,
         category: params.category,
         minRating: params.minRating,
+        demo: params.demo,
         limit: params.limit ?? 20,
         offset: params.offset ?? 0,
       },
       signal,
     });
-    return {
-      vendors: res.data?.vendors || [],
-      total: res.data?.total ?? 0,
-    };
+    const vendors = Array.isArray(res?.data) ? res.data : (res?.data?.vendors || []);
+    const total = res?.meta?.total ?? res?.data?.total ?? vendors.length;
+    return { vendors, total };
   },
 
   /**

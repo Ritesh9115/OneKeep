@@ -262,15 +262,16 @@ class QueryUnderstandingService {
    * @param {string} rawQuery 
    * @returns {Promise<z.infer<typeof QueryUnderstandingSchema>>}
    */
-  async parseWithGemini(rawQuery) {
+  async parseWithGemini(rawQuery, { forceGenerative = false } = {}) {
     const deterministicBaseline = this.parseDeterministic(rawQuery);
 
-    if (!this.geminiApiKey || !this.enableGenerativeParsing) {
+    if (!this.geminiApiKey || (!this.enableGenerativeParsing && !forceGenerative)) {
       return deterministicBaseline;
     }
 
     // Short queries with exact identifiers don't need expensive LLM calls
-    if (deterministicBaseline.isIdentifierQuery || rawQuery.trim().split(/\s+/).length <= 2) {
+    const tokenCount = rawQuery.trim().split(/\s+/).filter(Boolean).length;
+    if (deterministicBaseline.isIdentifierQuery || (!forceGenerative && tokenCount <= 2) || tokenCount < 1) {
       return deterministicBaseline;
     }
 
@@ -394,7 +395,7 @@ User Query: "${rawQuery.replace(/"/g, '\\"')}"`;
    */
   async parseQuery(rawQuery, { useGenerative = false } = {}) {
     if (useGenerative || this.enableGenerativeParsing) {
-      return this.parseWithGemini(rawQuery);
+      return this.parseWithGemini(rawQuery, { forceGenerative: Boolean(useGenerative) });
     }
     return this.parseDeterministic(rawQuery);
   }

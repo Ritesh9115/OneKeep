@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Star,
   Check,
+  Store,
 } from 'lucide-react';
 import { StoriesBar } from './components/StoriesBar';
 import { UniversalSearchBar } from './components/UniversalSearchBar';
@@ -23,15 +24,19 @@ import { ProductDetailModal } from './components/ProductDetailModal';
 import { VendorDetailModal } from './components/VendorDetailModal';
 import { searchService } from '../../services/api/searchService';
 import { socialService } from '../../services/api/socialService';
+import { userService } from '../../services/api/userService';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useProfileModal } from '../../context/ProfileModalContext';
 import { useSafeQuery } from '../../lib/queryClient';
 import { WynkieLoader } from '../../components/ui';
+import { SafeImage } from '../../components/ui/ProductPlaceholder';
 
 export const DiscoveryPage = () => {
   const { cart, openCart } = useCart();
   const { user } = useAuth();
+  const { openProfile } = useProfileModal();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Search state
@@ -59,6 +64,9 @@ export const DiscoveryPage = () => {
 
   // Search Results state
   const [searchResults, setSearchResults] = useState([]);
+  const [matchedShops, setMatchedShops] = useState([]);
+  const [matchedUsers, setMatchedUsers] = useState([]);
+  const [parsedIntent, setParsedIntent] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
   const [hasSearched, setHasSearched] = useState(Boolean(queryParam));
@@ -140,6 +148,9 @@ export const DiscoveryPage = () => {
       if (!searchTerm && !hasCategory) {
         setHasSearched(false);
         setSearchResults([]);
+        setMatchedShops([]);
+        setMatchedUsers([]);
+        setParsedIntent(null);
         setSearchError(null);
         return;
       }
@@ -150,23 +161,41 @@ export const DiscoveryPage = () => {
 
       try {
         const fullQuery = searchTerm || (hasCategory ? category : '');
-        const res = await searchService.search({
-          q: fullQuery,
-          category: hasCategory ? category : undefined,
-          useGenerative: genMode,
-          radiusKm: radius,
-          minPrice: minPrice ? parseFloat(minPrice) : undefined,
-          maxPrice: maxPrice ? parseFloat(maxPrice) : undefined,
-          minRating: minRating > 0 ? minRating : undefined,
-          sortBy,
-          inStockOnly,
-          limit: 30,
-        });
+        const [res, vRes, uRes] = await Promise.all([
+          searchService.search({
+            q: fullQuery,
+            category: hasCategory ? category : undefined,
+            useHybrid: true,
+            useGenerative: genMode,
+            radiusKm: radius,
+            minPrice: minPrice ? parseFloat(minPrice) : undefined,
+            maxPrice: maxPrice ? parseFloat(maxPrice) : undefined,
+            minRating: minRating > 0 ? minRating : undefined,
+            sortBy,
+            inStockOnly,
+            limit: 30,
+          }),
+          userService
+            .listPublicVendors({
+              search: searchTerm || undefined,
+              category: hasCategory ? category : undefined,
+              limit: 8,
+            })
+            .catch(() => ({ vendors: [] })),
+          typeof userService.searchPublicUsers === 'function' && searchTerm
+            ? userService.searchPublicUsers({ search: searchTerm, limit: 8 }).catch(() => ({ users: [] }))
+            : Promise.resolve({ users: [] }),
+        ]);
         setSearchResults(res.results || []);
+        setMatchedShops(vRes?.vendors || []);
+        setMatchedUsers(uRes?.users || []);
+        setParsedIntent(res.parsedIntent || null);
         setSearchError(null);
       } catch (err) {
         setSearchError(err.message || 'Unable to load nearby products. Please check your connection and retry.');
         setSearchResults([]);
+        setMatchedShops([]);
+        setMatchedUsers([]);
       } finally {
         setIsSearching(false);
       }
@@ -361,7 +390,13 @@ export const DiscoveryPage = () => {
                 query={query}
                 onQueryChange={setQuery}
                 useGenerative={useGenerative}
-                onToggleGenerative={() => setUseGenerative((prev) => !prev)}
+                onToggleGenerative={() => {
+                  const nextGen = !useGenerative;
+                  setUseGenerative(nextGen);
+                  if (query.trim() || selectedCategory !== 'all') {
+                    performSearch(query, selectedCategory, nextGen, radiusKm);
+                  }
+                }}
                 selectedCategory={selectedCategory}
                 onSelectCategory={handleSelectCategory}
                 onSearchSubmit={handleSearchSubmit}
@@ -542,26 +577,110 @@ export const DiscoveryPage = () => {
                       Retry Search
                     </button>
                   </div>
-                ) : processedResults.length === 0 ? (
+                ) : processedResults.length === 0 && matchedShops.length === 0 && matchedUsers.length === 0 ? (
                   <div className="p-10 text-center bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl space-y-2">
                     <ShoppingBag className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-50" />
                     <h4 className="font-semibold text-sm text-[var(--text-main)]">
-                      No nearby products found
+                      No nearby products, stores, or profiles found
                     </h4>
                     <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
                       Try adjusting your keywords, toggling off filters, or using AI search to match natural conversational phrases.
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-4">
-                    {processedResults.map((item) => (
-                      <ListingCard
-                        key={item.id}
-                        item={item}
-                        onOpenDetail={(product) => setSelectedProduct(product)}
-                        onOpenVendor={(vId) => handleOpenVendorModal(vId, item.vendor?.tradeName)}
-                      />
-                    ))}
+                  <div className="space-y-5">
+                    {useGenerative && parsedIntent && (
+                      <div className="px-3.5 py-2 rounded-xl bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/25 text-xs flex flex-wrap items-center gap-2">
+                        <Sparkles className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" />
+                        <span className="font-bold text-[var(--brand-primary)]">AI Understood:</span>
+                        <span>{parsedIntent.normalizedKeywords}</span>
+                        {parsedIntent.maxPrice != null && <span className="font-semibold">• Max ₹{parsedIntent.maxPrice}</span>}
+                        {parsedIntent.detectedCategory && <span>• {parsedIntent.detectedCategory}</span>}
+                      </div>
+                    )}
+
+                    {matchedShops.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold text-[var(--text-main)] flex items-center gap-1.5">
+                          <Store className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                          <span>Matching Stores ({matchedShops.length})</span>
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {matchedShops.map((shop) => (
+                            <div
+                              key={shop.id}
+                              onClick={() => openProfile(shop.id || shop.slug, 'VENDOR')}
+                              className="p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:border-[var(--brand-primary)] cursor-pointer flex items-center gap-3 transition-colors"
+                            >
+                              <div className="w-10 h-10 rounded-xl overflow-hidden bg-[var(--bg-secondary)] shrink-0">
+                                <SafeImage
+                                  src={shop.logoUrl || shop.avatar || shop.bannerUrl || null}
+                                  alt={shop.tradeName || 'Store'}
+                                  placeholderType="store"
+                                  className="w-full h-full object-cover"
+                                  targetWidth={96}
+                                />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold truncate">{shop.tradeName || shop.name}</p>
+                                <p className="text-[11px] text-[var(--text-muted)] truncate">
+                                  {shop.businessType}{shop.city ? ` • ${shop.city}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {matchedUsers.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold text-[var(--text-main)] flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
+                          <span>Public Profiles ({matchedUsers.length})</span>
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {matchedUsers.map((person) => (
+                            <div
+                              key={person.id}
+                              onClick={() => openProfile(person.id, 'USER')}
+                              className="p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] hover:border-[var(--brand-primary)] cursor-pointer flex items-center gap-3 transition-colors"
+                            >
+                              <div className="w-10 h-10 rounded-full overflow-hidden bg-[var(--bg-secondary)] shrink-0 flex items-center justify-center font-bold text-xs text-[var(--brand-primary)]">
+                                {person.avatarUrl ? (
+                                  <SafeImage
+                                    src={person.avatarUrl}
+                                    alt={person.displayName}
+                                    placeholderType="user"
+                                    className="w-full h-full object-cover"
+                                    targetWidth={96}
+                                  />
+                                ) : (
+                                  <span>{(person.displayName || 'W').charAt(0).toUpperCase()}</span>
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold truncate">{person.displayName}</p>
+                                <p className="text-[11px] text-[var(--text-muted)] truncate">@{person.username}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {processedResults.length > 0 && (
+                      <div className="grid grid-cols-2 gap-4">
+                        {processedResults.map((item) => (
+                          <ListingCard
+                            key={item.id}
+                            item={item}
+                            onOpenDetail={(product) => setSelectedProduct(product)}
+                            onOpenVendor={(vId) => openProfile(vId || item.vendor?.id, 'VENDOR')}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

@@ -98,6 +98,7 @@ class VendorRepository {
         { legalName: { contains: trimmedSearch, mode: 'insensitive' } },
         { slug: { contains: trimmedSearch, mode: 'insensitive' } },
         { businessType: { contains: trimmedSearch, mode: 'insensitive' } },
+        { branches: { some: { isActive: true, city: { contains: trimmedSearch, mode: 'insensitive' } } } },
       ];
     }
 

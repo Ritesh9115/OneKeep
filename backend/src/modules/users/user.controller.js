@@ -11,6 +11,7 @@ class UserController {
    */
   constructor(userService = null) {
     this.service = userService || new UserService();
+    this.searchPublicProfiles = this.searchPublicProfiles.bind(this);
     this.getPublicProfile = this.getPublicProfile.bind(this);
     this.getPrivateProfile = this.getPrivateProfile.bind(this);
     this.updateProfile = this.updateProfile.bind(this);
@@ -27,6 +28,25 @@ class UserController {
     this.listBlocks = this.listBlocks.bind(this);
     this.blockTarget = this.blockTarget.bind(this);
     this.unblockTarget = this.unblockTarget.bind(this);
+  }
+
+  async searchPublicProfiles(req, res, next) {
+    try {
+      const currentUserId = req.user?.id || req.auth?.userId || null;
+      const result = await this.service.searchPublicProfiles({
+        search: req.query.search || req.query.q || '',
+        currentUserId,
+        limit: req.query.limit,
+        offset: req.query.offset,
+      });
+      return res.status(200).json({
+        status: 'success',
+        data: result.users,
+        meta: { total: result.total },
+      });
+    } catch (err) {
+      return next(err);
+    }
   }
 
   async getPublicProfile(req, res, next) {

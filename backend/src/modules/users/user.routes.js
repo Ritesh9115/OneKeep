@@ -41,7 +41,8 @@ router.get('/me/blocks', authenticate, requireActiveUser, controller.listBlocks)
 router.post('/me/blocks', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.blockTarget);
 router.delete('/me/blocks/:targetId', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.unblockTarget);
 
-// 6. Public Profile (Publicly accessible, sanitized, viewer-context aware)
+// 6. Public Profile Search & Inspection (Publicly accessible, sanitized, viewer-context aware)
+router.get('/public', optionalAuth, controller.searchPublicProfiles);
 router.get('/:userId/public', optionalAuth, controller.getPublicProfile);
 
 // 7. Administrative User Suspension (Core Admin + MFA)

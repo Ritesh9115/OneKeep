@@ -39,6 +39,13 @@ class UserService {
   }
 
   /**
+   * Search public user profiles by name or username handle
+   */
+  async searchPublicProfiles(options = {}) {
+    return this.userRepo.searchPublicProfiles(options);
+  }
+
+  /**
    * Get user public storefront / community profile
    */
   async getPublicProfile(userId, currentUserId = null) {
