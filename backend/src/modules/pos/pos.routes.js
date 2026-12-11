@@ -56,6 +56,7 @@ router.get('/products', ...requirePosCashier, generalRateLimiter, controller.loo
 // Register Configuration (Manager / Owner)
 router.get('/registers', ...requirePosCashier, controller.listRegisters);
 router.post('/registers', ...requirePosManager, requireBranchScope('branchId'), sensitiveActionRateLimiter, controller.createRegister);
+router.patch('/registers/:registerId/status', ...requirePosManager, requireBranchScope('branchId'), sensitiveActionRateLimiter, controller.updateRegisterStatus);
 
 // Shift & Drawer Lifecycle
 router.post('/shifts/open', ...requirePosCashier, sensitiveActionRateLimiter, controller.openShift);

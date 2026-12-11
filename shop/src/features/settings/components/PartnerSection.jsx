@@ -465,14 +465,37 @@ export const PartnerSection = ({ onBanner }) => {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setOpenPanel(openPanel === 'vendor' ? null : 'vendor')}
-                className="px-3.5 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
-              >
-                <span>Start Vendor Application</span>
-                {openPanel === 'vendor' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
+              {(() => {
+                const existingVendorApp = summary.vendorApplications.find((a) =>
+                  ['DRAFT', 'PENDING_VERIFICATION', 'CHANGES_REQUESTED', 'ACTIVE'].includes(String(a.status || '').toUpperCase())
+                );
+                if (existingVendorApp) {
+                  const isUnderReviewApp =
+                    existingVendorApp.status === 'PENDING_VERIFICATION' ||
+                    ['SUBMITTED', 'UNDER_REVIEW'].includes(String(existingVendorApp.verificationStatus || '').toUpperCase());
+                  return (
+                    <a
+                      href="https://vendor.wynkie.in"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3.5 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
+                    >
+                      <span>{isUnderReviewApp ? 'View Application Under Review' : 'Open Vendor Hub'}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setOpenPanel(openPanel === 'vendor' ? null : 'vendor')}
+                    className="px-3.5 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    <span>Start Vendor Application</span>
+                    {openPanel === 'vendor' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  </button>
+                );
+              })()}
             </div>
 
             {summary.vendorApplications.length > 0 && (

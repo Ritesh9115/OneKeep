@@ -889,6 +889,13 @@ class AuthService {
           ErrorCodes.RATE_LIMIT_EXCEEDED
         );
       }
+      if (errLower.includes('failed to reach hook') || (errLower.includes('hook') && errLower.includes('retries'))) {
+        throw new AppError(
+          'Verification email service is temporarily busy. Please wait a few seconds and try again.',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
       throw new AppError(errMsg || 'Unable to register account', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
@@ -959,6 +966,10 @@ class AuthService {
       if (error) {
         if (error.status === 429 || String(error.message || '').toLowerCase().includes('rate')) {
           throw new AppError('Please wait a moment before requesting another verification email.', 429, ErrorCodes.RATE_LIMIT_EXCEEDED);
+        }
+        const errLower = String(error.message || '').toLowerCase();
+        if (errLower.includes('failed to reach hook') || (errLower.includes('hook') && errLower.includes('retries'))) {
+          throw new AppError('Verification email service is temporarily busy. Please try again in a few seconds.', 503, ErrorCodes.SERVICE_UNAVAILABLE);
         }
         throw new AppError(error.message || 'Unable to resend verification email', 400, ErrorCodes.BAD_REQUEST);
       }

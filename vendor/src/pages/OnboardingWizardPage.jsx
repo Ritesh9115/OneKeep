@@ -452,6 +452,22 @@ export function OnboardingWizardPage() {
     return <ApplicationUnderReviewView application={blockedUnderReviewApp} />;
   }
 
+  if (!vendorId && Array.isArray(applications) && applications.length > 0) {
+    const existingApp =
+      applications.find((a) => ['DRAFT', 'CHANGES_REQUESTED', 'PENDING_VERIFICATION'].includes(a.status)) ||
+      applications[0];
+    if (existingApp) {
+      if (existingApp.isApproved || (existingApp.status === 'ACTIVE' && existingApp.isVerified)) {
+        return <Navigate to="/" replace />;
+      }
+      const nextRoute =
+        existingApp.status === 'DRAFT' && existingApp.branchesCount > 0
+          ? `/onboarding/${existingApp.id}/kyc`
+          : `/onboarding/${existingApp.id}`;
+      return <Navigate to={nextRoute} replace />;
+    }
+  }
+
   const activeChangesApp =
     matchedVendorApp?.status === 'CHANGES_REQUESTED'
       ? matchedVendorApp

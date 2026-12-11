@@ -533,7 +533,18 @@ class VendorRepository {
           include: {
             branches: {
               where: { isActive: true },
-              select: { id: true, name: true, city: true, state: true },
+              select: {
+                id: true,
+                branchCode: true,
+                name: true,
+                addressLine1: true,
+                city: true,
+                state: true,
+                postalCode: true,
+                phoneNumber: true,
+                isPickupEnabled: true,
+                isDeliveryEnabled: true,
+              },
               orderBy: { createdAt: 'asc' },
             },
             complianceDocuments: {

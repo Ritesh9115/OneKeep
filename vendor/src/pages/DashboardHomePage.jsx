@@ -113,13 +113,23 @@ export function DashboardHomePage() {
             </div>
           </div>
 
-          <Link
-            to="/onboarding"
-            className="px-5 py-3 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>{pendingApplications.length > 0 ? 'New Application' : 'Start Onboarding'}</span>
-          </Link>
+          {(() => {
+            const firstPending = pendingApplications[0];
+            const resumeTarget = firstPending
+              ? firstPending.status === 'DRAFT' && firstPending.branchesCount > 0
+                ? `/onboarding/${firstPending.id}/kyc`
+                : `/onboarding/${firstPending.id}`
+              : '/onboarding';
+            return (
+              <Link
+                to={resumeTarget}
+                className="px-5 py-3 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0"
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>{firstPending ? 'Resume Application' : 'Start Onboarding'}</span>
+              </Link>
+            );
+          })()}
         </div>
       </div>
 

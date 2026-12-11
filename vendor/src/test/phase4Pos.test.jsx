@@ -85,4 +85,40 @@ describe('WYNKIE Vendor Hub — Phase 4 POS Terminal & Store Operations', () => 
     await waitFor(() => expect(returnSpy).toHaveBeenCalledTimes(1));
     expect(returnSpy.mock.calls[0][1].branchId).toBe('22222222-2222-4222-8222-222222222222');
   });
+
+  it('supports opening & closing split tenders and pausing/activating POS registers', async () => {
+    vi.spyOn(posService, 'listRegisters').mockResolvedValue({
+      registers: [{ id: 'reg-1', registerCode: 'REG-01', registerName: 'Front Counter', isActive: true }],
+    });
+    vi.spyOn(posService, 'lookupProducts').mockResolvedValue({ items: [] });
+    const statusSpy = vi.spyOn(posService, 'updateRegisterStatus').mockResolvedValue({
+      id: 'reg-1',
+      isActive: false,
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <PosTerminalPage />
+      </QueryClientProvider>
+    );
+
+    // Cash 3rd slot uses clear Cash Recd ₹ placeholder and split tender can be opened & closed
+    expect(screen.getByPlaceholderText('Cash Recd ₹')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /\+ Split Tender/i }));
+    expect(screen.getByRole('button', { name: /Close Split/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Remove tender 2/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Remove tender 2/i }));
+    expect(screen.queryByRole('button', { name: /Close Split/i })).toBeNull();
+
+    // Pause / Close Register on Shifts & Drawer tab
+    fireEvent.click(screen.getByRole('button', { name: /Shifts & Drawer/i }));
+    await waitFor(() => expect(screen.getByText('Branch Registers (1)')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Pause \/ Close/i }));
+    await waitFor(() => expect(statusSpy).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 'reg-1', {
+      branchId: '22222222-2222-4222-8222-222222222222',
+      isActive: false,
+    }));
+  });
 });

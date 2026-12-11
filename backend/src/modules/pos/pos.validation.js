@@ -14,6 +14,11 @@ const createRegisterSchema = z.object({
   assignedUserIds: z.array(uuidSchema).optional().default([]),
 });
 
+const updateRegisterStatusSchema = z.object({
+  branchId: uuidSchema,
+  isActive: z.boolean(),
+});
+
 const openShiftSchema = z.object({
   registerId: uuidSchema,
   branchId: uuidSchema,
@@ -100,6 +105,7 @@ const createPosExchangeSchema = z.object({
 module.exports = {
   uuidSchema,
   createRegisterSchema,
+  updateRegisterStatusSchema,
   openShiftSchema,
   drawerMovementSchema,
   closeShiftSchema,

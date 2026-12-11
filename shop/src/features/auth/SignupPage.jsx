@@ -90,7 +90,12 @@ export const SignupPage = () => {
         navigate(from, { replace: true });
       }
     } catch (err) {
-      setErrorMessage(err.message || 'Account creation failed.');
+      const rawMsg = String(err?.message || '');
+      if (/failed to reach hook|service unavailable|temporarily busy/i.test(rawMsg) || err?.status === 503) {
+        setErrorMessage('Our verification email server is waking up. Please wait 5 seconds and click Create Account again.');
+      } else {
+        setErrorMessage(rawMsg || 'Account creation failed.');
+      }
     } finally {
       setIsLoading(false);
     }

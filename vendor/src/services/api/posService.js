@@ -28,6 +28,15 @@ export const posService = {
     return res?.data || res;
   },
 
+  async updateRegisterStatus(vendorId, registerId, payload) {
+    const res = await apiRequest(`/pos/registers/${registerId}/status`, {
+      method: 'PATCH',
+      headers: { 'x-vendor-id': vendorId },
+      body: payload,
+    });
+    return res?.data || res;
+  },
+
   async openShift(vendorId, payload) {
     const res = await apiRequest('/pos/shifts/open', {
       method: 'POST',

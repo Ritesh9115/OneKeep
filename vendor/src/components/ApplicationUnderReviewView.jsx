@@ -155,7 +155,14 @@ export function ApplicationUnderReviewView({ application }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
               <p className="text-[var(--text-muted)]">Store / Trade Name</p>
-              <p className="font-bold mt-0.5">{application.tradeName || '—'}</p>
+              <p className="font-bold mt-0.5">
+                {application.tradeName || '—'}
+                {application.slug ? (
+                  <span className="ml-1.5 font-mono text-[11px] font-normal text-[var(--text-muted)]">
+                    @{application.slug}
+                  </span>
+                ) : null}
+              </p>
             </div>
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
               <p className="text-[var(--text-muted)]">Legal Entity Name</p>
@@ -166,10 +173,60 @@ export function ApplicationUnderReviewView({ application }) {
               <p className="font-bold mt-0.5">{businessMeta.label}</p>
             </div>
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
+              <p className="text-[var(--text-muted)]">Tax ID / GSTIN</p>
+              <p className="font-bold font-mono mt-0.5">{application.taxIdentifier || 'Not provided / Exempt'}</p>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
               <p className="text-[var(--text-muted)]">Primary Contact</p>
-              <p className="font-bold mt-0.5 truncate">{application.primaryContactEmail || '—'}</p>
+              <p className="font-bold mt-0.5 truncate">
+                {application.primaryContactName ? `${application.primaryContactName} • ` : ''}
+                {application.primaryContactEmail || '—'}
+              </p>
+              {application.primaryContactPhone ? (
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">{application.primaryContactPhone}</p>
+              ) : null}
+            </div>
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
+              <p className="text-[var(--text-muted)] flex items-center gap-1">
+                <MapPin className="w-3 h-3 text-[#FF5722]" />
+                <span>Primary Branch</span>
+              </p>
+              {application.branches?.[0] ? (
+                <>
+                  <p className="font-bold mt-0.5">{application.branches[0].name}</p>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    {[
+                      application.branches[0].addressLine1,
+                      application.branches[0].city,
+                      application.branches[0].state,
+                      application.branches[0].postalCode,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </p>
+                </>
+              ) : (
+                <p className="font-bold mt-0.5">{branchesCount} branch configured</p>
+              )}
             </div>
           </div>
+
+          {Array.isArray(application.complianceDocuments) && application.complianceDocuments.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-[var(--text-muted)]">Submitted KYC Documents</p>
+              <div className="flex flex-wrap gap-2">
+                {application.complianceDocuments.map((doc) => (
+                  <div
+                    key={doc.id || doc.documentType}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)] text-xs"
+                  >
+                    <span className="font-semibold">{String(doc.documentType || '').replace(/_/g, ' ')}</span>
+                    <StatusBadge status={doc.status || 'SUBMITTED'} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-2">
             <p className="text-xs font-bold text-[var(--text-muted)] flex items-center gap-1.5">

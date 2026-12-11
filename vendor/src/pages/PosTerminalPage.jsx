@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Monitor,
@@ -11,6 +11,9 @@ import {
   Clock,
   RotateCcw,
   BarChart3,
+  X,
+  PauseCircle,
+  PlayCircle,
 } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
 import { posService } from '../services/api/posService';
@@ -44,6 +47,8 @@ export function PosTerminalPage() {
     reason: '',
   });
   const [completedReceipt, setCompletedReceipt] = useState(null);
+  const [creatingRegister, setCreatingRegister] = useState(false);
+  const [updatingRegisterId, setUpdatingRegisterId] = useState('');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -73,6 +78,26 @@ export function PosTerminalPage() {
 
   const registers = regData?.registers || [];
   const products = prodData?.items || [];
+
+  const effectiveSelectedRegisterId = selectedRegisterId || registers[0]?.id || '';
+  const selectedRegister = registers.find((r) => r.id === effectiveSelectedRegisterId) || null;
+
+  useEffect(() => {
+    if (!registers.length) return;
+    if (selectedRegister?.openShift) {
+      if (activeShift?.id !== selectedRegister.openShift.id || activeShift?.status !== selectedRegister.openShift.status) {
+        setActiveShift(selectedRegister.openShift);
+      }
+    } else if (!selectedRegisterId) {
+      const openReg = registers.find((r) => r.openShift);
+      if (openReg) {
+        setSelectedRegisterId(openReg.id);
+        setActiveShift(openReg.openShift);
+      }
+    } else if (selectedRegister && !selectedRegister.openShift && activeShift?.registerId === selectedRegister.id && activeShift?.status === 'OPEN') {
+      setActiveShift(null);
+    }
+  }, [registers, selectedRegister, selectedRegisterId, activeShift?.id, activeShift?.registerId, activeShift?.status]);
 
   const subtotalEstimate = cart.reduce((sum, line) => sum + Number(line.sellingPrice) * line.quantity, 0);
   const taxEstimate = cart.reduce(
@@ -186,17 +211,51 @@ export function PosTerminalPage() {
 
   const handleCreateRegister = async (e) => {
     e.preventDefault();
+    if (creatingRegister) return;
     setError('');
+    setSuccessMsg('');
+    setCreatingRegister(true);
     try {
-      await posService.createRegister(activeVendorId, {
+      const created = await posService.createRegister(activeVendorId, {
         branchId: effectiveBranchId,
         registerCode: registerForm.registerCode,
         registerName: registerForm.registerName,
       });
       setRegisterForm({ registerCode: '', registerName: '' });
+      if (created?.id) setSelectedRegisterId(created.id);
+      setSuccessMsg(`POS register ${created?.registerCode || ''} created successfully.`.trim());
       await queryClient.invalidateQueries({ queryKey: ['pos-registers'] });
     } catch (err) {
-      setError(err?.message || 'Unable to create register.');
+      const msg = String(err?.message || '');
+      if (err?.status === 409 || /already exists/i.test(msg)) {
+        await queryClient.invalidateQueries({ queryKey: ['pos-registers'] });
+        setError(msg || 'This register code already exists in this branch.');
+      } else {
+        setError(msg || 'Unable to create register.');
+      }
+    } finally {
+      setCreatingRegister(false);
+    }
+  };
+
+  const handleToggleRegisterStatus = async (register, nextActive) => {
+    if (!register?.id) return;
+    setError('');
+    setSuccessMsg('');
+    setUpdatingRegisterId(register.id);
+    try {
+      await posService.updateRegisterStatus(activeVendorId, register.id, {
+        branchId: effectiveBranchId,
+        isActive: nextActive,
+      });
+      setSuccessMsg(
+        `Register ${register.registerCode} ${nextActive ? 'resumed and active' : 'paused / closed'}.`
+      );
+      await queryClient.invalidateQueries({ queryKey: ['pos-registers'] });
+    } catch (err) {
+      setError(err?.message || 'Unable to update register status.');
+    } finally {
+      setUpdatingRegisterId('');
     }
   };
 
@@ -306,16 +365,18 @@ export function PosTerminalPage() {
       {tab === 'terminal' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 space-y-4">
-            {!activeShift && (
+            {!activeShift ? (
               <form onSubmit={handleOpenShift} className="rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4 flex flex-wrap items-center gap-2">
                 <select
-                  value={selectedRegisterId || registers[0]?.id || ''}
+                  value={effectiveSelectedRegisterId}
                   onChange={(e) => setSelectedRegisterId(e.target.value)}
                   className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
                 >
                   <option value="">Select Register...</option>
                   {registers.map((r) => (
-                    <option key={r.id} value={r.id}>{r.registerCode} — {r.registerName}</option>
+                    <option key={r.id} value={r.id} disabled={!r.isActive}>
+                      {r.registerCode} — {r.registerName}{!r.isActive ? ' (Paused)' : ''}
+                    </option>
                   ))}
                 </select>
                 <input
@@ -330,6 +391,25 @@ export function PosTerminalPage() {
                   Open Shift
                 </button>
               </form>
+            ) : (
+              <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <StatusBadge status={activeShift.status} />
+                  <span className="font-bold">
+                    {selectedRegister ? `${selectedRegister.registerCode} — ${selectedRegister.registerName}` : 'Active Register'}
+                  </span>
+                  <span className="text-[var(--text-muted)]">
+                    Opening Float: ₹{activeShift.openingFloat}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('shifts')}
+                  className="px-3 py-1 rounded-xl border border-[var(--border-color)] font-bold hover:bg-[var(--bg-card)]"
+                >
+                  Close Shift / Manage Register
+                </button>
+              </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -425,52 +505,113 @@ export function PosTerminalPage() {
             </div>
 
             <div className="space-y-2 border-t border-[var(--border-color)] pt-2">
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center gap-2">
                 <span className="text-xs font-bold">Payment Tenders</span>
-                <button
-                  type="button"
-                  onClick={() => setTenders((p) => [...p, { paymentMethod: 'UPI', amount: '', cashReceived: '', externalTerminalRef: '' }])}
-                  className="text-[11px] font-bold text-[#FF5722]"
-                >
-                  + Split Tender
-                </button>
-              </div>
-              {tenders.map((t, idx) => (
-                <div key={idx} className="grid grid-cols-3 gap-1.5 text-xs">
-                  <select
-                    value={t.paymentMethod}
-                    onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, paymentMethod: e.target.value } : x)))}
-                    className="px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
-                  >
-                    <option value="CASH">CASH</option>
-                    <option value="UPI">UPI</option>
-                    <option value="CARD">CARD</option>
-                  </select>
-                  <input
-                    placeholder={totalEstimate.toFixed(2)}
-                    value={t.amount}
-                    onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))}
-                    className="px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
-                  />
-                  {t.paymentMethod === 'CASH' ? (
-                    <input
-                      placeholder="Cash Given"
-                      value={t.cashReceived}
-                      onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, cashReceived: e.target.value } : x)))}
-                      className="px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
-                    />
-                  ) : t.paymentMethod === 'CARD' ? (
-                    <input
-                      placeholder="Terminal Ref"
-                      value={t.externalTerminalRef}
-                      onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, externalTerminalRef: e.target.value } : x)))}
-                      className="px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
-                    />
-                  ) : (
-                    <span className="text-[10px] text-[var(--text-muted)] self-center">QR on submit</span>
+                <div className="flex items-center gap-2">
+                  {tenders.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setTenders((p) => [p[0] || { paymentMethod: 'CASH', amount: '', cashReceived: '', externalTerminalRef: '' }])}
+                      className="text-[11px] font-semibold text-[var(--text-muted)] hover:text-rose-500"
+                    >
+                      Close Split
+                    </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setTenders((p) => [...p, { paymentMethod: 'UPI', amount: '', cashReceived: '', externalTerminalRef: '' }])}
+                    className="text-[11px] font-bold text-[#FF5722]"
+                  >
+                    + Split Tender
+                  </button>
                 </div>
-              ))}
+              </div>
+              <div className="grid grid-cols-12 gap-1.5 text-[10px] font-semibold text-[var(--text-muted)] px-0.5">
+                <span className="col-span-3">Method</span>
+                <span className="col-span-4">Bill Split (₹)</span>
+                <span className="col-span-4">Cash Given / Ref</span>
+                <span className="col-span-1" />
+              </div>
+              {tenders.map((t, idx) => {
+                const billAmt = Number(t.amount || (tenders.length === 1 ? totalEstimate : 0));
+                const cashGiven = Number(t.cashReceived || 0);
+                const changeDue = t.paymentMethod === 'CASH' && cashGiven > billAmt ? cashGiven - billAmt : 0;
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="grid grid-cols-12 gap-1.5 text-xs items-center">
+                      <select
+                        aria-label={`Payment method ${idx + 1}`}
+                        value={t.paymentMethod}
+                        onChange={(e) =>
+                          setTenders((p) =>
+                            p.map((x, i) =>
+                              i === idx
+                                ? { ...x, paymentMethod: e.target.value, cashReceived: '', externalTerminalRef: '' }
+                                : x
+                            )
+                          )
+                        }
+                        className="col-span-3 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                      >
+                        <option value="CASH">CASH</option>
+                        <option value="UPI">UPI</option>
+                        <option value="CARD">CARD</option>
+                      </select>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        aria-label={`Bill split amount ${idx + 1}`}
+                        placeholder={totalEstimate.toFixed(2)}
+                        value={t.amount}
+                        onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))}
+                        className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                      />
+                      {t.paymentMethod === 'CASH' ? (
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          aria-label={`Cash received from customer ${idx + 1}`}
+                          placeholder="Cash Recd ₹"
+                          title="Cash handed by customer (optional if exact change)"
+                          value={t.cashReceived}
+                          onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, cashReceived: e.target.value } : x)))}
+                          className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                        />
+                      ) : t.paymentMethod === 'CARD' ? (
+                        <input
+                          aria-label={`Card terminal reference ${idx + 1}`}
+                          placeholder="Terminal Ref"
+                          value={t.externalTerminalRef}
+                          onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, externalTerminalRef: e.target.value } : x)))}
+                          className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                        />
+                      ) : (
+                        <span className="col-span-4 text-[10px] text-[var(--text-muted)] self-center px-1">QR on submit</span>
+                      )}
+                      <div className="col-span-1 flex justify-end">
+                        {tenders.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`Remove tender ${idx + 1}`}
+                            title="Remove payment line"
+                            onClick={() => setTenders((p) => p.filter((_, i) => i !== idx))}
+                            className="p-1 rounded-lg text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {changeDue > 0 && (
+                      <p className="text-[11px] font-semibold text-emerald-600 pl-1">
+                        Return Change: ₹{changeDue.toFixed(2)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <button
@@ -499,26 +640,98 @@ export function PosTerminalPage() {
 
       {tab === 'shifts' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <form onSubmit={handleCreateRegister} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3">
-            <h2 className="text-sm font-bold">Configure POS Register</h2>
-            <input
-              required
-              placeholder="Register Code (e.g. REG-01)"
-              value={registerForm.registerCode}
-              onChange={(e) => setRegisterForm({ ...registerForm, registerCode: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
-            />
-            <input
-              required
-              placeholder="Register Name (e.g. Front Counter 1)"
-              value={registerForm.registerName}
-              onChange={(e) => setRegisterForm({ ...registerForm, registerName: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
-            />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-              Create Register
-            </button>
-          </form>
+          <div className="space-y-4">
+            <form onSubmit={handleCreateRegister} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3">
+              <h2 className="text-sm font-bold">Configure POS Register</h2>
+              <input
+                required
+                placeholder="Register Code (e.g. REG-01)"
+                value={registerForm.registerCode}
+                onChange={(e) => setRegisterForm({ ...registerForm, registerCode: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              />
+              <input
+                required
+                placeholder="Register Name (e.g. Front Counter 1)"
+                value={registerForm.registerName}
+                onChange={(e) => setRegisterForm({ ...registerForm, registerName: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              />
+              <button
+                type="submit"
+                disabled={creatingRegister}
+                className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
+              >
+                {creatingRegister ? 'Creating Register...' : 'Create Register'}
+              </button>
+            </form>
+
+            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3 text-xs">
+              <h2 className="text-sm font-bold">Branch Registers ({registers.length})</h2>
+              {registers.length === 0 ? (
+                <p className="text-[var(--text-muted)]">No POS registers configured for this branch yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {registers.map((reg) => {
+                    const isOpenShift = reg.openShift?.status === 'OPEN';
+                    const isBusy = updatingRegisterId === reg.id;
+                    return (
+                      <div
+                        key={reg.id}
+                        className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold">{reg.registerCode}</span>
+                            <span className="text-[var(--text-muted)]">— {reg.registerName}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1">
+                            <StatusBadge status={reg.isActive ? 'ACTIVE' : 'PAUSED'} label={reg.isActive ? 'ACTIVE' : 'PAUSED'} />
+                            {isOpenShift && <StatusBadge status="OPEN" label="SHIFT OPEN" />}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedRegisterId(reg.id);
+                              if (reg.openShift) setActiveShift(reg.openShift);
+                              setTab('terminal');
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] font-bold hover:bg-[var(--bg-card)]"
+                          >
+                            Use
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleRegisterStatus(reg, !reg.isActive)}
+                            className={`px-2.5 py-1.5 rounded-xl font-bold inline-flex items-center gap-1 disabled:opacity-50 ${
+                              reg.isActive
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {reg.isActive ? (
+                              <>
+                                <PauseCircle className="w-3.5 h-3.5" />
+                                <span>Pause / Close</span>
+                              </>
+                            ) : (
+                              <>
+                                <PlayCircle className="w-3.5 h-3.5" />
+                                <span>Activate</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
 
           {activeShift && (
             <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3 text-xs">

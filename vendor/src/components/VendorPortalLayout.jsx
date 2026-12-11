@@ -310,7 +310,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
                     </NavLink>
                   );
                 })}
-                {!isUnderReviewOnly && (
+                {!isUnderReviewOnly && pendingApplications.length === 0 && (
                   <Link
                     to="/onboarding"
                     onClick={() => setMobileMenuOpen(false)}
@@ -370,7 +370,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
               );
             })}
 
-            {!isUnderReviewOnly && (
+            {!isUnderReviewOnly && pendingApplications.length === 0 && (
               <div className="pt-2 mt-2 border-t border-[var(--border-line)]">
                 <Link
                   to="/onboarding"

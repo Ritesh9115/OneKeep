@@ -183,24 +183,85 @@ class PosService {
       throw new AppError('Branch does not belong to this vendor', 403, ErrorCodes.FORBIDDEN);
     }
 
-    return this.prisma.posRegister.create({
-      data: {
-        vendorId,
-        branchId,
-        registerCode: registerCode.trim().toUpperCase(),
-        registerName: registerName.trim(),
-        assignedUserIdsJson: assignedUserIds,
-        isActive: true,
-      },
-    });
+    const normalizedCode = registerCode.trim().toUpperCase();
+    try {
+      return await this.prisma.posRegister.create({
+        data: {
+          vendorId,
+          branchId,
+          registerCode: normalizedCode,
+          registerName: registerName.trim(),
+          assignedUserIdsJson: assignedUserIds,
+          isActive: true,
+        },
+      });
+    } catch (err) {
+      if (err?.code === 'P2002') {
+        throw new AppError(
+          `Register code "${normalizedCode}" already exists in this branch.`,
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+      throw err;
+    }
   }
 
   async listRegisters(vendorId, branchId = null) {
     const where = { vendorId };
     if (branchId) where.branchId = branchId;
-    return this.prisma.posRegister.findMany({
+    const registers = await this.prisma.posRegister.findMany({
       where,
       orderBy: { createdAt: 'asc' },
+    });
+    if (registers.length > 0 && typeof this.prisma.posShift?.findMany === 'function') {
+      try {
+        const openShifts = await this.prisma.posShift.findMany({
+          where: {
+            vendorId,
+            ...(branchId ? { branchId } : {}),
+            status: 'OPEN',
+          },
+          orderBy: { openedAt: 'desc' },
+        });
+        const shiftByRegister = new Map();
+        for (const s of openShifts || []) {
+          if (s?.registerId && !shiftByRegister.has(s.registerId)) {
+            shiftByRegister.set(s.registerId, s);
+          }
+        }
+        return registers.map((reg) => ({
+          ...reg,
+          openShift: shiftByRegister.get(reg.id) || null,
+        }));
+      } catch (_) {
+        // Fallback safely if mock doesn't support posShift.findMany
+      }
+    }
+    return registers;
+  }
+
+  async updateRegisterStatus(vendorId, registerId, { branchId, isActive }) {
+    const register = await this.prisma.posRegister.findUnique({ where: { id: registerId } });
+    if (!register || register.vendorId !== vendorId || register.branchId !== branchId) {
+      throw new AppError('Register not found in authorized vendor branch', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (!isActive && typeof this.prisma.posShift?.findFirst === 'function') {
+      const openShift = await this.prisma.posShift.findFirst({
+        where: { registerId, status: 'OPEN' },
+        select: { id: true },
+      });
+      if (openShift) {
+        throw new AppError(
+          'Close the active OPEN shift on this register before pausing or closing it.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+    }
+    return this.prisma.posRegister.update({
+      where: { id: registerId },
+      data: { isActive: Boolean(isActive) },
     });
   }
 

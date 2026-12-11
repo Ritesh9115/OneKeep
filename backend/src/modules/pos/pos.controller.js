@@ -6,6 +6,7 @@ const PosService = require('./pos.service');
 const {
   uuidSchema,
   createRegisterSchema,
+  updateRegisterStatusSchema,
   openShiftSchema,
   drawerMovementSchema,
   closeShiftSchema,
@@ -24,6 +25,7 @@ class PosController {
     this.lookupProducts = this.lookupProducts.bind(this);
     this.createRegister = this.createRegister.bind(this);
     this.listRegisters = this.listRegisters.bind(this);
+    this.updateRegisterStatus = this.updateRegisterStatus.bind(this);
     this.openShift = this.openShift.bind(this);
     this.recordDrawerMovement = this.recordDrawerMovement.bind(this);
     this.getShiftSummary = this.getShiftSummary.bind(this);
@@ -83,6 +85,26 @@ class PosController {
         req.branchScopeId || req.query.branchId || null
       );
       return res.status(200).json(formatSuccessResponse({ registers }, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async updateRegisterStatus(req, res, next) {
+    try {
+      if (!uuidSchema.safeParse(req.params.registerId).success) {
+        throw new AppError('Invalid registerId', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const parsed = updateRegisterStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 422, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const register = await this.service.updateRegisterStatus(
+        req.vendorScopeId,
+        req.params.registerId,
+        parsed.data
+      );
+      return res.status(200).json(formatSuccessResponse(register, req.id));
     } catch (err) {
       next(err);
     }

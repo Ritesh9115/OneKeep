@@ -1125,3 +1125,66 @@ test('Phase 4 Final Payment Remediation: Async Cashfree POS Refund Lifecycle (PE
     else delete process.env.CASHFREE_SECRET_KEY;
   }
 });
+
+test('Phase 4: POS Register duplicate code returns 409 and Pause/Activate blocks pause while shift is OPEN', async () => {
+  let registerActive = true;
+  let openShift = { id: SHIFT_1, registerId: REG_1, status: 'OPEN' };
+  const mockPrisma = {
+    vendorBranch: {
+      findFirst: async () => ({ id: BRANCH_1 }),
+    },
+    posRegister: {
+      create: async () => {
+        const err = new Error('Unique constraint failed');
+        err.code = 'P2002';
+        throw err;
+      },
+      findUnique: async () => ({
+        id: REG_1,
+        vendorId: VENDOR_1,
+        branchId: BRANCH_1,
+        registerCode: 'REG-01',
+        registerName: 'Front Counter',
+        isActive: registerActive,
+      }),
+      update: async ({ data }) => {
+        registerActive = data.isActive;
+        return {
+          id: REG_1,
+          vendorId: VENDOR_1,
+          branchId: BRANCH_1,
+          registerCode: 'REG-01',
+          registerName: 'Front Counter',
+          isActive: registerActive,
+        };
+      },
+    },
+    posShift: {
+      findFirst: async () => openShift,
+    },
+  };
+
+  const service = new PosService({ prisma: mockPrisma });
+
+  await assert.rejects(
+    () =>
+      service.createRegister(VENDOR_1, {
+        branchId: BRANCH_1,
+        registerCode: 'reg-01',
+        registerName: 'Front Counter',
+      }),
+    (err) => err.statusCode === 409 && /REG-01.*already exists/i.test(err.message)
+  );
+
+  await assert.rejects(
+    () => service.updateRegisterStatus(VENDOR_1, REG_1, { branchId: BRANCH_1, isActive: false }),
+    (err) => err.statusCode === 409 && /Close the active OPEN shift/i.test(err.message)
+  );
+
+  openShift = null;
+  const paused = await service.updateRegisterStatus(VENDOR_1, REG_1, { branchId: BRANCH_1, isActive: false });
+  assert.equal(paused.isActive, false);
+
+  const resumed = await service.updateRegisterStatus(VENDOR_1, REG_1, { branchId: BRANCH_1, isActive: true });
+  assert.equal(resumed.isActive, true);
+});
