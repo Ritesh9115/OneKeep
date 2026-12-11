@@ -47,6 +47,7 @@ export function PosTerminalPage() {
     reason: '',
   });
   const [completedReceipt, setCompletedReceipt] = useState(null);
+  const [completingSale, setCompletingSale] = useState(false);
   const [creatingRegister, setCreatingRegister] = useState(false);
   const [updatingRegisterId, setUpdatingRegisterId] = useState('');
   const [error, setError] = useState('');
@@ -164,8 +165,10 @@ export function PosTerminalPage() {
 
   const handleCompleteSale = async (e) => {
     e.preventDefault();
+    if (completingSale) return;
     setError('');
     setSuccessMsg('');
+    setCompletingSale(true);
     try {
       const shiftId = activeShift?.id;
       const registerId = activeShift?.registerId || selectedRegisterId || registers[0]?.id;
@@ -202,10 +205,19 @@ export function PosTerminalPage() {
       });
       setCompletedReceipt(res?.sale || res);
       setCart([]);
+      setTenders([{ paymentMethod: 'CASH', amount: '', cashReceived: '', externalTerminalRef: '' }]);
+      setDiscountForm({ type: 'FIXED_AMOUNT', value: '0', reason: '' });
       setSuccessMsg('POS sale recorded.');
-      await queryClient.invalidateQueries({ queryKey: ['pos-products'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['pos-products'] }),
+        queryClient.invalidateQueries({ queryKey: ['pos-registers'] }),
+        queryClient.invalidateQueries({ queryKey: ['pos-shift-summary'] }),
+        queryClient.invalidateQueries({ queryKey: ['pos-reports'] }),
+      ]);
     } catch (err) {
       setError(err?.message || 'Unable to complete POS sale.');
+    } finally {
+      setCompletingSale(false);
     }
   };
 
@@ -630,10 +642,10 @@ export function PosTerminalPage() {
 
             <button
               type="submit"
-              disabled={cart.length === 0}
+              disabled={cart.length === 0 || completingSale}
               className="w-full py-2.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-40"
             >
-              Complete POS Sale
+              {completingSale ? 'Completing Sale...' : 'Complete POS Sale'}
             </button>
 
             {completedReceipt && (

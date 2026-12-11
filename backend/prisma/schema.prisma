@@ -429,7 +429,7 @@ model PlatformDistrict {
   updatedAt       DateTime                                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  region              PlatformRegion?      @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  region              PlatformRegion?        @relation(fields: [regionId], references: [id], onDelete: SetNull)
   branches            VendorBranch[]
   userRoles           UserPlatformRole[]
   complianceRules     ComplianceRule[]
@@ -3780,7 +3780,6 @@ model AdvertisingInquiry {
   @@map("advertising_inquiries")
 }
 
-
 // =========================================================================
 // DOMAIN 28: POS & ADVANCED STORE OPERATIONS (PHASE 4)
 // =========================================================================
@@ -3868,19 +3867,19 @@ model PosSale {
 }
 
 model PosSaleItem {
-  id               String  @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  posSaleId        String  @map("pos_sale_id") @db.Uuid
-  listingVariantId String  @map("listing_variant_id") @db.Uuid
-  itemTitleSnapshot String @map("item_title_snapshot") @db.VarChar(255)
-  skuSnapshot      String  @map("sku_snapshot") @db.VarChar(100)
-  hsnCodeSnapshot  String? @map("hsn_code_snapshot") @db.VarChar(30)
-  quantity         Decimal @map("quantity") @db.Decimal(12, 3)
-  unitPrice        Decimal @map("unit_price") @db.Decimal(12, 2)
-  discountAmount   Decimal @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
-  taxRate          Decimal @default(0.0000) @map("tax_rate") @db.Decimal(5, 4)
-  taxAmount        Decimal @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
-  totalAmount      Decimal @map("total_amount") @db.Decimal(12, 2)
-  returnedQuantity Decimal @default(0.000) @map("returned_quantity") @db.Decimal(12, 3)
+  id                String  @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  posSaleId         String  @map("pos_sale_id") @db.Uuid
+  listingVariantId  String  @map("listing_variant_id") @db.Uuid
+  itemTitleSnapshot String  @map("item_title_snapshot") @db.VarChar(255)
+  skuSnapshot       String  @map("sku_snapshot") @db.VarChar(100)
+  hsnCodeSnapshot   String? @map("hsn_code_snapshot") @db.VarChar(30)
+  quantity          Decimal @map("quantity") @db.Decimal(12, 3)
+  unitPrice         Decimal @map("unit_price") @db.Decimal(12, 2)
+  discountAmount    Decimal @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  taxRate           Decimal @default(0.0000) @map("tax_rate") @db.Decimal(5, 4)
+  taxAmount         Decimal @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount       Decimal @map("total_amount") @db.Decimal(12, 2)
+  returnedQuantity  Decimal @default(0.000) @map("returned_quantity") @db.Decimal(12, 3)
 
   sale         PosSale         @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
   returnItems  PosReturnItem[]
@@ -3937,16 +3936,16 @@ model PosDrawerMovement {
 }
 
 model PosReturn {
-  id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  returnNumber      String   @unique @map("return_number") @db.VarChar(50)
-  posSaleId         String   @map("pos_sale_id") @db.Uuid
-  vendorId          String   @map("vendor_id") @db.Uuid
-  branchId          String   @map("branch_id") @db.Uuid
-  shiftId           String?  @map("shift_id") @db.Uuid
-  refundMethod      String   @map("refund_method") @db.VarChar(20)
-  subtotalAmount    Decimal  @map("subtotal_amount") @db.Decimal(12, 2)
-  taxAmount         Decimal  @map("tax_amount") @db.Decimal(12, 2)
-  totalAmount       Decimal  @map("total_amount") @db.Decimal(12, 2)
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  returnNumber        String    @unique @map("return_number") @db.VarChar(50)
+  posSaleId           String    @map("pos_sale_id") @db.Uuid
+  vendorId            String    @map("vendor_id") @db.Uuid
+  branchId            String    @map("branch_id") @db.Uuid
+  shiftId             String?   @map("shift_id") @db.Uuid
+  refundMethod        String    @map("refund_method") @db.VarChar(20)
+  subtotalAmount      Decimal   @map("subtotal_amount") @db.Decimal(12, 2)
+  taxAmount           Decimal   @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount         Decimal   @map("total_amount") @db.Decimal(12, 2)
   reason              String    @map("reason") @db.VarChar(255)
   status              String    @default("COMPLETED") @map("status") @db.VarChar(30)
   gatewayRefundId     String?   @map("gateway_refund_id") @db.VarChar(120)
@@ -3954,9 +3953,9 @@ model PosReturn {
   refundFailureReason String?   @map("refund_failure_reason") @db.VarChar(255)
   refundConfirmedAt   DateTime? @map("refund_confirmed_at") @db.Timestamptz(6)
   approvedByUserId    String?   @map("approved_by_user_id") @db.Uuid
-  processedByUserId String   @map("processed_by_user_id") @db.Uuid
-  idempotencyKey    String   @unique @map("idempotency_key") @db.VarChar(120)
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedByUserId   String    @map("processed_by_user_id") @db.Uuid
+  idempotencyKey      String    @unique @map("idempotency_key") @db.VarChar(120)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   sale       PosSale         @relation(fields: [posSaleId], references: [id], onDelete: Restrict)
   shift      PosShift?       @relation(fields: [shiftId], references: [id], onDelete: SetNull)
@@ -4350,14 +4349,14 @@ model Employee {
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  user                  User                 @relation("UserEmployee", fields: [userId], references: [id], onDelete: Restrict)
-  reportingManager      Employee?            @relation("EmployeeManager", fields: [reportingManagerId], references: [id], onDelete: SetNull)
-  directReports         Employee[]           @relation("EmployeeManager")
+  user                  User                        @relation("UserEmployee", fields: [userId], references: [id], onDelete: Restrict)
+  reportingManager      Employee?                   @relation("EmployeeManager", fields: [reportingManagerId], references: [id], onDelete: SetNull)
+  directReports         Employee[]                  @relation("EmployeeManager")
   assignments           EmployeeAssignment[]
-  hiringRequestsCreated HiringRequest[]      @relation("EmployeeHiringRequests")
-  assignedTickets       SupportTicket[]      @relation("AssignedSupportTickets")
-  supervisedTickets     SupportTicket[]      @relation("SupervisedSupportTickets")
-  assignedDisputeCases  OrderDisputeCase[]   @relation("AssignedDisputeCases")
+  hiringRequestsCreated HiringRequest[]             @relation("EmployeeHiringRequests")
+  assignedTickets       SupportTicket[]             @relation("AssignedSupportTickets")
+  supervisedTickets     SupportTicket[]             @relation("SupervisedSupportTickets")
+  assignedDisputeCases  OrderDisputeCase[]          @relation("AssignedDisputeCases")
   performanceReviews    EmployeePerformanceReview[] @relation("EmployeePerformanceSubject")
   reviewsConducted      EmployeePerformanceReview[] @relation("EmployeePerformanceReviewer")
 
@@ -4678,20 +4677,20 @@ model PlatformConfigPolicy {
 }
 
 model EmployeePerformanceReview {
-  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  employeeId          String    @map("employee_id") @db.Uuid
-  reviewerEmployeeId  String?   @map("reviewer_employee_id") @db.Uuid
-  roleAtReview        String    @map("role_at_review") @db.VarChar(50)
-  periodStart         DateTime  @map("period_start") @db.Timestamptz(6)
-  periodEnd           DateTime  @map("period_end") @db.Timestamptz(6)
-  managerScore        Decimal?  @map("manager_score") @db.Decimal(4, 2)
-  metricsSnapshotJson Json      @default("{}") @map("metrics_snapshot_json") @db.JsonB
-  scoringFormulaNote  String?   @map("scoring_formula_note") @db.Text
-  managerComments     String?   @map("manager_comments") @db.Text
-  employeeComment     String?   @map("employee_comment") @db.Text
-  disputeStatus       String    @default("NONE") @map("dispute_status") @db.VarChar(30)
-  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  employeeId          String   @map("employee_id") @db.Uuid
+  reviewerEmployeeId  String?  @map("reviewer_employee_id") @db.Uuid
+  roleAtReview        String   @map("role_at_review") @db.VarChar(50)
+  periodStart         DateTime @map("period_start") @db.Timestamptz(6)
+  periodEnd           DateTime @map("period_end") @db.Timestamptz(6)
+  managerScore        Decimal? @map("manager_score") @db.Decimal(4, 2)
+  metricsSnapshotJson Json     @default("{}") @map("metrics_snapshot_json") @db.JsonB
+  scoringFormulaNote  String?  @map("scoring_formula_note") @db.Text
+  managerComments     String?  @map("manager_comments") @db.Text
+  employeeComment     String?  @map("employee_comment") @db.Text
+  disputeStatus       String   @default("NONE") @map("dispute_status") @db.VarChar(30)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
   employee         Employee  @relation("EmployeePerformanceSubject", fields: [employeeId], references: [id], onDelete: Restrict)

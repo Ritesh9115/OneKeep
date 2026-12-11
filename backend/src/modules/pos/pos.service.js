@@ -1721,7 +1721,11 @@ class PosService {
         if (typeof tx.$executeRaw === 'function') {
           await tx.$executeRaw`
             UPDATE inventory_balances
-            SET damaged_qty = damaged_qty + ${qtyDecimal}, last_movement_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            SET
+              on_hand_qty = GREATEST(on_hand_qty, reserved_qty + transfer_reserved_qty + damaged_qty + ${qtyDecimal}),
+              damaged_qty = damaged_qty + ${qtyDecimal},
+              last_movement_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
             WHERE branch_id = ${sale.branchId}::uuid AND listing_variant_id = ${ri.listingVariantId}::uuid;
           `;
         } else {
