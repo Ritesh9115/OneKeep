@@ -1859,7 +1859,7 @@ describe('WYNKIE — Phase 0.5 Backend Security & Vendor Authorization Adversari
       },
     });
     assert.equal(electronicsVendorRes.statusCode, 201);
-    assert.equal(electronicsVendorRes.json().data.businessType, 'ELECTRONICS');
+    assert.equal(electronicsVendorRes.json().data.businessType, 'RETAIL');
 
     // 2. Statutory compliance breach check triggers on canonical Shop onboarding value FOOD_BEVERAGE
     const foodVendorId = '22222222-2222-4222-8222-222222222299';

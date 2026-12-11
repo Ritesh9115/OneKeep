@@ -105,6 +105,7 @@ function createMockPrisma() {
   const branchTemporaryClosures = new Map();
   const vendorMemberBranchScopes = new Map();
   const vendorComplianceDocuments = new Map();
+  const vendorVerticalCapabilities = new Map();
   const complianceRules = new Map();
   const securityAuditLogs = new Map();
 
@@ -707,6 +708,25 @@ function createMockPrisma() {
         const updated = { ...existing, ...data, updatedAt: new Date() };
         complianceRules.set(where.id, updated);
         return updated;
+      },
+    },
+    vendorVerticalCapability: {
+      createMany: async ({ data = [] } = {}) => {
+        let count = 0;
+        for (const item of data) {
+          const key = `${item.vendorId}:${item.vertical}`;
+          if (!vendorVerticalCapabilities.has(key)) {
+            vendorVerticalCapabilities.set(key, { id: crypto.randomUUID(), ...item });
+            count++;
+          }
+        }
+        return { count };
+      },
+      findMany: async ({ where = {} } = {}) => {
+        let list = Array.from(vendorVerticalCapabilities.values());
+        if (where.vendorId) list = list.filter((c) => c.vendorId === where.vendorId);
+        if (where.vertical) list = list.filter((c) => c.vertical === where.vertical);
+        return list;
       },
     },
     securityAuditLog: {

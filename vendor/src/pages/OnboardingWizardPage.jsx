@@ -329,6 +329,7 @@ export function OnboardingWizardPage() {
           { idempotencyKey }
         );
         targetVendorId = createdVendor.id;
+        setExistingVendor(createdVendor);
       } else {
         const allProfileFields = {
           tradeName: form.tradeName.trim(),
@@ -369,10 +370,12 @@ export function OnboardingWizardPage() {
           targetVendorId,
           {
             name: form.branchName.trim(),
-            code: form.branchCode?.trim() || 'MAIN-01',
+            branchCode: form.branchCode?.trim() || 'MAIN-01',
+            phoneNumber: (form.branchPhone || form.primaryContactPhone || '').trim(),
+            email: form.primaryContactEmail?.trim() || undefined,
             addressLine1: form.addressLine1.trim(),
             city: form.city.trim(),
-            state: form.state?.trim() || undefined,
+            state: form.state?.trim() || form.city.trim(),
             postalCode: form.postalCode.trim(),
             latitude: Number(form.latitude) || 28.6139,
             longitude: Number(form.longitude) || 77.209,
@@ -846,6 +849,19 @@ export function OnboardingWizardPage() {
                     value={form.postalCode}
                     onChange={(e) => updateField('postalCode', e.target.value)}
                     placeholder="201309"
+                    className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="ob-branch-state" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
+                    State / Region
+                  </label>
+                  <input
+                    id="ob-branch-state"
+                    type="text"
+                    value={form.state}
+                    onChange={(e) => updateField('state', e.target.value)}
+                    placeholder="Punjab"
                     className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
                   />
                 </div>

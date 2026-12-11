@@ -9,7 +9,7 @@ const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 const { evaluateVendorCompliance } = require('../modules/compliance/compliance-evaluator');
 const { AUTHORITATIVE_LEGAL_COMPLIANCE_MATRIX } = require('../modules/compliance/authoritative-compliance-matrix');
-const { normalizeBusinessType } = require('../modules/compliance/business-types');
+const { normalizeBusinessType, toDbVendorBusinessType } = require('../modules/compliance/business-types');
 const { isDemoSlug } = require('../shared/utils/demoGuard');
 const { resolveMediaAssetUrl } = require('../shared/utils/mediaUrl');
 const { formatBranchDto } = require('../shared/utils/listingHydrator');
@@ -439,13 +439,15 @@ class VendorRepository {
         });
       }
 
+      const dbBusinessType = toDbVendorBusinessType(businessType, enabledVerticals);
+
       // 3. Create the vendor in DRAFT status
       const vendor = await tx.vendor.create({
         data: {
           legalName: legalName.trim(),
           tradeName: tradeName.trim(),
           slug: normalizedSlug,
-          businessType: businessType.toUpperCase(),
+          businessType: dbBusinessType,
           status: 'DRAFT',
           verificationStatus: 'PENDING',
           primaryContactName: primaryContactName.trim(),
@@ -469,7 +471,6 @@ class VendorRepository {
 
       // 4b. Persist selected multi-vertical capabilities (PENDING_REVIEW until Admin KYC approval)
       if (typeof tx.vendorVerticalCapability?.createMany === 'function') {
-        const { normalizeBusinessType } = require('../modules/compliance/business-types');
         const rawList =
           Array.isArray(enabledVerticals) && enabledVerticals.length > 0
             ? enabledVerticals
@@ -1044,10 +1045,13 @@ class VendorRepository {
       if (isVerifiedOrActive) {
         const changedLockedFields = lockedIdentityFields.filter((field) => {
           if (updateData[field] === undefined) return false;
-          const nextVal =
-            field === 'businessType' && typeof updateData[field] === 'string'
-              ? updateData[field].trim().toUpperCase()
-              : updateData[field];
+          if (field === 'businessType' && typeof updateData[field] === 'string') {
+            return (
+              toDbVendorBusinessType(updateData[field]) !==
+              toDbVendorBusinessType(existing[field])
+            );
+          }
+          const nextVal = updateData[field];
           const prevVal = existing[field];
           return nextVal !== prevVal;
         });
@@ -1070,7 +1074,7 @@ class VendorRepository {
       }
 
       if (typeof updateData.businessType === 'string') {
-        updateData.businessType = updateData.businessType.trim().toUpperCase();
+        updateData.businessType = toDbVendorBusinessType(updateData.businessType);
       }
 
       const updated = await tx.vendor.update({
@@ -1476,7 +1480,7 @@ class VendorRepository {
    * @returns {Promise<Object>}
    */
   async createBranch(vendorId, data = {}) {
-    if (!vendorId || !data.name || !data.phoneNumber || !data.addressLine1 || !data.city || !data.state || !data.postalCode) {
+    if (!vendorId || !data.name || !data.addressLine1 || !data.city || !data.postalCode) {
       throw new AppError('Missing required branch address or contact fields', 400, ErrorCodes.BAD_REQUEST);
     }
 
@@ -1495,6 +1499,19 @@ class VendorRepository {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      let resolvedPhone = data.phoneNumber ? String(data.phoneNumber).trim() : '';
+      if (!resolvedPhone && typeof tx.vendor?.findUnique === 'function') {
+        const vendor = await tx.vendor.findUnique({
+          where: { id: vendorId },
+          select: { primaryContactPhone: true },
+        });
+        resolvedPhone = vendor?.primaryContactPhone ? String(vendor.primaryContactPhone).trim() : '';
+      }
+      const resolvedState = data.state ? String(data.state).trim() : '';
+      if (!resolvedPhone || !resolvedState) {
+        throw new AppError('Missing required branch address or contact fields', 400, ErrorCodes.BAD_REQUEST);
+      }
+
       // 1. Verify district if provided
       if (data.districtJurisdictionCode) {
         const district = await tx.platformDistrict.findUnique({
@@ -1505,10 +1522,27 @@ class VendorRepository {
         }
       }
 
-      // 2. Compute branch code and unique slug
+      // 2. Compute branch code and globally unique slug (scoped per vendor to prevent Main Branch collisions)
       const branchCount = await tx.vendorBranch.count({ where: { vendorId } });
       const branchCode = data.branchCode || `BR-${(branchCount + 1).toString().padStart(3, '0')}`;
-      const branchSlug = `${data.slug || data.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${branchCode.toLowerCase()}`;
+      const cleanNameSlug = data.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'branch';
+      const vendorShort = String(vendorId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toLowerCase();
+      let branchSlug = data.slug
+        ? `${String(data.slug).trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-')}-${branchCode.toLowerCase()}`
+        : `${cleanNameSlug}-${branchCode.toLowerCase()}-${vendorShort}`;
+      branchSlug = branchSlug.slice(0, 140);
+      if (typeof tx.vendorBranch?.findUnique === 'function') {
+        const collision = await tx.vendorBranch.findUnique({
+          where: { slug: branchSlug },
+          select: { id: true },
+        });
+        if (collision) {
+          branchSlug = `${branchSlug.slice(0, 130)}-${crypto.randomBytes(4).toString('hex')}`;
+        }
+      }
 
       // 3. Create branch
       const branch = await tx.vendorBranch.create({
@@ -1517,13 +1551,13 @@ class VendorRepository {
           branchCode,
           name: data.name.trim(),
           slug: branchSlug,
-          phoneNumber: data.phoneNumber.trim(),
+          phoneNumber: resolvedPhone,
           email: data.email ? data.email.trim().toLowerCase() : null,
           addressLine1: data.addressLine1.trim(),
           addressLine2: data.addressLine2 ? data.addressLine2.trim() : null,
           landmark: data.landmark ? data.landmark.trim() : null,
           city: data.city.trim(),
-          state: data.state.trim(),
+          state: resolvedState,
           postalCode: data.postalCode.trim(),
           countryCode: data.countryCode || 'IN',
           districtJurisdictionCode: data.districtJurisdictionCode || null,
@@ -2593,12 +2627,33 @@ class VendorRepository {
       let reevaluatedCount = 0;
       let flaggedCount = 0;
 
-      const vendorsToReevaluate = await tx.vendor.findMany({
-        where: {
-          status: 'ACTIVE',
-          ...(rule.businessType !== 'ALL' ? { businessType: rule.businessType } : {}),
-        },
+      const targetCanonicalRuleType =
+        rule.businessType && rule.businessType !== 'ALL' ? normalizeBusinessType(rule.businessType) : null;
+      const activeVendors = await tx.vendor.findMany({
+        where: { status: 'ACTIVE' },
         select: { id: true, businessType: true },
+      });
+      const capabilityVendorIds = new Set();
+      if (targetCanonicalRuleType && typeof tx.vendorVerticalCapability?.findMany === 'function') {
+        try {
+          const caps = await tx.vendorVerticalCapability.findMany({
+            where: { vertical: targetCanonicalRuleType },
+            select: { vendorId: true },
+          });
+          for (const c of caps || []) {
+            if (c?.vendorId) capabilityVendorIds.add(c.vendorId);
+          }
+        } catch (_) {
+          // ignore if unavailable in mock
+        }
+      }
+      const vendorsToReevaluate = activeVendors.filter((v) => {
+        if (!rule.businessType || rule.businessType === 'ALL') return true;
+        return (
+          v.businessType === rule.businessType ||
+          normalizeBusinessType(v.businessType) === targetCanonicalRuleType ||
+          capabilityVendorIds.has(v.id)
+        );
       });
 
       for (const v of vendorsToReevaluate) {

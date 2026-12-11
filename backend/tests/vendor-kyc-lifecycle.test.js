@@ -368,3 +368,102 @@ test('18. Demo vendors cannot enter real KYC submission or Admin approval flow',
     (err) => err.statusCode === 400
   );
 });
+
+test('19. toDbVendorBusinessType maps canonical/UI verticals into chk_vendors_business_type-safe DB values', () => {
+  const {
+    DB_ALLOWED_VENDOR_BUSINESS_TYPES,
+    toDbVendorBusinessType,
+  } = require('../src/modules/compliance/business-types');
+
+  assert.equal(toDbVendorBusinessType('FOOD_BEVERAGE', ['FOOD_BEVERAGE']), 'RESTAURANT');
+  assert.equal(toDbVendorBusinessType('SERVICE', ['SERVICE']), 'SERVICES');
+  assert.equal(toDbVendorBusinessType('RENTAL', ['RENTAL']), 'RENTALS');
+  assert.equal(toDbVendorBusinessType('PHARMACY', ['PHARMACY']), 'RETAIL');
+  assert.equal(toDbVendorBusinessType('ELECTRONICS'), 'RETAIL');
+  assert.equal(toDbVendorBusinessType('GROCERY'), 'GROCERY');
+  assert.equal(toDbVendorBusinessType('FOOD_BEVERAGE', ['FOOD_BEVERAGE', 'RETAIL']), 'HYBRID');
+
+  for (const input of ['RETAIL', 'GROCERY', 'PHARMACY', 'FOOD_BEVERAGE', 'SERVICE', 'RENTAL', 'ELECTRONICS', 'FASHION', 'OTHER']) {
+    assert.ok(DB_ALLOWED_VENDOR_BUSINESS_TYPES.includes(toDbVendorBusinessType(input)));
+  }
+});
+
+test('20. evaluateVendorCompliance enforces PHARMACY DRUG_LICENSE via vendorVerticalCapabilities even when vendor.businessType is RETAIL', async () => {
+  const { evaluateVendorCompliance } = require('../src/modules/compliance/compliance-evaluator');
+  const ctx = makeInMemoryPrisma({ vendorStatus: 'PENDING_VERIFICATION', verificationStatus: 'SUBMITTED', docs: [] });
+  ctx.prisma.vendorVerticalCapability = {
+    findMany: async () => [{ vendorId: ctx.vendor.id, vertical: 'PHARMACY', status: 'PENDING_REVIEW' }],
+  };
+
+  const res = await evaluateVendorCompliance({ vendorId: ctx.vendor.id, prismaClient: ctx.prisma });
+  assert.equal(res.isEligible, false);
+  assert.ok(res.missingDocuments.some((m) => m.includes('DRUG_LICENSE')));
+});
+
+test('21. createBranch falls back to vendor.primaryContactPhone when onboarding omits branch phoneNumber', async () => {
+  const ctx = makeInMemoryPrisma({ hasBranch: false });
+  let createdBranchPayload = null;
+  ctx.prisma.vendorBranch = {
+    count: async () => 0,
+    create: async ({ data }) => {
+      createdBranchPayload = data;
+      return { id: 'branch-1', ...data };
+    },
+  };
+  const repo = new VendorRepository(ctx.prisma);
+
+  const branch = await repo.createBranch(ctx.vendor.id, {
+    name: 'Main Branch',
+    addressLine1: 'GT Road',
+    city: 'Phagwara',
+    state: 'Punjab',
+    postalCode: '144401',
+    latitude: 31.224,
+    longitude: 75.7708,
+  });
+
+  assert.equal(branch.phoneNumber, '+919876543210');
+  assert.equal(createdBranchPayload.state, 'Punjab');
+});
+
+test('22. createBranch generates globally unique slugs across different vendors sharing "Main Branch" and "MAIN-01"', async () => {
+  const createdSlugs = new Set();
+  const mockPrisma = {
+    $transaction: async (fn) => fn(mockPrisma),
+    vendorBranch: {
+      count: async () => 0,
+      findUnique: async ({ where }) => (createdSlugs.has(where.slug) ? { id: 'existing' } : null),
+      create: async ({ data }) => {
+        createdSlugs.add(data.slug);
+        return { id: data.slug, ...data };
+      },
+    },
+  };
+  const repo = new VendorRepository(mockPrisma);
+
+  const b1 = await repo.createBranch('11111111-aaaa-4111-8111-111111111111', {
+    name: 'Main Branch',
+    branchCode: 'MAIN-01',
+    phoneNumber: '+919876543210',
+    addressLine1: 'Line 1',
+    city: 'Phagwara',
+    state: 'Punjab',
+    postalCode: '144401',
+    latitude: 31.224,
+    longitude: 75.7708,
+  });
+  const b2 = await repo.createBranch('22222222-bbbb-4222-8222-222222222222', {
+    name: 'Main Branch',
+    branchCode: 'MAIN-01',
+    phoneNumber: '+919876543211',
+    addressLine1: 'Line 2',
+    city: 'Jalandhar',
+    state: 'Punjab',
+    postalCode: '144001',
+    latitude: 31.326,
+    longitude: 75.5762,
+  });
+
+  assert.notEqual(b1.slug, b2.slug);
+  assert.equal(createdSlugs.size, 2);
+});

@@ -105,6 +105,27 @@ const CAPABILITIES_BY_BUSINESS_TYPE = Object.freeze({
 });
 
 /**
+ * Allowed values for `vendors.business_type` enforced by PostgreSQL CHECK constraint `chk_vendors_business_type`.
+ */
+const DB_ALLOWED_VENDOR_BUSINESS_TYPES = Object.freeze([
+  'RETAIL',
+  'GROCERY',
+  'RESTAURANT',
+  'SERVICES',
+  'RENTALS',
+  'HYBRID',
+]);
+
+const CANONICAL_TO_DB_BUSINESS_TYPE = Object.freeze({
+  RETAIL: 'RETAIL',
+  GROCERY: 'GROCERY',
+  PHARMACY: 'RETAIL',
+  FOOD_BEVERAGE: 'RESTAURANT',
+  SERVICE: 'SERVICES',
+  RENTAL: 'RENTALS',
+});
+
+/**
  * Normalize legacy/UI/onboarding businessType strings to canonical vertical classification.
  *
  * @param {string} rawType
@@ -112,7 +133,33 @@ const CAPABILITIES_BY_BUSINESS_TYPE = Object.freeze({
  */
 function normalizeBusinessType(rawType) {
   const clean = String(rawType || 'RETAIL').trim().toUpperCase();
+  if (clean === 'HYBRID') return 'RETAIL';
   return BUSINESS_TYPE_ALIASES[clean] || 'RETAIL';
+}
+
+/**
+ * Map UI/canonical vertical(s) into a valid `vendors.business_type` DB value
+ * that satisfies PostgreSQL constraint `chk_vendors_business_type`.
+ * Preserves multi-vertical selection as `HYBRID`, while specific canonical
+ * verticals (e.g. PHARMACY, FOOD_BEVERAGE, SERVICE, RENTAL) are also recorded
+ * verbatim in `vendor_vertical_capabilities`.
+ *
+ * @param {string} rawType
+ * @param {string[]|null} [enabledVerticals]
+ * @returns {string}
+ */
+function toDbVendorBusinessType(rawType, enabledVerticals = null) {
+  const cleanRaw = String(rawType || '').trim().toUpperCase();
+  const normalizedVerticals = Array.isArray(enabledVerticals)
+    ? Array.from(new Set(enabledVerticals.map((v) => normalizeBusinessType(v)).filter(Boolean)))
+    : [];
+
+  if (cleanRaw === 'HYBRID' || normalizedVerticals.length > 1) {
+    return 'HYBRID';
+  }
+
+  const canonical = normalizeBusinessType(cleanRaw || normalizedVerticals[0] || 'RETAIL');
+  return CANONICAL_TO_DB_BUSINESS_TYPE[canonical] || 'RETAIL';
 }
 
 /**
@@ -127,8 +174,10 @@ function getBusinessCapabilities(rawType) {
 
 module.exports = {
   CANONICAL_BUSINESS_TYPES,
+  DB_ALLOWED_VENDOR_BUSINESS_TYPES,
   BUSINESS_TYPE_ALIASES,
   CAPABILITIES_BY_BUSINESS_TYPE,
   normalizeBusinessType,
+  toDbVendorBusinessType,
   getBusinessCapabilities,
 };
