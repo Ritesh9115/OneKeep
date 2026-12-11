@@ -58,7 +58,7 @@ export function PosTerminalPage() {
     queryFn: () => posService.listRegisters(activeVendorId, effectiveBranchId),
   });
 
-  const { data: prodData } = useQuery({
+  const { data: prodData, isLoading: isLoadingProducts, error: prodError } = useQuery({
     queryKey: ['pos-products', activeVendorId, effectiveBranchId, searchQuery, barcodeInput],
     enabled: Boolean(activeVendorId && effectiveBranchId && tab === 'terminal'),
     queryFn: () => posService.lookupProducts(activeVendorId, effectiveBranchId, { q: searchQuery, barcode: barcodeInput }),
@@ -434,27 +434,41 @@ export function PosTerminalPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {products.map((item) => (
-                <div key={item.listingVariantId} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-3 flex flex-col justify-between gap-2">
-                  <div>
-                    <div className="flex justify-between items-start gap-2">
-                      <span className="text-xs font-bold">{item.title}</span>
-                      <span className="text-xs font-black text-[#FF5722]">₹{item.sellingPrice}</span>
-                    </div>
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      {item.variantTitle} • SKU {item.sku} • Stock: {item.sellableQty}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={item.sellableQty <= 0}
-                    onClick={() => addToCart(item)}
-                    className="w-full py-1.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-40"
-                  >
-                    {item.sellableQty > 0 ? 'Add to Bill' : 'Out of Stock'}
-                  </button>
+              {prodError ? (
+                <div className="sm:col-span-2 p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs text-red-600">
+                  Unable to load POS products: {prodError.message || 'Search failed.'}
                 </div>
-              ))}
+              ) : isLoadingProducts ? (
+                <div className="sm:col-span-2 p-6 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] text-xs text-[var(--text-muted)] text-center">
+                  Loading POS products...
+                </div>
+              ) : products.length === 0 ? (
+                <div className="sm:col-span-2 p-6 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] text-xs text-[var(--text-muted)] text-center">
+                  No POS products found{searchQuery ? ` matching "${searchQuery}"` : ''}. Add products in Catalog or Inventory (+ Add Single Item) to sell here.
+                </div>
+              ) : (
+                products.map((item) => (
+                  <div key={item.listingVariantId} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-3 flex flex-col justify-between gap-2">
+                    <div>
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="text-xs font-bold">{item.title}</span>
+                        <span className="text-xs font-black text-[#FF5722]">₹{item.sellingPrice}</span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {item.variantTitle} • SKU {item.sku} • Stock: {item.sellableQty}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={item.sellableQty <= 0}
+                      onClick={() => addToCart(item)}
+                      className="w-full py-1.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-40"
+                    >
+                      {item.sellableQty > 0 ? 'Add to Bill' : 'Out of Stock'}
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 

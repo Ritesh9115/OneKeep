@@ -103,7 +103,7 @@ class PosService {
       listing: {
         vendorId,
         isAvailablePos: true,
-        listingStatus: { in: ['PUBLISHED', 'ACTIVE'] },
+        listingStatus: { in: ['PUBLISHED', 'ACTIVE', 'DRAFT'] },
       },
       ...(variantIdsFromBarcode ? { id: { in: variantIdsFromBarcode } } : {}),
       ...(query && query.trim()
@@ -127,7 +127,8 @@ class PosService {
             title: true,
             categoryId: true,
             vendorId: true,
-            catalogProduct: { select: { hsnCode: true, taxRate: true } },
+            listingStatus: true,
+            catalogProduct: { select: { id: true, canonicalTitle: true } },
           },
         },
         productIdentifiers: {
@@ -571,7 +572,7 @@ class PosService {
               id: true,
               title: true,
               vendorId: true,
-              catalogProduct: { select: { hsnCode: true, taxRate: true } },
+              catalogProduct: { select: { id: true, canonicalTitle: true } },
             },
           },
         },
