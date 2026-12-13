@@ -63,6 +63,12 @@ function validateEnv(env = process.env) {
     if (!otpSecret || otpSecret.length < 32 || otpSecret === 'wynkie_delivery_otp_handover_secret_key') {
       missing.push('DELIVERY_OTP_SECRET (min 32 chars)');
     }
+    if (env.REDIS_URL && !String(env.REDIS_URL).trim().startsWith('rediss://')) {
+      throw new Error('[EnvConfig] Production REDIS_URL must use TLS (rediss://)');
+    }
+    if (env.OSRM_BASE_URL && /project-osrm\.org/i.test(String(env.OSRM_BASE_URL))) {
+      throw new Error('[EnvConfig] Public OSRM demo server (project-osrm.org) is prohibited in production');
+    }
   }
 
   if (activeEnv === 'staging') {

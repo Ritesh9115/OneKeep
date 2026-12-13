@@ -39,6 +39,12 @@ class OsrmRoutingAdapter extends RoutingProvider {
         this.name
       );
     }
+    if (process.env.NODE_ENV === 'production' && /project-osrm\.org/i.test(this.baseUrl)) {
+      throw new RoutingProviderUnavailableError(
+        'Public OSRM demo server (project-osrm.org) is prohibited in production. Configure a self-hosted OSRM_BASE_URL.',
+        this.name
+      );
+    }
   }
 
   /**

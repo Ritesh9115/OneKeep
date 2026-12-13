@@ -81,7 +81,7 @@ export function LiveTrackingPanel({ trackingNumber }) {
         <span className="flex items-center gap-1">
           <Clock className="w-3 h-3" />
           {tracking?.etaMinutes
-            ? `Est. arrival in ~${tracking.etaMinutes} min (${tracking.etaSource})`
+            ? `Est. arrival in ~${tracking.etaMinutes} min (${tracking.etaSource}${tracking?.etaComputedAt ? ` · ${new Date(tracking.etaComputedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''})`
             : tracking?.estimatedDeliveryAt
               ? `Est. ${new Date(tracking.estimatedDeliveryAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
               : 'ETA updating...'}

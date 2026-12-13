@@ -51,6 +51,7 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
   const [gpsStatus, setGpsStatus] = useState(isOnline ? 'CHECKING' : 'OFFLINE');
   const [gpsCoords, setGpsCoords] = useState(null);
   const [telemetryError, setTelemetryError] = useState('');
+  const [syncStatus, setSyncStatus] = useState('IDLE'); // 'IDLE' | 'SYNCED' | 'FAILED'
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [isRetrying, setIsRetrying] = useState(false);
 
@@ -96,8 +97,10 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
           accuracyMeters: liveCoords.accuracy,
           capturedAt: new Date(liveCoords.timestamp).toISOString(),
         });
+        setSyncStatus('SYNCED');
         setLastSyncedAt(new Date().toISOString());
       } catch (err) {
+        setSyncStatus('FAILED');
         setTelemetryError(err?.message || 'Unable to sync GPS telemetry to server.');
       }
     },
@@ -285,13 +288,18 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
         )}
         {gpsCoords && gpsStatus === 'LIVE' && (
           <p className="text-[11px] text-[var(--text-muted)] font-mono">
-            {gpsCoords.lat.toFixed(4)}°N, {gpsCoords.lng.toFixed(4)}°E (±{Math.round(gpsCoords.accuracy)}m)
-            {lastSyncedAt ? ` · Synced ${new Date(lastSyncedAt).toLocaleTimeString()}` : ''}
+            Device GPS: {gpsCoords.lat.toFixed(4)}°N, {gpsCoords.lng.toFixed(4)}°E (±{Math.round(gpsCoords.accuracy)}m)
+            {' · '}
+            {syncStatus === 'SYNCED' && lastSyncedAt
+              ? `Server Synced ${new Date(lastSyncedAt).toLocaleTimeString()}`
+              : syncStatus === 'FAILED'
+                ? 'Server Sync Failed'
+                : 'Server Sync Pending'}
           </p>
         )}
         {telemetryError && <p className="text-[11px] text-amber-600 dark:text-amber-400">{telemetryError}</p>}
         <p className="text-[10px] text-[var(--text-muted)]">
-          Browser/PWA foreground GPS expires automatically after 120s if stale.
+          Browser/PWA foreground GPS only (expires after 120s if stale; background tracking when closed is not active).
         </p>
       </div>
 

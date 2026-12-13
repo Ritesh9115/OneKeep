@@ -766,32 +766,43 @@ class DeliveryService {
       updatedAt: nowIso,
     };
 
-    try {
-      if (this.redis?.isReady()) {
-        if (online) {
-          await this.redis.set(key, JSON.stringify(payload), cfg.presenceTtlSeconds);
-          await this.redis.set(
-            presenceKey,
-            JSON.stringify({ riderId, isOnline: true, heartbeatAt: nowIso }),
-            cfg.presenceTtlSeconds
-          );
-          if (hasCoords) {
-            await this.redis.set(
-              locationKey,
-              JSON.stringify({ riderId, latitude: Number(latitude), longitude: Number(longitude), capturedAt: nowIso }),
-              cfg.gpsFreshnessSeconds
-            );
-          }
-        } else {
-          const client = typeof this.redis.getClient === 'function' ? this.redis.getClient() : null;
-          if (typeof this.redis.del === 'function') {
-            await this.redis.del(key, presenceKey, locationKey, `rider:location:throttle:${riderId}`);
-          } else if (client && typeof client.del === 'function') {
-            await client.del(key, presenceKey, locationKey, `rider:location:throttle:${riderId}`);
-          }
-        }
+    if (online) {
+      if (!this.redis?.isAvailable?.()) {
+        throw new AppError(
+          'Live dispatch presence store (Redis) is currently unavailable. Cannot mark partner ONLINE.',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
       }
-    } catch (_) {}
+      try {
+        await this.redis.set(key, JSON.stringify(payload), cfg.presenceTtlSeconds);
+        await this.redis.set(
+          presenceKey,
+          JSON.stringify({ riderId, isOnline: true, heartbeatAt: nowIso }),
+          cfg.presenceTtlSeconds
+        );
+        if (hasCoords) {
+          await this.redis.set(
+            locationKey,
+            JSON.stringify({ riderId, latitude: Number(latitude), longitude: Number(longitude), capturedAt: nowIso }),
+            cfg.gpsFreshnessSeconds
+          );
+        }
+      } catch (err) {
+        throw new AppError(
+          `Failed to persist partner ONLINE presence in Redis: ${err.message}`,
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
+      return payload;
+    }
+
+    if (this.redis?.isAvailable?.()) {
+      try {
+        await this.redis.del(key, presenceKey, locationKey, `rider:location:throttle:${riderId}`);
+      } catch (_) {}
+    }
     return payload;
   }
 
@@ -842,38 +853,47 @@ class DeliveryService {
     const nowIso = new Date(nowMs).toISOString();
     const capturedIso = new Date(capturedMs).toISOString();
 
-    if (this.redis?.isReady()) {
-      if (!bypassThrottle) {
-        const throttled = await this.redis.get(throttleKey).catch(() => null);
-        if (throttled) {
-          const prevRaw = await this.redis.get(locationKey).catch(() => null);
-          const prev = prevRaw ? JSON.parse(prevRaw) : null;
-          const movedKm = prev && isValidLatLng(prev.latitude, prev.longitude)
-            ? haversineDistanceKm(prev.latitude, prev.longitude, Number(latitude), Number(longitude))
-            : 1;
-          if (movedKm < 0.1) {
-            return {
-              riderId,
-              accepted: true,
-              throttled: true,
-              capturedAt: capturedIso,
-              gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
-            };
-          }
+    if (!this.redis?.isAvailable?.()) {
+      throw new AppError(
+        'Live GPS telemetry store (Redis) is currently unavailable. Location was not persisted.',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    if (!bypassThrottle) {
+      const throttled = await this.redis.get(throttleKey).catch(() => null);
+      if (throttled) {
+        const prevRaw = await this.redis.get(locationKey).catch(() => null);
+        let prev = null;
+        try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (_) {}
+        const movedKm = prev && isValidLatLng(prev.latitude, prev.longitude)
+          ? haversineDistanceKm(prev.latitude, prev.longitude, Number(latitude), Number(longitude))
+          : 1;
+        if (movedKm < 0.1) {
+          return {
+            riderId,
+            accepted: true,
+            throttled: true,
+            capturedAt: capturedIso,
+            gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
+          };
         }
       }
+    }
 
-      const locationPayload = {
-        riderId,
-        latitude: Number(latitude),
-        longitude: Number(longitude),
-        accuracyMeters: accuracyMeters != null ? Number(accuracyMeters) : null,
-        heading: heading != null ? Number(heading) : null,
-        speedKmh: speedKmh != null ? Number(speedKmh) : null,
-        capturedAt: capturedIso,
-        source: 'BROWSER_FOREGROUND',
-        updatedAt: nowIso,
-      };
+    const locationPayload = {
+      riderId,
+      latitude: Number(latitude),
+      longitude: Number(longitude),
+      accuracyMeters: accuracyMeters != null ? Number(accuracyMeters) : null,
+      heading: heading != null ? Number(heading) : null,
+      speedKmh: speedKmh != null ? Number(speedKmh) : null,
+      capturedAt: capturedIso,
+      source: 'BROWSER_FOREGROUND',
+      updatedAt: nowIso,
+    };
+    try {
       await this.redis.set(locationKey, JSON.stringify(locationPayload), cfg.gpsFreshnessSeconds);
       await this.redis.set(
         presenceKey,
@@ -881,24 +901,20 @@ class DeliveryService {
         cfg.presenceTtlSeconds
       );
       await this.redis.set(throttleKey, '1', 8);
-
-      return {
-        ...locationPayload,
-        accepted: true,
-        throttled: false,
-        presenceTtlSeconds: cfg.presenceTtlSeconds,
-        gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
-      };
+    } catch (err) {
+      throw new AppError(
+        `Failed to persist GPS telemetry in Redis: ${err.message}`,
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
     }
 
     return {
-      riderId,
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      capturedAt: capturedIso,
+      ...locationPayload,
       accepted: true,
       throttled: false,
-      redisUnavailable: true,
+      presenceTtlSeconds: cfg.presenceTtlSeconds,
+      gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
     };
   }
 
@@ -931,7 +947,7 @@ class DeliveryService {
 
     let origin = pickup;
     let originSource = 'PICKUP_BRANCH';
-    if (task.assignedRiderId && this.redis?.isReady()) {
+    if (task.assignedRiderId && this.redis?.isAvailable?.()) {
       const rawLoc = await this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null);
       if (rawLoc) {
         try {
@@ -976,7 +992,7 @@ class DeliveryService {
     await this._assertPartnerEligible({ riderId, user });
     const key = `rider:availability:${riderId}`;
     try {
-      if (this.redis?.isReady()) {
+      if (this.redis?.isAvailable?.()) {
         const raw = await this.redis.get(key);
         if (raw) return JSON.parse(raw);
       }
@@ -984,6 +1000,7 @@ class DeliveryService {
     return {
       riderId,
       isOnline: false,
+      redisUnavailable: !this.redis?.isAvailable?.(),
       updatedAt: new Date().toISOString(),
     };
   }
@@ -1340,17 +1357,22 @@ class DeliveryService {
     let coarsePartnerArea = null;
     let etaMinutes = null;
     let etaSource = 'SCHEDULED_FALLBACK';
+    let etaComputedAt = null;
     let estimatedDeliveryAt = task?.estimatedDeliveryAt || null;
 
-    if (task?.assignedRiderId && isActiveTransit && this.redis?.isReady()) {
-      const [rawPresence, rawLocation] = await Promise.all([
+    if (task?.assignedRiderId && isActiveTransit && this.redis?.isAvailable?.()) {
+      const etaCacheKey = `delivery:task:eta:${task.id}`;
+      const [rawPresence, rawLocation, rawEtaCache] = await Promise.all([
         this.redis.get(`rider:presence:${task.assignedRiderId}`).catch(() => null),
         this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null),
+        this.redis.get(etaCacheKey).catch(() => null),
       ]);
       let presence = null;
       let loc = null;
+      let cachedEta = null;
       try { if (rawPresence) presence = JSON.parse(rawPresence); } catch (_) {}
       try { if (rawLocation) loc = JSON.parse(rawLocation); } catch (_) {}
+      try { if (rawEtaCache) cachedEta = JSON.parse(rawEtaCache); } catch (_) {}
       if (!presence?.isOnline) {
         gpsStatus = 'OFFLINE';
       } else if (loc && isValidLatLng(loc.latitude, loc.longitude) && loc.capturedAt) {
@@ -1365,21 +1387,35 @@ class DeliveryService {
             precisionMeters: 1100,
           };
 
-          // Compute OSRM ETA only if a routing provider is configured (never substitute straight-line as road ETA)
-          const dropLat = Number(task.deliveryLatitude);
-          const dropLng = Number(task.deliveryLongitude);
-          if ((this.routingProvider || cfg.osrmBaseUrl) && isValidLatLng(dropLat, dropLng)) {
-            try {
-              const provider = this.routingProvider || createRoutingProvider();
-              const route = await provider.getRoute([
-                { latitude: Number(loc.latitude), longitude: Number(loc.longitude) },
-                { latitude: dropLat, longitude: dropLng },
-              ]);
-              etaMinutes = Math.max(1, Math.round(route.durationSeconds / 60));
-              estimatedDeliveryAt = new Date(Date.now() + route.durationSeconds * 1000).toISOString();
-              etaSource = provider.name.toUpperCase();
-            } catch (_) {
-              etaSource = 'ROUTING_UNAVAILABLE';
+          // Reuse cached per-task OSRM ETA (30s debounce) so repeated customer polls don't spam OSRM
+          if (cachedEta && Number.isFinite(cachedEta.etaMinutes) && cachedEta.etaComputedAt) {
+            etaMinutes = cachedEta.etaMinutes;
+            estimatedDeliveryAt = cachedEta.estimatedDeliveryAt;
+            etaSource = cachedEta.etaSource;
+            etaComputedAt = cachedEta.etaComputedAt;
+          } else {
+            // Compute OSRM ETA only if a routing provider is configured (never substitute straight-line as road ETA)
+            const dropLat = Number(task.deliveryLatitude);
+            const dropLng = Number(task.deliveryLongitude);
+            if ((this.routingProvider || cfg.osrmBaseUrl) && isValidLatLng(dropLat, dropLng)) {
+              try {
+                const provider = this.routingProvider || createRoutingProvider();
+                const route = await provider.getRoute([
+                  { latitude: Number(loc.latitude), longitude: Number(loc.longitude) },
+                  { latitude: dropLat, longitude: dropLng },
+                ]);
+                etaMinutes = Math.max(1, Math.round(route.durationSeconds / 60));
+                estimatedDeliveryAt = new Date(Date.now() + route.durationSeconds * 1000).toISOString();
+                etaSource = provider.name.toUpperCase();
+                etaComputedAt = new Date().toISOString();
+                await this.redis.set(
+                  etaCacheKey,
+                  JSON.stringify({ etaMinutes, estimatedDeliveryAt, etaSource, etaComputedAt }),
+                  30
+                ).catch(() => {});
+              } catch (_) {
+                etaSource = 'ROUTING_UNAVAILABLE';
+              }
             }
           }
         } else {
@@ -1403,6 +1439,7 @@ class DeliveryService {
       estimatedDeliveryAt,
       etaMinutes,
       etaSource,
+      etaComputedAt,
       dispatchedAt: shipment.dispatchedAt || shipment.createdAt,
       deliveredAt: shipment.deliveredAt || null,
       liveTelemetry: {
