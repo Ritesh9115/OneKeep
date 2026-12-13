@@ -252,7 +252,7 @@ test(
       const outboxRepo = new NotificationOutboxRepository(prisma);
       const worker = new OutboxWorker({ prisma, repo: outboxRepo });
       await worker.processEvent(outboxEvent);
-      const adminNotif = await prisma.notification.findFirst({
+      const adminNotif = await prisma.userNotification.findFirst({
         where: { recipientUserId: ids.admin, referenceId: sos1.incident.id, notificationType: 'DELIVERY_SOS_ALERT' },
       });
       assert.ok(adminNotif, 'Authorized responder must receive DELIVERY_SOS_ALERT notification');
@@ -285,10 +285,11 @@ test(
       });
       assert.strictEqual(resolved.status, 'RESOLVED');
     } finally {
-      await prisma.notification.deleteMany({ where: { recipientUserId: ids.admin, notificationType: 'DELIVERY_SOS_ALERT' } }).catch(() => {});
-      await prisma.transactionalOutboxEvent.deleteMany({
-        where: { idempotencyKey: `DELIVERY_SOS_ALERT:${sos1.incident.id}` },
-      }).catch(() => {});
+      try {
+        await prisma.userNotification.deleteMany({ where: { recipientUserId: ids.admin, notificationType: 'DELIVERY_SOS_ALERT' } }).catch(() => {});
+        await prisma.transactionalOutboxEvent.deleteMany({
+          where: { idempotencyKey: { startsWith: 'DELIVERY_SOS_ALERT:' }, aggregateId: { not: undefined } },
+        }).catch(() => {});
       await prisma.deliverySafetyIncident.deleteMany({ where: { deliveryTaskId: ids.task } }).catch(() => {});
       await prisma.deliverySupportMessage.deleteMany({ where: { ticket: { deliveryTaskId: ids.task } } }).catch(() => {});
       await prisma.deliverySupportTicket.deleteMany({ where: { deliveryTaskId: ids.task } }).catch(() => {});
@@ -303,7 +304,9 @@ test(
       await prisma.employee.deleteMany({ where: { userId: ids.admin } }).catch(() => {});
       await prisma.platformDistrict.deleteMany({ where: { id: { in: [ids.district, ids.otherDistrict] } } }).catch(() => {});
       await prisma.platformRegion.deleteMany({ where: { id: ids.region } }).catch(() => {});
-      await disconnectPrisma();
+      } finally {
+        await disconnectPrisma().catch(() => {});
+      }
     }
   }
 );
