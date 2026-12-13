@@ -43,6 +43,22 @@ export function DeliveryOperationsPage() {
     refetchInterval: 20000,
   });
 
+  const supportTicketsQuery = useQuery({
+    queryKey: ['admin-delivery-support-tickets'],
+    queryFn: ({ signal }) => adminIntelligenceService.listDeliverySupportTickets({}, { signal }),
+    refetchInterval: 30000,
+  });
+
+  const ticketStatusMutation = useMutation({
+    mutationFn: ({ ticketId, status, resolutionSummary }) =>
+      adminIntelligenceService.updateDeliverySupportTicketStatus(ticketId, { status, resolutionSummary }),
+    onSuccess: () => {
+      setFeedback('Support ticket status updated.');
+      queryClient.invalidateQueries({ queryKey: ['admin-delivery-support-tickets'] });
+    },
+    onError: (err) => setFeedback(err?.message || 'Unable to update support ticket.'),
+  });
+
   const incidentStatusMutation = useMutation({
     mutationFn: ({ incidentId, status, resolutionNotes }) =>
       adminIntelligenceService.updateSafetyIncidentStatus(incidentId, { status, resolutionNotes }),
@@ -516,6 +532,51 @@ export function DeliveryOperationsPage() {
                     <button
                       type="button"
                       onClick={() => incidentStatusMutation.mutate({ incidentId: inc.id, status: 'RESOLVED', resolutionNotes: 'Resolved by Admin Operations' })}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px]"
+                    >
+                      Resolve
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-extrabold font-['Outfit']">Delivery Support Ticket Inbox</h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Open: {(supportTicketsQuery.data?.tickets || []).filter((t) => ['OPEN', 'IN_PROGRESS', 'REOPENED'].includes(t.status)).length}
+          </span>
+        </div>
+        {(supportTicketsQuery.data?.tickets || []).length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">No delivery support tickets in your authorized geographic scope.</p>
+        ) : (
+          <div className="space-y-2">
+            {(supportTicketsQuery.data?.tickets || []).map((tk) => (
+              <div key={tk.id} className="p-3 rounded-xl bg-[var(--bg-secondary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold text-[#FF5722]">{tk.ticketNumber}</span>
+                  <span className="ml-2 font-semibold">{tk.subject}</span>
+                  <span className="ml-2 text-[var(--text-muted)]">{tk.priority} · {tk.status}</span>
+                  {tk.district?.name && <span className="ml-2 text-[var(--text-muted)]">({tk.district.name})</span>}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {tk.status === 'OPEN' && (
+                    <button
+                      type="button"
+                      onClick={() => ticketStatusMutation.mutate({ ticketId: tk.id, status: 'IN_PROGRESS' })}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]"
+                    >
+                      Start Review
+                    </button>
+                  )}
+                  {['OPEN', 'IN_PROGRESS', 'REOPENED'].includes(tk.status) && (
+                    <button
+                      type="button"
+                      onClick={() => ticketStatusMutation.mutate({ ticketId: tk.id, status: 'RESOLVED', resolutionSummary: 'Resolved by Support Operations' })}
                       className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px]"
                     >
                       Resolve

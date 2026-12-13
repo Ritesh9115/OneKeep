@@ -239,6 +239,42 @@ class AdminIntelligenceController {
     }
   }
 
+  async listDeliverySupportTickets(req, res, next) {
+    try {
+      const data = await this.service.listDeliverySupportTickets(req.auth, req.query || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async getDeliverySupportTicket(req, res, next) {
+    try {
+      const data = await this.service.getDeliverySupportTicket(req.auth, req.params.ticketId);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async addDeliverySupportTicketMessage(req, res, next) {
+    try {
+      const data = await this.service.addDeliverySupportTicketMessage(req.auth, req.params.ticketId, req.body || {});
+      return res.status(201).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateDeliverySupportTicketStatus(req, res, next) {
+    try {
+      const data = await this.service.updateDeliverySupportTicketStatus(req.auth, req.params.ticketId, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async listEmployeePerformance(req, res, next) {
     try {
       const result = await this.service.listEmployeePerformance(req.auth, req.query);

@@ -162,6 +162,30 @@ class AdminIntelligenceService {
     return new DeliverySafetyRepository().moderateRating({ actorContext, ratingId, ...body });
   }
 
+  async listDeliverySupportTickets(auth, query = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().listTicketsForStaff({ actorContext, ...query });
+  }
+
+  async getDeliverySupportTicket(auth, ticketId) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().getTicket({ actorContext, ticketId });
+  }
+
+  async addDeliverySupportTicketMessage(auth, ticketId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().addTicketMessage({ actorContext, ticketId, ...body });
+  }
+
+  async updateDeliverySupportTicketStatus(auth, ticketId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().updateTicketStatus({ actorContext, ticketId, ...body });
+  }
+
   // 4. Workforce Performance
   async listEmployeePerformance(auth, query = {}) {
     const actorContext = await this._actor(auth);

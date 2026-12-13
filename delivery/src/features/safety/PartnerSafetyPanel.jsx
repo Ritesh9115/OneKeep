@@ -15,26 +15,58 @@ export function PartnerSafetyPanel({ activeTask = null }) {
   const [ticketStatus, setTicketStatus] = useState(null);
   const [ticketLoading, setTicketLoading] = useState(false);
 
+  const [gpsAttachConsent, setGpsAttachConsent] = useState(true);
+
+  const captureForegroundGps = () =>
+    new Promise((resolve) => {
+      if (!gpsAttachConsent || typeof navigator === 'undefined' || !navigator.geolocation) {
+        resolve(null);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) =>
+          resolve({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracyMeters: Math.round(pos.coords.accuracy || 0),
+            capturedAt: new Date(pos.timestamp || Date.now()).toISOString(),
+          }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 4000, maximumAge: 15000 }
+      );
+    });
+
   const handleTriggerSos = async () => {
     setSosLoading(true);
     setSosStatus(null);
     try {
+      const gps = await captureForegroundGps();
       const idempotencyKey =
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? `sos-${crypto.randomUUID()}`
           : `sos-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+      const gpsSuffix = gps
+        ? ` [Device GPS ±${gps.accuracyMeters}m at ${gps.capturedAt}]`
+        : gpsAttachConsent
+          ? ' [Device GPS unavailable or permission denied]'
+          : '';
       const res = await deliveryApi.triggerSos({
         deliveryTaskId: activeTask?.id || undefined,
         batchId: activeTask?.batchId || undefined,
         incidentType,
-        description: sosNotes.trim() || undefined,
+        latitude: gps?.latitude,
+        longitude: gps?.longitude,
+        description: `${sosNotes.trim() || 'Emergency SOS triggered'}${gpsSuffix}`.trim(),
         idempotencyKey,
       });
+      const responderMsg = res?.duplicateSuppressed
+        ? `Active SOS already logged (${res.incident?.incidentNumber || 'open'}).`
+        : res?.notificationStatus === 'QUEUED_FOR_RESPONDERS'
+          ? `SOS incident ${res?.incident?.incidentNumber || ''} recorded and queued for ${res.respondersResolvedCount} authorized responder(s).`
+          : `SOS incident ${res?.incident?.incidentNumber || ''} recorded, but responder notification is pending/unconfigured (no active geo-scoped responders found).`;
       setSosStatus({
         ok: true,
-        message: res?.duplicateSuppressed
-          ? `Active SOS already logged (${res.incident?.incidentNumber || 'open'}). Admin & Care teams have your alert.`
-          : `SOS incident ${res?.incident?.incidentNumber || ''} recorded for Admin & Customer Care review. (Note: in-app alert only — dial local emergency services 112 if in immediate danger.)`,
+        message: `${responderMsg} Note: this is an in-app alert only — no automated call or SMS was placed; dial 112 for immediate physical emergencies.`,
       });
       setSosNotes('');
     } catch (err) {
@@ -107,6 +139,16 @@ export function PartnerSafetyPanel({ activeTask = null }) {
             className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
           />
         </div>
+
+        <label className="flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={gpsAttachConsent}
+            onChange={(e) => setGpsAttachConsent(e.target.checked)}
+            className="rounded"
+          />
+          <span>Attach current foreground device GPS coordinates (if permitted)</span>
+        </label>
 
         <button
           type="button"

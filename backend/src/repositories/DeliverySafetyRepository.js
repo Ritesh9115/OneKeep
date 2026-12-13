@@ -35,6 +35,145 @@ class DeliverySafetyRepository {
     return STAFF_SUPPORT_ROLES.has(actorContext?.activeRole) || roles.some((r) => STAFF_SUPPORT_ROLES.has(r));
   }
 
+  _buildStaffGeoWhere(actorContext) {
+    const role = actorContext?.activeRole;
+    if (role === 'CORE_ADMIN') return {};
+    if (role === 'DISTRICT_ADMIN') {
+      return { districtId: actorContext.districtId || '00000000-0000-0000-0000-000000000000' };
+    }
+    if (role === 'REGIONAL_ADMIN') {
+      return { district: { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000' } };
+    }
+    if (role === 'CUSTOMER_CARE_SUPERVISOR' || role === 'CUSTOMER_CARE_AGENT') {
+      if (actorContext.districtId) return { districtId: actorContext.districtId };
+      if (actorContext.regionId) return { district: { regionId: actorContext.regionId } };
+      if (actorContext.scopeLevel === 'GLOBAL') return {};
+      return { districtId: '00000000-0000-0000-0000-000000000000' };
+    }
+    return { districtId: '00000000-0000-0000-0000-000000000000' };
+  }
+
+  async _resolveAuthorizedResponders(tx, { districtId = null, regionId = null } = {}) {
+    if (!tx?.employee?.findMany) return [];
+    const assignmentFilters = [{ roleCode: 'CORE_ADMIN', isActive: true }];
+    if (districtId) {
+      assignmentFilters.push({ roleCode: 'DISTRICT_ADMIN', districtId, isActive: true });
+      assignmentFilters.push({ roleCode: 'CUSTOMER_CARE_SUPERVISOR', districtId, isActive: true });
+    }
+    if (regionId) {
+      assignmentFilters.push({ roleCode: 'REGIONAL_ADMIN', regionId, isActive: true });
+      assignmentFilters.push({ roleCode: 'CUSTOMER_CARE_SUPERVISOR', regionId, isActive: true });
+    }
+    assignmentFilters.push({
+      roleCode: 'CUSTOMER_CARE_SUPERVISOR',
+      scopeLevel: 'GLOBAL',
+      isActive: true,
+    });
+
+    const employees = await tx.employee.findMany({
+      where: {
+        status: 'ACTIVE',
+        assignments: { some: { OR: assignmentFilters } },
+      },
+      select: { userId: true, primaryRole: true },
+    });
+
+    const seen = new Set();
+    const responders = [];
+    for (const emp of employees) {
+      if (emp?.userId && !seen.has(emp.userId)) {
+        seen.add(emp.userId);
+        responders.push({ userId: emp.userId, roleCode: emp.primaryRole });
+      }
+    }
+    return responders;
+  }
+
+  async _assertTaskAndBatchOwnership(tx, { reporterUserId, reporterRole, vendorId = null, deliveryTaskId = null, batchId = null }) {
+    let districtId = null;
+    let regionId = null;
+    const cleanRole = String(reporterRole || '').toUpperCase();
+
+    if (deliveryTaskId) {
+      const task = await tx.deliveryTask.findUnique({
+        where: { id: deliveryTaskId },
+        include: {
+          branch: { select: { district: { select: { id: true, regionId: true } } } },
+          vendorOrder: {
+            select: {
+              vendorId: true,
+              customerOrder: { select: { userId: true } },
+            },
+          },
+        },
+      });
+      if (!task) {
+        throw new AppError('Forbidden: delivery task reference is not authorized', 403, ErrorCodes.FORBIDDEN);
+      }
+      const customerUserId = task.vendorOrder?.customerOrder?.userId || null;
+      const taskVendorId = task.vendorOrder?.vendorId || null;
+      const isAuthorized =
+        cleanRole === 'DELIVERY_PARTNER'
+          ? task.assignedRiderId === reporterUserId
+          : cleanRole.startsWith('VENDOR')
+            ? Boolean(vendorId && taskVendorId === vendorId)
+            : customerUserId === reporterUserId;
+      if (!isAuthorized) {
+        throw new AppError('Forbidden: delivery task reference is not authorized', 403, ErrorCodes.FORBIDDEN);
+      }
+      districtId = task.branch?.district?.id || null;
+      regionId = task.branch?.district?.regionId || null;
+    }
+
+    if (batchId) {
+      const batch = await tx.deliveryBatch.findUnique({
+        where: { id: batchId },
+        include: {
+          district: { select: { id: true, regionId: true } },
+          tasks: {
+            select: {
+              deliveryTaskId: true,
+              deliveryTask: {
+                select: {
+                  assignedRiderId: true,
+                  vendorOrder: { select: { vendorId: true, customerOrder: { select: { userId: true } } } },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!batch) {
+        throw new AppError('Forbidden: delivery batch reference is not authorized', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (deliveryTaskId && !batch.tasks.some((bt) => bt.deliveryTaskId === deliveryTaskId)) {
+        throw new AppError('Forbidden: delivery task does not belong to specified batch', 403, ErrorCodes.FORBIDDEN);
+      }
+      const isBatchAuthorized =
+        cleanRole === 'DELIVERY_PARTNER'
+          ? batch.assignedPartnerId === reporterUserId || batch.tasks.some((bt) => bt.deliveryTask?.assignedRiderId === reporterUserId)
+          : cleanRole.startsWith('VENDOR')
+            ? Boolean(vendorId && batch.tasks.some((bt) => bt.deliveryTask?.vendorOrder?.vendorId === vendorId))
+            : batch.tasks.some((bt) => bt.deliveryTask?.vendorOrder?.customerOrder?.userId === reporterUserId);
+      if (!isBatchAuthorized) {
+        throw new AppError('Forbidden: delivery batch reference is not authorized', 403, ErrorCodes.FORBIDDEN);
+      }
+      districtId = districtId || batch.districtId || batch.district?.id || null;
+      regionId = regionId || batch.district?.regionId || null;
+    }
+
+    if (!districtId && cleanRole === 'DELIVERY_PARTNER' && tx.deliveryPartnerProfile?.findUnique) {
+      const profile = await tx.deliveryPartnerProfile.findUnique({
+        where: { userId: reporterUserId },
+        include: { primaryDistrict: { select: { id: true, regionId: true } } },
+      });
+      districtId = profile?.primaryDistrictId || null;
+      regionId = profile?.primaryDistrict?.regionId || null;
+    }
+
+    return { districtId, regionId };
+  }
+
   // =========================================================================
   // 1. THREE-WAY DELIVERY RATINGS
   // =========================================================================
@@ -216,15 +355,15 @@ class DeliverySafetyRepository {
         }
       }
 
-      let districtId = null;
-      if (deliveryTaskId) {
-        const task = await tx.deliveryTask.findUnique({
-          where: { id: deliveryTaskId },
-          include: { branch: { select: { district: { select: { id: true } } } } },
-        });
-        districtId = task?.branch?.district?.id || null;
-      }
+      const { districtId, regionId } = await this._assertTaskAndBatchOwnership(tx, {
+        reporterUserId,
+        reporterRole,
+        vendorId,
+        deliveryTaskId,
+        batchId,
+      });
 
+      const cleanPriority = String(priority).toUpperCase();
       const ticket = await tx.deliverySupportTicket.create({
         data: {
           ticketNumber: this._genRef('DST'),
@@ -235,7 +374,7 @@ class DeliverySafetyRepository {
           batchId,
           districtId,
           category: String(category).toUpperCase(),
-          priority: String(priority).toUpperCase(),
+          priority: cleanPriority,
           status: 'OPEN',
           subject: String(subject).trim().slice(0, 200),
           description: String(description).trim(),
@@ -254,6 +393,34 @@ class DeliverySafetyRepository {
         },
       });
 
+      if (['HIGH', 'URGENT'].includes(cleanPriority) && tx.transactionalOutboxEvent?.create) {
+        const staffResponders = await this._resolveAuthorizedResponders(tx, { districtId, regionId });
+        if (staffResponders.length > 0) {
+          await tx.transactionalOutboxEvent.create({
+            data: {
+              aggregateType: 'DELIVERY_SUPPORT_TICKET',
+              aggregateId: ticket.id,
+              eventType: 'DELIVERY_SUPPORT_TICKET_CREATED',
+              idempotencyKey: `DELIVERY_SUPPORT_TICKET_CREATED:${ticket.id}`,
+              payload: {
+                ticketId: ticket.id,
+                ticketNumber: ticket.ticketNumber,
+                priority: cleanPriority,
+                districtId,
+                recipientUserIds: staffResponders.map((r) => r.userId),
+                title: `[${cleanPriority}] Delivery Support Ticket ${ticket.ticketNumber}`,
+                body: `New ${cleanPriority} ticket (${ticket.category}): ${ticket.subject}`,
+                actionUrl: '/intelligence/delivery',
+              },
+              status: 'PENDING',
+              attemptCount: 0,
+              maxAttempts: 5,
+              nextRetryAt: new Date(),
+            },
+          });
+        }
+      }
+
       return ticket;
     });
   }
@@ -261,20 +428,78 @@ class DeliverySafetyRepository {
   async _assertTicketAccess(actorContext, ticket) {
     if (!ticket) throw new AppError('Support ticket not found', 404, ErrorCodes.NOT_FOUND);
     if (this._isStaff(actorContext)) {
-      if (actorContext.activeRole === 'DISTRICT_ADMIN' && ticket.districtId && ticket.districtId !== actorContext.districtId) {
-        throw new AppError('Forbidden: ticket outside District Admin scope', 403, ErrorCodes.FORBIDDEN);
+      const role = actorContext.activeRole;
+      if (role === 'CORE_ADMIN') return;
+      if (role === 'DISTRICT_ADMIN') {
+        if (!actorContext.districtId || ticket.districtId !== actorContext.districtId) {
+          throw new AppError('Forbidden: ticket outside District Admin scope', 403, ErrorCodes.FORBIDDEN);
+        }
+        return;
       }
-      return;
+      if (role === 'REGIONAL_ADMIN') {
+        const ticketRegionId = ticket.district?.regionId || null;
+        if (!actorContext.regionId || ticketRegionId !== actorContext.regionId) {
+          throw new AppError('Forbidden: ticket outside Regional Admin scope', 403, ErrorCodes.FORBIDDEN);
+        }
+        return;
+      }
+      if (role === 'CUSTOMER_CARE_SUPERVISOR' || role === 'CUSTOMER_CARE_AGENT') {
+        if (actorContext.districtId) {
+          if (ticket.districtId !== actorContext.districtId) {
+            throw new AppError('Forbidden: ticket outside Customer Care district scope', 403, ErrorCodes.FORBIDDEN);
+          }
+          return;
+        }
+        if (actorContext.regionId) {
+          if (ticket.district?.regionId !== actorContext.regionId) {
+            throw new AppError('Forbidden: ticket outside Customer Care region scope', 403, ErrorCodes.FORBIDDEN);
+          }
+          return;
+        }
+        if (actorContext.scopeLevel === 'GLOBAL') return;
+        throw new AppError('Forbidden: Customer Care scope missing', 403, ErrorCodes.FORBIDDEN);
+      }
+      throw new AppError('Forbidden: insufficient staff scope', 403, ErrorCodes.FORBIDDEN);
     }
     if (ticket.reporterUserId === actorContext?.userId) return;
     if (actorContext?.vendorId && ticket.vendorId === actorContext.vendorId) return;
     throw new AppError('Forbidden: cannot access another user or vendor support ticket', 403, ErrorCodes.FORBIDDEN);
   }
 
+  async listTicketsForStaff({ actorContext, status = null, priority = null, page = 1, limit = 20 } = {}) {
+    if (!this._isStaff(actorContext)) {
+      throw new AppError('Forbidden: support staff or admin authority required', 403, ErrorCodes.FORBIDDEN);
+    }
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+    const where = { ...this._buildStaffGeoWhere(actorContext) };
+    if (status) where.status = String(status).toUpperCase();
+    if (priority) where.priority = String(priority).toUpperCase();
+
+    const [tickets, total] = await Promise.all([
+      this.prisma.deliverySupportTicket.findMany({
+        where,
+        include: {
+          district: { select: { id: true, name: true, districtCode: true, regionId: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (safePage - 1) * safeLimit,
+        take: safeLimit,
+      }),
+      this.prisma.deliverySupportTicket.count({ where }),
+    ]);
+
+    return {
+      tickets,
+      pagination: { page: safePage, limit: safeLimit, total },
+    };
+  }
+
   async getTicket({ actorContext, ticketId }) {
     const ticket = await this.prisma.deliverySupportTicket.findUnique({
       where: { id: ticketId },
       include: {
+        district: { select: { id: true, name: true, regionId: true } },
         messages: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -297,7 +522,10 @@ class DeliverySafetyRepository {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const ticket = await tx.deliverySupportTicket.findUnique({ where: { id: ticketId } });
+      const ticket = await tx.deliverySupportTicket.findUnique({
+        where: { id: ticketId },
+        include: { district: { select: { id: true, regionId: true } } },
+      });
       await this._assertTicketAccess(actorContext, ticket);
 
       if (attachmentMediaId) {
@@ -329,12 +557,28 @@ class DeliverySafetyRepository {
       throw new AppError('Invalid ticket status', 400, ErrorCodes.VALIDATION_ERROR);
     }
     return this.prisma.$transaction(async (tx) => {
-      const ticket = await tx.deliverySupportTicket.findUnique({ where: { id: ticketId } });
+      const ticket = await tx.deliverySupportTicket.findUnique({
+        where: { id: ticketId },
+        include: { district: { select: { id: true, regionId: true } } },
+      });
       await this._assertTicketAccess(actorContext, ticket);
 
       const isStaff = this._isStaff(actorContext);
       if (!isStaff && !(cleanStatus === 'REOPENED' && ['RESOLVED', 'CLOSED'].includes(ticket.status))) {
         throw new AppError('Forbidden: only support staff may transition ticket status', 403, ErrorCodes.FORBIDDEN);
+      }
+
+      if (assignedToUserId) {
+        if (!isStaff) {
+          throw new AppError('Forbidden: only support staff may assign tickets', 403, ErrorCodes.FORBIDDEN);
+        }
+        const assignee = await tx.employee.findUnique({
+          where: { userId: assignedToUserId },
+          select: { userId: true, status: true, primaryRole: true },
+        });
+        if (!assignee || assignee.status !== 'ACTIVE' || !STAFF_SUPPORT_ROLES.has(assignee.primaryRole)) {
+          throw new AppError('Invalid assignee: must be an active authorized support or admin employee', 400, ErrorCodes.VALIDATION_ERROR);
+        }
       }
 
       const now = new Date();
@@ -355,9 +599,32 @@ class DeliverySafetyRepository {
           action: `DELIVERY_SUPPORT_TICKET_${cleanStatus}`,
           targetEntityType: 'DELIVERY_SUPPORT_TICKET',
           targetEntityId: ticketId,
-          changes: { fromStatus: ticket.status, toStatus: cleanStatus },
+          changes: { fromStatus: ticket.status, toStatus: cleanStatus, assignedToUserId: assignedToUserId || undefined },
         },
       });
+
+      if (tx.transactionalOutboxEvent?.create && ticket.reporterUserId) {
+        await tx.transactionalOutboxEvent.create({
+          data: {
+            aggregateType: 'DELIVERY_SUPPORT_TICKET',
+            aggregateId: ticketId,
+            eventType: 'DELIVERY_SUPPORT_TICKET_UPDATED',
+            idempotencyKey: `DELIVERY_SUPPORT_TICKET_UPDATED:${ticketId}:${cleanStatus}:${now.getTime()}`,
+            payload: {
+              recipientUserId: ticket.reporterUserId,
+              ticketId,
+              ticketNumber: ticket.ticketNumber,
+              status: cleanStatus,
+              title: `Support Ticket ${ticket.ticketNumber}: ${cleanStatus}`,
+              body: `Your support ticket status changed from ${ticket.status} to ${cleanStatus}.`,
+            },
+            status: 'PENDING',
+            attemptCount: 0,
+            maxAttempts: 5,
+            nextRetryAt: now,
+          },
+        });
+      }
 
       return updated;
     });
@@ -404,14 +671,12 @@ class DeliverySafetyRepository {
         return { incident: activeDup, duplicateSuppressed: true };
       }
 
-      let districtId = null;
-      if (deliveryTaskId) {
-        const task = await tx.deliveryTask.findUnique({
-          where: { id: deliveryTaskId },
-          include: { branch: { select: { district: { select: { id: true } } } } },
-        });
-        districtId = task?.branch?.district?.id || null;
-      }
+      const { districtId, regionId } = await this._assertTaskAndBatchOwnership(tx, {
+        reporterUserId,
+        reporterRole,
+        deliveryTaskId,
+        batchId,
+      });
 
       const hasCoords = latitude != null && longitude != null && isValidLatLng(latitude, longitude);
       const incident = await tx.deliverySafetyIncident.create({
@@ -443,8 +708,10 @@ class DeliverySafetyRepository {
         },
       });
 
+      const responders = await this._resolveAuthorizedResponders(tx, { districtId, regionId });
+      let outboxEvent = null;
       if (tx.transactionalOutboxEvent?.create) {
-        await tx.transactionalOutboxEvent.create({
+        outboxEvent = await tx.transactionalOutboxEvent.create({
           data: {
             aggregateType: 'DELIVERY_SAFETY_INCIDENT',
             aggregateId: incident.id,
@@ -456,16 +723,26 @@ class DeliverySafetyRepository {
               incidentType: incident.incidentType,
               severity: incident.severity,
               districtId,
+              recipientUserIds: responders.map((r) => r.userId),
+              title: `URGENT SOS: ${incident.incidentNumber}`,
+              body: `Safety alert (${incident.incidentType}) reported in authorized scope. Open Admin Delivery Operations to review and acknowledge.`,
+              actionUrl: '/intelligence/delivery',
             },
             status: 'PENDING',
             attemptCount: 0,
             maxAttempts: 5,
             nextRetryAt: new Date(),
           },
-        }).catch(() => null);
+        });
       }
 
-      return { incident, duplicateSuppressed: false };
+      return {
+        incident,
+        duplicateSuppressed: false,
+        respondersResolvedCount: responders.length,
+        notificationStatus: responders.length > 0 ? 'QUEUED_FOR_RESPONDERS' : 'NO_RESPONDERS_CONFIGURED',
+        outboxEventId: outboxEvent?.id || null,
+      };
     });
   }
 
@@ -473,13 +750,8 @@ class DeliverySafetyRepository {
     if (!this._isStaff(actorContext)) {
       throw new AppError('Forbidden: authorized responder or admin authority required', 403, ErrorCodes.FORBIDDEN);
     }
-    const where = {};
+    const where = { ...this._buildStaffGeoWhere(actorContext) };
     if (status) where.status = String(status).toUpperCase();
-    if (actorContext.activeRole === 'DISTRICT_ADMIN') {
-      where.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
-    } else if (actorContext.activeRole === 'REGIONAL_ADMIN') {
-      where.district = { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000' };
-    }
     return this.prisma.deliverySafetyIncident.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -502,11 +774,25 @@ class DeliverySafetyRepository {
         include: { district: { select: { id: true, regionId: true } } },
       });
       if (!incident) throw new AppError('Safety incident not found', 404, ErrorCodes.NOT_FOUND);
-      if (actorContext.activeRole === 'DISTRICT_ADMIN' && incident.districtId !== actorContext.districtId) {
+      if (actorContext.activeRole === 'DISTRICT_ADMIN' && (!actorContext.districtId || incident.districtId !== actorContext.districtId)) {
         throw new AppError('Forbidden: incident outside District Admin scope', 403, ErrorCodes.FORBIDDEN);
       }
-      if (actorContext.activeRole === 'REGIONAL_ADMIN' && incident.district?.regionId !== actorContext.regionId) {
+      if (actorContext.activeRole === 'REGIONAL_ADMIN' && (!actorContext.regionId || incident.district?.regionId !== actorContext.regionId)) {
         throw new AppError('Forbidden: incident outside Regional Admin scope', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (
+        ['CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'].includes(actorContext.activeRole) &&
+        actorContext.scopeLevel !== 'GLOBAL'
+      ) {
+        if (actorContext.districtId && incident.districtId !== actorContext.districtId) {
+          throw new AppError('Forbidden: incident outside Customer Care district scope', 403, ErrorCodes.FORBIDDEN);
+        }
+        if (!actorContext.districtId && actorContext.regionId && incident.district?.regionId !== actorContext.regionId) {
+          throw new AppError('Forbidden: incident outside Customer Care region scope', 403, ErrorCodes.FORBIDDEN);
+        }
+        if (!actorContext.districtId && !actorContext.regionId) {
+          throw new AppError('Forbidden: Customer Care scope missing', 403, ErrorCodes.FORBIDDEN);
+        }
       }
 
       const now = new Date();

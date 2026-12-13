@@ -173,11 +173,43 @@ export const adminIntelligenceService = {
     if (params.severity) query.set('severity', params.severity);
     const qs = query.toString();
     const res = await apiRequest(`/admin/intelligence/delivery/safety/incidents${qs ? `?${qs}` : ''}`, { signal });
-    return res?.data || res;
+    const raw = res?.data ?? res;
+    return Array.isArray(raw) ? { incidents: raw } : (raw || { incidents: [] });
   },
 
   async updateSafetyIncidentStatus(incidentId, payload) {
     const res = await apiRequest(`/admin/intelligence/delivery/safety/incidents/${incidentId}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res?.data || res;
+  },
+
+  async listDeliverySupportTickets(params = {}, { signal } = {}) {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.priority) query.set('priority', params.priority);
+    if (params.page) query.set('page', String(params.page));
+    const qs = query.toString();
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets${qs ? `?${qs}` : ''}`, { signal });
+    return res?.data || { tickets: [], pagination: { page: 1, limit: 20, total: 0 } };
+  },
+
+  async getDeliverySupportTicket(ticketId, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets/${ticketId}`, { signal });
+    return res?.data || res;
+  },
+
+  async replyDeliverySupportTicket(ticketId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets/${ticketId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res?.data || res;
+  },
+
+  async updateDeliverySupportTicketStatus(ticketId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets/${ticketId}/status`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });

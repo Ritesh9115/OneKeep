@@ -26,6 +26,8 @@ vi.mock('../services/api/adminIntelligenceService', () => ({
     getDeliveryFleetTelemetry: vi.fn(),
     listSafetyIncidents: vi.fn(),
     updateSafetyIncidentStatus: vi.fn(),
+    listDeliverySupportTickets: vi.fn(),
+    updateDeliverySupportTicketStatus: vi.fn(),
   },
 }));
 
@@ -43,6 +45,7 @@ describe('Admin Smart Dispatch UI (Phase 3)', () => {
       partners: [],
     });
     adminIntelligenceService.listSafetyIncidents.mockResolvedValue({ incidents: [] });
+    adminIntelligenceService.listDeliverySupportTickets.mockResolvedValue({ tickets: [], pagination: { page: 1, limit: 20, total: 0 } });
   });
 
   it('previews OSRM smart batches and confirms explicit assignment', async () => {

@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { getPrismaClient, disconnectPrisma } = require('../src/infrastructure/prisma/client');
 const DeliverySafetyRepository = require('../src/repositories/DeliverySafetyRepository');
+const OutboxWorker = require('../src/workers/outboxWorker');
+const NotificationOutboxRepository = require('../src/repositories/NotificationOutboxRepository');
 
 const RUN_PG = process.env.RUN_POSTGRES_INTEGRATION === 'true' && Boolean(process.env.TEST_DATABASE_URL);
 
@@ -37,6 +39,25 @@ test(
           { id: ids.partner, email: `p4c_p_${suffix}@wynkie.test`, displayName: 'P4C Partner', isActive: true },
           { id: ids.admin, email: `p4c_a_${suffix}@wynkie.test`, displayName: 'P4C Admin', isActive: true },
         ],
+      });
+      await prisma.employee.create({
+        data: {
+          userId: ids.admin,
+          employeeId: `09${suffix.slice(0, 3)}`,
+          idRange: 'CORE_ADMIN',
+          primaryRole: 'CORE_ADMIN',
+          status: 'ACTIVE',
+          privateEmail: `p4c_emp_${suffix}@wynkie.test`,
+          fullName: 'P4C Responder',
+          assignments: {
+            create: {
+              roleCode: 'CORE_ADMIN',
+              scopeLevel: 'GLOBAL',
+              isPrimary: true,
+              isActive: true,
+            },
+          },
+        },
       });
       await prisma.platformRegion.create({
         data: { id: ids.region, regionCode: `P4C-R-${suffix}`, name: 'P4C Reg', countryCode: 'IN', isActive: true },
@@ -191,7 +212,25 @@ test(
       assert.strictEqual(custTicket.messages.length, 1);
       assert.strictEqual(custTicket.messages[0].isInternalNote, false);
 
-      // 4. SOS incident creation + duplicate suppression + District Admin geo isolation
+      // Cross-district, cross-region, cross-vendor, cross-customer ticket isolation
+      await assert.rejects(
+        () => repo.getTicket({ actorContext: { userId: ids.admin, activeRole: 'DISTRICT_ADMIN', districtId: ids.otherDistrict }, ticketId: ticket.id }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => repo.getTicket({ actorContext: { userId: ids.admin, activeRole: 'REGIONAL_ADMIN', regionId: crypto.randomUUID() }, ticketId: ticket.id }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => repo.getTicket({ actorContext: { userId: ids.partner, activeRole: 'DELIVERY_PARTNER' }, ticketId: ticket.id }),
+        (err) => err.statusCode === 403
+      );
+      const staffInbox = await repo.listTicketsForStaff({
+        actorContext: { userId: ids.admin, activeRole: 'DISTRICT_ADMIN', districtId: ids.district },
+      });
+      assert.strictEqual(staffInbox.tickets.some((t) => t.id === ticket.id), true);
+
+      // 4. SOS incident creation + atomic outbox + responder notification + duplicate suppression + District Admin geo isolation
       const sos1 = await repo.triggerSosIncident({
         reporterUserId: ids.partner,
         reporterRole: 'DELIVERY_PARTNER',
@@ -203,6 +242,20 @@ test(
         idempotencyKey: `sos-pg-${suffix}-1`,
       });
       assert.strictEqual(sos1.duplicateSuppressed, false);
+      assert.strictEqual(sos1.notificationStatus, 'QUEUED_FOR_RESPONDERS');
+      assert.ok(sos1.respondersResolvedCount >= 1);
+
+      const outboxEvent = await prisma.transactionalOutboxEvent.findUnique({
+        where: { idempotencyKey: `DELIVERY_SOS_ALERT:${sos1.incident.id}` },
+      });
+      assert.ok(outboxEvent, 'SOS outbox event must be created atomically');
+      const outboxRepo = new NotificationOutboxRepository(prisma);
+      const worker = new OutboxWorker({ prisma, repo: outboxRepo });
+      await worker.processEvent(outboxEvent);
+      const adminNotif = await prisma.notification.findFirst({
+        where: { recipientUserId: ids.admin, referenceId: sos1.incident.id, notificationType: 'DELIVERY_SOS_ALERT' },
+      });
+      assert.ok(adminNotif, 'Authorized responder must receive DELIVERY_SOS_ALERT notification');
 
       const sos2 = await repo.triggerSosIncident({
         reporterUserId: ids.partner,
@@ -232,6 +285,10 @@ test(
       });
       assert.strictEqual(resolved.status, 'RESOLVED');
     } finally {
+      await prisma.notification.deleteMany({ where: { recipientUserId: ids.admin, notificationType: 'DELIVERY_SOS_ALERT' } }).catch(() => {});
+      await prisma.transactionalOutboxEvent.deleteMany({
+        where: { idempotencyKey: `DELIVERY_SOS_ALERT:${sos1.incident.id}` },
+      }).catch(() => {});
       await prisma.deliverySafetyIncident.deleteMany({ where: { deliveryTaskId: ids.task } }).catch(() => {});
       await prisma.deliverySupportMessage.deleteMany({ where: { ticket: { deliveryTaskId: ids.task } } }).catch(() => {});
       await prisma.deliverySupportTicket.deleteMany({ where: { deliveryTaskId: ids.task } }).catch(() => {});
@@ -242,6 +299,8 @@ test(
       await prisma.customerOrder.deleteMany({ where: { id: ids.order } }).catch(() => {});
       await prisma.vendorBranch.deleteMany({ where: { id: ids.branch } }).catch(() => {});
       await prisma.vendor.deleteMany({ where: { id: ids.vendor } }).catch(() => {});
+      await prisma.employeeAssignment.deleteMany({ where: { employee: { userId: ids.admin } } }).catch(() => {});
+      await prisma.employee.deleteMany({ where: { userId: ids.admin } }).catch(() => {});
       await prisma.platformDistrict.deleteMany({ where: { id: { in: [ids.district, ids.otherDistrict] } } }).catch(() => {});
       await prisma.platformRegion.deleteMany({ where: { id: ids.region } }).catch(() => {});
       await disconnectPrisma();

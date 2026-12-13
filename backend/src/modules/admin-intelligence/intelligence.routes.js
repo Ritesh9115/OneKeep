@@ -42,6 +42,10 @@ router.post('/delivery/ledger/adjust', authenticate, requireActiveUser, requireR
 router.get('/delivery/safety/incidents', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), controller.listSafetyIncidents);
 router.post('/delivery/safety/incidents/:incidentId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR'), requireMfa, sensitiveActionRateLimiter, controller.updateSafetyIncidentStatus);
 router.post('/delivery/ratings/:ratingId/moderate', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN', 'CUSTOMER_CARE_SUPERVISOR'), requireMfa, sensitiveActionRateLimiter, controller.moderateDeliveryRating);
+router.get('/delivery/support/tickets', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), controller.listDeliverySupportTickets);
+router.get('/delivery/support/tickets/:ticketId', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), controller.getDeliverySupportTicket);
+router.post('/delivery/support/tickets/:ticketId/messages', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), sensitiveActionRateLimiter, controller.addDeliverySupportTicketMessage);
+router.post('/delivery/support/tickets/:ticketId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), sensitiveActionRateLimiter, controller.updateDeliverySupportTicketStatus);
 
 // 4. Employee Performance & Workforce Analytics
 router.get('/workforce/performance', authenticate, requireActiveUser, controller.listEmployeePerformance);
