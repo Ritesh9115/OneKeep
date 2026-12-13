@@ -124,6 +124,12 @@ test(
           assignedRiderId: ids.partner,
           isOtpVerified: true,
           deliveredAt: new Date(),
+          pickupAddressSnapshot: { city: 'Jalandhar' },
+          dropAddressSnapshot: { city: 'Jalandhar' },
+          pickupLatitude: 31.326,
+          pickupLongitude: 75.5762,
+          deliveryLatitude: 31.34,
+          deliveryLongitude: 75.59,
         },
       });
 
