@@ -126,6 +126,24 @@ class AdminIntelligenceService {
     return this.controlRepo.getDeliveryFleetTelemetry({ actorContext });
   }
 
+  async upsertDeliveryEarningPolicy(auth, body = {}) {
+    const actorContext = await this._actor(auth);
+    const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
+    return new PartnerEarningsRepository().upsertEarningPolicy({ actorContext, ...body });
+  }
+
+  async adjudicatePartnerPayout(auth, requestId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
+    return new PartnerEarningsRepository().adjudicatePayoutRequest({ actorContext, requestId, ...body });
+  }
+
+  async recordPartnerLedgerAdjustment(auth, body = {}) {
+    const actorContext = await this._actor(auth);
+    const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
+    return new PartnerEarningsRepository().recordLedgerAdjustment({ actorContext, ...body });
+  }
+
   // 4. Workforce Performance
   async listEmployeePerformance(auth, query = {}) {
     const actorContext = await this._actor(auth);

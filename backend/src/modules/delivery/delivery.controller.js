@@ -6,6 +6,7 @@
 
 const DeliveryService = require('../../services/DeliveryService');
 const SmartDispatchService = require('../../services/SmartDispatchService');
+const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
 const {
   uuidSchema,
   dispatchDeliveryTaskSchema,
@@ -21,15 +22,17 @@ const {
   previewBatchesSchema,
   confirmBatchSchema,
   cancelBatchSchema,
+  requestPayoutSchema,
 } = require('./delivery.validation');
 const { formatSuccessResponse } = require('../../shared/utils/responseFormatter');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
 class DeliveryController {
-  constructor(deliveryService = null, smartDispatchService = null) {
+  constructor(deliveryService = null, smartDispatchService = null, partnerEarningsRepo = null) {
     this.deliveryService = deliveryService || new DeliveryService();
     this.smartDispatchService = smartDispatchService || new SmartDispatchService();
+    this.partnerEarningsRepo = partnerEarningsRepo || new PartnerEarningsRepository();
 
     this.dispatchTask = this.dispatchTask.bind(this);
     this.listTasks = this.listTasks.bind(this);
@@ -54,6 +57,8 @@ class DeliveryController {
     this.getSmartBatch = this.getSmartBatch.bind(this);
     this.cancelSmartBatch = this.cancelSmartBatch.bind(this);
     this.getPartnerActiveBatch = this.getPartnerActiveBatch.bind(this);
+    this.getPartnerEarnings = this.getPartnerEarnings.bind(this);
+    this.requestPartnerPayout = this.requestPartnerPayout.bind(this);
   }
 
   _isPlatformDispatcher(req) {
@@ -735,6 +740,38 @@ class DeliveryController {
       const partnerId = req.auth?.userId || req.user?.id || null;
       const batch = await this.smartDispatchService.getActiveBatchForPartner({ partnerId });
       return res.status(200).json(formatSuccessResponse({ batch }, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getPartnerEarnings(req, res, next) {
+    try {
+      const partnerId = req.auth?.userId || req.user?.id || null;
+      const summary = await this.partnerEarningsRepo.getPartnerEarningsSummary({
+        partnerId,
+        limit: req.query?.limit,
+        offset: req.query?.offset,
+      });
+      return res.status(200).json(formatSuccessResponse(summary, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async requestPartnerPayout(req, res, next) {
+    try {
+      const partnerId = req.auth?.userId || req.user?.id || null;
+      const parsed = requestPayoutSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const result = await this.partnerEarningsRepo.requestPayout({
+        partnerId,
+        amount: parsed.data.amount,
+        idempotencyKey: parsed.data.idempotencyKey,
+      });
+      return res.status(result.idempotentReplay ? 200 : 201).json(formatSuccessResponse(result, req.id));
     } catch (err) {
       next(err);
     }

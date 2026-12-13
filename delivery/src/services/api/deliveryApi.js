@@ -532,6 +532,21 @@ export const deliveryApi = {
     return json?.data || null;
   },
 
+  async getPartnerEarnings() {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    const json = await deliveryFetch('/api/v1/delivery/partner/earnings');
+    return json?.data || null;
+  },
+
+  async requestPartnerPayout({ amount, idempotencyKey }) {
+    const json = await deliveryFetch('/api/v1/delivery/partner/payouts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount, idempotencyKey }),
+    });
+    return json?.data || null;
+  },
+
   async loginWithPassword({ email, password }) {
     const res = await fetch('/api/v1/auth/login', {
       method: 'POST',

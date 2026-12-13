@@ -98,36 +98,41 @@ model User {
   createdDeliveryFeeRules DeliveryFeeRule[] @relation("CreatedDeliveryFeeRules")
 
   // Phase 6 Relations (Blocks, Coupons, Partner Onboarding & Advertising Inquiries)
-  blockedTargets               UserBlock[]                  @relation("UserBlockBlocker")
-  blockedByUsers               UserBlock[]                  @relation("UserBlockBlocked")
+  blockedTargets               UserBlock[]                    @relation("UserBlockBlocker")
+  blockedByUsers               UserBlock[]                    @relation("UserBlockBlocked")
   couponGrants                 CouponGrant[]
   couponRedemptions            CouponRedemption[]
-  couponCampaignsCreated       CouponCampaign[]             @relation("CouponCampaignCreatedBy")
-  couponCampaignsApproved      CouponCampaign[]             @relation("CouponCampaignApprovedBy")
-  deliveryPartnerApplications  DeliveryPartnerApplication[] @relation("DeliveryPartnerApplicant")
-  deliveryApplicationsReviewed DeliveryPartnerApplication[] @relation("DeliveryPartnerReviewer")
-  deliveryPartnerProfile       DeliveryPartnerProfile?      @relation("DeliveryPartnerProfileUser")
-  deliveryProfilesActivated    DeliveryPartnerProfile[]     @relation("DeliveryPartnerActivatedBy")
-  deliveryDocumentsReviewed    DeliveryPartnerDocument[]    @relation("DeliveryDocumentReviewer")
-  deliveryBatchesAssigned      DeliveryBatch[]              @relation("PartnerDeliveryBatches")
-  deliveryBatchesCreated       DeliveryBatch[]              @relation("CreatedDeliveryBatches")
-  advertisingInquiries         AdvertisingInquiry[]         @relation("AdvertisingInquirySubmitter")
-  advertisingInquiriesReviewed AdvertisingInquiry[]         @relation("AdvertisingInquiryReviewer")
-  employee                     Employee?                    @relation("UserEmployee")
-  hiringRequestsCreated        HiringRequest[]              @relation("HiringRequester")
-  hiringRequestsReviewed       HiringRequest[]              @relation("HiringReviewer")
-  supportTicketsRequested      SupportTicket[]              @relation("SupportTicketsRequested")
-  supportTicketMessagesSent    SupportTicketMessage[]       @relation("SupportTicketMessagesSent")
-  supportTicketNotesAuthored   SupportTicketNote[]          @relation("SupportTicketNotesAuthored")
-  supportTicketHistoryActed    SupportTicketHistory[]       @relation("SupportTicketHistoryActor")
-  customerDisputeCases         OrderDisputeCase[]           @relation("CustomerDisputeCases")
-  resolvedDisputeCases         OrderDisputeCase[]           @relation("ResolvedDisputeCases")
-  commissionPoliciesCreated    CommissionPolicy[]           @relation("CommissionPolicyCreatedBy")
-  commissionPoliciesApproved   CommissionPolicy[]           @relation("CommissionPolicyApprovedBy")
-  categoryProposalsCreated     CategoryProposal[]           @relation("CategoryProposalProposedBy")
-  categoryProposalsReviewed    CategoryProposal[]           @relation("CategoryProposalReviewedBy")
-  platformConfigsCreated       PlatformConfigPolicy[]       @relation("PlatformConfigCreatedBy")
-  platformConfigsApproved      PlatformConfigPolicy[]       @relation("PlatformConfigApprovedBy")
+  couponCampaignsCreated       CouponCampaign[]               @relation("CouponCampaignCreatedBy")
+  couponCampaignsApproved      CouponCampaign[]               @relation("CouponCampaignApprovedBy")
+  deliveryPartnerApplications  DeliveryPartnerApplication[]   @relation("DeliveryPartnerApplicant")
+  deliveryApplicationsReviewed DeliveryPartnerApplication[]   @relation("DeliveryPartnerReviewer")
+  deliveryPartnerProfile       DeliveryPartnerProfile?        @relation("DeliveryPartnerProfileUser")
+  deliveryProfilesActivated    DeliveryPartnerProfile[]       @relation("DeliveryPartnerActivatedBy")
+  deliveryDocumentsReviewed    DeliveryPartnerDocument[]      @relation("DeliveryDocumentReviewer")
+  deliveryBatchesAssigned      DeliveryBatch[]                @relation("PartnerDeliveryBatches")
+  deliveryBatchesCreated       DeliveryBatch[]                @relation("CreatedDeliveryBatches")
+  deliveryPoliciesApproved     DeliveryEarningPolicy[]        @relation("DeliveryPolicyApprovedBy")
+  deliveryLedgerEntries        DeliveryPartnerLedgerEntry[]   @relation("PartnerLedgerEntries")
+  deliveryLedgerCreated        DeliveryPartnerLedgerEntry[]   @relation("PartnerLedgerCreatedBy")
+  deliveryPayoutRequests       DeliveryPartnerPayoutRequest[] @relation("PartnerPayoutRequests")
+  deliveryPayoutsReviewed      DeliveryPartnerPayoutRequest[] @relation("PartnerPayoutReviewedBy")
+  advertisingInquiries         AdvertisingInquiry[]           @relation("AdvertisingInquirySubmitter")
+  advertisingInquiriesReviewed AdvertisingInquiry[]           @relation("AdvertisingInquiryReviewer")
+  employee                     Employee?                      @relation("UserEmployee")
+  hiringRequestsCreated        HiringRequest[]                @relation("HiringRequester")
+  hiringRequestsReviewed       HiringRequest[]                @relation("HiringReviewer")
+  supportTicketsRequested      SupportTicket[]                @relation("SupportTicketsRequested")
+  supportTicketMessagesSent    SupportTicketMessage[]         @relation("SupportTicketMessagesSent")
+  supportTicketNotesAuthored   SupportTicketNote[]            @relation("SupportTicketNotesAuthored")
+  supportTicketHistoryActed    SupportTicketHistory[]         @relation("SupportTicketHistoryActor")
+  customerDisputeCases         OrderDisputeCase[]             @relation("CustomerDisputeCases")
+  resolvedDisputeCases         OrderDisputeCase[]             @relation("ResolvedDisputeCases")
+  commissionPoliciesCreated    CommissionPolicy[]             @relation("CommissionPolicyCreatedBy")
+  commissionPoliciesApproved   CommissionPolicy[]             @relation("CommissionPolicyApprovedBy")
+  categoryProposalsCreated     CategoryProposal[]             @relation("CategoryProposalProposedBy")
+  categoryProposalsReviewed    CategoryProposal[]             @relation("CategoryProposalReviewedBy")
+  platformConfigsCreated       PlatformConfigPolicy[]         @relation("PlatformConfigCreatedBy")
+  platformConfigsApproved      PlatformConfigPolicy[]         @relation("PlatformConfigApprovedBy")
 
   @@index([isActive])
   @@index([isSuspended])
@@ -448,6 +453,7 @@ model PlatformDistrict {
   deliveryApplications    DeliveryPartnerApplication[] @relation("DeliveryAppDistrict")
   deliveryPartnerProfiles DeliveryPartnerProfile[]     @relation("DeliveryProfileDistrict")
   deliveryBatches         DeliveryBatch[]              @relation("DeliveryBatchDistrict")
+  deliveryEarningPolicies DeliveryEarningPolicy[]      @relation("DeliveryEarningPolicyDistrict")
 
   @@index([state])
   @@index([regionId])
@@ -2059,12 +2065,13 @@ model DeliveryTask {
   updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  shipment         Shipment                @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
-  branch           VendorBranch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  vendorOrder      VendorOrder?            @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
-  assignedRider    User?                   @relation("RiderDeliveryTasks", fields: [assignedRiderId], references: [id], onDelete: SetNull)
+  shipment         Shipment                     @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+  branch           VendorBranch                 @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  vendorOrder      VendorOrder?                 @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
+  assignedRider    User?                        @relation("RiderDeliveryTasks", fields: [assignedRiderId], references: [id], onDelete: SetNull)
   trackingEvents   DeliveryTrackingEvent[]
   batchMemberships DeliveryBatchTask[]
+  ledgerEntries    DeliveryPartnerLedgerEntry[]
 
   @@index([shipmentId])
   @@index([branchId])
@@ -2131,11 +2138,12 @@ model DeliveryBatch {
   updatedAt                 DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  branch          VendorBranch        @relation("DeliveryBatchBranch", fields: [branchId], references: [id], onDelete: Restrict)
-  district        PlatformDistrict?   @relation("DeliveryBatchDistrict", fields: [districtId], references: [id], onDelete: SetNull)
-  assignedPartner User?               @relation("PartnerDeliveryBatches", fields: [assignedPartnerId], references: [id], onDelete: SetNull)
-  createdBy       User?               @relation("CreatedDeliveryBatches", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  branch          VendorBranch                 @relation("DeliveryBatchBranch", fields: [branchId], references: [id], onDelete: Restrict)
+  district        PlatformDistrict?            @relation("DeliveryBatchDistrict", fields: [districtId], references: [id], onDelete: SetNull)
+  assignedPartner User?                        @relation("PartnerDeliveryBatches", fields: [assignedPartnerId], references: [id], onDelete: SetNull)
+  createdBy       User?                        @relation("CreatedDeliveryBatches", fields: [createdByUserId], references: [id], onDelete: SetNull)
   batchTasks      DeliveryBatchTask[]
+  ledgerEntries   DeliveryPartnerLedgerEntry[]
 
   @@index([branchId, status])
   @@index([districtId, status])
@@ -2168,6 +2176,91 @@ model DeliveryBatchTask {
   @@index([deliveryTaskId, isActive])
   @@index([batchId, isActive])
   @@map("delivery_batch_tasks")
+}
+
+model DeliveryEarningPolicy {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  policyCode         String    @unique @map("policy_code") @db.VarChar(50)
+  districtId         String?   @map("district_id") @db.Uuid
+  deliveryType       String    @default("STANDARD") @map("delivery_type") @db.VarChar(20)
+  basePayAmount      Decimal   @map("base_pay_amount") @db.Decimal(12, 2)
+  perKmRateAmount    Decimal   @map("per_km_rate_amount") @db.Decimal(12, 2)
+  minPayAmount       Decimal   @default(0.00) @map("min_pay_amount") @db.Decimal(12, 2)
+  maxPayAmount       Decimal?  @map("max_pay_amount") @db.Decimal(12, 2)
+  distanceSource     String    @default("BRANCH_TO_DROP_HAVERSINE") @map("distance_source") @db.VarChar(40)
+  minPayoutThreshold Decimal   @default(100.00) @map("min_payout_threshold") @db.Decimal(12, 2)
+  isApproved         Boolean   @default(false) @map("is_approved")
+  isActive           Boolean   @default(false) @map("is_active")
+  approvedByUserId   String?   @map("approved_by_user_id") @db.Uuid
+  approvedAt         DateTime? @map("approved_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  district      PlatformDistrict?            @relation("DeliveryEarningPolicyDistrict", fields: [districtId], references: [id], onDelete: SetNull)
+  approvedBy    User?                        @relation("DeliveryPolicyApprovedBy", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  ledgerEntries DeliveryPartnerLedgerEntry[]
+
+  @@index([districtId, deliveryType, isActive])
+  @@map("delivery_earning_policies")
+}
+
+model DeliveryPartnerPayoutRequest {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  requestNumber      String    @unique @map("request_number") @db.VarChar(50)
+  partnerId          String    @map("partner_id") @db.Uuid
+  amount             Decimal   @map("amount") @db.Decimal(12, 2)
+  currency           String    @default("INR") @map("currency") @db.Char(3)
+  status             String    @default("PENDING_APPROVAL") @map("status") @db.VarChar(30)
+  bankAccountLast4   String?   @map("bank_account_last4") @db.Char(4)
+  ifscCode           String?   @map("ifsc_code") @db.VarChar(20)
+  idempotencyKey     String    @unique @map("idempotency_key") @db.VarChar(120)
+  gatewayProvider    String?   @map("gateway_provider") @db.VarChar(30)
+  gatewayTransferRef String?   @map("gateway_transfer_ref") @db.VarChar(100)
+  failureReason      String?   @map("failure_reason") @db.Text
+  reviewedByUserId   String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt         DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  settledAt          DateTime? @map("settled_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  partner       User                         @relation("PartnerPayoutRequests", fields: [partnerId], references: [id], onDelete: Restrict)
+  reviewedBy    User?                        @relation("PartnerPayoutReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  ledgerEntries DeliveryPartnerLedgerEntry[]
+
+  @@index([partnerId, status])
+  @@index([status])
+  @@map("delivery_partner_payout_requests")
+}
+
+model DeliveryPartnerLedgerEntry {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  partnerId         String   @map("partner_id") @db.Uuid
+  deliveryTaskId    String?  @map("delivery_task_id") @db.Uuid
+  batchId           String?  @map("batch_id") @db.Uuid
+  policyId          String?  @map("policy_id") @db.Uuid
+  payoutRequestId   String?  @map("payout_request_id") @db.Uuid
+  entryType         String   @map("entry_type") @db.VarChar(30)
+  direction         String   @map("direction") @db.VarChar(10)
+  amount            Decimal  @map("amount") @db.Decimal(12, 2)
+  currency          String   @default("INR") @map("currency") @db.Char(3)
+  payableDistanceKm Decimal? @map("payable_distance_km") @db.Decimal(10, 3)
+  idempotencyKey    String   @unique @map("idempotency_key") @db.VarChar(120)
+  description       String?  @map("description") @db.Text
+  metadata          Json?    @map("metadata") @db.JsonB
+  createdByUserId   String?  @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  partner       User                          @relation("PartnerLedgerEntries", fields: [partnerId], references: [id], onDelete: Restrict)
+  deliveryTask  DeliveryTask?                 @relation(fields: [deliveryTaskId], references: [id], onDelete: Restrict)
+  batch         DeliveryBatch?                @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  policy        DeliveryEarningPolicy?        @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  payoutRequest DeliveryPartnerPayoutRequest? @relation(fields: [payoutRequestId], references: [id], onDelete: SetNull)
+  createdBy     User?                         @relation("PartnerLedgerCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([partnerId, createdAt])
+  @@index([deliveryTaskId])
+  @@index([payoutRequestId])
+  @@map("delivery_partner_ledger_entries")
 }
 
 model DeliveryFeeRule {

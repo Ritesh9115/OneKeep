@@ -26,15 +26,18 @@ export function LiveTrackingPanel({ trackingNumber }) {
     [trackingNumber]
   );
 
+  const isTerminal = ['DELIVERED', 'CANCELLED', 'FAILED'].includes(String(tracking?.taskStatus || '').toUpperCase());
+
   useEffect(() => {
     const controller = new AbortController();
     loadTracking(controller.signal);
+    if (isTerminal) return () => controller.abort();
     const timer = setInterval(() => loadTracking(), 20000);
     return () => {
       controller.abort();
       clearInterval(timer);
     };
-  }, [loadTracking]);
+  }, [loadTracking, isTerminal]);
 
   if (!trackingNumber) return null;
 

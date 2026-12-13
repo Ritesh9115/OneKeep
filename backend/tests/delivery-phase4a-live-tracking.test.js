@@ -243,3 +243,38 @@ test('Phase 4A Unit: Admin fleet monitoring enforces district scope', async () =
   assert.strictEqual(capturedWhere.primaryDistrictId, 'dist-123');
   assert.strictEqual(res.scope, 'DISTRICT_ADMIN');
 });
+
+test('Phase 4A Audit Regression: malformed Redis telemetry never crashes public tracking and duplicate dispatch returns 409', async () => {
+  const redis = makeMemoryRedis();
+  await redis.set('rider:presence:rider-x', '{corrupt-json', 180);
+  await redis.set('rider:location:rider-x', '{corrupt-json', 120);
+
+  const service = new DeliveryService({
+    prisma: {
+      vendorOrder: {
+        findUnique: async () => ({ id: 'vo-1', vendorId: 'v-1', fulfillmentStatus: 'READY_FOR_PICKUP' }),
+      },
+    },
+    redis,
+    shipmentRepo: {
+      getShipmentsByVendorOrderId: async () => [{ id: 'shp-1' }],
+      getShipmentByTrackingNumber: async () => ({
+        trackingNumber: 'TRK-CORRUPT',
+        carrierCode: 'WYNKIE_FLEET',
+        status: 'IN_TRANSIT',
+        deliveryTasks: [{ id: 't-1', taskStatus: 'OUT_FOR_DELIVERY', assignedRiderId: 'rider-x', trackingEvents: [] }],
+      }),
+    },
+    deliveryTaskRepo: {
+      getDeliveryTasksByVendorOrderId: async () => [{ id: 't-1', taskNumber: 'TSK-1', taskStatus: 'ASSIGNED' }],
+    },
+  });
+
+  const pub = await service.getPublicTracking({ trackingNumber: 'TRK-CORRUPT' });
+  assert.strictEqual(pub.liveTelemetry.gpsStatus, 'OFFLINE');
+
+  await assert.rejects(
+    () => service.dispatchDeliveryTask({ vendorOrderId: 'vo-1', vendorId: 'v-1' }),
+    (err) => err.statusCode === 409
+  );
+});

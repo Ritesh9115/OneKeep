@@ -112,6 +112,9 @@ class ShipmentRepository {
         },
         deliveryTasks: {
           include: {
+            assignedRider: {
+              select: { id: true, displayName: true },
+            },
             trackingEvents: {
               orderBy: { eventTimestamp: 'desc' },
             },
@@ -132,6 +135,9 @@ class ShipmentRepository {
       include: {
         deliveryTasks: {
           include: {
+            assignedRider: {
+              select: { id: true, displayName: true },
+            },
             trackingEvents: {
               orderBy: { eventTimestamp: 'desc' },
             },

@@ -19,6 +19,7 @@ import { RiderProfile } from './features/profile/RiderProfile';
 import { NotificationsDrawer } from './features/notifications/NotificationsDrawer';
 import { PartnerOnboardingPortal } from './features/onboarding/PartnerOnboardingPortal';
 import { PartnerBatchPanel } from './features/routes/PartnerBatchPanel';
+import { PartnerEarningsPanel } from './features/earnings/PartnerEarningsPanel';
 import {
   DEMO_RIDERS,
   INITIAL_DELIVERY_TASKS,
@@ -387,7 +388,12 @@ export function App() {
                 isOnline={isOnline}
               />
             )}
-            {activeTab === 'history' && <DeliveryHistory tasks={tasks} rider={rider} />}
+            {activeTab === 'history' && (
+              <div className="space-y-4">
+                <PartnerEarningsPanel />
+                <DeliveryHistory tasks={tasks} rider={rider} />
+              </div>
+            )}
             {activeTab === 'profile' && (
               <RiderProfile
                 rider={rider}

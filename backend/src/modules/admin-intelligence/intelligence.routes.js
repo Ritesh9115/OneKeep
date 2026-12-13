@@ -36,6 +36,9 @@ router.post('/delivery/applications/:applicationId/activate', authenticate, requ
 router.post('/delivery/partners/:userId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.updatePartnerActivationStatus);
 router.get('/delivery/operations', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryOperationsDashboard);
 router.get('/delivery/fleet', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryFleetTelemetry);
+router.post('/delivery/earnings/policies', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.upsertDeliveryEarningPolicy);
+router.post('/delivery/payouts/:requestId/adjudicate', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.adjudicatePartnerPayout);
+router.post('/delivery/ledger/adjust', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.recordPartnerLedgerAdjustment);
 
 // 4. Employee Performance & Workforce Analytics
 router.get('/workforce/performance', authenticate, requireActiveUser, controller.listEmployeePerformance);

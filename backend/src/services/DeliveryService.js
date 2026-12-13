@@ -10,6 +10,7 @@ const { getLogisticsAdapter } = require('../infrastructure/logistics');
 const ShipmentRepository = require('../repositories/ShipmentRepository');
 const DeliveryTaskRepository = require('../repositories/DeliveryTaskRepository');
 const DeliveryBatchRepository = require('../repositories/DeliveryBatchRepository');
+const PartnerEarningsRepository = require('../repositories/PartnerEarningsRepository');
 const DeliveryFeeRuleRepository = require('../repositories/DeliveryFeeRuleRepository');
 const SpatialRepository = require('../repositories/SpatialRepository');
 const OrderRepository = require('../repositories/OrderRepository');
@@ -43,6 +44,7 @@ class DeliveryService {
     this.shipmentRepo = params.shipmentRepo || new ShipmentRepository(this.prisma);
     this.deliveryTaskRepo = params.deliveryTaskRepo || new DeliveryTaskRepository(this.prisma);
     this.deliveryBatchRepo = params.deliveryBatchRepo || new DeliveryBatchRepository(this.prisma);
+    this.partnerEarningsRepo = params.partnerEarningsRepo || new PartnerEarningsRepository(this.prisma);
     this.deliveryFeeRuleRepo = params.deliveryFeeRuleRepo || new DeliveryFeeRuleRepository(this.prisma);
     this.spatialRepo = params.spatialRepo || new SpatialRepository(this.prisma);
     this.orderRepo = params.orderRepo || new OrderRepository(this.prisma);
@@ -225,6 +227,13 @@ class DeliveryService {
 
       if (this.deliveryBatchRepo) {
         await this.deliveryBatchRepo.syncBatchCompletionForTask({ taskId: task.id, tx });
+      }
+      if (this.partnerEarningsRepo) {
+        await this.partnerEarningsRepo.recordTaskEarning({
+          deliveryTaskId: task.id,
+          createdByUserId: changedByUserId,
+          tx,
+        });
       }
     });
   }
@@ -440,7 +449,11 @@ class DeliveryService {
       (t) => !['DELIVERED', 'CANCELLED', 'FAILED'].includes(t.taskStatus)
     );
     if (activeTask) {
-      throw new Error(`An active delivery task (${activeTask.taskNumber}) is already in progress for this order`);
+      throw new AppError(
+        `An active delivery task (${activeTask.taskNumber}) is already in progress for this order`,
+        409,
+        ErrorCodes.CONFLICT
+      );
     }
 
     // Generate 6-digit cryptographic delivery OTP
@@ -921,12 +934,14 @@ class DeliveryService {
     if (task.assignedRiderId && this.redis?.isReady()) {
       const rawLoc = await this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null);
       if (rawLoc) {
-        const loc = JSON.parse(rawLoc);
-        const ageSec = loc?.capturedAt ? (Date.now() - new Date(loc.capturedAt).getTime()) / 1000 : Infinity;
-        if (isValidLatLng(loc?.latitude, loc?.longitude) && ageSec <= getSmartDispatchConfig().gpsFreshnessSeconds) {
-          origin = { latitude: Number(loc.latitude), longitude: Number(loc.longitude) };
-          originSource = 'LIVE_PARTNER_GPS';
-        }
+        try {
+          const loc = JSON.parse(rawLoc);
+          const ageSec = loc?.capturedAt ? (Date.now() - new Date(loc.capturedAt).getTime()) / 1000 : Infinity;
+          if (isValidLatLng(loc?.latitude, loc?.longitude) && ageSec <= getSmartDispatchConfig().gpsFreshnessSeconds) {
+            origin = { latitude: Number(loc.latitude), longitude: Number(loc.longitude) };
+            originSource = 'LIVE_PARTNER_GPS';
+          }
+        } catch (_) {}
       }
     }
 
@@ -1332,8 +1347,10 @@ class DeliveryService {
         this.redis.get(`rider:presence:${task.assignedRiderId}`).catch(() => null),
         this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null),
       ]);
-      const presence = rawPresence ? JSON.parse(rawPresence) : null;
-      const loc = rawLocation ? JSON.parse(rawLocation) : null;
+      let presence = null;
+      let loc = null;
+      try { if (rawPresence) presence = JSON.parse(rawPresence); } catch (_) {}
+      try { if (rawLocation) loc = JSON.parse(rawLocation); } catch (_) {}
       if (!presence?.isOnline) {
         gpsStatus = 'OFFLINE';
       } else if (loc && isValidLatLng(loc.latitude, loc.longitude) && loc.capturedAt) {

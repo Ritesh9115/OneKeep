@@ -130,6 +130,10 @@ router.get('/dispatch/batches/:id', authenticate, requireActiveUser, requireDeli
 router.post('/dispatch/batches/:id/cancel', authenticate, requireActiveUser, requireDispatcherOrVendorManager, requireMfaIfPlatformDispatcher, sensitiveActionRateLimiter, controller.cancelSmartBatch);
 router.get('/partner/batches/active', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getPartnerActiveBatch);
 
+// 1d. Phase 4B Partner Earnings & Payout Requests (self-only authenticated partner)
+router.get('/partner/earnings', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getPartnerEarnings);
+router.post('/partner/payouts', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.requestPartnerPayout);
+
 // 2. Public Tracking (Privacy-Safe DTO, Rate-Limited)
 router.get('/tracking/:trackingNumber', generalRateLimiter, controller.getPublicTracking);
 

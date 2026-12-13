@@ -185,6 +185,33 @@ class AdminIntelligenceController {
     }
   }
 
+  async upsertDeliveryEarningPolicy(req, res, next) {
+    try {
+      const data = await this.service.upsertDeliveryEarningPolicy(req.auth, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async adjudicatePartnerPayout(req, res, next) {
+    try {
+      const data = await this.service.adjudicatePartnerPayout(req.auth, req.params.requestId, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async recordPartnerLedgerAdjustment(req, res, next) {
+    try {
+      const data = await this.service.recordPartnerLedgerAdjustment(req.auth, req.body || {});
+      return res.status(201).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async listEmployeePerformance(req, res, next) {
     try {
       const result = await this.service.listEmployeePerformance(req.auth, req.query);

@@ -141,6 +141,11 @@ const cancelBatchSchema = z.object({
   reason: z.string().trim().min(3).max(500),
 }).strict();
 
+const requestPayoutSchema = z.object({
+  amount: z.number().positive(),
+  idempotencyKey: z.string().trim().min(8).max(120),
+}).strict();
+
 module.exports = {
   uuidSchema,
   createShipmentSchema,
@@ -157,5 +162,6 @@ module.exports = {
   previewBatchesSchema,
   confirmBatchSchema,
   cancelBatchSchema,
+  requestPayoutSchema,
 };
 
