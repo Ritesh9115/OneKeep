@@ -86,9 +86,8 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
-            role: true,
           },
         },
       },
@@ -121,9 +120,8 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
-            role: true,
           },
         },
         trackingEvents: includeEvents
@@ -149,9 +147,8 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
-            role: true,
           },
         },
         trackingEvents: {
@@ -176,7 +173,7 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
           },
         },
@@ -200,7 +197,7 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
           },
         },
@@ -446,11 +443,12 @@ class DeliveryTaskRepository {
         const isReassignment = task.assignedRiderId && task.assignedRiderId !== riderId;
         const reassignmentCount = isReassignment ? (task.reassignmentCount || 0) + 1 : (task.reassignmentCount || 0);
 
+        const riderDisplay = rider.displayName || rider.fullName || 'Delivery Partner';
         const updated = await client.deliveryTask.update({
           where: { id: taskId },
           data: {
             assignedRiderId: riderId,
-            driverName: rider.fullName,
+            driverName: riderDisplay,
             driverPhone: rider.phoneNumber,
             reassignmentCount,
             updatedAt: new Date(),
@@ -459,9 +457,8 @@ class DeliveryTaskRepository {
             assignedRider: {
               select: {
                 id: true,
-                fullName: true,
+                displayName: true,
                 phoneNumber: true,
-                role: true,
               },
             },
           },
@@ -473,7 +470,7 @@ class DeliveryTaskRepository {
             deliveryTaskId: taskId,
             eventType: isReassignment ? 'RIDER_REASSIGNED' : 'RIDER_ASSIGNED',
             status: task.taskStatus,
-            description: `Task assigned to rider ${rider.fullName} (${rider.phoneNumber || 'no phone'})`,
+            description: `Task assigned to rider ${riderDisplay} (${rider.phoneNumber || 'no phone'})`,
             metadata: {
               riderId,
               assignedByUserId,

@@ -26,6 +26,8 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
     return;
   }
 
+  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+  console.log('[Phase6C-PG] 1/3 Seeding hybrid search catalog, PostGIS branches & pgvector embeddings...');
   const prisma = getPrismaClient();
   const suffix = crypto.randomBytes(4).toString('hex');
   const vendorId = crypto.randomUUID();
@@ -160,6 +162,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       dimension: docVec.dimension,
     });
 
+    console.log('[Phase6C-PG] 2/3 Running exact, FTS/unaccent, pg_trgm, pgvector & PostGIS hybrid queries...');
     // 1. Exact GTIN identifier match outranks everything
     const exactGtinRes = await hybridRepo.executeHybridSearch({
       query: gtin,
@@ -249,6 +252,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       (e) => e.statusCode === 400
     );
 
+    console.log('[Phase6C-PG] 3/3 Running onekeep_app RLS isolation verification...');
     // 8. Restricted runtime role / RLS verification on vendor_listings under onekeep_app
     const roleExists = await prisma.$queryRaw`SELECT 1 FROM pg_roles WHERE rolname = 'onekeep_app'`;
     if (roleExists.length > 0) {
@@ -290,6 +294,7 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       });
     }
   } finally {
+    console.log('[Phase6C-PG] Cleaning up & disconnecting Prisma/Redis...');
     try {
       await prisma.$executeRaw`DELETE FROM public.content_embeddings WHERE entity_id = ${listingNearId}::uuid`.catch(() => {});
       await prisma.inventoryBalance.deleteMany({ where: { listingVariantId: { in: [varNearId, varFarId, varDraftId] } } }).catch(() => {});
@@ -301,7 +306,12 @@ test('Phase 6C Live PostgreSQL Integration: Hybrid FTS, unaccent, pg_trgm, pgvec
       await prisma.vendor.deleteMany({ where: { id: { in: [vendorId, vendor2Id] } } }).catch(() => {});
       await prisma.category.deleteMany({ where: { id: catId } }).catch(() => {});
     } finally {
+      try {
+        const { redisManager } = require('../src/infrastructure/cache/redis.client');
+        await redisManager.disconnect().catch(() => {});
+      } catch {}
       await disconnectPrisma().catch(() => {});
+      console.log('[Phase6C-PG] Cleanup complete.');
     }
   }
 });

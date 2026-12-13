@@ -84,9 +84,8 @@ class ShipmentRepository {
                 assignedRider: {
                   select: {
                     id: true,
-                    fullName: true,
+                    displayName: true,
                     phoneNumber: true,
-                    role: true,
                   },
                 },
               },

@@ -68,8 +68,10 @@ class RedisClientManager {
         this.isReady = false;
       });
 
-      // Asynchronously initiate background connection through single-flight connect()
-      this.connect().catch(() => {});
+      // Defer background auto-connect under NODE_ENV=test so test imports never leave idle sockets open
+      if (process.env.NODE_ENV !== 'test') {
+        this.connect().catch(() => {});
+      }
     } catch (err) {
       this.client = null;
       this.isReady = false;
@@ -189,10 +191,16 @@ class RedisClientManager {
   async disconnect() {
     this.connectionPromise = null;
     if (this.client) {
+      const client = this.client;
       try {
-        await this.client.quit();
+        await Promise.race([
+          client.quit(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Redis quit timeout')), 1500).unref()),
+        ]);
       } catch (err) {
-        this.client.disconnect();
+        try {
+          client.disconnect();
+        } catch (_) {}
       } finally {
         this.client = null;
         this.isReady = false;

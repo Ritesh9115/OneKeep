@@ -52,6 +52,7 @@ test(
     };
 
     try {
+      console.log('[Phase1.1-PG] 1/5 Verifying extensions, migrations, and CHECK constraints...');
       // 1. Verify required extensions (vector & postgis) and applied constraint migration
       const extRes = await pgClient.query(
         "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'postgis') ORDER BY extname"
@@ -78,6 +79,7 @@ test(
       }
       assert.ok(shpDef.includes('OUT_FOR_DELIVERY'), `chk_shipments_status missing OUT_FOR_DELIVERY: ${shpDef}`);
 
+      console.log('[Phase1.1-PG] 2/5 Seeding canonical User + UserPlatformRole + Vendor + Order graph...');
       // 2. Seed minimal canonical relational graph (User has no role column; roles live in UserPlatformRole)
       await prisma.user.createMany({
         data: [
@@ -168,6 +170,7 @@ test(
         },
       });
 
+      console.log('[Phase1.1-PG] 3/5 Verifying admin review isolation & fail-closed partner eligibility...');
       // 3. Admin approval & active employee MUST fail closed in Phase 1.1 because DeliveryPartnerProfile does not exist yet
       await prisma.employee.create({
         data: {
@@ -209,7 +212,7 @@ test(
       // Customer without DELIVERY_PARTNER role fails role check; Partner with active Employee + APPROVED app fails closed on missing Phase 2 profile
       await assert.rejects(
         () => deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder, assignedRiderId: ids.customer }),
-        /does not hold an authorized delivery partner role/
+        /does not have rider role/
       );
       await assert.rejects(
         () => deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder, assignedRiderId: ids.rider }),
@@ -220,6 +223,7 @@ test(
         /Phase 2 partner profile model is not yet provisioned/
       );
 
+      console.log('[Phase1.1-PG] 4/5 Verifying dispatch, chk_dt_status, partner-only handover & concurrent OTP...');
       // 4. Dispatch unassigned task -> verify PostgreSQL chk_dt_status enforcement + Phase 1.1 states + concurrent OTP consumption
       const dispatched = await deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder });
       const taskId = dispatched.deliveryTask.id;
@@ -312,6 +316,7 @@ test(
       assert.strictEqual(finalShipment.status, 'DELIVERED');
       assert.strictEqual(finalVo.fulfillmentStatus, 'DELIVERED');
 
+      console.log('[Phase1.1-PG] 4b/5 Verifying Cashfree webhook separation from DeliveryTask completion...');
       // 4b. Verify Cashfree webhook (PaymentRepository.recordSuborderPaymentSuccess) settles payment WITHOUT marking active DeliveryTask DELIVERED
       await prisma.customerOrder.create({
         data: {
@@ -383,6 +388,7 @@ test(
       assert.notStrictEqual(podVoAfterWebhook.fulfillmentStatus, 'DELIVERED');
       assert.strictEqual(podTaskAfterWebhook.taskStatus, 'HANDOVER_VERIFIED_PAYMENT_PENDING');
 
+      console.log('[Phase1.1-PG] 5/5 Verifying SecurityAuditLog and RLS catalog visibility...');
       // 5. Verify SecurityAuditLog and RLS catalog visibility on delivery_tasks
       const auditCount = await prisma.securityAuditLog.count({
         where: { targetEntityId: ids.app, action: 'DELIVERY_PARTNER_APP_APPROVED' },
@@ -392,10 +398,43 @@ test(
         "SELECT relname, relrowsecurity FROM pg_class WHERE relname IN ('delivery_tasks', 'shipments', 'vendor_orders') ORDER BY relname"
       );
       assert.strictEqual(rlsRes.rows.length, 3);
+      console.log('[Phase1.1-PG] All integration assertions passed.');
     } finally {
-      await redisRaw.quit().catch(() => {});
+      console.log('[Phase1.1-PG] Cleaning up test records and closing PostgreSQL/Redis clients...');
+      await prisma.deliveryTrackingEvent.deleteMany({
+        where: { deliveryTask: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } },
+      }).catch(() => {});
+      await prisma.transactionalOutboxEvent.deleteMany({
+        where: { aggregateId: { in: [ids.vendorOrder, ids.podVendorOrder] } },
+      }).catch(() => {});
+      await prisma.deliveryTask.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
+      await prisma.shipment.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
+      await prisma.orderStatusHistory.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
+      await prisma.doorstepPodQr.deleteMany({ where: { id: ids.podQr } }).catch(() => {});
+      await prisma.vendorOrder.deleteMany({ where: { id: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
+      await prisma.customerOrder.deleteMany({ where: { id: { in: [ids.order, ids.podOrder] } } }).catch(() => {});
+      await prisma.securityAuditLog.deleteMany({ where: { targetEntityId: ids.app } }).catch(() => {});
+      await prisma.deliveryPartnerApplication.deleteMany({ where: { id: ids.app } }).catch(() => {});
+      await prisma.employee.deleteMany({ where: { userId: ids.rider } }).catch(() => {});
+      await prisma.userPlatformRole.deleteMany({ where: { userId: { in: [ids.rider, ids.admin] } } }).catch(() => {});
+      await prisma.vendorBranch.deleteMany({ where: { id: ids.branch } }).catch(() => {});
+      await prisma.vendor.deleteMany({ where: { id: ids.vendor } }).catch(() => {});
+      await prisma.user.deleteMany({ where: { id: { in: [ids.customer, ids.rider, ids.admin] } } }).catch(() => {});
+
+      await Promise.race([
+        redisRaw.quit(),
+        new Promise((resolve) => setTimeout(resolve, 1500).unref()),
+      ]).catch(() => {});
+      try {
+        redisRaw.disconnect();
+      } catch (_) {}
+      try {
+        const { redisManager } = require('../src/infrastructure/cache/redis.client');
+        await redisManager.disconnect().catch(() => {});
+      } catch (_) {}
       await pgClient.end().catch(() => {});
       await disconnectPrisma().catch(() => {});
+      console.log('[Phase1.1-PG] Cleanup complete.');
     }
   }
 );

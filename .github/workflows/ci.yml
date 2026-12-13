@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -235,22 +235,26 @@ jobs:
       - name: Run Phase 6A, Phase 6C & Delivery Phase 1.1 PostgreSQL Integration Tests + Search Evaluation
         run: |
           set -o pipefail
-          node --test --test-timeout=30000 backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration-6a.log
+          echo "=== [1/4] Phase 6A Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration-6a.log
           if grep -q "# SKIP" /tmp/pg-integration-6a.log; then
             echo "FATAL: Phase 6A PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          node --test --test-timeout=30000 backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration-6c.log
+          echo "=== [2/4] Phase 6C Disposable PostgreSQL Hybrid Search & RLS Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration-6c.log
           if grep -q "# SKIP" /tmp/pg-integration-6c.log; then
             echo "FATAL: Phase 6C PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          node --test --test-timeout=30000 backend/tests/phase1-1-delivery-postgres.integration.test.js | tee /tmp/pg-integration-p11.log
+          echo "=== [3/4] Delivery Phase 1.1 Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase1-1-delivery-postgres.integration.test.js | tee /tmp/pg-integration-p11.log
           if grep -q "# SKIP" /tmp/pg-integration-p11.log; then
             echo "FATAL: Delivery Phase 1.1 PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          npm --prefix backend run test:search-eval
+          echo "=== [4/4] Hybrid Search Evaluation Benchmark ==="
+          timeout 120s npm --prefix backend run test:search-eval
 
   apps-verify:
     name: Web Portals Build & Test (Node ${{ matrix.node-version }})
