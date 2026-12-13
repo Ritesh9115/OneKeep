@@ -196,10 +196,11 @@ test(
       await prisma.shipment.create({
         data: {
           id: shipId,
+          shipmentNumber: `SHP-P3-${suffix}-${label}`,
           vendorOrderId: voId,
           carrierCode: providerName,
           trackingNumber: `TRK-P3-${suffix}-${label}`,
-          status: 'PENDING',
+          status: 'PREPARED',
         },
       });
       const otp = '123456';
