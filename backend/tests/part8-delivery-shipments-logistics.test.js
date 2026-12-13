@@ -63,6 +63,7 @@ function createDeliveryHarness() {
       activationStatus: 'ACTIVE',
       identityKycVerified: true,
       vehicleKycVerified: true,
+      bankKycVerified: true,
       documentsVerified: true,
       backgroundVerified: true,
       trainingCompleted: true,

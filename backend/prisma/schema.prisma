@@ -106,6 +106,9 @@ model User {
   couponCampaignsApproved      CouponCampaign[]             @relation("CouponCampaignApprovedBy")
   deliveryPartnerApplications  DeliveryPartnerApplication[] @relation("DeliveryPartnerApplicant")
   deliveryApplicationsReviewed DeliveryPartnerApplication[] @relation("DeliveryPartnerReviewer")
+  deliveryPartnerProfile       DeliveryPartnerProfile?      @relation("DeliveryPartnerProfileUser")
+  deliveryProfilesActivated    DeliveryPartnerProfile[]     @relation("DeliveryPartnerActivatedBy")
+  deliveryDocumentsReviewed    DeliveryPartnerDocument[]    @relation("DeliveryDocumentReviewer")
   advertisingInquiries         AdvertisingInquiry[]         @relation("AdvertisingInquirySubmitter")
   advertisingInquiriesReviewed AdvertisingInquiry[]         @relation("AdvertisingInquiryReviewer")
   employee                     Employee?                    @relation("UserEmployee")
@@ -429,17 +432,19 @@ model PlatformDistrict {
   updatedAt       DateTime                                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  region              PlatformRegion?        @relation(fields: [regionId], references: [id], onDelete: SetNull)
-  branches            VendorBranch[]
-  userRoles           UserPlatformRole[]
-  complianceRules     ComplianceRule[]
-  employeeAssignments EmployeeAssignment[]
-  hiringRequests      HiringRequest[]
-  supportTickets      SupportTicket[]
-  disputeCases        OrderDisputeCase[]
-  commissionPolicies  CommissionPolicy[]
-  categoryProposals   CategoryProposal[]
-  platformConfigs     PlatformConfigPolicy[]
+  region                  PlatformRegion?              @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  branches                VendorBranch[]
+  userRoles               UserPlatformRole[]
+  complianceRules         ComplianceRule[]
+  employeeAssignments     EmployeeAssignment[]
+  hiringRequests          HiringRequest[]
+  supportTickets          SupportTicket[]
+  disputeCases            OrderDisputeCase[]
+  commissionPolicies      CommissionPolicy[]
+  categoryProposals       CategoryProposal[]
+  platformConfigs         PlatformConfigPolicy[]
+  deliveryApplications    DeliveryPartnerApplication[] @relation("DeliveryAppDistrict")
+  deliveryPartnerProfiles DeliveryPartnerProfile[]     @relation("DeliveryProfileDistrict")
 
   @@index([state])
   @@index([regionId])
@@ -1071,6 +1076,9 @@ model MediaAsset {
 
   // Part 3 Compliance Relations
   complianceDocuments VendorComplianceDocument[] @relation("ComplianceMediaAsset")
+
+  // Delivery Phase 2 KYC Relations
+  deliveryPartnerDocuments DeliveryPartnerDocument[] @relation("DeliveryDocumentMedia")
 
   @@index([contentSha256])
   @@index([vendorId])
@@ -3723,30 +3731,116 @@ model CampaignBudgetLedger {
 // =========================================================================
 
 model DeliveryPartnerApplication {
-  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  userId               String    @map("user_id") @db.Uuid
-  applicationNumber    String    @unique @map("application_number") @db.VarChar(50)
-  fullName             String    @map("full_name") @db.VarChar(120)
-  phoneNumber          String    @map("phone_number") @db.VarChar(20)
-  email                String?   @map("email") @db.VarChar(255)
-  city                 String    @map("city") @db.VarChar(100)
-  vehicleType          String    @map("vehicle_type") @db.VarChar(40)
-  drivingLicenseNumber String?   @map("driving_license_number") @db.VarChar(60)
-  serviceArea          String?   @map("service_area") @db.VarChar(150)
-  availabilityType     String    @default("FULL_TIME") @map("availability_type") @db.VarChar(30)
-  status               String    @default("SUBMITTED") @map("status") @db.VarChar(30)
-  reviewNotes          String?   @map("review_notes") @db.Text
-  reviewedByUserId     String?   @map("reviewed_by_user_id") @db.Uuid
-  reviewedAt           DateTime? @map("reviewed_at") @db.Timestamptz(6)
-  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                        String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId                    String    @map("user_id") @db.Uuid
+  applicationNumber         String    @unique @map("application_number") @db.VarChar(50)
+  fullName                  String    @map("full_name") @db.VarChar(120)
+  phoneNumber               String    @map("phone_number") @db.VarChar(20)
+  email                     String?   @map("email") @db.VarChar(255)
+  dateOfBirth               DateTime? @map("date_of_birth") @db.Date
+  addressLine1              String?   @map("address_line1") @db.VarChar(255)
+  city                      String    @map("city") @db.VarChar(100)
+  postalCode                String?   @map("postal_code") @db.VarChar(20)
+  districtId                String?   @map("district_id") @db.Uuid
+  vehicleType               String    @map("vehicle_type") @db.VarChar(40)
+  vehicleCategory           String?   @map("vehicle_category") @db.VarChar(30)
+  vehicleRegistrationNumber String?   @map("vehicle_registration_number") @db.VarChar(40)
+  drivingLicenseNumber      String?   @map("driving_license_number") @db.VarChar(60)
+  emergencyContactName      String?   @map("emergency_contact_name") @db.VarChar(120)
+  emergencyContactPhone     String?   @map("emergency_contact_phone") @db.VarChar(20)
+  panLast4                  String?   @map("pan_last4") @db.Char(4)
+  bankAccountLast4          String?   @map("bank_account_last4") @db.Char(4)
+  ifscCode                  String?   @map("ifsc_code") @db.VarChar(20)
+  accountHolderName         String?   @map("account_holder_name") @db.VarChar(150)
+  bankVerificationStatus    String    @default("PENDING") @map("bank_verification_status") @db.VarChar(30)
+  agreementAcceptedAt       DateTime? @map("agreement_accepted_at") @db.Timestamptz(6)
+  agreementVersion          String?   @map("agreement_version") @db.VarChar(30)
+  trainingCompletedAt       DateTime? @map("training_completed_at") @db.Timestamptz(6)
+  assessmentScore           Int?      @map("assessment_score")
+  assessmentPassed          Boolean   @default(false) @map("assessment_passed")
+  backgroundCheckStatus     String    @default("PENDING") @map("background_check_status") @db.VarChar(30)
+  backgroundCheckRef        String?   @map("background_check_ref") @db.VarChar(100)
+  serviceArea               String?   @map("service_area") @db.VarChar(150)
+  availabilityType          String    @default("FULL_TIME") @map("availability_type") @db.VarChar(30)
+  status                    String    @default("SUBMITTED") @map("status") @db.VarChar(30)
+  submittedAt               DateTime? @map("submitted_at") @db.Timestamptz(6)
+  reviewNotes               String?   @map("review_notes") @db.Text
+  reviewedByUserId          String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt                DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt                 DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  applicant  User  @relation("DeliveryPartnerApplicant", fields: [userId], references: [id], onDelete: Cascade)
-  reviewedBy User? @relation("DeliveryPartnerReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  applicant      User                      @relation("DeliveryPartnerApplicant", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy     User?                     @relation("DeliveryPartnerReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  district       PlatformDistrict?         @relation("DeliveryAppDistrict", fields: [districtId], references: [id], onDelete: SetNull)
+  partnerProfile DeliveryPartnerProfile?   @relation("DeliveryProfileApplication")
+  documents      DeliveryPartnerDocument[] @relation("DeliveryApplicationDocuments")
 
   @@index([userId, status])
+  @@index([districtId, status])
   @@map("delivery_partner_applications")
+}
+
+model DeliveryPartnerProfile {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  userId              String    @unique @map("user_id") @db.Uuid
+  applicationId       String?   @unique @map("application_id") @db.Uuid
+  employeeId          String?   @unique @map("employee_id") @db.Uuid
+  primaryDistrictId   String?   @map("primary_district_id") @db.Uuid
+  vehicleCategory     String    @map("vehicle_category") @db.VarChar(30)
+  identityKycVerified Boolean   @default(false) @map("identity_kyc_verified")
+  vehicleKycVerified  Boolean   @default(false) @map("vehicle_kyc_verified")
+  bankKycVerified     Boolean   @default(false) @map("bank_kyc_verified")
+  documentsVerified   Boolean   @default(false) @map("documents_verified")
+  backgroundVerified  Boolean   @default(false) @map("background_verified")
+  trainingCompleted   Boolean   @default(false) @map("training_completed")
+  agreementSigned     Boolean   @default(false) @map("agreement_signed")
+  activationStatus    String    @default("PENDING_ACTIVATION") @map("activation_status") @db.VarChar(30)
+  isAvailable         Boolean   @default(false) @map("is_available")
+  activatedByUserId   String?   @map("activated_by_user_id") @db.Uuid
+  activatedAt         DateTime? @map("activated_at") @db.Timestamptz(6)
+  suspendedReason     String?   @map("suspended_reason") @db.Text
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  user            User                        @relation("DeliveryPartnerProfileUser", fields: [userId], references: [id], onDelete: Restrict)
+  application     DeliveryPartnerApplication? @relation("DeliveryProfileApplication", fields: [applicationId], references: [id], onDelete: SetNull)
+  employee        Employee?                   @relation("DeliveryPartnerProfileEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  primaryDistrict PlatformDistrict?           @relation("DeliveryProfileDistrict", fields: [primaryDistrictId], references: [id], onDelete: SetNull)
+  activatedBy     User?                       @relation("DeliveryPartnerActivatedBy", fields: [activatedByUserId], references: [id], onDelete: SetNull)
+  documents       DeliveryPartnerDocument[]   @relation("DeliveryProfileDocuments")
+
+  @@index([activationStatus])
+  @@index([primaryDistrictId, activationStatus])
+  @@map("delivery_partner_profiles")
+}
+
+model DeliveryPartnerDocument {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  applicationId    String    @map("application_id") @db.Uuid
+  partnerProfileId String?   @map("partner_profile_id") @db.Uuid
+  mediaAssetId     String    @map("media_asset_id") @db.Uuid
+  documentType     String    @map("document_type") @db.VarChar(40)
+  reviewStatus     String    @default("PENDING") @map("review_status") @db.VarChar(30)
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(6)
+  reviewedByUserId String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewNotes      String?   @map("review_notes") @db.Text
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  application    DeliveryPartnerApplication @relation("DeliveryApplicationDocuments", fields: [applicationId], references: [id], onDelete: Cascade)
+  partnerProfile DeliveryPartnerProfile?    @relation("DeliveryProfileDocuments", fields: [partnerProfileId], references: [id], onDelete: SetNull)
+  mediaAsset     MediaAsset                 @relation("DeliveryDocumentMedia", fields: [mediaAssetId], references: [id], onDelete: Restrict)
+  reviewedBy     User?                      @relation("DeliveryDocumentReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([applicationId, documentType])
+  @@index([partnerProfileId, reviewStatus])
+  @@index([mediaAssetId])
+  @@map("delivery_partner_documents")
 }
 
 model AdvertisingInquiry {
@@ -4349,16 +4443,17 @@ model Employee {
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  user                  User                        @relation("UserEmployee", fields: [userId], references: [id], onDelete: Restrict)
-  reportingManager      Employee?                   @relation("EmployeeManager", fields: [reportingManagerId], references: [id], onDelete: SetNull)
-  directReports         Employee[]                  @relation("EmployeeManager")
-  assignments           EmployeeAssignment[]
-  hiringRequestsCreated HiringRequest[]             @relation("EmployeeHiringRequests")
-  assignedTickets       SupportTicket[]             @relation("AssignedSupportTickets")
-  supervisedTickets     SupportTicket[]             @relation("SupervisedSupportTickets")
-  assignedDisputeCases  OrderDisputeCase[]          @relation("AssignedDisputeCases")
-  performanceReviews    EmployeePerformanceReview[] @relation("EmployeePerformanceSubject")
-  reviewsConducted      EmployeePerformanceReview[] @relation("EmployeePerformanceReviewer")
+  user                   User                        @relation("UserEmployee", fields: [userId], references: [id], onDelete: Restrict)
+  reportingManager       Employee?                   @relation("EmployeeManager", fields: [reportingManagerId], references: [id], onDelete: SetNull)
+  directReports          Employee[]                  @relation("EmployeeManager")
+  assignments            EmployeeAssignment[]
+  hiringRequestsCreated  HiringRequest[]             @relation("EmployeeHiringRequests")
+  assignedTickets        SupportTicket[]             @relation("AssignedSupportTickets")
+  supervisedTickets      SupportTicket[]             @relation("SupervisedSupportTickets")
+  assignedDisputeCases   OrderDisputeCase[]          @relation("AssignedDisputeCases")
+  performanceReviews     EmployeePerformanceReview[] @relation("EmployeePerformanceSubject")
+  reviewsConducted       EmployeePerformanceReview[] @relation("EmployeePerformanceReviewer")
+  deliveryPartnerProfile DeliveryPartnerProfile?     @relation("DeliveryPartnerProfileEmployee")
 
   @@index([primaryRole])
   @@index([status])

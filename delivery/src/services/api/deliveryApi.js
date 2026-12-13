@@ -461,6 +461,48 @@ export const deliveryApi = {
     return json?.data;
   },
 
+  // --- Phase 2: Partner Onboarding, KYC & Training APIs ---
+  async getOnboardingState() {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/me');
+    return json?.data;
+  },
+
+  async saveOnboardingDraft(payload) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/draft', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return json?.data;
+  },
+
+  async attachOnboardingDocument({ documentType, mediaAssetId, expiresAt = null }) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/documents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ documentType, mediaAssetId, ...(expiresAt ? { expiresAt } : {}) }),
+    });
+    return json?.data;
+  },
+
+  async completeTraining(answers) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/training/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answers }),
+    });
+    return json?.data;
+  },
+
+  async submitOnboarding(acceptAgreement = false) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acceptAgreement }),
+    });
+    return json?.data;
+  },
+
   async loginWithPassword({ email, password }) {
     const res = await fetch('/api/v1/auth/login', {
       method: 'POST',

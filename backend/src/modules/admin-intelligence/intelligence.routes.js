@@ -26,9 +26,14 @@ router.post('/finance/commissions/:policyId/approve', authenticate, requireActiv
 router.get('/finance/payouts', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listPayoutRequests);
 router.post('/finance/payouts/:payoutId/action', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.processPayoutAction);
 
-// 3. Delivery Workforce & Operations
+// 3. Delivery Workforce & Operations (Phase 2 KYC Review & Atomic Activation)
 router.get('/delivery/applications', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listDeliveryApplications);
+router.get('/delivery/applications/:applicationId', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryApplicationDetail);
+router.post('/delivery/applications/:applicationId/documents/:documentId/review', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.reviewDeliveryDocument);
+router.post('/delivery/applications/:applicationId/verification', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.updateDeliveryVerification);
 router.post('/delivery/applications/:applicationId/review', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.reviewDeliveryApplication);
+router.post('/delivery/applications/:applicationId/activate', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.activateDeliveryPartner);
+router.post('/delivery/partners/:userId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.updatePartnerActivationStatus);
 router.get('/delivery/operations', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryOperationsDashboard);
 
 // 4. Employee Performance & Workforce Analytics

@@ -54,13 +54,45 @@ export const adminIntelligenceService = {
     return res?.data || res;
   },
 
-  // Delivery
+  // Delivery (Phase 2 KYC Review, Verification & Atomic Activation)
   async listDeliveryApplications(params = {}, { signal } = {}) {
     const res = await apiRequest(`/admin/intelligence/delivery/applications${qs(params)}`, { signal });
     return { applications: res?.data || [], total: res?.meta?.total || 0 };
   },
+  async getDeliveryApplicationDetail(applicationId, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}`, { signal });
+    return res?.data || res;
+  },
+  async reviewDeliveryDocument(applicationId, documentId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/documents/${documentId}/review`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
+  async updateDeliveryVerification(applicationId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/verification`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
   async reviewDeliveryApplication(applicationId, payload) {
     const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/review`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
+  async activateDeliveryPartner(applicationId) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/activate`, {
+      method: 'POST',
+      body: {},
+    });
+    return res?.data || res;
+  },
+  async updatePartnerActivationStatus(userId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/partners/${userId}/status`, {
       method: 'POST',
       body: payload,
     });

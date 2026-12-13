@@ -86,9 +86,34 @@ class AdminIntelligenceService {
     return this.controlRepo.listDeliveryApplications({ actorContext, ...query });
   }
 
+  async getDeliveryApplicationDetail(auth, applicationId) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.getDeliveryApplicationDetail(applicationId, { actorContext });
+  }
+
+  async reviewDeliveryDocument(auth, applicationId, documentId, data = {}) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.reviewDeliveryDocument(applicationId, documentId, { actorContext, ...data });
+  }
+
+  async updateDeliveryVerification(auth, applicationId, data = {}) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.updateDeliveryVerification(applicationId, { actorContext, ...data });
+  }
+
   async reviewDeliveryApplication(auth, applicationId, data = {}) {
     const actorContext = await this._actor(auth);
     return this.controlRepo.reviewDeliveryApplication(applicationId, { actorContext, ...data });
+  }
+
+  async activateDeliveryPartner(auth, applicationId) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.activateDeliveryPartner(applicationId, { actorContext });
+  }
+
+  async updatePartnerActivationStatus(auth, userId, data = {}) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.updatePartnerActivationStatus(userId, { actorContext, ...data });
   }
 
   async getDeliveryOperationsDashboard(auth) {

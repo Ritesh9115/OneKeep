@@ -8,6 +8,7 @@
 
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
+const { getDocReviewStatus, isDocExpired } = require('./partnerOnboardingPolicy');
 
 const ELIGIBLE_DELIVERY_ROLES = ['DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'];
 
@@ -175,6 +176,14 @@ async function assertStrictPartnerKycEligibility({ prisma, riderId, user = null,
     );
   }
 
+  if (profile.bankKycVerified !== true) {
+    throw createEligibilityError(
+      'Delivery partner bank KYC verification is incomplete',
+      403,
+      'DELIVERY_PARTNER_BANK_KYC_MISSING'
+    );
+  }
+
   if (profile.documentsVerified !== true) {
     throw createEligibilityError(
       'Delivery partner KYC document verification is incomplete',
@@ -229,13 +238,11 @@ async function assertStrictPartnerKycEligibility({ prisma, riderId, user = null,
     }
     const now = new Date();
     const invalidDoc = docs.find(
-      (doc) =>
-        doc.status !== 'VERIFIED' ||
-        (doc.expiresAt && new Date(doc.expiresAt) <= now)
+      (doc) => getDocReviewStatus(doc) !== 'VERIFIED' || isDocExpired(doc, now)
     );
     if (invalidDoc) {
       throw createEligibilityError(
-        `Delivery partner has invalid or expired KYC document (${invalidDoc.documentType || invalidDoc.status})`,
+        `Delivery partner has invalid or expired KYC document (${invalidDoc.documentType || getDocReviewStatus(invalidDoc)})`,
         403,
         'DELIVERY_PARTNER_DOCUMENT_INVALID'
       );

@@ -7,6 +7,12 @@ const crypto = require('crypto');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 const { EMPLOYEE_ROLES } = require('../modules/admin-workforce/workforce.constants');
+const {
+  evaluateActivationReadiness,
+  normalizeVehicleCategory,
+  sanitizeApplicationDto,
+  sanitizeDocumentDto,
+} = require('../modules/delivery/partnerOnboardingPolicy');
 
 class AdminDeliveryControlRepository {
   constructor(prisma) {
@@ -19,6 +25,69 @@ class AdminDeliveryControlRepository {
     }
   }
 
+  async _assertApplicationGeoScope(client, actorContext, application) {
+    this._assertAdminHierarchy(actorContext);
+    if (actorContext.activeRole === EMPLOYEE_ROLES.CORE_ADMIN) {
+      return;
+    }
+    const appDistrictId = application?.districtId || null;
+    if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      if (!actorContext.districtId || !appDistrictId || appDistrictId !== actorContext.districtId) {
+        throw new AppError(
+          'Forbidden: District Admin may only review Delivery Partner applications within their assigned district.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+      return;
+    }
+    if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+      if (!actorContext.regionId || !appDistrictId) {
+        throw new AppError(
+          'Forbidden: Regional Admin may only review Delivery Partner applications assigned to a district in their region.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+      const dist = application.district?.regionId
+        ? application.district
+        : client?.platformDistrict?.findUnique
+          ? await client.platformDistrict.findUnique({ where: { id: appDistrictId }, select: { id: true, regionId: true } })
+          : null;
+      if (!dist || dist.regionId !== actorContext.regionId) {
+        throw new AppError(
+          'Forbidden: Regional Admin may only review Delivery Partner applications within their assigned region.',
+          403,
+          ErrorCodes.FORBIDDEN
+        );
+      }
+    }
+  }
+
+  async _enqueueOutbox(tx, { aggregateType, aggregateId, eventType, idempotencyKey, payload }) {
+    if (!tx?.transactionalOutboxEvent || typeof tx.transactionalOutboxEvent.create !== 'function') {
+      return null;
+    }
+    try {
+      return await tx.transactionalOutboxEvent.create({
+        data: {
+          aggregateType,
+          aggregateId,
+          eventType,
+          idempotencyKey,
+          payload,
+          status: 'PENDING',
+          attemptCount: 0,
+          maxAttempts: 5,
+          nextRetryAt: new Date(),
+        },
+      });
+    } catch (err) {
+      if (err?.code === 'P2002') return null;
+      throw err;
+    }
+  }
+
   // =========================================================================
   // 1. DELIVERY APPLICATIONS, PARTNERS & OPERATIONS
   // =========================================================================
@@ -27,6 +96,12 @@ class AdminDeliveryControlRepository {
     this._assertAdminHierarchy(actorContext);
     const where = {};
     if (status) where.status = String(status).toUpperCase();
+
+    if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      where.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
+    } else if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+      where.district = { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000' };
+    }
 
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 25));
     const safeOffset = Math.max(0, Number(offset) || 0);
@@ -37,33 +112,215 @@ class AdminDeliveryControlRepository {
         orderBy: { createdAt: 'desc' },
         take: safeLimit,
         skip: safeOffset,
-        select: {
-          id: true,
-          userId: true,
-          applicationNumber: true,
-          fullName: true,
-          phoneNumber: true,
-          city: true,
-          vehicleType: true,
-          serviceArea: true,
-          availabilityType: true,
-          status: true,
-          reviewNotes: true,
-          reviewedAt: true,
-          createdAt: true,
+        include: {
+          district: { select: { id: true, name: true, districtCode: true, state: true, regionId: true } },
+          documents: { select: { id: true, documentType: true, reviewStatus: true, expiresAt: true } },
+          partnerProfile: { select: { id: true, activationStatus: true, isAvailable: true } },
         },
       }),
       this.prisma.deliveryPartnerApplication.count({ where }),
     ]);
 
-    return { applications: applications || [], total };
+    return {
+      applications: (applications || []).map((app) => ({
+        ...sanitizeApplicationDto(app, { includeContact: false }),
+        documents: app.documents || [],
+        partnerProfile: app.partnerProfile || null,
+      })),
+      total,
+    };
+  }
+
+  async getDeliveryApplicationDetail(applicationId, { actorContext }) {
+    this._assertAdminHierarchy(actorContext);
+    const app = await this.prisma.deliveryPartnerApplication.findUnique({
+      where: { id: applicationId },
+      include: {
+        district: { select: { id: true, name: true, districtCode: true, state: true, regionId: true } },
+        documents: { orderBy: { createdAt: 'asc' } },
+        partnerProfile: {
+          include: {
+            primaryDistrict: { select: { id: true, name: true, districtCode: true, state: true } },
+            employee: { select: { id: true, employeeId: true, status: true, primaryRole: true } },
+          },
+        },
+      },
+    });
+    if (!app) {
+      throw new AppError('Delivery partner application not found', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    await this._assertApplicationGeoScope(this.prisma, actorContext, app);
+
+    const auditHistory = this.prisma.securityAuditLog?.findMany
+      ? await this.prisma.securityAuditLog.findMany({
+          where: { targetEntityType: 'DELIVERY_PARTNER_APPLICATION', targetEntityId: applicationId },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        })
+      : [];
+
+    const readiness = evaluateActivationReadiness({
+      application: app,
+      profile: app.partnerProfile || null,
+      documents: app.documents || [],
+    });
+
+    return {
+      application: sanitizeApplicationDto(app, { includeContact: false }),
+      documents: (app.documents || []).map(sanitizeDocumentDto),
+      partnerProfile: app.partnerProfile || null,
+      activationReadiness: readiness,
+      auditHistory: auditHistory || [],
+    };
+  }
+
+  async reviewDeliveryDocument(applicationId, documentId, { actorContext, reviewStatus, notes = null, expiresAt = null }) {
+    this._assertAdminHierarchy(actorContext);
+    const cleanStatus = String(reviewStatus || '').toUpperCase();
+    if (!['VERIFIED', 'REJECTED', 'CHANGES_REQUESTED'].includes(cleanStatus)) {
+      throw new AppError('reviewStatus must be VERIFIED, REJECTED, or CHANGES_REQUESTED.', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const app = await tx.deliveryPartnerApplication.findUnique({
+        where: { id: applicationId },
+        include: { district: { select: { id: true, regionId: true } } },
+      });
+      if (!app) throw new AppError('Delivery partner application not found', 404, ErrorCodes.NOT_FOUND);
+      await this._assertApplicationGeoScope(tx, actorContext, app);
+
+      const doc = await tx.deliveryPartnerDocument.findUnique({ where: { id: documentId } });
+      if (!doc || doc.applicationId !== applicationId) {
+        throw new AppError('Delivery partner document not found for this application', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      const parsedExpiry = expiresAt ? new Date(expiresAt) : doc.expiresAt;
+      if (cleanStatus === 'VERIFIED' && parsedExpiry && parsedExpiry <= new Date()) {
+        throw new AppError('Cannot mark an expired KYC document as VERIFIED', 422, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const updatedDoc = await tx.deliveryPartnerDocument.update({
+        where: { id: documentId },
+        data: {
+          reviewStatus: cleanStatus,
+          expiresAt: parsedExpiry || null,
+          reviewedByUserId: actorContext.userId,
+          reviewedAt: new Date(),
+          reviewNotes: notes ? String(notes).trim() : null,
+        },
+      });
+
+      // Keep bank verification status consistent when BANK_PROOF is rejected or needs changes
+      if (doc.documentType === 'BANK_PROOF' && cleanStatus !== 'VERIFIED' && app.bankVerificationStatus === 'VERIFIED') {
+        await tx.deliveryPartnerApplication.update({
+          where: { id: applicationId },
+          data: { bankVerificationStatus: cleanStatus },
+        });
+      }
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId: actorContext.userId,
+          actorRole: actorContext.activeRole,
+          action: `DELIVERY_PARTNER_DOC_${cleanStatus}`,
+          targetEntityType: 'DELIVERY_PARTNER_APPLICATION',
+          targetEntityId: applicationId,
+          changes: { documentId, documentType: doc.documentType, fromStatus: doc.reviewStatus, toStatus: cleanStatus },
+        },
+      });
+
+      await this._enqueueOutbox(tx, {
+        aggregateType: 'DELIVERY_PARTNER_APPLICATION',
+        aggregateId: applicationId,
+        eventType: 'DELIVERY_PARTNER_DOCUMENT_REVIEWED',
+        idempotencyKey: `DELIVERY_PARTNER_DOCUMENT_REVIEWED:${documentId}:${cleanStatus}:${Date.now()}`,
+        payload: {
+          userId: app.userId,
+          applicationId,
+          documentType: doc.documentType,
+          reviewStatus: cleanStatus,
+          title: `KYC Document ${cleanStatus}: ${doc.documentType}`,
+          body: `Your ${doc.documentType} document was marked ${cleanStatus}.${notes ? ` Note: ${String(notes).trim()}` : ''}`,
+        },
+      });
+
+      return sanitizeDocumentDto(updatedDoc);
+    });
+  }
+
+  async updateDeliveryVerification(
+    applicationId,
+    { actorContext, bankVerificationStatus = null, backgroundCheckStatus = null, backgroundCheckRef = null }
+  ) {
+    this._assertAdminHierarchy(actorContext);
+
+    return this.prisma.$transaction(async (tx) => {
+      const app = await tx.deliveryPartnerApplication.findUnique({
+        where: { id: applicationId },
+        include: {
+          district: { select: { id: true, regionId: true } },
+          documents: true,
+        },
+      });
+      if (!app) throw new AppError('Delivery partner application not found', 404, ErrorCodes.NOT_FOUND);
+      await this._assertApplicationGeoScope(tx, actorContext, app);
+
+      const updateData = {};
+      if (bankVerificationStatus !== null && bankVerificationStatus !== undefined) {
+        const cleanBank = String(bankVerificationStatus).toUpperCase();
+        if (!['PENDING', 'VERIFIED', 'REJECTED', 'CHANGES_REQUESTED'].includes(cleanBank)) {
+          throw new AppError('Invalid bankVerificationStatus', 400, ErrorCodes.VALIDATION_ERROR);
+        }
+        if (cleanBank === 'VERIFIED') {
+          const bankDoc = (app.documents || []).find((d) => d.documentType === 'BANK_PROOF');
+          if (!bankDoc || bankDoc.reviewStatus !== 'VERIFIED') {
+            throw new AppError(
+              'BANK_PROOF document must be VERIFIED before bankVerificationStatus can be set to VERIFIED.',
+              422,
+              ErrorCodes.VALIDATION_ERROR
+            );
+          }
+        }
+        updateData.bankVerificationStatus = cleanBank;
+      }
+
+      if (backgroundCheckStatus !== null && backgroundCheckStatus !== undefined) {
+        const cleanBg = String(backgroundCheckStatus).toUpperCase();
+        if (!['PENDING', 'IN_PROGRESS', 'PASSED', 'VERIFIED', 'FAILED', 'REJECTED'].includes(cleanBg)) {
+          throw new AppError('Invalid backgroundCheckStatus', 400, ErrorCodes.VALIDATION_ERROR);
+        }
+        updateData.backgroundCheckStatus = cleanBg;
+      }
+      if (backgroundCheckRef !== null && backgroundCheckRef !== undefined) {
+        updateData.backgroundCheckRef = String(backgroundCheckRef).trim().slice(0, 100);
+      }
+
+      const updated = await tx.deliveryPartnerApplication.update({
+        where: { id: applicationId },
+        data: updateData,
+      });
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId: actorContext.userId,
+          actorRole: actorContext.activeRole,
+          action: 'DELIVERY_PARTNER_VERIFICATION_UPDATED',
+          targetEntityType: 'DELIVERY_PARTNER_APPLICATION',
+          targetEntityId: applicationId,
+          changes: updateData,
+        },
+      });
+
+      return sanitizeApplicationDto(updated, { includeContact: false });
+    });
   }
 
   async reviewDeliveryApplication(applicationId, { actorContext, action, districtId = null, notes = null }) {
     this._assertAdminHierarchy(actorContext);
     const cleanAction = String(action || '').toUpperCase();
-    if (!['APPROVE', 'REJECT'].includes(cleanAction)) {
-      throw new AppError('Action must be APPROVE or REJECT.', 400, ErrorCodes.VALIDATION_ERROR);
+    if (!['APPROVE', 'REJECT', 'REQUEST_CHANGES'].includes(cleanAction)) {
+      throw new AppError('Action must be APPROVE, REJECT, or REQUEST_CHANGES.', 400, ErrorCodes.VALIDATION_ERROR);
     }
 
     const effectiveDistrictId =
@@ -84,12 +341,25 @@ class AdminDeliveryControlRepository {
         );
       }
 
-      const nextStatus = cleanAction === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+      if (app.districtId || actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+        if (actorContext.activeRole !== EMPLOYEE_ROLES.CORE_ADMIN && app.districtId) {
+          await this._assertApplicationGeoScope(tx, actorContext, app);
+        }
+      }
+
+      const nextStatus =
+        cleanAction === 'APPROVE'
+          ? 'APPROVED'
+          : cleanAction === 'REQUEST_CHANGES'
+            ? 'CHANGES_REQUESTED'
+            : 'REJECTED';
+
       const reviewData = {
         status: nextStatus,
         reviewNotes: notes ? String(notes).trim() : null,
         reviewedByUserId: actorContext.userId,
         reviewedAt: new Date(),
+        ...(cleanAction === 'APPROVE' && effectiveDistrictId ? { districtId: effectiveDistrictId } : {}),
       };
       let updated;
       if (typeof tx.deliveryPartnerApplication.updateMany === 'function') {
@@ -115,14 +385,342 @@ class AdminDeliveryControlRepository {
         });
       }
 
+      const auditAction =
+        cleanAction === 'APPROVE'
+          ? 'DELIVERY_PARTNER_APP_APPROVED'
+          : cleanAction === 'REQUEST_CHANGES'
+            ? 'DELIVERY_PARTNER_APP_CHANGES_REQUESTED'
+            : 'DELIVERY_PARTNER_APP_REJECTED';
+
       await tx.securityAuditLog.create({
         data: {
           actorUserId: actorContext.userId,
           actorRole: actorContext.activeRole,
-          action: cleanAction === 'APPROVE' ? 'DELIVERY_PARTNER_APP_APPROVED' : 'DELIVERY_PARTNER_APP_REJECTED',
+          action: auditAction,
           targetEntityType: 'DELIVERY_PARTNER_APPLICATION',
           targetEntityId: applicationId,
           changes: { fromStatus: app.status, toStatus: nextStatus, districtId: effectiveDistrictId || null },
+        },
+      });
+
+      const outboxEventType =
+        cleanAction === 'APPROVE'
+          ? 'DELIVERY_PARTNER_APPLICATION_APPROVED'
+          : cleanAction === 'REQUEST_CHANGES'
+            ? 'DELIVERY_PARTNER_CHANGES_REQUESTED'
+            : 'DELIVERY_PARTNER_APPLICATION_REJECTED';
+
+      await this._enqueueOutbox(tx, {
+        aggregateType: 'DELIVERY_PARTNER_APPLICATION',
+        aggregateId: applicationId,
+        eventType: outboxEventType,
+        idempotencyKey: `${outboxEventType}:${applicationId}:${nextStatus}`,
+        payload: {
+          userId: app.userId,
+          applicationId,
+          applicationNumber: app.applicationNumber,
+          status: nextStatus,
+          title:
+            cleanAction === 'APPROVE'
+              ? 'Delivery Partner Application Approved'
+              : cleanAction === 'REQUEST_CHANGES'
+                ? 'Changes Requested on Delivery Partner Application'
+                : 'Delivery Partner Application Rejected',
+          body:
+            cleanAction === 'APPROVE'
+              ? `Your application (${app.applicationNumber}) is approved. Activation occurs once all KYC, background, training, and agreement checks are verified.`
+              : `Your application (${app.applicationNumber}) status is now ${nextStatus}.${notes ? ` Note: ${String(notes).trim()}` : ''}`,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async _allocateDeliveryEmployeeId(tx) {
+    if (tx.employeeIdSequence && typeof tx.employeeIdSequence.upsert === 'function') {
+      const seq = await tx.employeeIdSequence.upsert({
+        where: { sequenceKey: 'DELIVERY_FLEET' },
+        update: { nextValue: { increment: 1 } },
+        create: { sequenceKey: 'DELIVERY_FLEET', nextValue: 2 },
+      });
+      const num = Math.max(1, Number(seq.nextValue) - 1);
+      return `9${String(num).padStart(4, '0')}`;
+    }
+    return `9${String(crypto.randomInt(1000, 9999))}`;
+  }
+
+  async activateDeliveryPartner(applicationId, { actorContext }) {
+    this._assertAdminHierarchy(actorContext);
+
+    return this.prisma.$transaction(async (tx) => {
+      const app = await tx.deliveryPartnerApplication.findUnique({
+        where: { id: applicationId },
+        include: {
+          district: { select: { id: true, regionId: true } },
+          documents: true,
+        },
+      });
+      if (!app) {
+        throw new AppError('Delivery partner application not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      await this._assertApplicationGeoScope(tx, actorContext, app);
+
+      const existingProfile = await tx.deliveryPartnerProfile.findUnique({
+        where: { userId: app.userId },
+      });
+
+      const readiness = evaluateActivationReadiness({
+        application: app,
+        profile: existingProfile,
+        documents: app.documents || [],
+      });
+
+      if (!readiness.ready) {
+        throw new AppError(
+          `Cannot activate Delivery Partner: incomplete activation gates (${readiness.failedGates.join(', ')})`,
+          422,
+          ErrorCodes.VALIDATION_ERROR,
+          { failedGates: readiness.failedGates, documentCheck: readiness.documentCheck }
+        );
+      }
+
+      const primaryDistrictId = app.districtId || existingProfile?.primaryDistrictId;
+      const vehicleCategory = normalizeVehicleCategory(app.vehicleCategory || app.vehicleType);
+
+      // 1. Reuse existing Employee for canonical userId or create a new DELIVERY_FLEET Employee (no duplicates)
+      let employee = await tx.employee.findFirst({ where: { userId: app.userId } });
+      if (!employee) {
+        const user = await tx.user.findUnique({
+          where: { id: app.userId },
+          select: { id: true, email: true, displayName: true },
+        });
+        const allocatedId = await this._allocateDeliveryEmployeeId(tx);
+        employee = await tx.employee.create({
+          data: {
+            employeeId: allocatedId,
+            idRange: 'DELIVERY_FLEET',
+            userId: app.userId,
+            fullName: app.fullName || user?.displayName || 'Delivery Partner',
+            privateEmail: app.email || user?.email || `partner-${allocatedId}@wynkie.internal`,
+            primaryRole: EMPLOYEE_ROLES.DELIVERY_PARTNER,
+            department: 'DELIVERY_FLEET',
+            status: 'ACTIVE',
+            invitationStatus: 'ACCEPTED',
+            mfaRequired: false,
+            hiredByUserId: actorContext.userId,
+            activatedAt: new Date(),
+          },
+        });
+      } else if (['SUSPENDED', 'TERMINATED'].includes(employee.status)) {
+        throw new AppError(
+          `Cannot activate Delivery Partner while workforce Employee status is ${employee.status}.`,
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+
+      // 2. Ensure active EmployeeAssignment for primaryDistrictId
+      if (tx.employeeAssignment && primaryDistrictId) {
+        const existingAssign = await tx.employeeAssignment.findFirst({
+          where: { employeeId: employee.id, districtId: primaryDistrictId, isActive: true },
+        });
+        if (!existingAssign) {
+          await tx.employeeAssignment.create({
+            data: {
+              employeeId: employee.id,
+              roleCode: EMPLOYEE_ROLES.DELIVERY_PARTNER,
+              scopeLevel: 'DISTRICT',
+              districtId: primaryDistrictId,
+              regionId: app.district?.regionId || null,
+              isActive: true,
+              assignedByUserId: actorContext.userId,
+            },
+          });
+        }
+      }
+
+      // 3. Grant canonical DELIVERY_PARTNER platform role via UserPlatformRole
+      const partnerRole = await tx.platformRole.upsert({
+        where: { roleCode: 'DELIVERY_PARTNER' },
+        update: { isActive: true },
+        create: { roleCode: 'DELIVERY_PARTNER', name: 'Delivery Partner' },
+      });
+      const existingUserRole = await tx.userPlatformRole.findFirst({
+        where: { userId: app.userId, roleId: partnerRole.id },
+      });
+      if (!existingUserRole) {
+        await tx.userPlatformRole.create({
+          data: {
+            userId: app.userId,
+            roleId: partnerRole.id,
+            grantedByUserId: actorContext.userId,
+          },
+        });
+      }
+
+      // 4. Upsert authoritative DeliveryPartnerProfile
+      const now = new Date();
+      const profile = await tx.deliveryPartnerProfile.upsert({
+        where: { userId: app.userId },
+        update: {
+          applicationId: app.id,
+          employeeId: employee.id,
+          primaryDistrictId,
+          vehicleCategory,
+          identityKycVerified: true,
+          vehicleKycVerified: true,
+          bankKycVerified: true,
+          documentsVerified: true,
+          backgroundVerified: true,
+          trainingCompleted: true,
+          agreementSigned: true,
+          activationStatus: 'ACTIVE',
+          isAvailable: false,
+          activatedByUserId: actorContext.userId,
+          activatedAt: now,
+          suspendedReason: null,
+        },
+        create: {
+          userId: app.userId,
+          applicationId: app.id,
+          employeeId: employee.id,
+          primaryDistrictId,
+          vehicleCategory,
+          identityKycVerified: true,
+          vehicleKycVerified: true,
+          bankKycVerified: true,
+          documentsVerified: true,
+          backgroundVerified: true,
+          trainingCompleted: true,
+          agreementSigned: true,
+          activationStatus: 'ACTIVE',
+          isAvailable: false,
+          activatedByUserId: actorContext.userId,
+          activatedAt: now,
+        },
+      });
+
+      // 5. Link documents to profile
+      if (tx.deliveryPartnerDocument?.updateMany) {
+        await tx.deliveryPartnerDocument.updateMany({
+          where: { applicationId: app.id },
+          data: { partnerProfileId: profile.id },
+        });
+      }
+
+      // 6. Audit & outbox notification
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId: actorContext.userId,
+          actorRole: actorContext.activeRole,
+          action: 'DELIVERY_PARTNER_ACTIVATED',
+          targetEntityType: 'DELIVERY_PARTNER_APPLICATION',
+          targetEntityId: app.id,
+          changes: { profileId: profile.id, employeeId: employee.id, districtId: primaryDistrictId, vehicleCategory },
+        },
+      });
+
+      await this._enqueueOutbox(tx, {
+        aggregateType: 'DELIVERY_PARTNER_PROFILE',
+        aggregateId: profile.id,
+        eventType: 'DELIVERY_PARTNER_ACTIVATED',
+        idempotencyKey: `DELIVERY_PARTNER_ACTIVATED:${profile.id}`,
+        payload: {
+          userId: app.userId,
+          profileId: profile.id,
+          applicationNumber: app.applicationNumber,
+          title: 'Your WYNKIE Delivery Partner Account is Active',
+          body: 'All KYC, verification, and onboarding checks passed. You may now sign in to partner.wynkie.in and go online.',
+        },
+      });
+
+      return { profile, employee };
+    });
+  }
+
+  async updatePartnerActivationStatus(userId, { actorContext, activationStatus, reason = null }) {
+    this._assertAdminHierarchy(actorContext);
+    const cleanStatus = String(activationStatus || '').toUpperCase();
+    if (!['ACTIVE', 'PAUSED', 'SUSPENDED', 'TERMINATED'].includes(cleanStatus)) {
+      throw new AppError('activationStatus must be ACTIVE, PAUSED, SUSPENDED, or TERMINATED.', 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (['PAUSED', 'SUSPENDED', 'TERMINATED'].includes(cleanStatus) && !String(reason || '').trim()) {
+      throw new AppError(`A reason is required when setting partner status to ${cleanStatus}.`, 400, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const profile = await tx.deliveryPartnerProfile.findUnique({
+        where: { userId },
+        include: {
+          application: { include: { documents: true, district: { select: { id: true, regionId: true } } } },
+          primaryDistrict: { select: { id: true, regionId: true } },
+        },
+      });
+      if (!profile) {
+        throw new AppError('Delivery partner profile not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      await this._assertApplicationGeoScope(tx, actorContext, {
+        districtId: profile.primaryDistrictId || profile.application?.districtId,
+        district: profile.primaryDistrict || profile.application?.district,
+      });
+
+      if (cleanStatus === 'ACTIVE') {
+        const readiness = evaluateActivationReadiness({
+          application: profile.application,
+          profile,
+          documents: profile.application?.documents || [],
+        });
+        if (!readiness.ready) {
+          throw new AppError(
+            `Cannot reactivate partner: incomplete gates (${readiness.failedGates.join(', ')})`,
+            422,
+            ErrorCodes.VALIDATION_ERROR,
+            { failedGates: readiness.failedGates }
+          );
+        }
+      }
+
+      const updated = await tx.deliveryPartnerProfile.update({
+        where: { id: profile.id },
+        data: {
+          activationStatus: cleanStatus,
+          isAvailable: cleanStatus === 'ACTIVE' ? profile.isAvailable : false,
+          suspendedReason: cleanStatus === 'ACTIVE' ? null : String(reason).trim(),
+        },
+      });
+
+      await tx.securityAuditLog.create({
+        data: {
+          actorUserId: actorContext.userId,
+          actorRole: actorContext.activeRole,
+          action: `DELIVERY_PARTNER_${cleanStatus}`,
+          targetEntityType: 'DELIVERY_PARTNER_PROFILE',
+          targetEntityId: profile.id,
+          changes: { fromStatus: profile.activationStatus, toStatus: cleanStatus, reason: reason || null },
+        },
+      });
+
+      const eventType =
+        cleanStatus === 'PAUSED'
+          ? 'DELIVERY_PARTNER_PAUSED'
+          : cleanStatus === 'SUSPENDED' || cleanStatus === 'TERMINATED'
+            ? 'DELIVERY_PARTNER_SUSPENDED'
+            : 'DELIVERY_PARTNER_ACTIVATED';
+
+      await this._enqueueOutbox(tx, {
+        aggregateType: 'DELIVERY_PARTNER_PROFILE',
+        aggregateId: profile.id,
+        eventType,
+        idempotencyKey: `${eventType}:${profile.id}:${cleanStatus}:${Date.now()}`,
+        payload: {
+          userId,
+          profileId: profile.id,
+          activationStatus: cleanStatus,
+          title: `Delivery Partner Status: ${cleanStatus}`,
+          body: `Your WYNKIE Delivery Partner status is now ${cleanStatus}.${reason ? ` Reason: ${String(reason).trim()}` : ''}`,
         },
       });
 

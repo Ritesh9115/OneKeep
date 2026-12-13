@@ -27,6 +27,7 @@ const ALLOWED_ORIGINS = rawOrigins
       'https://shop.wynkie.in',
       'https://vendor.wynkie.in',
       'https://admin.wynkie.in',
+      'https://partner.wynkie.in',
       'https://delivery.wynkie.in',
       'https://api.wynkie.in',
       '*',

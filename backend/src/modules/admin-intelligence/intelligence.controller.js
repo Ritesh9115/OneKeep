@@ -108,9 +108,59 @@ class AdminIntelligenceController {
     }
   }
 
+  async getDeliveryApplicationDetail(req, res, next) {
+    try {
+      const data = await this.service.getDeliveryApplicationDetail(req.auth, req.params.applicationId);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async reviewDeliveryDocument(req, res, next) {
+    try {
+      const data = await this.service.reviewDeliveryDocument(
+        req.auth,
+        req.params.applicationId,
+        req.params.documentId,
+        req.body
+      );
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateDeliveryVerification(req, res, next) {
+    try {
+      const data = await this.service.updateDeliveryVerification(req.auth, req.params.applicationId, req.body);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async reviewDeliveryApplication(req, res, next) {
     try {
       const data = await this.service.reviewDeliveryApplication(req.auth, req.params.applicationId, req.body);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async activateDeliveryPartner(req, res, next) {
+    try {
+      const data = await this.service.activateDeliveryPartner(req.auth, req.params.applicationId);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updatePartnerActivationStatus(req, res, next) {
+    try {
+      const data = await this.service.updatePartnerActivationStatus(req.auth, req.params.userId, req.body);
       return res.status(200).json({ status: 'success', data });
     } catch (err) {
       return next(err);

@@ -40,7 +40,7 @@ test('published imagery matches its manifest and initial transfer budget', () =>
 
 test('every platform CTA survives with JavaScript disabled', () => {
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
-  for (const platform of ['shop', 'vendor', 'delivery']) {
+  for (const platform of ['shop', 'vendor', 'partner']) {
     assert.ok(html.includes(`href="https://${platform}.wynkie.in"`));
   }
 });
@@ -87,9 +87,9 @@ test('homepage product previews use verified platform links and no locality artw
   assert.doesNotMatch(html, /id="(?:categories|why-wynkie)"|category-tile|Play Category Motion/);
   assert.doesNotMatch(html, /assets\/homepage\/[^"]+\.jpe?g/);
   assert.match(html, /href="https:\/\/shop\.wynkie\.in\/login"/);
-  assert.match(html, /href="https:\/\/shop\.wynkie\.in\/settings\?section=partner">Apply Now/);
+  assert.match(html, /href="https:\/\/partner\.wynkie\.in">Apply Now/);
   assert.match(html, /href="https:\/\/shop\.wynkie\.in\/search\?category=all"/);
-  assert.match(html, /href="https:\/\/shop\.wynkie\.in\/settings\?section=partner">Already a partner\? Partner Login/);
+  assert.match(html, /href="https:\/\/partner\.wynkie\.in">Already a partner\? Partner Login/);
 });
 
 test('homepage uses distinct audience, community and product photography', () => {
@@ -114,7 +114,7 @@ test('the homepage keeps the three application journeys and fifteen FAQ answers'
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
   const faq = html.split('id="faq"')[1].split('</main>')[0];
   assert.equal([...faq.matchAll(/<summary>/g)].length, 15);
-  assert.match(html, /href="https:\/\/shop\.wynkie\.in\/settings\?section=partner">Apply Now/);
+  assert.match(html, /href="https:\/\/partner\.wynkie\.in">Apply Now/);
   assert.match(html, /href="https:\/\/shop\.wynkie\.in\/settings\?section=partner">Register Your Business/);
-  assert.doesNotMatch(html, /href="#"|href="https:\/\/delivery\.wynkie\.in\/apply/);
+  assert.doesNotMatch(html, /href="#"|href="https:\/\/delivery\.wynkie\.in/);
 });

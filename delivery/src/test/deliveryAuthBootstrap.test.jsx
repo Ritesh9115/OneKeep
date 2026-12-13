@@ -43,6 +43,18 @@ describe('WYNKIE Delivery Partner Auth Bootstrap & Fail-Closed Security', () => 
           }),
         };
       }
+      if (String(url).includes('/api/v1/partner-applications/delivery/me')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              application: { id: 'app_live_1', status: 'APPROVED', applicationNumber: 'DPA-1' },
+              profile: { id: 'prof_live_1', activationStatus: 'ACTIVE' },
+            },
+          }),
+        };
+      }
       if (String(url).includes('/api/v1/delivery/tasks')) {
         return {
           ok: true,
@@ -59,6 +71,46 @@ describe('WYNKIE Delivery Partner Auth Bootstrap & Fail-Closed Security', () => 
       expect(screen.getAllByText(/Arjun Live Rider/i).length).toBeGreaterThan(0);
     });
     expect(screen.queryByText(/Delivery Partner Sign-In Required/i)).not.toBeInTheDocument();
+  });
+
+  it('routes authenticated but unactivated applicants to PartnerOnboardingPortal instead of operational dashboard', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/api/v1/auth/refresh')) {
+        return { ok: true, status: 200, json: async () => ({ data: { token: 'fresh-access-token' } }) };
+      }
+      if (String(url).includes('/api/v1/auth/me')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: { user: { id: 'usr_app_1', fullName: 'New Applicant' } } }),
+        };
+      }
+      if (String(url).includes('/api/v1/partner-applications/delivery/me')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              application: { id: 'app_1', status: 'SUBMITTED', applicationNumber: 'DPA-PENDING' },
+              profile: null,
+              documents: [],
+              vehicleRequirementMatrix: {},
+              trainingQuestions: [],
+              districts: [],
+            },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ data: {} }) };
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/WYNKIE Delivery Partner Onboarding/i)).toBeInTheDocument();
+      expect(screen.getByText(/Submitted for Verification/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /ONLINE/i })).not.toBeInTheDocument();
   });
 
   it('fails closed to sign-in prompt when refresh cookie is missing or expired (never falls back to demo)', async () => {
@@ -94,6 +146,18 @@ describe('WYNKIE Delivery Partner Auth Bootstrap & Fail-Closed Security', () => 
           ok: true,
           status: 200,
           json: async () => ({ data: { token: 'renewed-token' } }),
+        };
+      }
+      if (String(url).includes('/api/v1/partner-applications/delivery/me')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              application: { id: 'app_live_1', status: 'APPROVED', applicationNumber: 'DPA-1' },
+              profile: { id: 'prof_live_1', activationStatus: 'ACTIVE' },
+            },
+          }),
         };
       }
       if (String(url).includes('/api/v1/delivery/tasks')) {

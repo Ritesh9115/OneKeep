@@ -2,6 +2,10 @@ const PartnerApplicationRepository = require('../../repositories/PartnerApplicat
 const { getPrismaClient } = require('../../infrastructure/prisma/client');
 const {
   createDeliveryApplicationSchema,
+  saveDeliveryDraftSchema,
+  attachDeliveryDocumentSchema,
+  completeDeliveryTrainingSchema,
+  submitDeliveryApplicationSchema,
   createAdvertisingInquirySchema,
 } = require('./partner.validation');
 const AppError = require('../../shared/errors/AppError');
@@ -16,6 +20,19 @@ const dynamicPrisma = new Proxy({}, {
   },
 });
 
+function validateOrThrow(schema, payload) {
+  const parsed = schema.safeParse(payload || {});
+  if (!parsed.success) {
+    throw new AppError(
+      parsed.error.issues?.[0]?.message || 'Validation failed',
+      422,
+      ErrorCodes.VALIDATION_ERROR,
+      parsed.error.issues
+    );
+  }
+  return parsed.data;
+}
+
 class PartnerApplicationService {
   constructor({ partnerRepository = null } = {}) {
     this.repo = partnerRepository || new PartnerApplicationRepository(dynamicPrisma);
@@ -29,17 +46,33 @@ class PartnerApplicationService {
     return this.repo.listDeliveryApplications(userId);
   }
 
+  async getDeliveryOnboardingState(userId) {
+    return this.repo.getDeliveryOnboardingState(userId);
+  }
+
+  async saveDeliveryDraft(userId, rawBody) {
+    const data = validateOrThrow(saveDeliveryDraftSchema, rawBody);
+    return this.repo.upsertDeliveryDraft(userId, data);
+  }
+
+  async attachDeliveryDocument(userId, rawBody) {
+    const data = validateOrThrow(attachDeliveryDocumentSchema, rawBody);
+    return this.repo.attachDeliveryDocument(userId, data);
+  }
+
+  async completeDeliveryTraining(userId, rawBody) {
+    const data = validateOrThrow(completeDeliveryTrainingSchema, rawBody);
+    return this.repo.completeDeliveryTraining(userId, data.answers);
+  }
+
+  async submitDeliveryOnboarding(userId, rawBody) {
+    const data = validateOrThrow(submitDeliveryApplicationSchema, rawBody);
+    return this.repo.submitDeliveryApplication(userId, data);
+  }
+
   async submitDeliveryApplication(userId, rawBody) {
-    const parsed = createDeliveryApplicationSchema.safeParse(rawBody || {});
-    if (!parsed.success) {
-      throw new AppError(
-        parsed.error.issues?.[0]?.message || 'Validation failed',
-        422,
-        ErrorCodes.VALIDATION_ERROR,
-        parsed.error.issues
-      );
-    }
-    return this.repo.createDeliveryApplication(userId, parsed.data);
+    const data = validateOrThrow(createDeliveryApplicationSchema, rawBody);
+    return this.repo.createDeliveryApplication(userId, data);
   }
 
   async listAdvertisingInquiries(userId) {
@@ -47,16 +80,8 @@ class PartnerApplicationService {
   }
 
   async submitAdvertisingInquiry(userId, rawBody) {
-    const parsed = createAdvertisingInquirySchema.safeParse(rawBody || {});
-    if (!parsed.success) {
-      throw new AppError(
-        parsed.error.issues?.[0]?.message || 'Validation failed',
-        422,
-        ErrorCodes.VALIDATION_ERROR,
-        parsed.error.issues
-      );
-    }
-    return this.repo.createAdvertisingInquiry(userId, parsed.data);
+    const data = validateOrThrow(createAdvertisingInquirySchema, rawBody);
+    return this.repo.createAdvertisingInquiry(userId, data);
   }
 }
 

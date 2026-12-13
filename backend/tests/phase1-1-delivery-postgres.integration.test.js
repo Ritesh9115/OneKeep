@@ -63,13 +63,21 @@ test(
       );
 
       const migRes = await pgClient.query(
-        "SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations WHERE migration_name IN ('20261213160000_delivery_task_status_constraint_sync', '20261213180000_delivery_task_status_varchar50') ORDER BY migration_name"
+        "SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations WHERE migration_name IN ('20261213160000_delivery_task_status_constraint_sync', '20261213180000_delivery_task_status_varchar50', '20261214010000_delivery_phase2_partner_kyc_profiles') ORDER BY migration_name"
       );
-      assert.strictEqual(migRes.rows.length, 2);
+      assert.strictEqual(migRes.rows.length, 3);
       for (const migRow of migRes.rows) {
         assert.ok(migRow.finished_at, `Migration ${migRow.migration_name} missing finished_at`);
         assert.strictEqual(migRow.rolled_back_at, null, `Migration ${migRow.migration_name} rolled back`);
       }
+
+      const p2Tables = await pgClient.query(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('delivery_partner_profiles', 'delivery_partner_documents') ORDER BY tablename"
+      );
+      assert.deepStrictEqual(
+        p2Tables.rows.map((r) => r.tablename),
+        ['delivery_partner_documents', 'delivery_partner_profiles']
+      );
 
       const colRes = await pgClient.query(
         "SELECT character_maximum_length FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'delivery_tasks' AND column_name = 'task_status'"
@@ -217,18 +225,18 @@ test(
       const deliveryService = new DeliveryService({ prisma, redis: redisAdapter });
       const taskRepo = new DeliveryTaskRepository(prisma);
 
-      // Customer without DELIVERY_PARTNER role fails role check; Partner with active Employee + APPROVED app fails closed on missing Phase 2 profile
+      // Customer without DELIVERY_PARTNER role fails role check; Partner with active Employee + APPROVED app fails closed on missing DeliveryPartnerProfile
       await assert.rejects(
         () => deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder, assignedRiderId: ids.customer }),
         /does not have rider role/
       );
       await assert.rejects(
         () => deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder, assignedRiderId: ids.rider }),
-        /Phase 2 partner profile model is not yet provisioned/
+        /Delivery partner profile missing/
       );
       await assert.rejects(
         () => deliveryService.updateRiderAvailability({ riderId: ids.rider, isOnline: true }),
-        /Phase 2 partner profile model is not yet provisioned/
+        /Delivery partner profile missing/
       );
 
       console.log('[Phase1.1-PG] 4/5 Verifying dispatch, chk_dt_status, partner-only handover & concurrent OTP...');
@@ -238,7 +246,7 @@ test(
 
       await assert.rejects(
         () => deliveryService.assignRiderToTask({ taskId, riderId: ids.rider }),
-        /Phase 2 partner profile model is not yet provisioned/
+        /Delivery partner profile missing/
       );
 
       // Bogus status blocked by real chk_dt_status CHECK constraint (SQLSTATE 23514)

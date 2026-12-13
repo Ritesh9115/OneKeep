@@ -26,21 +26,23 @@ export function Navbar({
       <div className="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
         {/* Brand & Hub Info */}
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#FF5722] to-[#FF8A65] flex items-center justify-center text-white shadow-md shadow-[#FF5722]/20">
-            <Bike className="w-5 h-5" />
-          </div>
+          <img
+            src={theme === 'dark' ? '/assets/wynkie-logo-dark.webp' : '/assets/wynkie-logo-light.webp'}
+            alt="WYNKIE"
+            className="w-9 h-9 rounded-xl object-contain shrink-0"
+          />
           <div>
             <div className="flex items-center gap-1.5">
               <span className="font-extrabold text-base tracking-tight font-display text-[var(--text-main)]">
                 WYNKIE
               </span>
               <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#FF5722]/10 text-[#FF5722]">
-                Rider Ops
+                Partner
               </span>
             </div>
             <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
               <MapPin className="w-3 h-3 text-[#FF5722]" />
-              <span className="truncate max-w-[140px] sm:max-w-[220px]">{rider.serviceArea}</span>
+              <span className="truncate max-w-[140px] sm:max-w-[220px]">{rider?.serviceArea || 'partner.wynkie.in'}</span>
             </div>
           </div>
         </div>

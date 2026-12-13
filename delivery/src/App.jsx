@@ -17,6 +17,7 @@ import { RouteMapPanel } from './features/routes/RouteMapPanel';
 import { DeliveryHistory } from './features/history/DeliveryHistory';
 import { RiderProfile } from './features/profile/RiderProfile';
 import { NotificationsDrawer } from './features/notifications/NotificationsDrawer';
+import { PartnerOnboardingPortal } from './features/onboarding/PartnerOnboardingPortal';
 import {
   DEMO_RIDERS,
   INITIAL_DELIVERY_TASKS,
@@ -41,6 +42,7 @@ export function App() {
   });
 
   const [tasks, setTasks] = useState(() => (demoMode ? INITIAL_DELIVERY_TASKS : []));
+  const [onboardingState, setOnboardingState] = useState(null);
   const [activeTab, setActiveTab] = useState('tasks'); // 'tasks' | 'map' | 'history' | 'profile'
   const [selectedTaskForMap, setSelectedTaskForMap] = useState(null);
   const [taskActionError, setTaskActionError] = useState(null);
@@ -96,16 +98,38 @@ export function App() {
       if (session.rider) {
         setRider(session.rider);
       }
+
+      // Check authoritative Phase 2 activation profile before granting operational dashboard access
+      let partnerOnboarding = null;
+      if (typeof deliveryApi.getOnboardingState === 'function') {
+        try {
+          partnerOnboarding = await deliveryApi.getOnboardingState();
+        } catch {
+          partnerOnboarding = null;
+        }
+      }
+      setOnboardingState(partnerOnboarding);
+
+      if (partnerOnboarding && partnerOnboarding.profile?.activationStatus !== 'ACTIVE') {
+        setTasks([]);
+        setIsOnline(false);
+        setAuthStatus('onboarding');
+        return;
+      }
+
       setAuthStatus('authenticated');
       try {
         const liveTasks = await deliveryApi.getTasks();
         setTasks(Array.isArray(liveTasks) ? liveTasks : []);
       } catch (taskErr) {
         if (taskErr?.status === 401 || taskErr?.status === 403) {
-          clearDeliveryAccessToken();
-          setRider(null);
           setTasks([]);
-          setAuthStatus('unauthenticated');
+          setIsOnline(false);
+          setAuthStatus(partnerOnboarding ? 'onboarding' : 'unauthenticated');
+          if (!partnerOnboarding) {
+            clearDeliveryAccessToken();
+            setRider(null);
+          }
           return;
         }
         setTasks([]);
@@ -236,6 +260,22 @@ export function App() {
           </p>
         </div>
       </div>
+    );
+  }
+
+  if (authStatus === 'onboarding') {
+    return (
+      <PartnerOnboardingPortal
+        onboardingState={onboardingState}
+        onReload={runAuthBootstrap}
+        onSignOut={() => {
+          clearDeliveryAccessToken();
+          setRider(null);
+          setTasks([]);
+          setOnboardingState(null);
+          setAuthStatus('unauthenticated');
+        }}
+      />
     );
   }
 
