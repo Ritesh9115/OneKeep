@@ -74,7 +74,7 @@ class SmartDispatchService {
     let location = null;
 
     try {
-      if (this.redis && typeof this.redis.isReady === 'function' && this.redis.isReady()) {
+      if (this.redis && typeof this.redis.isAvailable === 'function' && this.redis.isAvailable()) {
         const [rawPresence, rawLocation] = await Promise.all([
           this.redis.get(`rider:presence:${partnerId}`),
           this.redis.get(`rider:location:${partnerId}`),

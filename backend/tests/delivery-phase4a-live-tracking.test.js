@@ -278,3 +278,22 @@ test('Phase 4A Audit Regression: malformed Redis telemetry never crashes public 
     (err) => err.statusCode === 409
   );
 });
+
+test('Production Hardening: Real offline RedisClientManager prevents false GPS/availability success (returns 503)', async () => {
+  const { RedisClientManager } = require('../src/infrastructure/cache/redis.client');
+  const offlineRedis = new RedisClientManager({ url: '' });
+  const riderId = '11111111-1111-4111-8111-111111111111';
+  const service = new DeliveryService({ prisma: makeEligiblePrisma(riderId), redis: offlineRedis });
+
+  await assert.rejects(
+    () => service.updateRiderAvailability({ riderId, isOnline: true, latitude: 31.326, longitude: 75.576 }),
+    (err) => err.statusCode === 503
+  );
+  await assert.rejects(
+    () => service.updateRiderLocation({ riderId, latitude: 31.326, longitude: 75.576, accuracyMeters: 10 }),
+    (err) => err.statusCode === 503
+  );
+  const avail = await service.getRiderAvailability({ riderId });
+  assert.strictEqual(avail.isOnline, false);
+  assert.strictEqual(avail.redisUnavailable, true);
+});

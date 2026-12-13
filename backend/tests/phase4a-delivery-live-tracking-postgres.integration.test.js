@@ -1,9 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const Redis = require('ioredis');
 const { getPrismaClient, disconnectPrisma } = require('../src/infrastructure/prisma/client');
+const { RedisClientManager } = require('../src/infrastructure/cache/redis.client');
 const DeliveryService = require('../src/services/DeliveryService');
+const SmartDispatchService = require('../src/services/SmartDispatchService');
 const AdminDeliveryControlRepository = require('../src/repositories/AdminDeliveryControlRepository');
 const { OsrmRoutingAdapter } = require('../src/infrastructure/routing/osrm.adapter');
 
@@ -19,17 +20,10 @@ test(
 
     const prisma = getPrismaClient();
     const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
-    const redisRaw = new Redis(redisUrl, { maxRetriesPerRequest: 2, lazyConnect: true });
-    await redisRaw.connect();
-
-    const redisAdapter = {
-      isAvailable: () => redisRaw.status === 'ready',
-      isReady: () => redisRaw.status === 'ready',
-      get: (k) => redisRaw.get(k),
-      set: (k, v, ttlSec = 86400) => redisRaw.set(k, v, 'EX', ttlSec),
-      del: (...keys) => redisRaw.del(...keys),
-      getClient: () => redisRaw,
-    };
+    const realRedis = new RedisClientManager({ url: redisUrl });
+    const connected = await realRedis.connect();
+    assert.strictEqual(connected, true, 'Real RedisClientManager must connect to disposable Redis');
+    const redisRaw = realRedis.getClient();
 
     const suffix = crypto.randomUUID().slice(0, 8);
     const ids = {
@@ -65,7 +59,8 @@ test(
       }),
     });
 
-    const deliveryService = new DeliveryService({ prisma, redis: redisAdapter, routingProvider: osrmFixture });
+    const deliveryService = new DeliveryService({ prisma, redis: realRedis, routingProvider: osrmFixture });
+    const smartDispatch = new SmartDispatchService({ prisma, redis: realRedis, routingProvider: osrmFixture });
     const controlRepo = new AdminDeliveryControlRepository(prisma);
     let dispatchedTaskId = null;
     let dispatchedShipmentId = null;
@@ -275,23 +270,63 @@ test(
       assert.strictEqual(JSON.stringify(pub).includes('Confidential House 99'), false);
       assert.strictEqual(JSON.stringify(pub).includes('31.3265'), false);
 
-      // 4. Geo-scoped Admin fleet telemetry
+      // 4. Geo-scoped Admin fleet telemetry & SmartDispatch live state via real RedisClientManager
+      const liveState = await smartDispatch.getPartnerLiveState(ids.partner);
+      assert.strictEqual(liveState.isOnline, true);
+      assert.strictEqual(liveState.gpsFresh, true);
+
       const fleetA = await controlRepo.getDeliveryFleetTelemetry({
         actorContext: { userId: ids.admin, activeRole: 'DISTRICT_ADMIN', districtId: ids.districtA },
-        redis: redisAdapter,
+        redis: realRedis,
       });
       assert.strictEqual(fleetA.partners.some((p) => p.userId === ids.partner && p.gpsStatus === 'LIVE'), true);
 
       const fleetB = await controlRepo.getDeliveryFleetTelemetry({
         actorContext: { userId: ids.admin, activeRole: 'DISTRICT_ADMIN', districtId: ids.districtB },
-        redis: redisAdapter,
+        redis: realRedis,
       });
       assert.strictEqual(fleetB.partners.length, 0);
 
+      // 4b. Stale GPS exclusion + Redis disconnect false-success prevention + reconnect recovery
+      await realRedis.set(
+        `rider:location:${ids.partner}`,
+        JSON.stringify({
+          riderId: ids.partner,
+          latitude: 31.3265,
+          longitude: 75.5765,
+          capturedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+        }),
+        120
+      );
+      const staleState = await smartDispatch.getPartnerLiveState(ids.partner);
+      assert.strictEqual(staleState.gpsFresh, false);
+
+      await realRedis.disconnect();
+      await assert.rejects(
+        () => deliveryService.updateRiderLocation({ riderId: ids.partner, latitude: 31.327, longitude: 75.577, accuracyMeters: 10, bypassThrottle: true }),
+        (err) => err.statusCode === 503
+      );
+      await assert.rejects(
+        () => deliveryService.updateRiderAvailability({ riderId: ids.partner, isOnline: true }),
+        (err) => err.statusCode === 503
+      );
+
+      realRedis.url = redisUrl;
+      realRedis._initClient();
+      assert.strictEqual(await realRedis.connect(), true);
+      const pingAfterReconnect = await deliveryService.updateRiderLocation({
+        riderId: ids.partner,
+        latitude: 31.327,
+        longitude: 75.577,
+        accuracyMeters: 10,
+        bypassThrottle: true,
+      });
+      assert.strictEqual(pingAfterReconnect.accepted, true);
+
       // 5. Offline cleanup
       await deliveryService.updateRiderAvailability({ riderId: ids.partner, isOnline: false });
-      assert.strictEqual(await redisRaw.get(`rider:location:${ids.partner}`), null);
-      assert.strictEqual(await redisRaw.get(`rider:presence:${ids.partner}`), null);
+      assert.strictEqual(await realRedis.get(`rider:location:${ids.partner}`), null);
+      assert.strictEqual(await realRedis.get(`rider:presence:${ids.partner}`), null);
     } finally {
       try {
         if (dispatchedTaskId) {
@@ -316,15 +351,14 @@ test(
         await prisma.platformDistrict.deleteMany({ where: { id: { in: [ids.districtA, ids.districtB] } } });
         await prisma.platformRegion.deleteMany({ where: { id: ids.region } });
         await prisma.user.deleteMany({ where: { id: { in: [ids.customer, ids.partner, ids.admin] } } });
-        await redisRaw.del(
+        await realRedis.del(
           `rider:availability:${ids.partner}`,
           `rider:presence:${ids.partner}`,
           `rider:location:${ids.partner}`,
           `rider:location:throttle:${ids.partner}`
         );
       } finally {
-        await Promise.race([redisRaw.quit(), new Promise((r) => setTimeout(r, 1500).unref())]).catch(() => {});
-        try { redisRaw.disconnect(); } catch (_) {}
+        await realRedis.disconnect().catch(() => {});
         try {
           const { redisManager } = require('../src/infrastructure/cache/redis.client');
           await redisManager.disconnect().catch(() => {});

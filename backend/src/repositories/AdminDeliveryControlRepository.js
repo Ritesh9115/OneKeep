@@ -1159,7 +1159,7 @@ class AdminDeliveryControlRepository {
       let presence = null;
       let location = null;
       try {
-        if (cache && typeof cache.isReady === 'function' && cache.isReady()) {
+        if (cache && typeof cache.isAvailable === 'function' && cache.isAvailable()) {
           const [rawPres, rawLoc] = await Promise.all([
             cache.get(`rider:presence:${p.userId}`),
             cache.get(`rider:location:${p.userId}`),
