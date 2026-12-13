@@ -229,6 +229,12 @@ jobs:
               console.log("Latest applied migrations:", JSON.stringify(migs.rows));
               const cons = await c.query("SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname IN (\x27chk_dt_status\x27, \x27chk_shipments_status\x27) ORDER BY conname");
               console.log("Delivery constraints after migrate deploy:", JSON.stringify(cons.rows));
+              const col = await c.query("SELECT column_name, data_type, character_maximum_length FROM information_schema.columns WHERE table_schema = \x27public\x27 AND table_name = \x27delivery_tasks\x27 AND column_name = \x27task_status\x27");
+              console.log("delivery_tasks.task_status column:", JSON.stringify(col.rows));
+              if (col.rows[0]?.character_maximum_length !== 50) {
+                console.error("FATAL: delivery_tasks.task_status expected VARCHAR(50):", col.rows);
+                process.exit(1);
+              }
               await c.end();
             })().catch((err) => { console.error(err); process.exit(1); });
           '

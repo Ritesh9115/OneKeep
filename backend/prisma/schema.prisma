@@ -2017,7 +2017,7 @@ model DeliveryTask {
   vendorOrderId         String?   @map("vendor_order_id") @db.Uuid
   providerName          String    @default("WYNKIE_FLEET") @map("provider_name") @db.VarChar(50)
   providerTaskId        String?   @map("provider_task_id") @db.VarChar(100)
-  taskStatus            String    @default("ASSIGNED") @map("task_status") @db.VarChar(30)
+  taskStatus            String    @default("ASSIGNED") @map("task_status") @db.VarChar(50)
   deliveryType          String    @default("STANDARD") @map("delivery_type") @db.VarChar(20)
   assignedRiderId       String?   @map("assigned_rider_id") @db.Uuid
   driverName            String?   @map("driver_name") @db.VarChar(100)

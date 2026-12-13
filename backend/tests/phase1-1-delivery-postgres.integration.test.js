@@ -63,11 +63,19 @@ test(
       );
 
       const migRes = await pgClient.query(
-        "SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations WHERE migration_name = '20261213160000_delivery_task_status_constraint_sync'"
+        "SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations WHERE migration_name IN ('20261213160000_delivery_task_status_constraint_sync', '20261213180000_delivery_task_status_varchar50') ORDER BY migration_name"
       );
-      assert.strictEqual(migRes.rows.length, 1);
-      assert.ok(migRes.rows[0].finished_at);
-      assert.strictEqual(migRes.rows[0].rolled_back_at, null);
+      assert.strictEqual(migRes.rows.length, 2);
+      for (const migRow of migRes.rows) {
+        assert.ok(migRow.finished_at, `Migration ${migRow.migration_name} missing finished_at`);
+        assert.strictEqual(migRow.rolled_back_at, null, `Migration ${migRow.migration_name} rolled back`);
+      }
+
+      const colRes = await pgClient.query(
+        "SELECT character_maximum_length FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'delivery_tasks' AND column_name = 'task_status'"
+      );
+      assert.strictEqual(colRes.rows.length, 1);
+      assert.strictEqual(colRes.rows[0].character_maximum_length, 50);
 
       const chkRes = await pgClient.query(
         "SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname IN ('chk_dt_status', 'chk_shipments_status') ORDER BY conname"
@@ -375,6 +383,10 @@ test(
         description: 'PG OTP verified pending POD payment',
       });
 
+      // Explicitly assert OUT_FOR_DELIVERY -> HANDOVER_VERIFIED_PAYMENT_PENDING (33 chars) succeeded in PG
+      const podTaskPending = await prisma.deliveryTask.findUnique({ where: { id: podDispatch.deliveryTask.id } });
+      assert.strictEqual(podTaskPending.taskStatus, 'HANDOVER_VERIFIED_PAYMENT_PENDING');
+
       const paymentRepo = new PaymentRepository(prisma);
       await paymentRepo.recordSuborderPaymentSuccess({
         vendorOrderId: ids.podVendorOrder,
@@ -400,41 +412,50 @@ test(
       assert.strictEqual(rlsRes.rows.length, 3);
       console.log('[Phase1.1-PG] All integration assertions passed.');
     } finally {
-      console.log('[Phase1.1-PG] Cleaning up test records and closing PostgreSQL/Redis clients...');
-      await prisma.deliveryTrackingEvent.deleteMany({
-        where: { deliveryTask: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } },
-      }).catch(() => {});
-      await prisma.transactionalOutboxEvent.deleteMany({
-        where: { aggregateId: { in: [ids.vendorOrder, ids.podVendorOrder] } },
-      }).catch(() => {});
-      await prisma.deliveryTask.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
-      await prisma.shipment.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
-      await prisma.orderStatusHistory.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
-      await prisma.doorstepPodQr.deleteMany({ where: { id: ids.podQr } }).catch(() => {});
-      await prisma.vendorOrder.deleteMany({ where: { id: { in: [ids.vendorOrder, ids.podVendorOrder] } } }).catch(() => {});
-      await prisma.customerOrder.deleteMany({ where: { id: { in: [ids.order, ids.podOrder] } } }).catch(() => {});
-      await prisma.securityAuditLog.deleteMany({ where: { targetEntityId: ids.app } }).catch(() => {});
-      await prisma.deliveryPartnerApplication.deleteMany({ where: { id: ids.app } }).catch(() => {});
-      await prisma.employee.deleteMany({ where: { userId: ids.rider } }).catch(() => {});
-      await prisma.userPlatformRole.deleteMany({ where: { userId: { in: [ids.rider, ids.admin] } } }).catch(() => {});
-      await prisma.vendorBranch.deleteMany({ where: { id: ids.branch } }).catch(() => {});
-      await prisma.vendor.deleteMany({ where: { id: ids.vendor } }).catch(() => {});
-      await prisma.user.deleteMany({ where: { id: { in: [ids.customer, ids.rider, ids.admin] } } }).catch(() => {});
-
-      await Promise.race([
-        redisRaw.quit(),
-        new Promise((resolve) => setTimeout(resolve, 1500).unref()),
-      ]).catch(() => {});
+      console.log('[Phase1.1-PG] Cleaning up mutable test records and closing PostgreSQL/Redis clients (retaining immutable SecurityAuditLog + actor)...');
       try {
-        redisRaw.disconnect();
-      } catch (_) {}
-      try {
-        const { redisManager } = require('../src/infrastructure/cache/redis.client');
-        await redisManager.disconnect().catch(() => {});
-      } catch (_) {}
-      await pgClient.end().catch(() => {});
-      await disconnectPrisma().catch(() => {});
-      console.log('[Phase1.1-PG] Cleanup complete.');
+        // Only remove mutable test fixtures; immutable security_audit_logs and its ON DELETE SET NULL actor (ids.admin)
+        // are deliberately retained so audit immutability triggers remain intact and strictly enforced.
+        await prisma.deliveryTrackingEvent.deleteMany({
+          where: { deliveryTask: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } },
+        });
+        const taskIds = (
+          await prisma.deliveryTask.findMany({
+            where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } },
+            select: { id: true },
+          })
+        ).map((r) => r.id);
+        await prisma.transactionalOutboxEvent.deleteMany({
+          where: { aggregateId: { in: [ids.vendorOrder, ids.podVendorOrder, ...taskIds] } },
+        });
+        await prisma.deliveryTask.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
+        await prisma.shipment.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
+        await prisma.orderStatusHistory.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
+        await prisma.doorstepPodQr.deleteMany({ where: { id: ids.podQr } });
+        await prisma.vendorOrder.deleteMany({ where: { id: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
+        await prisma.customerOrder.deleteMany({ where: { id: { in: [ids.order, ids.podOrder] } } });
+        await prisma.deliveryPartnerApplication.deleteMany({ where: { id: ids.app } });
+        await prisma.employee.deleteMany({ where: { userId: ids.rider } });
+        await prisma.userPlatformRole.deleteMany({ where: { userId: ids.rider } });
+        await prisma.vendorBranch.deleteMany({ where: { id: ids.branch } });
+        await prisma.vendor.deleteMany({ where: { id: ids.vendor } });
+        await prisma.user.deleteMany({ where: { id: { in: [ids.customer, ids.rider] } } });
+      } finally {
+        await Promise.race([
+          redisRaw.quit(),
+          new Promise((resolve) => setTimeout(resolve, 1500).unref()),
+        ]).catch(() => {});
+        try {
+          redisRaw.disconnect();
+        } catch (_) {}
+        try {
+          const { redisManager } = require('../src/infrastructure/cache/redis.client');
+          await redisManager.disconnect().catch(() => {});
+        } catch (_) {}
+        await pgClient.end().catch(() => {});
+        await disconnectPrisma().catch(() => {});
+        console.log('[Phase1.1-PG] Cleanup complete.');
+      }
     }
   }
 );
