@@ -43,7 +43,7 @@ class SmartDispatchService {
     if (activeRole === 'CORE_ADMIN' || actorContext.isCoreAdmin || roles.includes('CORE_ADMIN')) {
       return { scope: 'GLOBAL' };
     }
-    const targetDistrictId = branch?.districtId || districtId || null;
+    const targetDistrictId = branch?.district?.id || branch?.districtId || districtId || null;
     const targetRegionId = branch?.district?.regionId || null;
 
     if (activeRole === 'REGIONAL_ADMIN' || actorContext.isRegionalAdmin || roles.includes('REGIONAL_ADMIN')) {

@@ -377,7 +377,7 @@ test(
           {
             id: ids.branch1,
             vendorId: ids.vendor,
-            districtId: ids.districtA,
+            districtJurisdictionCode: `P3-DA-${suffix}`,
             branchCode: `P3-B1-${suffix}`,
             name: 'Hub 1',
             slug: `p3-hub1-${suffix}`,
@@ -393,7 +393,7 @@ test(
           {
             id: ids.branch2,
             vendorId: ids.vendor,
-            districtId: ids.districtA,
+            districtJurisdictionCode: `P3-DA-${suffix}`,
             branchCode: `P3-B2-${suffix}`,
             name: 'Hub 2',
             slug: `p3-hub2-${suffix}`,

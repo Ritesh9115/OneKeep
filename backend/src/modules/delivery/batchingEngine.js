@@ -133,7 +133,7 @@ function clusterBatchCandidates(tasks, { activeBatchTaskIds = new Set(), config 
 
       clusters.push({
         branchId: seed.branchId,
-        districtId: seed.task.branch?.districtId || null,
+        districtId: seed.task.branch?.district?.id || seed.task.branch?.districtId || null,
         deliveryType: seed.deliveryType,
         pickup: seed.pickup,
         h3Resolution: cfg.h3Resolution,

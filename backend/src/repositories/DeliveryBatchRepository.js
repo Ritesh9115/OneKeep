@@ -67,8 +67,8 @@ class DeliveryBatchRepository {
       where.branchId = branchId;
     }
     const branchFilter = {};
-    if (districtId) branchFilter.districtId = districtId;
-    if (regionId) branchFilter.district = { regionId };
+    if (districtId) branchFilter.district = { id: districtId };
+    if (regionId) branchFilter.district = { ...(branchFilter.district || {}), regionId };
     if (vendorId) branchFilter.vendorId = vendorId;
     if (Object.keys(branchFilter).length > 0) {
       where.branch = branchFilter;
@@ -82,12 +82,12 @@ class DeliveryBatchRepository {
             id: true,
             name: true,
             vendorId: true,
-            districtId: true,
+            districtJurisdictionCode: true,
             isActive: true,
             latitude: true,
             longitude: true,
             city: true,
-            district: { select: { id: true, name: true, regionId: true } },
+            district: { select: { id: true, name: true, districtCode: true, regionId: true } },
           },
         },
         vendorOrder: {
@@ -129,7 +129,18 @@ class DeliveryBatchRepository {
     return this.prisma.deliveryBatch.findUnique({
       where: { idempotencyKey },
       include: {
-        branch: { select: { id: true, name: true, city: true, districtId: true, vendorId: true, latitude: true, longitude: true } },
+        branch: {
+          select: {
+            id: true,
+            name: true,
+            city: true,
+            districtJurisdictionCode: true,
+            vendorId: true,
+            latitude: true,
+            longitude: true,
+            district: { select: { id: true, regionId: true } },
+          },
+        },
         batchTasks: {
           orderBy: { stopSequence: 'asc' },
           include: {
@@ -165,11 +176,11 @@ class DeliveryBatchRepository {
             id: true,
             name: true,
             city: true,
-            districtId: true,
+            districtJurisdictionCode: true,
             vendorId: true,
             latitude: true,
             longitude: true,
-            district: { select: { id: true, name: true, regionId: true } },
+            district: { select: { id: true, name: true, districtCode: true, regionId: true } },
           },
         },
         assignedPartner: {
@@ -382,7 +393,17 @@ class DeliveryBatchRepository {
       const lockedTasks = await tx.deliveryTask.findMany({
         where: { id: { in: sortedTaskIds } },
         include: {
-          branch: { select: { id: true, districtId: true, vendorId: true, isActive: true, latitude: true, longitude: true } },
+          branch: {
+            select: {
+              id: true,
+              districtJurisdictionCode: true,
+              vendorId: true,
+              isActive: true,
+              latitude: true,
+              longitude: true,
+              district: { select: { id: true, regionId: true } },
+            },
+          },
           vendorOrder: { select: { id: true, fulfillmentStatus: true } },
           batchMemberships: { where: { isActive: true }, select: { id: true, batchId: true } },
         },
@@ -449,7 +470,7 @@ class DeliveryBatchRepository {
         data: {
           batchNumber: this._generateBatchNumber(),
           branchId: plan.branchId,
-          districtId: firstBranch?.districtId || plan.districtId || null,
+          districtId: firstBranch?.district?.id || plan.districtId || null,
           assignedPartnerId: partnerId,
           createdByUserId: actorContext?.userId || null,
           status: 'ASSIGNED',
