@@ -48,6 +48,8 @@ test(
       podOrder: crypto.randomUUID(),
       podVendorOrder: crypto.randomUUID(),
       podQr: crypto.randomUUID(),
+      region: crypto.randomUUID(),
+      district: crypto.randomUUID(),
       app: crypto.randomUUID(),
     };
 
@@ -199,6 +201,26 @@ test(
           fullName: 'PG Partner',
         },
       });
+      await prisma.platformRegion.create({
+        data: {
+          id: ids.region,
+          regionCode: `REG-PG-${suffix}`,
+          name: `PG Region ${suffix}`,
+          countryCode: 'IN',
+          isActive: true,
+        },
+      });
+      await prisma.platformDistrict.create({
+        data: {
+          id: ids.district,
+          districtCode: `DIST-PG-${suffix}`,
+          name: `PG District ${suffix}`,
+          state: 'Punjab',
+          countryCode: 'IN',
+          regionId: ids.region,
+          isActive: true,
+        },
+      });
       await prisma.deliveryPartnerApplication.create({
         data: {
           id: ids.app,
@@ -217,10 +239,11 @@ test(
       const approved = await controlRepo.reviewDeliveryApplication(ids.app, {
         actorContext: { userId: ids.admin, activeRole: 'CORE_ADMIN' },
         action: 'APPROVE',
-        districtId: 'dist-pg-1',
+        districtId: ids.district,
         notes: 'CI test approval',
       });
       assert.strictEqual(approved.status, 'APPROVED');
+      assert.strictEqual(approved.districtId, ids.district);
 
       const deliveryService = new DeliveryService({ prisma, redis: redisAdapter });
       const taskRepo = new DeliveryTaskRepository(prisma);
@@ -445,6 +468,8 @@ test(
         await prisma.deliveryPartnerApplication.deleteMany({ where: { id: ids.app } });
         await prisma.employee.deleteMany({ where: { userId: ids.rider } });
         await prisma.userPlatformRole.deleteMany({ where: { userId: ids.rider } });
+        await prisma.platformDistrict.deleteMany({ where: { id: ids.district } });
+        await prisma.platformRegion.deleteMany({ where: { id: ids.region } });
         await prisma.vendorBranch.deleteMany({ where: { id: ids.branch } });
         await prisma.vendor.deleteMany({ where: { id: ids.vendor } });
         await prisma.user.deleteMany({ where: { id: { in: [ids.customer, ids.rider] } } });
