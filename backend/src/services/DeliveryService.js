@@ -152,6 +152,42 @@ class DeliveryService {
     });
   }
 
+  async _assertAssignedEligiblePartnerActor({ task, user = null, vendorId = null, riderId = null } = {}) {
+    if (vendorId && !riderId) {
+      throw new AppError(
+        'Forbidden: Vendors cannot verify delivery OTP, verify delivery POD, or complete delivery tasks',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    const callerRoles = [user?.role, ...(Array.isArray(user?.roles) ? user.roles : [])].filter(Boolean);
+    const hasPartnerRole = callerRoles.some((r) => ELIGIBLE_DELIVERY_ROLES.includes(r));
+    if (user && !hasPartnerRole) {
+      throw new AppError(
+        'Forbidden: only the assigned delivery partner can verify OTP, POD, or complete delivery',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    const effectiveRiderId = riderId || (hasPartnerRole ? user?.id : null);
+    if (!effectiveRiderId) {
+      throw new AppError(
+        'Forbidden: assigned delivery partner identity is required',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    if (!task.assignedRiderId || task.assignedRiderId !== effectiveRiderId) {
+      throw new AppError(
+        'Forbidden: Delivery task is not assigned to this delivery partner',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    await this._assertPartnerEligible({ riderId: effectiveRiderId, user });
+    return effectiveRiderId;
+  }
+
   async _finalizeVerifiedDelivery({ task, changedByUserId = null, reason = null }) {
     return this._runInTransaction(async (tx) => {
       await this.deliveryTaskRepo.updateDeliveryTaskStatus({
@@ -522,14 +558,12 @@ class DeliveryService {
       throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    if ((riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role)) && task.assignedRiderId !== (riderId || user?.id)) {
-      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
-    }
-
-    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
-    if (vendorId && taskVendorId !== vendorId) {
-      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
-    }
+    const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+      task,
+      user,
+      vendorId,
+      riderId,
+    });
 
     if (!task.vendorOrderId) {
       throw new Error('Task has no associated vendor order for payment');
@@ -540,7 +574,7 @@ class DeliveryService {
 
     return paymentService.generatePodQrForSuborder({
       suborderId: task.vendorOrderId,
-      userId: user?.id,
+      userId: effectiveRiderId,
       forceRefresh,
     });
   }
@@ -561,14 +595,15 @@ class DeliveryService {
       throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    const actorIsRider = Boolean(riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role));
-    if (actorIsRider && task.assignedRiderId !== (riderId || user?.id)) {
-      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
-    }
+    const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+      task,
+      user,
+      vendorId,
+      riderId,
+    });
 
-    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
-    if (vendorId && taskVendorId !== vendorId) {
-      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    if (['CANCELLED', 'FAILED'].includes(task.taskStatus)) {
+      throw new AppError(`Cannot verify Digital POD for task in terminal state ${task.taskStatus}`, 409, ErrorCodes.CONFLICT);
     }
 
     if (!task.isOtpVerified) {
@@ -599,7 +634,7 @@ class DeliveryService {
     if (task.taskStatus !== 'DELIVERED') {
       await this._finalizeVerifiedDelivery({
         task,
-        changedByUserId: user?.id || riderId || null,
+        changedByUserId: effectiveRiderId,
         reason: `Digital POD payment verified & handover complete (${task.taskNumber})`,
       });
     }
@@ -614,7 +649,7 @@ class DeliveryService {
   }
 
   /**
-   * 4c-iii. Explicit verified completion endpoint for delivery handover.
+   * 4c-iii. Explicit verified completion endpoint for delivery handover (assigned partner only).
    */
   async completeTaskDelivery({ taskId, user = null, vendorId = null, riderId = null } = {}) {
     const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
@@ -622,14 +657,15 @@ class DeliveryService {
       throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    const actorIsRider = Boolean(riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role));
-    if (actorIsRider && task.assignedRiderId !== (riderId || user?.id)) {
-      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
-    }
+    const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+      task,
+      user,
+      vendorId,
+      riderId,
+    });
 
-    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
-    if (vendorId && taskVendorId !== vendorId) {
-      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    if (['CANCELLED', 'FAILED'].includes(task.taskStatus)) {
+      throw new AppError(`Cannot complete delivery task in state ${task.taskStatus}`, 409, ErrorCodes.CONFLICT);
     }
 
     if (!task.isOtpVerified) {
@@ -879,7 +915,7 @@ class DeliveryService {
    * verification AND dynamic UPI QR payment before moving to DELIVERED.
    * If prepaid, transitions to DELIVERED and stamps UTC returnDeadlineAt.
    */
-  async verifyDeliveryOtp({ taskId, otp, verifiedByUserId = null, vendorId = null, riderId = null }) {
+  async verifyDeliveryOtp({ taskId, otp, verifiedByUserId = null, user = null, vendorId = null, riderId = null }) {
     if (!otp || typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim())) {
       throw new AppError('Delivery OTP must be a 6-digit numeric string', 400, ErrorCodes.BAD_REQUEST);
     }
@@ -916,13 +952,13 @@ class DeliveryService {
         throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
       }
 
-      const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
-      if (vendorId && taskVendorId !== vendorId) {
-        throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
-      }
-      if (riderId && task.assignedRiderId !== riderId) {
-        throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
-      }
+      const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+        task,
+        user,
+        vendorId,
+        riderId,
+      });
+      verifiedByUserId = verifiedByUserId || effectiveRiderId;
 
       // Direct status skipping protection: Handover OTP verification requires package to be in delivery transit
       const validOtpStates = ['OUT_FOR_DELIVERY', 'IN_TRANSIT'];

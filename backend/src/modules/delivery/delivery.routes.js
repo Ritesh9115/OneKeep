@@ -89,10 +89,10 @@ router.get('/tasks', authenticate, requireActiveUser, requireDeliveryActor, cont
 router.get('/tasks/:id', authenticate, requireActiveUser, requireDeliveryActor, controller.getTask);
 router.post('/tasks/:id/assign', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.assignRider);
 router.patch('/tasks/:id/status', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.updateTaskStatus);
-router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.verifyOtp);
-router.post('/tasks/:id/pod-qr', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.generatePodQr);
-router.post('/tasks/:id/pod-verify', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.verifyTaskPodPayment);
-router.post('/tasks/:id/complete', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.completeTaskDelivery);
+router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.verifyOtp);
+router.post('/tasks/:id/pod-qr', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.generatePodQr);
+router.post('/tasks/:id/pod-verify', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.verifyTaskPodPayment);
+router.post('/tasks/:id/complete', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.completeTaskDelivery);
 
 // 1b. Rider Availability & Location (strictly authenticated delivery partner self-service)
 router.post('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.updateRiderAvailability);

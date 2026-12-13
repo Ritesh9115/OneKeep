@@ -94,6 +94,28 @@ class DeliveryController {
     return actorUserId;
   }
 
+  _assertAssignedPartnerActor(req) {
+    const userId = req.auth?.userId || req.user?.id || null;
+    if (!userId) {
+      throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+    if (this._isPlatformDispatcher(req) || req.vendorScopeId || req.vendorScope?.vendorId) {
+      throw new AppError(
+        'Forbidden: Vendors and dispatchers cannot perform partner OTP, POD, or delivery completion',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    if (!this._isRiderActor(req)) {
+      throw new AppError(
+        'Forbidden: assigned delivery partner role required',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    return userId;
+  }
+
   /**
    * GET /api/v1/delivery/tasks
    * List delivery tasks scoped to assigned rider or filtered by status
@@ -128,12 +150,12 @@ class DeliveryController {
         throw new AppError('Invalid delivery task ID', 400, ErrorCodes.VALIDATION_ERROR);
       }
 
-      const actor = this._resolveActorContext(req);
+      const partnerUserId = this._assertAssignedPartnerActor(req);
       const result = await this.deliveryService.generateTaskPodQr({
         taskId: req.params.id,
-        user: { ...(req.user || {}), id: actor.userId, role: actor.isRider ? 'DELIVERY_AGENT' : req.user?.role },
-        vendorId: actor.vendorId,
-        riderId: actor.riderId,
+        user: { ...(req.user || {}), id: partnerUserId, role: 'DELIVERY_PARTNER' },
+        vendorId: null,
+        riderId: partnerUserId,
         forceRefresh: req.body?.forceRefresh === true,
       });
 
@@ -145,7 +167,7 @@ class DeliveryController {
 
   /**
    * POST /api/v1/delivery/tasks/:id/pod-verify
-   * Server-authoritative check of Cashfree POD QR payment status.
+   * Server-authoritative check of Cashfree POD QR payment status (assigned partner only).
    */
   async verifyTaskPodPayment(req, res, next) {
     try {
@@ -159,13 +181,13 @@ class DeliveryController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const actor = this._resolveActorContext(req);
+      const partnerUserId = this._assertAssignedPartnerActor(req);
       const result = await this.deliveryService.verifyTaskPodPayment({
         taskId: req.params.id,
         qrCodeId: parsed.data.qrCodeId || null,
-        user: { ...(req.user || {}), id: actor.userId, role: actor.isRider ? 'DELIVERY_PARTNER' : req.user?.role },
-        vendorId: actor.vendorId,
-        riderId: actor.riderId,
+        user: { ...(req.user || {}), id: partnerUserId, role: 'DELIVERY_PARTNER' },
+        vendorId: null,
+        riderId: partnerUserId,
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
@@ -176,7 +198,7 @@ class DeliveryController {
 
   /**
    * POST /api/v1/delivery/tasks/:id/complete
-   * Authoritative delivery completion endpoint requiring OTP + payment verification.
+   * Authoritative delivery completion endpoint requiring OTP + payment verification (assigned partner only).
    */
   async completeTaskDelivery(req, res, next) {
     try {
@@ -199,12 +221,12 @@ class DeliveryController {
         throw new AppError('Forbidden internal override parameter', 403, ErrorCodes.FORBIDDEN);
       }
 
-      const actor = this._resolveActorContext(req);
+      const partnerUserId = this._assertAssignedPartnerActor(req);
       const result = await this.deliveryService.completeTaskDelivery({
         taskId: req.params.id,
-        user: { ...(req.user || {}), id: actor.userId },
-        vendorId: actor.vendorId,
-        riderId: actor.riderId,
+        user: { ...(req.user || {}), id: partnerUserId, role: 'DELIVERY_PARTNER' },
+        vendorId: null,
+        riderId: partnerUserId,
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
@@ -275,6 +297,28 @@ class DeliveryController {
     } catch (err) {
       next(err);
     }
+  }
+
+  _assertAssignedPartnerActor(req) {
+    const userId = req.auth?.userId || req.user?.id || null;
+    if (!userId) {
+      throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+    if (this._isPlatformDispatcher(req) || req.vendorScopeId || req.vendorScope?.vendorId) {
+      throw new AppError(
+        'Forbidden: Vendors and dispatchers cannot perform partner OTP, POD, or delivery completion',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    if (!this._isRiderActor(req)) {
+      throw new AppError(
+        'Forbidden: assigned delivery partner role required',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    return userId;
   }
 
   /**
@@ -398,13 +442,14 @@ class DeliveryController {
         throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
       }
 
-      const actor = this._resolveActorContext(req);
+      const partnerUserId = this._assertAssignedPartnerActor(req);
       const result = await this.deliveryService.verifyDeliveryOtp({
         taskId: req.params.id,
         otp: parsed.data.otp,
-        verifiedByUserId: actor.userId,
-        vendorId: actor.vendorId,
-        riderId: actor.riderId,
+        verifiedByUserId: partnerUserId,
+        user: { ...(req.user || {}), id: partnerUserId, role: 'DELIVERY_PARTNER' },
+        vendorId: null,
+        riderId: partnerUserId,
       });
 
       if (!result.success) {

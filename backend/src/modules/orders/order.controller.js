@@ -536,7 +536,7 @@ class OrderController {
   async verifyPodPayment(req, res, next) {
     try {
       assertValidUuid(req.params.id, 'suborder ID');
-      await this._assertPodAccess(req, req.params.id, { allowCustomer: true });
+      await this._assertPodAccess(req, req.params.id, { allowCustomer: true, vendorRequiresSelfDelivery: true });
       const { qrCodeId } = req.body || {};
       const result = await this.paymentService.verifyPodPayment({
         suborderId: req.params.id,

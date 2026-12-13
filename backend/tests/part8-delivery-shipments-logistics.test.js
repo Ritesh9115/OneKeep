@@ -706,6 +706,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
     it('enforces valid task state transition sequence through to DELIVERED', async () => {
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
       });
 
       // Vendor completes packaging
@@ -739,6 +740,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
       const otpRes = await deliveryService.verifyDeliveryOtp({
         taskId: deliveryTask.id,
         otp: customerDeliveryOtp,
+        riderId: 'rider-1',
       });
       assert.strictEqual(otpRes.isDelivered, true);
       assert.strictEqual(harness.state.deliveryTasks.get(deliveryTask.id).taskStatus, 'DELIVERED');
@@ -747,6 +749,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
     it('enforces terminal state protection (DELIVERED cannot regress)', async () => {
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
       });
 
       const vo = harness.state.vendorOrders.get('vo-1');
@@ -763,6 +766,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
       await deliveryService.verifyDeliveryOtp({
         taskId: deliveryTask.id,
         otp: customerDeliveryOtp,
+        riderId: 'rider-1',
       });
 
       await assert.rejects(
@@ -946,6 +950,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
     it('prohibits OTP verification before package is OUT_FOR_DELIVERY', async () => {
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
       });
 
       // Attempting OTP verification while task is still ASSIGNED is blocked
@@ -954,6 +959,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
           await deliveryService.verifyDeliveryOtp({
             taskId: deliveryTask.id,
             otp: customerDeliveryOtp,
+            riderId: 'rider-1',
           });
         },
         /Package must be OUT_FOR_DELIVERY before completing doorstep handover/
@@ -963,6 +969,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
     it('generates cryptographic 6-digit OTP, stores HMAC-SHA256 hash, and verifies successfully', async () => {
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
       });
 
       // Confirm DB record contains hash only, not plaintext OTP
@@ -981,6 +988,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
       const verifyResult = await deliveryService.verifyDeliveryOtp({
         taskId: deliveryTask.id,
         otp: customerDeliveryOtp,
+        riderId: 'rider-1',
       });
 
       assert.strictEqual(verifyResult.success, true);
@@ -995,6 +1003,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
     it('rejects incorrect OTP, increments attempt count, and locks after 5 attempts', async () => {
       const { deliveryTask } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
       });
 
       // Advance task to OUT_FOR_DELIVERY
@@ -1008,6 +1017,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
         const res = await deliveryService.verifyDeliveryOtp({
           taskId: deliveryTask.id,
           otp: '000000',
+          riderId: 'rider-1',
         });
         assert.strictEqual(res.success, false);
         assert.strictEqual(res.attemptsRemaining, 5 - attempt);
@@ -1017,6 +1027,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
       const res5 = await deliveryService.verifyDeliveryOtp({
         taskId: deliveryTask.id,
         otp: '000000',
+        riderId: 'rider-1',
       });
       assert.strictEqual(res5.success, false);
       assert.strictEqual(res5.attemptsRemaining, 0);
@@ -1027,6 +1038,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
           await deliveryService.verifyDeliveryOtp({
             taskId: deliveryTask.id,
             otp: '000000',
+            riderId: 'rider-1',
           });
         },
         /Max OTP verification attempts \(5\) exceeded/
@@ -1036,6 +1048,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
     it('rejects expired OTP', async () => {
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
       });
 
       // Advance to OUT_FOR_DELIVERY
@@ -1053,6 +1066,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
           await deliveryService.verifyDeliveryOtp({
             taskId: deliveryTask.id,
             otp: customerDeliveryOtp,
+            riderId: 'rider-1',
           });
         },
         /has expired/
@@ -1084,6 +1098,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
 
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-pod',
+        assignedRiderId: 'rider-1',
       });
 
       // Advance task to OUT_FOR_DELIVERY
@@ -1094,6 +1109,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
       const otpRes = await deliveryService.verifyDeliveryOtp({
         taskId: deliveryTask.id,
         otp: customerDeliveryOtp,
+        riderId: 'rider-1',
       });
 
       assert.strictEqual(otpRes.success, true);
@@ -1133,6 +1149,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
 
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-pod-paid',
+        assignedRiderId: 'rider-1',
       });
 
       // Advance to OUT_FOR_DELIVERY
@@ -1143,6 +1160,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
       const otpRes = await deliveryService.verifyDeliveryOtp({
         taskId: deliveryTask.id,
         otp: customerDeliveryOtp,
+        riderId: 'rider-1',
       });
 
       assert.strictEqual(otpRes.success, true);
@@ -1347,6 +1365,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
     it('stamps immutable returnDeadlineAt in UTC on policy snapshot upon delivery', async () => {
       const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
         vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
       });
 
       const snapBefore = harness.state.orderPolicySnapshots.get('vo-1');
@@ -1362,6 +1381,7 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
       await deliveryService.verifyDeliveryOtp({
         taskId: deliveryTask.id,
         otp: customerDeliveryOtp,
+        riderId: 'rider-1',
       });
 
       const snapAfter = harness.state.orderPolicySnapshots.get('vo-1');
@@ -2173,6 +2193,205 @@ describe('WYNKIE — Part 8: Delivery, Shipments & 3PL Logistics Test Suite', ()
         () => controller.verifyTaskPodPayment(wrongRiderPod.req, wrongRiderPod.res, wrongRiderPod.next),
         (err) => err.statusCode === 403
       );
+    });
+
+    it('rejects Vendor and Admin actors on /verify-otp, /pod-qr, /pod-verify, and /complete across routes, controller, and service', async () => {
+      const controller = new DeliveryController(deliveryService);
+      const validTaskUuid = '77777777-7777-4777-8777-777777777777';
+
+      const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
+        vendorOrderId: 'vo-1',
+        assignedRiderId: 'rider-1',
+      });
+      const seededTask = harness.state.deliveryTasks.get(deliveryTask.id);
+      harness.state.deliveryTasks.delete(deliveryTask.id);
+      seededTask.id = validTaskUuid;
+      seededTask.taskStatus = 'OUT_FOR_DELIVERY';
+      harness.state.deliveryTasks.set(validTaskUuid, seededTask);
+
+      const nonPartnerActors = [
+        { id: 'vendor-owner-1', role: 'VENDOR_OWNER', vendorId: 'vendor-1' },
+        { id: 'vendor-staff-1', role: 'VENDOR_STAFF', vendorId: 'vendor-1' },
+        { id: 'core-admin-1', role: 'CORE_ADMIN', vendorId: null },
+      ];
+
+      for (const actor of nonPartnerActors) {
+        for (const [method, body] of [
+          ['verifyOtp', { otp: customerDeliveryOtp }],
+          ['generatePodQr', {}],
+          ['verifyTaskPodPayment', {}],
+          ['completeTaskDelivery', {}],
+        ]) {
+          const ctx = mockHttp({
+            user: { id: actor.id, role: actor.role },
+            params: { id: validTaskUuid },
+            body,
+          });
+          ctx.req.vendorScopeId = actor.vendorId;
+          await assert.rejects(
+            () => controller[method](ctx.req, ctx.res, ctx.next),
+            (err) => err.statusCode === 403
+          );
+        }
+
+        // Direct DeliveryService calls bypassing controller must also reject with 403
+        await assert.rejects(
+          () =>
+            deliveryService.verifyDeliveryOtp({
+              taskId: validTaskUuid,
+              otp: customerDeliveryOtp,
+              user: { id: actor.id, role: actor.role },
+              vendorId: actor.vendorId,
+            }),
+          (err) => err.statusCode === 403
+        );
+        await assert.rejects(
+          () =>
+            deliveryService.generateTaskPodQr({
+              taskId: validTaskUuid,
+              user: { id: actor.id, role: actor.role },
+              vendorId: actor.vendorId,
+            }),
+          (err) => err.statusCode === 403
+        );
+        await assert.rejects(
+          () =>
+            deliveryService.verifyTaskPodPayment({
+              taskId: validTaskUuid,
+              user: { id: actor.id, role: actor.role },
+              vendorId: actor.vendorId,
+            }),
+          (err) => err.statusCode === 403
+        );
+        await assert.rejects(
+          () =>
+            deliveryService.completeTaskDelivery({
+              taskId: validTaskUuid,
+              user: { id: actor.id, role: actor.role },
+              vendorId: actor.vendorId,
+            }),
+          (err) => err.statusCode === 403
+        );
+      }
+
+      // Unassigned task cannot be verified or completed even by a valid DELIVERY_PARTNER
+      seededTask.assignedRiderId = null;
+      await assert.rejects(
+        () => deliveryService.verifyDeliveryOtp({ taskId: validTaskUuid, otp: customerDeliveryOtp, riderId: 'rider-1' }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => deliveryService.completeTaskDelivery({ taskId: validTaskUuid, riderId: 'rider-1' }),
+        (err) => err.statusCode === 403
+      );
+    });
+
+    it('keeps DeliveryTask non-DELIVERED when Cashfree webhook settles Digital POD payment before assigned partner completion', async () => {
+      const PaymentRepository = require('../src/repositories/PaymentRepository');
+
+      const customerOrder = {
+        id: 'co-webhook-pod',
+        paymentStatus: 'COLLECTION_DUE',
+        orderStatus: 'CONFIRMED',
+        shippingAddressSnapshot: { city: 'Bangalore' },
+        checkoutSession: { paymentMethod: 'DIGITAL_POD' },
+        vendorOrders: [],
+      };
+      const vendorOrder = {
+        id: 'vo-webhook-pod',
+        customerOrderId: 'co-webhook-pod',
+        vendorId: 'vendor-1',
+        branchId: 'branch-1',
+        fulfillmentStatus: 'READY_FOR_PICKUP',
+        paymentStatus: 'PENDING',
+        customerOrder,
+      };
+      customerOrder.vendorOrders.push(vendorOrder);
+      harness.state.customerOrders.set(customerOrder.id, customerOrder);
+      harness.state.vendorOrders.set(vendorOrder.id, vendorOrder);
+      harness.state.orderPolicySnapshots.set(vendorOrder.id, {
+        id: 'ops-webhook-pod',
+        vendorOrderId: vendorOrder.id,
+        returnWindowMinutes: 1440,
+      });
+
+      const { deliveryTask, customerDeliveryOtp } = await deliveryService.dispatchDeliveryTask({
+        vendorOrderId: vendorOrder.id,
+        assignedRiderId: 'rider-1',
+      });
+      await deliveryService.updateDeliveryTaskStatus({ taskId: deliveryTask.id, newStatus: 'PICKED_UP' });
+      await deliveryService.updateDeliveryTaskStatus({ taskId: deliveryTask.id, newStatus: 'OUT_FOR_DELIVERY' });
+
+      // Step 1: Assigned partner verifies OTP -> waiting for POD payment
+      const otpRes = await deliveryService.verifyDeliveryOtp({
+        taskId: deliveryTask.id,
+        otp: customerDeliveryOtp,
+        riderId: 'rider-1',
+      });
+      assert.strictEqual(otpRes.pendingPayment, true);
+      assert.strictEqual(harness.state.deliveryTasks.get(deliveryTask.id).taskStatus, 'HANDOVER_VERIFIED_PAYMENT_PENDING');
+
+      // Step 2: Simulate Cashfree webhook settling payment via PaymentRepository.recordSuborderPaymentSuccess
+      const podQrs = new Map([['qr-1', { id: 'qr-1', status: 'PENDING' }]]);
+      const fakePaymentPrisma = {
+        vendorOrder: {
+          findUnique: async ({ where }) => {
+            const vo = harness.state.vendorOrders.get(where.id);
+            return vo ? { ...vo, customerOrder: harness.state.customerOrders.get(vo.customerOrderId) } : null;
+          },
+          update: async ({ where, data }) => {
+            const vo = harness.state.vendorOrders.get(where.id);
+            Object.assign(vo, data);
+            return vo;
+          },
+        },
+        doorstepPodQr: {
+          update: async ({ where, data }) => {
+            const qr = podQrs.get(where.id);
+            Object.assign(qr, data);
+            return qr;
+          },
+        },
+        deliveryTask: {
+          findFirst: async ({ where }) => {
+            const notIn = where.taskStatus?.notIn || [];
+            for (const task of harness.state.deliveryTasks.values()) {
+              if (task.vendorOrderId === where.vendorOrderId && !notIn.includes(task.taskStatus)) {
+                return { id: task.id, taskStatus: task.taskStatus };
+              }
+            }
+            return null;
+          },
+        },
+        customerOrder: {
+          update: async ({ where, data }) => {
+            const co = harness.state.customerOrders.get(where.id);
+            Object.assign(co, data);
+            return co;
+          },
+        },
+      };
+
+      const paymentRepo = new PaymentRepository(fakePaymentPrisma);
+      await paymentRepo.recordSuborderPaymentSuccess({
+        vendorOrderId: vendorOrder.id,
+        doorstepPodQrId: 'qr-1',
+        gatewayTransactionId: 'cf-txn-1',
+      });
+
+      // Payment is settled, but DeliveryTask MUST remain non-DELIVERED until partner completes
+      assert.strictEqual(vendorOrder.paymentStatus, 'PAID');
+      assert.notStrictEqual(vendorOrder.fulfillmentStatus, 'DELIVERED');
+      assert.notStrictEqual(customerOrder.orderStatus, 'COMPLETED');
+      assert.strictEqual(harness.state.deliveryTasks.get(deliveryTask.id).taskStatus, 'HANDOVER_VERIFIED_PAYMENT_PENDING');
+
+      // Step 3: Assigned partner completes delivery
+      const completed = await deliveryService.completeTaskDelivery({
+        taskId: deliveryTask.id,
+        riderId: 'rider-1',
+      });
+      assert.strictEqual(completed.taskStatus, 'DELIVERED');
+      assert.strictEqual(vendorOrder.fulfillmentStatus, 'DELIVERED');
     });
   });
 });

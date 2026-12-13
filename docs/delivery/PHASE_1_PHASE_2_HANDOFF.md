@@ -61,11 +61,12 @@ Phase 2 builds the complete, production-safe **Delivery Partner Onboarding, KYC 
 
 ### Security Hardening Status (Completed in Phase 1.1 vs Remaining in Phase 2)
 - **Completed in Phase 1.1:**
-  - `GET/POST /api/v1/delivery/rider/availability` protected by `DELIVERY_PARTNER` / `DELIVERY_AGENT` / `RIDER` role + strict self-only ownership + active eligibility checks (`DeliveryService._assertPartnerEligible`).
+  - `GET/POST /api/v1/delivery/rider/availability` protected by `DELIVERY_PARTNER` / `DELIVERY_AGENT` / `RIDER` role + strict self-only ownership + active eligibility checks (`DeliveryService._assertPartnerEligible` + `partnerEligibility.js`).
+  - `/verify-otp`, `/pod-qr`, `/pod-verify`, and `/complete` hardened as strictly **assigned Delivery Partner** operations (Vendor and Admin callers rejected `403` across `delivery.routes.js`, `delivery.controller.js`, and `DeliveryService.js`); Cashfree webhook settlement (`PaymentRepository.recordSuborderPaymentSuccess`) settles `paymentStatus = 'PAID'` without advancing active `DeliveryTask` or partner-dispatched `VendorOrder` to `DELIVERED`.
   - Hardcoded fallback OTP secret removed (`DELIVERY_OTP_SECRET >= 32` enforced in `DeliveryService` + `env.js`).
   - `PATCH /api/v1/delivery/tasks/:id/status` blocked from setting `DELIVERED` / `HANDOVER_VERIFIED_PAYMENT_PENDING`; dedicated `/pod-verify` and `/complete` endpoints + `$transaction` finalization implemented; atomic single-use OTP consumption + concurrent lock added.
   - `OtpModal.jsx` (`123456` / `task.otp` removed), `DigitalPodQrModal.jsx` (real `generatePodQr` + `verifyPodPayment`), and `TaskCard.jsx` / `OrderService.getCustomerOrderById` phone masking implemented.
-  - Forward-only `20261213160000_delivery_task_status_constraint_sync` migration SQL created (**pending disposable PostgreSQL CI execution**).
+  - Forward-only `20261213160000_delivery_task_status_constraint_sync` migration SQL created (**CI verification required**).
 - **Remaining for Phase 2:**
   - Provision `DeliveryPartnerProfile` + `DeliveryPartnerDocument` + dynamic vehicle-based KYC & training workflow (`SUBMITTED -> APPROVED`), granting `Employee` + `UserPlatformRole` (`DELIVERY_PARTNER`) atomically on approval and gating availability/assignment strictly on `activationStatus === 'ACTIVE'`.
   - Cut canonical CORS, SSO (`DELIVERY_PORTAL_URL`), `delivery.routes.js`, and Marketing CTAs over from `delivery.wynkie.in` / `shop.wynkie.in/settings?section=partner` to `https://partner.wynkie.in`.
@@ -83,3 +84,29 @@ Phase 2 builds the complete, production-safe **Delivery Partner Onboarding, KYC 
   - Real PostgreSQL test verifying `chk_dt_status` accepts `ACCEPTED`, `OUT_FOR_DELIVERY`, `HANDOVER_VERIFIED_PAYMENT_PENDING`, `FAILED`, `CANCELLED`, `DELIVERED`.
 - **Environment Prerequisites**: Set `DELIVERY_OTP_SECRET` and `DELIVERY_PORTAL_URL=https://partner.wynkie.in` (and update `CORS_ALLOWED_ORIGINS` + Supabase Redirect URLs when deploying Partner portal preview/prod).
 - **Known Blocker to Flag**: `marketing/` `three@0.185.1` missing in local `node_modules` should be resolved (`npm ci` / `npm install`) before modifying Marketing CTAs in Phase 2.
+
+---
+
+## 6. Canonical Partner vs Employee Identity Architecture (Finalized Contract)
+
+1. **Relationship between `User`, `Employee`, `DeliveryPartnerApplication`, `DeliveryPartnerProfile`, and `UserPlatformRole`:**
+   - **`User` (`users`)** is the single canonical person identity across Shop, Vendor, Admin, and Delivery (`id` UUID, linked to Supabase Auth via `AuthIdentity`). Note: `User` has **no `role` column** in PostgreSQL; portal/workforce roles live in **`UserPlatformRole` (`user_platform_roles`) -> `PlatformRole` (`platform_roles`)**.
+   - **`Employee` (`employees`)** is the HR/workforce identity record (`1:1` with `User` via `userId`, holding `employeeId` in the 5-digit `DELIVERY_FLEET` range and `primaryRole`), created by Admin hiring/provisioning.
+   - **`DeliveryPartnerApplication` (`delivery_partner_applications`)** tracks an individual onboarding submission and KYC review packet (`DRAFT -> SUBMITTED -> UNDER_REVIEW -> CHANGES_REQUESTED | APPROVED | REJECTED`).
+   - **`DeliveryPartnerProfile` (`delivery_partner_profiles`, Phase 2)** is the operational fleet eligibility and telemetry profile (`1:1` with `User`), tracking KYC verification gates, `activationStatus`, vehicle category/compliance, and `isAvailable`.
+2. **Are Admin-hired Delivery Partners and public `wynkie.in` applicants represented in the same canonical User model?**
+   - **Yes.** Both flows must resolve/attach to one canonical `User` (via `AuthIdentity`), preserving Shop/Customer history without creating duplicate `User` accounts.
+3. **Should every active Delivery Partner have an `Employee` record?**
+   - **Yes, for unified workforce ID/governance**, an approved/activated Delivery Partner is linked to an `Employee` (`DELIVERY_FLEET`, `primaryRole: DELIVERY_PARTNER`) + `EmployeeAssignment` + `UserPlatformRole` (`DELIVERY_PARTNER`), **only upon final Phase 2 activation** — or if pre-hired as `Employee`, dispatch eligibility still remains blocked until `DeliveryPartnerProfile` passes all KYC gates.
+4. **Can a normal `User` without `DeliveryPartnerProfile` ever receive delivery tasks?**
+   - **No (strictly forbidden).** `assertStrictPartnerKycEligibility` (`backend/src/modules/delivery/partnerEligibility.js`) fails closed (`403`) whenever `DeliveryPartnerProfile` is missing (including during Phase 1.1 before Phase 2 provisions the table).
+5. **What happens if an Admin hires a `DELIVERY_PARTNER` Employee before KYC documents are completed?**
+   - The `Employee` record may exist in HR (`ACTIVE` or `ONBOARDING`), but `DeliveryService._assertPartnerEligible` and `DeliveryTaskRepository.assignRider` reject availability toggles and manual/automatic task assignment (`403`) until Phase 2 `DeliveryPartnerProfile` exists with all 7 verification gates satisfied.
+6. **What happens when an Admin approves a `DeliveryPartnerApplication` in Phase 1.1?**
+   - `AdminDeliveryControlRepository.reviewDeliveryApplication` transitions the application status (`SUBMITTED`/`UNDER_REVIEW` -> `APPROVED`), requires explicit district scope + audit log, does **not** create duplicate `User` rows, and does **not** auto-grant dispatch or availability eligibility.
+7. **When can a Delivery Partner mark themselves available (`isAvailable`) and receive orders?**
+   - Strictly when **all** Phase 2 activation gates pass: `DeliveryPartnerProfile.activationStatus === 'ACTIVE'`, `identityKycVerified === true`, `vehicleKycVerified === true` (per vehicle category rules), `documentsVerified === true`, `backgroundVerified === true`, `trainingCompleted === true`, `agreementSigned === true`, and required `DeliveryPartnerDocument` records are `VERIFIED` and non-expired.
+8. **How is suspension / termination enforced across Employee and DeliveryPartnerProfile?**
+   - `assertStrictPartnerKycEligibility` requires **both** `Employee.status === 'ACTIVE'` (if an `Employee` record exists, any `SUSPENDED`/`TERMINATED`/`INACTIVE` status blocks immediately) **and** `DeliveryPartnerProfile.activationStatus === 'ACTIVE'`.
+9. **Which roles can access Delivery Partner operational endpoints (`verify-otp`, `pod-qr`, `pod-verify`, `complete`, `availability`)?**
+   - Strictly the assigned **`DELIVERY_PARTNER` / `DELIVERY_AGENT` / `RIDER`** actor (verified via `UserPlatformRole` in PG and `req.user`). **Vendor** (`VENDOR_OWNER`, `VENDOR_STAFF`) and **Admin** (`CORE_ADMIN`, `REGIONAL_ADMIN`, `DISTRICT_ADMIN`) accounts are strictly rejected (`403 FORBIDDEN`) from Delivery Partner OTP/POD/completion and rider availability mutations.

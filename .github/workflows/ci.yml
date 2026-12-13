@@ -17,6 +17,13 @@ on:
       - 'chore/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend-verify:
     name: Backend Platform Integrity (Node ${{ matrix.node-version }})
@@ -196,15 +203,23 @@ jobs:
               }
               await c.query("CREATE TEMP TABLE pgvector_smoke_test (embedding vector(3)); INSERT INTO pgvector_smoke_test (embedding) VALUES (\x27[1,2,3]\x27); DROP TABLE pgvector_smoke_test;");
               console.log("pgvector smoke test passed.");
+              const pgVer = await c.query("SELECT version()");
+              console.log("PostgreSQL version:", pgVer.rows[0]?.version);
               await require("./backend/scripts/bootstrap-fresh-database").applyFreshBootstrapSql(c);
+              const roleChk = await c.query("SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = \x27onekeep_app\x27");
+              console.log("Runtime app role flags:", JSON.stringify(roleChk.rows));
+              if (roleChk.rows.length !== 1 || roleChk.rows[0].rolsuper || roleChk.rows[0].rolbypassrls) {
+                console.error("FATAL: onekeep_app must exist as non-superuser NOBYPASSRLS:", roleChk.rows);
+                process.exit(1);
+              }
               await c.end();
             })().catch((err) => { console.error(err); process.exit(1); });
           '
       - name: Generate Prisma Client & Apply Clean Migrations to Disposable CI PostgreSQL
         run: |
           npm run prisma:generate
-          cd backend && npx prisma migrate status || true
           cd backend && npx prisma migrate deploy
+          cd backend && npx prisma migrate status
           node -e '
             const { Client } = require("pg");
             (async () => {

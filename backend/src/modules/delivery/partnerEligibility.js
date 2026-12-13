@@ -18,6 +18,38 @@ function createEligibilityError(message, statusCode = 403, code = 'DELIVERY_PART
   return err;
 }
 
+async function resolveUserDeliveryRoles({ client, dbUser, riderId, user }) {
+  const roleSet = new Set();
+  if (dbUser?.role) roleSet.add(dbUser.role);
+  if (user?.role) roleSet.add(user.role);
+  if (Array.isArray(user?.roles)) {
+    for (const r of user.roles) {
+      if (r) roleSet.add(r);
+    }
+  }
+  if (Array.isArray(dbUser?.platformRoles)) {
+    for (const ur of dbUser.platformRoles) {
+      if (ur?.isActive !== false && ur?.role?.roleCode) {
+        roleSet.add(ur.role.roleCode);
+      }
+    }
+  }
+  if (client?.userPlatformRole && typeof client.userPlatformRole.findMany === 'function') {
+    try {
+      const assigned = await client.userPlatformRole.findMany({
+        where: { userId: riderId },
+        include: { role: true },
+      });
+      for (const ur of assigned || []) {
+        if (ur?.role?.roleCode) {
+          roleSet.add(ur.role.roleCode);
+        }
+      }
+    } catch (_) {}
+  }
+  return Array.from(roleSet);
+}
+
 /**
  * Evaluate strict fail-closed eligibility for a delivery partner across
  * availability updates, manual task assignment, and automatic/dispatch assignment.
@@ -30,9 +62,10 @@ async function assertStrictPartnerKycEligibility({ prisma, riderId, user = null,
   const client = tx || prisma;
 
   if (user) {
-    if (!ELIGIBLE_DELIVERY_ROLES.includes(user.role)) {
+    const callerRoles = [user.role, ...(Array.isArray(user.roles) ? user.roles : [])].filter(Boolean);
+    if (!callerRoles.some((r) => ELIGIBLE_DELIVERY_ROLES.includes(r))) {
       throw createEligibilityError(
-        `User ${riderId} does not have rider role (current role: ${user.role})`,
+        `User ${riderId} does not have rider role (current role: ${callerRoles.join(',') || 'NONE'})`,
         403,
         'DELIVERY_PARTNER_ROLE_INVALID'
       );
@@ -48,9 +81,10 @@ async function assertStrictPartnerKycEligibility({ prisma, riderId, user = null,
     if (!dbUser) {
       throw createEligibilityError(`Rider user ${riderId} not found`, 404, 'DELIVERY_PARTNER_NOT_FOUND');
     }
-    if (!ELIGIBLE_DELIVERY_ROLES.includes(dbUser.role)) {
+    const resolvedRoles = await resolveUserDeliveryRoles({ client, dbUser, riderId, user });
+    if (!resolvedRoles.some((r) => ELIGIBLE_DELIVERY_ROLES.includes(r))) {
       throw createEligibilityError(
-        `User ${riderId} does not have rider role (current role: ${dbUser.role})`,
+        `User ${riderId} does not have rider role (current role: ${resolvedRoles.join(',') || dbUser.role || 'NONE'})`,
         403,
         'DELIVERY_PARTNER_ROLE_INVALID'
       );

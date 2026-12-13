@@ -438,44 +438,24 @@ class PaymentRepository {
       });
     }
 
-    // 4. Mark VendorOrder as PAID
+    // 4. Mark VendorOrder as PAID; never mark delivery-partner-managed tasks DELIVERED via webhook
+    const activeDeliveryTask =
+      client.deliveryTask && typeof client.deliveryTask.findFirst === 'function'
+        ? await client.deliveryTask.findFirst({
+            where: { vendorOrderId, taskStatus: { notIn: ['CANCELLED', 'FAILED'] } },
+            select: { id: true, taskStatus: true },
+          })
+        : null;
+
+    const shouldAdvanceVendorOrderFulfillment = !activeDeliveryTask || activeDeliveryTask.taskStatus === 'DELIVERED';
     const updatedSuborder = await client.vendorOrder.update({
       where: { id: vendorOrderId },
       data: {
         paymentStatus: 'PAID',
-        fulfillmentStatus: 'DELIVERED',
+        ...(shouldAdvanceVendorOrderFulfillment ? { fulfillmentStatus: 'DELIVERED' } : {}),
         updatedAt: new Date(),
       },
     });
-
-    // Sync waiting Digital POD delivery tasks (OTP already verified) & shipments atomically
-    if (client.deliveryTask && typeof client.deliveryTask.updateMany === 'function') {
-      await client.deliveryTask.updateMany({
-        where: {
-          vendorOrderId,
-          taskStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
-          isOtpVerified: true,
-        },
-        data: {
-          taskStatus: 'DELIVERED',
-          deliveredAt: new Date(),
-          updatedAt: new Date(),
-        },
-      });
-    }
-    if (client.shipment && typeof client.shipment.updateMany === 'function') {
-      await client.shipment.updateMany({
-        where: {
-          vendorOrderId,
-          status: { in: ['OUT_FOR_DELIVERY', 'IN_TRANSIT'] },
-        },
-        data: {
-          status: 'DELIVERED',
-          deliveredAt: new Date(),
-          updatedAt: new Date(),
-        },
-      });
-    }
 
     // 5. Check all sibling suborders to determine parent CustomerOrder paymentStatus
     const allSiblings = suborder.customerOrder.vendorOrders.map((vo) =>
@@ -489,9 +469,11 @@ class PaymentRepository {
     let parentPaymentStatus = 'COLLECTION_DUE';
     let parentOrderStatus = suborder.customerOrder.orderStatus;
 
-    if (allPaid) {
+    if (allPaid && shouldAdvanceVendorOrderFulfillment) {
       parentPaymentStatus = 'PAID';
       parentOrderStatus = 'COMPLETED';
+    } else if (allPaid) {
+      parentPaymentStatus = 'PAID';
     } else if (somePaid) {
       parentPaymentStatus = 'PARTIALLY_PAID';
     }

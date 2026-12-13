@@ -7,6 +7,7 @@ const { getPrismaClient, disconnectPrisma } = require('../src/infrastructure/pri
 const DeliveryService = require('../src/services/DeliveryService');
 const DeliveryTaskRepository = require('../src/repositories/DeliveryTaskRepository');
 const AdminDeliveryControlRepository = require('../src/repositories/AdminDeliveryControlRepository');
+const PaymentRepository = require('../src/repositories/PaymentRepository');
 
 const RUN_PG = process.env.RUN_POSTGRES_INTEGRATION === 'true' && Boolean(process.env.TEST_DATABASE_URL);
 
@@ -44,6 +45,9 @@ test(
       branch: crypto.randomUUID(),
       order: crypto.randomUUID(),
       vendorOrder: crypto.randomUUID(),
+      podOrder: crypto.randomUUID(),
+      podVendorOrder: crypto.randomUUID(),
+      podQr: crypto.randomUUID(),
       app: crypto.randomUUID(),
     };
 
@@ -74,12 +78,29 @@ test(
       }
       assert.ok(shpDef.includes('OUT_FOR_DELIVERY'), `chk_shipments_status missing OUT_FOR_DELIVERY: ${shpDef}`);
 
-      // 2. Seed minimal canonical relational graph
+      // 2. Seed minimal canonical relational graph (User has no role column; roles live in UserPlatformRole)
       await prisma.user.createMany({
         data: [
-          { id: ids.customer, email: `cust_${suffix}@wynkie.test`, displayName: 'PG Customer', role: 'CUSTOMER', isActive: true },
-          { id: ids.rider, email: `rider_${suffix}@wynkie.test`, displayName: 'PG Partner', role: 'DELIVERY_PARTNER', isActive: true },
-          { id: ids.admin, email: `admin_${suffix}@wynkie.test`, displayName: 'PG Core Admin', role: 'CORE_ADMIN', isActive: true },
+          { id: ids.customer, email: `cust_${suffix}@wynkie.test`, displayName: 'PG Customer', isActive: true },
+          { id: ids.rider, email: `rider_${suffix}@wynkie.test`, displayName: 'PG Partner', isActive: true },
+          { id: ids.admin, email: `admin_${suffix}@wynkie.test`, displayName: 'PG Core Admin', isActive: true },
+        ],
+      });
+
+      const partnerRole = await prisma.platformRole.upsert({
+        where: { roleCode: 'DELIVERY_PARTNER' },
+        update: {},
+        create: { roleCode: 'DELIVERY_PARTNER', name: 'Delivery Partner' },
+      });
+      const adminRole = await prisma.platformRole.upsert({
+        where: { roleCode: 'CORE_ADMIN' },
+        update: {},
+        create: { roleCode: 'CORE_ADMIN', name: 'Core Admin' },
+      });
+      await prisma.userPlatformRole.createMany({
+        data: [
+          { userId: ids.rider, roleId: partnerRole.id, grantedByUserId: ids.admin },
+          { userId: ids.admin, roleId: adminRole.id, grantedByUserId: ids.admin },
         ],
       });
 
@@ -185,6 +206,11 @@ test(
       const deliveryService = new DeliveryService({ prisma, redis: redisAdapter });
       const taskRepo = new DeliveryTaskRepository(prisma);
 
+      // Customer without DELIVERY_PARTNER role fails role check; Partner with active Employee + APPROVED app fails closed on missing Phase 2 profile
+      await assert.rejects(
+        () => deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder, assignedRiderId: ids.customer }),
+        /does not hold an authorized delivery partner role/
+      );
       await assert.rejects(
         () => deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder, assignedRiderId: ids.rider }),
         /Phase 2 partner profile model is not yet provisioned/
@@ -225,15 +251,58 @@ test(
         /Direct transition to DELIVERED is forbidden/
       );
 
-      // Concurrent OTP verification race against real PG + real Redis
+      // Admin and Vendor MUST NOT complete delivery or verify OTP; unassigned partner fails closed
+      await assert.rejects(
+        () =>
+          deliveryService.verifyDeliveryOtp({
+            taskId,
+            otp: dispatched.customerDeliveryOtp,
+            user: { id: ids.admin, role: 'CORE_ADMIN' },
+          }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () =>
+          deliveryService.completeTaskDelivery({
+            taskId,
+            user: { id: ids.admin, role: 'CORE_ADMIN' },
+          }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () =>
+          deliveryService.verifyDeliveryOtp({
+            taskId,
+            otp: dispatched.customerDeliveryOtp,
+            riderId: ids.rider,
+          }),
+        (err) => err.statusCode === 403
+      );
+
+      // Concurrent OTP verification race against real PG + atomic repository single-use consumption + internal finalization
       const [otpA, otpB] = await Promise.allSettled([
-        deliveryService.verifyDeliveryOtp({ taskId, otp: dispatched.customerDeliveryOtp, verifiedByUserId: ids.admin }),
-        deliveryService.verifyDeliveryOtp({ taskId, otp: dispatched.customerDeliveryOtp, verifiedByUserId: ids.admin }),
+        taskRepo.verifyOtp({
+          taskId,
+          enteredOtp: dispatched.customerDeliveryOtp,
+          secretKey: process.env.DELIVERY_OTP_SECRET,
+        }),
+        taskRepo.verifyOtp({
+          taskId,
+          enteredOtp: dispatched.customerDeliveryOtp,
+          secretKey: process.env.DELIVERY_OTP_SECRET,
+        }),
       ]);
       const fulfilled = [otpA, otpB].filter((r) => r.status === 'fulfilled');
       const rejected = [otpA, otpB].filter((r) => r.status === 'rejected');
       assert.strictEqual(fulfilled.length, 1);
       assert.strictEqual(rejected.length, 1);
+
+      const consumedTask = await prisma.deliveryTask.findUnique({ where: { id: taskId } });
+      await deliveryService._finalizeVerifiedDelivery({
+        task: consumedTask,
+        changedByUserId: ids.rider,
+        reason: 'PG integration verified OTP finalization',
+      });
 
       const finalTask = await prisma.deliveryTask.findUnique({ where: { id: taskId } });
       const finalShipment = await prisma.shipment.findUnique({ where: { id: dispatched.shipment.id } });
@@ -242,6 +311,77 @@ test(
       assert.strictEqual(finalTask.isOtpVerified, true);
       assert.strictEqual(finalShipment.status, 'DELIVERED');
       assert.strictEqual(finalVo.fulfillmentStatus, 'DELIVERED');
+
+      // 4b. Verify Cashfree webhook (PaymentRepository.recordSuborderPaymentSuccess) settles payment WITHOUT marking active DeliveryTask DELIVERED
+      await prisma.customerOrder.create({
+        data: {
+          id: ids.podOrder,
+          orderNumber: `ORD-POD-PG-${suffix}`,
+          userId: ids.customer,
+          shippingAddressSnapshot: {
+            recipientName: 'PG Customer',
+            addressLine1: 'Secret Line 2',
+            city: 'Jalandhar',
+            postalCode: '144001',
+            phone: '+919871234567',
+          },
+          subtotalAmount: '299.00',
+          totalAmount: '299.00',
+          paymentStatus: 'COLLECTION_DUE',
+          orderStatus: 'CONFIRMED',
+        },
+      });
+      await prisma.vendorOrder.create({
+        data: {
+          id: ids.podVendorOrder,
+          vendorOrderNumber: `VO-POD-PG-${suffix}`,
+          customerOrderId: ids.podOrder,
+          vendorId: ids.vendor,
+          branchId: ids.branch,
+          subtotalAmount: '299.00',
+          totalAmount: '299.00',
+          vendorPayoutAmount: '269.10',
+          fulfillmentStatus: 'READY_FOR_PICKUP',
+          paymentStatus: 'PENDING',
+        },
+      });
+      await prisma.doorstepPodQr.create({
+        data: {
+          id: ids.podQr,
+          vendorOrderId: ids.podVendorOrder,
+          customerOrderId: ids.podOrder,
+          qrCodeId: `QR-PG-${suffix}`,
+          qrPayload: 'upi://pay?pa=wynkie@icici',
+          amount: '299.00',
+          status: 'ACTIVE',
+          gatewayProvider: 'CASHFREE',
+          expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        },
+      });
+      const podDispatch = await deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.podVendorOrder });
+      await deliveryService.updateDeliveryTaskStatus({ taskId: podDispatch.deliveryTask.id, newStatus: 'ACCEPTED' });
+      await deliveryService.updateDeliveryTaskStatus({ taskId: podDispatch.deliveryTask.id, newStatus: 'AT_PICKUP' });
+      await deliveryService.updateDeliveryTaskStatus({ taskId: podDispatch.deliveryTask.id, newStatus: 'PICKED_UP' });
+      await deliveryService.updateDeliveryTaskStatus({ taskId: podDispatch.deliveryTask.id, newStatus: 'OUT_FOR_DELIVERY' });
+      await taskRepo.updateDeliveryTaskStatus({
+        taskId: podDispatch.deliveryTask.id,
+        newStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
+        allowVerifiedDelivered: true,
+        description: 'PG OTP verified pending POD payment',
+      });
+
+      const paymentRepo = new PaymentRepository(prisma);
+      await paymentRepo.recordSuborderPaymentSuccess({
+        vendorOrderId: ids.podVendorOrder,
+        doorstepPodQrId: ids.podQr,
+        gatewayTransactionId: `cf_pg_${suffix}`,
+      });
+
+      const podVoAfterWebhook = await prisma.vendorOrder.findUnique({ where: { id: ids.podVendorOrder } });
+      const podTaskAfterWebhook = await prisma.deliveryTask.findUnique({ where: { id: podDispatch.deliveryTask.id } });
+      assert.strictEqual(podVoAfterWebhook.paymentStatus, 'PAID');
+      assert.notStrictEqual(podVoAfterWebhook.fulfillmentStatus, 'DELIVERED');
+      assert.strictEqual(podTaskAfterWebhook.taskStatus, 'HANDOVER_VERIFIED_PAYMENT_PENDING');
 
       // 5. Verify SecurityAuditLog and RLS catalog visibility on delivery_tasks
       const auditCount = await prisma.securityAuditLog.count({
