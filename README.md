@@ -59,7 +59,7 @@ WYNKIE/
 | **`shop/`** | `https://shop.wynkie.in` | `:3000` | React 19, JS (ES6+), Vite, TanStack Query | Hyperlocal shopping, vertical video reels with floating product cards, DMs, unified cart. |
 | **`vendor/`** | `https://vendor.wynkie.in` | `:3002` | React 19, JS (ES6+), Vite, Tailwind | Merchant partners, live order processing queue, branch stock control, Cashfree POD QR. |
 | **`admin/`** | `https://admin.wynkie.in` | `:3003` | React 19, JS (ES6+), Vite, Tailwind | Superadmin telemetry, district merchant compliance KYC, dispute arbitration, customer care. |
-| **`delivery/`** | `https://delivery.wynkie.in` | `:3004` | React 19, JS (ES6+), Vite, Tailwind | Dedicated delivery partner app, field operations, live GPS map route, Cashfree dynamic POD QR, OTP verification. |
+| **`delivery/`** | `https://partner.wynkie.in` | `:3004` | React 19, JS (ES6+), Vite, Tailwind | Dedicated delivery partner app, field operations, live GPS map route, Cashfree dynamic POD QR, OTP verification, earnings & SOS. |
 | **`backend/`** | `https://api.wynkie.in` | `:4000` | Node.js, Express, Prisma, PostgreSQL, Redis | REST API, SSE real-time events, TLS pool, double-entry financial ledger. |
 
 ---
@@ -87,21 +87,21 @@ npm run dev:vendor        # Vendor Partner Hub on http://localhost:3002
 npm run dev:admin         # Admin Console on http://localhost:3003
 npm run dev:delivery      # Delivery Partner App on http://localhost:3004
 
-# Run Automated Test Suites
-npm run test:backend      # 680 backend platform & integration tests
-npm run test:shop         # 38 shop application tests (Vitest)
-npm run test:marketing    # 5 marketing website tests (Vitest)
-npm run test:vendor       # 5 vendor portal tests (Vitest)
-npm run test:admin        # 5 admin console tests (Vitest)
-npm run test:delivery     # 8 delivery partner tests (Vitest)
-npm test                  # Run all 741 tests across all 6 applications
+# Run Automated Test Suites (verified counts)
+npm --prefix backend run test:platform  # 893 backend platform tests
+npm run test:shop                      # 135 shop application tests (Vitest)
+npm run test:marketing                 # 6 Vitest + 32 Node marketing tests
+npm run test:vendor                    # 46 vendor portal tests (Vitest)
+npm run test:admin                     # 23 admin console tests (Vitest)
+npm run test:delivery                  # 26 delivery partner tests (Vitest)
+npm --prefix backend run test:search-eval  # 3 hybrid search benchmark tests
 
 # Build Production Bundles
 npm run build:shop        # Build production bundle for shop.wynkie.in
 npm run build:marketing   # Build production bundle for wynkie.in
 npm run build:vendor      # Build production bundle for vendor.wynkie.in
 npm run build:admin       # Build production bundle for admin.wynkie.in
-npm run build:delivery    # Build production bundle for delivery.wynkie.in
+npm run build:delivery    # Build production bundle for partner.wynkie.in
 npm run build             # Build all 5 frontend applications
 ```
 
