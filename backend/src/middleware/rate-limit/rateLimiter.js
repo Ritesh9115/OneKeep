@@ -5,6 +5,7 @@
 
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
+const { createDistributedRateLimiter } = require('./redisRateLimiter');
 
 /**
  * Creates an Express rate-limiting middleware
@@ -65,31 +66,43 @@ function createRateLimiter({
   };
 }
 
+const isProdOrStaging = process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
+
 module.exports = {
   createRateLimiter,
-  authRateLimiter: createRateLimiter({
+  authRateLimiter: createDistributedRateLimiter({
+    name: 'auth',
     windowMs: 60 * 1000,
-    maxRequests: 30,
+    maxRequests: isProdOrStaging ? 30 : 10000,
+    failClosed: isProdOrStaging,
     message: 'Too many authentication attempts, please slow down',
   }),
-  sensitiveActionRateLimiter: createRateLimiter({
+  sensitiveActionRateLimiter: createDistributedRateLimiter({
+    name: 'sensitive_action',
     windowMs: 60 * 1000,
-    maxRequests: 10,
+    maxRequests: isProdOrStaging ? 10 : 10000,
+    failClosed: isProdOrStaging,
     message: 'Too many sensitive operations requested, please wait before retrying',
   }),
-  searchRateLimiter: createRateLimiter({
+  searchRateLimiter: createDistributedRateLimiter({
+    name: 'search',
     windowMs: 60 * 1000,
     maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.SEARCH_RATE_LIMIT_MAX_REQUESTS, 10) || 60),
+    failClosed: false,
     message: 'Too many search requests, please slow down',
   }),
-  aiExpensiveSearchRateLimiter: createRateLimiter({
+  aiExpensiveSearchRateLimiter: createDistributedRateLimiter({
+    name: 'ai_search',
     windowMs: 60 * 1000,
     maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.SEARCH_AI_RATE_LIMIT_MAX_REQUESTS, 10) || 20),
+    failClosed: false,
     message: 'Too many AI semantic/generative search requests, please wait a moment',
   }),
-  generalRateLimiter: createRateLimiter({
+  generalRateLimiter: createDistributedRateLimiter({
+    name: 'general',
     windowMs: 15 * 60 * 1000,
     maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 300),
+    failClosed: false,
     message: 'Too many requests, please try again later',
   }),
 };

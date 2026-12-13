@@ -50,6 +50,9 @@ function extractBearerToken(req) {
  * @param {boolean} [options.optional=false] - If true, does not fail if token is missing
  */
 function createAuthMiddleware(options = { optional: false, allowSseTicket: false }) {
+  const verifyTokenFn = options.verifyToken || verifyToken;
+  const supabaseAnonClient = options.supabaseAnon || supabaseAnon;
+  const userRepoInstance = options.userRepo || userRepo;
   return async function authenticate(req, res, next) {
     const authStartNs = process.hrtime.bigint();
     try {
@@ -79,7 +82,7 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
         // 1. Verify token signature, issuer, audience, and expiry
         const jwtStartNs = process.hrtime.bigint();
         try {
-          tokenPayload = await verifyToken(token);
+          tokenPayload = await verifyTokenFn(token);
         } catch (tokenErr) {
           setTimingMetric('jwtVerifyMs', hrMsSince(jwtStartNs));
           if (options.optional) {
@@ -167,21 +170,28 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
         };
 
         let isAuthoritativeVerified = false;
-        if (token && typeof supabaseAnon?.auth?.getUser === 'function') {
+        let isAuthoritativePhoneVerified = false;
+        if (token && typeof supabaseAnonClient?.auth?.getUser === 'function') {
           try {
-            const { data, error } = await supabaseAnon.auth.getUser(token);
+            const { data, error } = await supabaseAnonClient.auth.getUser(token);
             if (!error && data?.user) {
               isAuthoritativeVerified = evaluateAuthoritativeUser(data.user);
+              isAuthoritativePhoneVerified = Boolean(
+                (typeof data.user.phone_confirmed_at === 'string' && data.user.phone_confirmed_at.trim().length > 0) ||
+                data.user.phone_confirmed_at instanceof Date
+              );
             }
           } catch {
             // fail closed on exception
           }
         }
 
-        // Backward compatibility for unit tests where email_confirmed_at or identities
+        // Strict test-only compatibility for unit tests where email_confirmed_at or identities
         // was explicitly supplied directly on the verified JWT mock payload.
+        // NEVER permitted in production or staging.
+        const isStrictTestEnv = process.env.NODE_ENV === 'test';
         let isTestPayloadVerified = false;
-        if (!isAuthoritativeVerified && rawPayload) {
+        if (isStrictTestEnv && !isAuthoritativeVerified && rawPayload) {
           const hasConfirmedAt = Boolean(
             (typeof rawPayload.email_confirmed_at === 'string' && rawPayload.email_confirmed_at.trim().length > 0) ||
             rawPayload.email_confirmed_at instanceof Date ||
@@ -206,14 +216,16 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
           isTestPayloadVerified = Boolean(hasConfirmedAt || isIdentityEmailVerified);
         }
 
-        // Security Invariant: Only trust server-authoritative verification data.
-        const isEmailVerified = Boolean(isAuthoritativeVerified || isTestPayloadVerified);
+        // Security Invariant: Only trust server-authoritative verification data in production/staging.
+        const isEmailVerified = Boolean(isAuthoritativeVerified || (isStrictTestEnv && isTestPayloadVerified));
         const isPhoneVerified = Boolean(
-          (typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
-          rawPayload.phone_confirmed_at instanceof Date
+          isAuthoritativePhoneVerified ||
+          (isStrictTestEnv &&
+            ((typeof rawPayload.phone_confirmed_at === 'string' && rawPayload.phone_confirmed_at.trim().length > 0) ||
+              rawPayload.phone_confirmed_at instanceof Date))
         );
 
-        const bootstrappedUser = await userRepo.bootstrapUserFromAuth({
+        const bootstrappedUser = await userRepoInstance.bootstrapUserFromAuth({
           authId,
           email: tokenPayload.email,
           phoneNumber: tokenPayload.phoneNumber,
@@ -222,7 +234,7 @@ function createAuthMiddleware(options = { optional: false, allowSseTicket: false
           isEmailVerified,
           isPhoneVerified,
         });
-        userContext = await userRepo.findUserWithRolesAndPermissions(bootstrappedUser?.id || authId);
+        userContext = await userRepoInstance.findUserWithRolesAndPermissions(bootstrappedUser?.id || authId);
       }
 
       if (!userContext) {

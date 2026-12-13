@@ -4,6 +4,7 @@
 // transactional email templates across light and dark themes.
 // =========================================================================
 
+const crypto = require('crypto');
 const express = require('express');
 const {
   TEMPLATE_REGISTRY,
@@ -21,13 +22,24 @@ const router = express.Router();
  * Email preview routes are intended for local development, staging, or internal QA.
  */
 function devOnlyGuard(req, res, next) {
-  if (process.env.NODE_ENV === 'production' && !req.headers['x-admin-dev-key']) {
-    return next(new AppError('Email preview dashboard is disabled in production', 403, ErrorCodes.FORBIDDEN));
+  if (process.env.NODE_ENV === 'production') {
+    const enabled = process.env.EMAIL_PREVIEW_PROD_ENABLED === 'true';
+    const configuredSecret = String(process.env.EMAIL_PREVIEW_ADMIN_KEY || '').trim();
+    const provided = String(req.headers['x-admin-dev-key'] || '').trim();
+    if (!enabled || configuredSecret.length < 32 || !provided) {
+      return next(new AppError('Email preview dashboard is disabled in production', 403, ErrorCodes.FORBIDDEN));
+    }
+    const expectedBuf = Buffer.from(configuredSecret, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      return next(new AppError('Email preview dashboard is disabled in production', 403, ErrorCodes.FORBIDDEN));
+    }
   }
   next();
 }
 
 router.use(devOnlyGuard);
+router.devOnlyGuard = devOnlyGuard;
 
 /**
  * GET /api/v1/system/email-previews
