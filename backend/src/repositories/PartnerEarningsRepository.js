@@ -181,53 +181,55 @@ class PartnerEarningsRepository {
       }
       const finalAmount = Math.round(rawAmount * 100) / 100;
 
-      try {
-        const entry = await db.deliveryPartnerLedgerEntry.create({
-          data: {
-            partnerId: task.assignedRiderId,
-            deliveryTaskId: task.id,
-            batchId: task.batchMemberships?.[0]?.batchId || null,
-            policyId: policy.id,
-            entryType: 'TASK_EARNING',
-            direction: 'CREDIT',
-            amount: new Prisma.Decimal(finalAmount.toFixed(2)),
-            currency: 'INR',
-            payableDistanceKm: new Prisma.Decimal(payableDistanceKm.toFixed(3)),
-            idempotencyKey,
-            description: `Verified delivery earning for ${task.taskNumber} (${policy.distanceSource})`,
-            metadata: {
-              policyCode: policy.policyCode,
-              distanceSource: policy.distanceSource,
-              basePayAmount: Number(policy.basePayAmount),
-              perKmRateAmount: Number(policy.perKmRateAmount),
-            },
-            createdByUserId,
+      const entry = await db.deliveryPartnerLedgerEntry.create({
+        data: {
+          partnerId: task.assignedRiderId,
+          deliveryTaskId: task.id,
+          batchId: task.batchMemberships?.[0]?.batchId || null,
+          policyId: policy.id,
+          entryType: 'TASK_EARNING',
+          direction: 'CREDIT',
+          amount: new Prisma.Decimal(finalAmount.toFixed(2)),
+          currency: 'INR',
+          payableDistanceKm: new Prisma.Decimal(payableDistanceKm.toFixed(3)),
+          idempotencyKey,
+          description: `Verified delivery earning for ${task.taskNumber} (${policy.distanceSource})`,
+          metadata: {
+            policyCode: policy.policyCode,
+            distanceSource: policy.distanceSource,
+            basePayAmount: Number(policy.basePayAmount),
+            perKmRateAmount: Number(policy.perKmRateAmount),
           },
-        });
+          createdByUserId,
+        },
+      });
 
-        await db.securityAuditLog.create({
-          data: {
-            actorUserId: createdByUserId,
-            actorRole: 'SYSTEM',
-            action: 'DELIVERY_PARTNER_EARNING_RECORDED',
-            targetEntityType: 'DELIVERY_PARTNER_LEDGER_ENTRY',
-            targetEntityId: entry.id,
-            changes: { partnerId: task.assignedRiderId, deliveryTaskId: task.id, amount: finalAmount, policyCode: policy.policyCode },
-          },
-        });
+      await db.securityAuditLog.create({
+        data: {
+          actorUserId: createdByUserId,
+          actorRole: 'SYSTEM',
+          action: 'DELIVERY_PARTNER_EARNING_RECORDED',
+          targetEntityType: 'DELIVERY_PARTNER_LEDGER_ENTRY',
+          targetEntityId: entry.id,
+          changes: { partnerId: task.assignedRiderId, deliveryTaskId: task.id, amount: finalAmount, policyCode: policy.policyCode },
+        },
+      });
 
-        return { entry, idempotentReplay: false };
-      } catch (err) {
-        if (err?.code === 'P2002') {
-          const replay = await db.deliveryPartnerLedgerEntry.findUnique({ where: { idempotencyKey } });
-          return { entry: replay, idempotentReplay: true };
-        }
-        throw err;
-      }
+      return { entry, idempotentReplay: false };
     };
 
     if (tx) return run(tx);
-    return this.prisma.$transaction((t) => run(t));
+    try {
+      return await this.prisma.$transaction((t) => run(t));
+    } catch (err) {
+      if (err?.code === 'P2002') {
+        const replay = await this.prisma.deliveryPartnerLedgerEntry.findUnique({
+          where: { idempotencyKey: `TASK_EARNING:${deliveryTaskId}` },
+        });
+        return { entry: replay, idempotentReplay: true };
+      }
+      throw err;
+    }
   }
 
   async recordLedgerAdjustment({
