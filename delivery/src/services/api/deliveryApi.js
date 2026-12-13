@@ -547,6 +547,41 @@ export const deliveryApi = {
     return json?.data || null;
   },
 
+  async triggerSos({ deliveryTaskId, batchId, incidentType = 'SOS', latitude, longitude, description, idempotencyKey }) {
+    const json = await deliveryFetch('/api/v1/delivery/safety/sos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deliveryTaskId,
+        batchId,
+        incidentType,
+        latitude,
+        longitude,
+        description,
+        idempotencyKey,
+      }),
+    });
+    return json?.data || null;
+  },
+
+  async createSupportTicket({ deliveryTaskId, category, priority = 'NORMAL', subject, description }) {
+    const json = await deliveryFetch('/api/v1/delivery/support/tickets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deliveryTaskId, category, priority, subject, description }),
+    });
+    return json?.data || null;
+  },
+
+  async submitRating({ deliveryTaskId, ratingDirection, score, feedback }) {
+    const json = await deliveryFetch('/api/v1/delivery/ratings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deliveryTaskId, ratingDirection, score, feedback }),
+    });
+    return json?.data || null;
+  },
+
   async loginWithPassword({ email, password }) {
     const res = await fetch('/api/v1/auth/login', {
       method: 'POST',

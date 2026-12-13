@@ -434,7 +434,7 @@ test('Phase 6A Remediation: Schema Relation Matrix Integrity, Collision Blocking
   }
   const missingDirect = discoveredDirectUserRelations.filter((rel) => !coveredSet.has(rel));
   assert.deepEqual(missingDirect, [], `Direct User relations missing from USER_RELATION_MATRIX: ${missingDirect.join(', ')}`);
-  assert.equal(discoveredDirectUserRelations.length, 93);
+  assert.equal(discoveredDirectUserRelations.length, 102);
 
   // 2. VendorMembership collision & privileged role escalation MUST block automatic merge
   const uC = { id: 'uc-1', email: 'c@wynkie.in', emailVerifiedAt: new Date(), userProfile: { userId: 'uc-1' }, vendorMemberships: [{ vendorId: 'v-shared' }], userRoles: [], authIdentities: [], isActive: true };

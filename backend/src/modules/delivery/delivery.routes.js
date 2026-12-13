@@ -134,6 +134,15 @@ router.get('/partner/batches/active', authenticate, requireActiveUser, requireRo
 router.get('/partner/earnings', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getPartnerEarnings);
 router.post('/partner/payouts', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.requestPartnerPayout);
 
+// 1e. Phase 4C Three-Way Ratings, Delivery Support & SOS
+router.post('/ratings', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.submitRating);
+router.get('/ratings/partner/:partnerId', authenticate, requireActiveUser, controller.getPartnerRatings);
+router.post('/support/tickets', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.createSupportTicket);
+router.get('/support/tickets/:ticketId', authenticate, requireActiveUser, controller.getSupportTicket);
+router.post('/support/tickets/:ticketId/messages', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.addSupportMessage);
+router.patch('/support/tickets/:ticketId/status', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.updateSupportStatus);
+router.post('/safety/sos', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.triggerSos);
+
 // 2. Public Tracking (Privacy-Safe DTO, Rate-Limited)
 router.get('/tracking/:trackingNumber', generalRateLimiter, controller.getPublicTracking);
 

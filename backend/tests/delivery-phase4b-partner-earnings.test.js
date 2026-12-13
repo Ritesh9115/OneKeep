@@ -69,3 +69,58 @@ test('Phase 4B Unit: PartnerEarningsRepository enforces policy approval, complet
     if (prevFlag !== undefined) process.env.CASHFREE_PAYOUTS_CONTRACT_ENABLED = prevFlag;
   }
 });
+
+test('Phase 4B Audit Regression: unpaid Digital POD tasks, missing idempotencyKey, and cross-region payout adjudication are rejected', async () => {
+  const unpaidMock = {
+    $transaction: async (fn) => fn(unpaidMock),
+    deliveryPartnerLedgerEntry: { findUnique: async () => null },
+    deliveryTask: {
+      findUnique: async () => ({
+        id: 't-pod',
+        taskNumber: 'T-POD',
+        taskStatus: 'DELIVERED',
+        isOtpVerified: true,
+        assignedRiderId: 'p-1',
+        vendorOrder: { id: 'vo-1', paymentStatus: 'PENDING' },
+      }),
+    },
+  };
+  const repo = new PartnerEarningsRepository(unpaidMock);
+  await assert.rejects(
+    () => repo.recordTaskEarning({ deliveryTaskId: 't-pod' }),
+    (err) => err.statusCode === 409
+  );
+
+  await assert.rejects(
+    () =>
+      repo.recordLedgerAdjustment({
+        actorContext: { activeRole: 'CORE_ADMIN', userId: 'a-1' },
+        partnerId: 'p-1',
+        entryType: 'ADJUSTMENT',
+        direction: 'CREDIT',
+        amount: 25,
+        description: 'Missing key',
+      }),
+    (err) => err.statusCode === 400
+  );
+
+  const crossRegionMock = {
+    $transaction: async (fn) => fn(crossRegionMock),
+    deliveryPartnerPayoutRequest: {
+      findUnique: async () => ({ id: 'req-1', partnerId: 'p-1', status: 'PENDING_APPROVAL', amount: 100 }),
+    },
+    deliveryPartnerProfile: {
+      findUnique: async () => ({ primaryDistrict: { regionId: 'region-other' } }),
+    },
+  };
+  const regionalRepo = new PartnerEarningsRepository(crossRegionMock);
+  await assert.rejects(
+    () =>
+      regionalRepo.adjudicatePayoutRequest({
+        actorContext: { activeRole: 'REGIONAL_ADMIN', userId: 'ra-1', regionId: 'region-own' },
+        requestId: 'req-1',
+        action: 'APPROVE',
+      }),
+    (err) => err.statusCode === 403
+  );
+});

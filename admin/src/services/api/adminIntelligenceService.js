@@ -166,4 +166,21 @@ export const adminIntelligenceService = {
     const res = await apiRequest('/admin/intelligence/delivery/fleet', { signal });
     return res?.data || res;
   },
+
+  async listSafetyIncidents(params = {}, { signal } = {}) {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.severity) query.set('severity', params.severity);
+    const qs = query.toString();
+    const res = await apiRequest(`/admin/intelligence/delivery/safety/incidents${qs ? `?${qs}` : ''}`, { signal });
+    return res?.data || res;
+  },
+
+  async updateSafetyIncidentStatus(incidentId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/safety/incidents/${incidentId}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res?.data || res;
+  },
 };

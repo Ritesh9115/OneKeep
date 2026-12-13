@@ -20,6 +20,7 @@ import { NotificationsDrawer } from './features/notifications/NotificationsDrawe
 import { PartnerOnboardingPortal } from './features/onboarding/PartnerOnboardingPortal';
 import { PartnerBatchPanel } from './features/routes/PartnerBatchPanel';
 import { PartnerEarningsPanel } from './features/earnings/PartnerEarningsPanel';
+import { PartnerSafetyPanel } from './features/safety/PartnerSafetyPanel';
 import {
   DEMO_RIDERS,
   INITIAL_DELIVERY_TASKS,
@@ -395,20 +396,23 @@ export function App() {
               </div>
             )}
             {activeTab === 'profile' && (
-              <RiderProfile
-                rider={rider}
-                onSwitchRider={handleSwitchRider}
-                onLogout={() => {
-                  clearDeliveryAccessToken();
-                  if (isDeliveryDemoMode()) {
-                    handleSwitchRider(DEMO_RIDERS[0]);
-                    return;
-                  }
-                  setRider(null);
-                  setTasks([]);
-                  setAuthStatus('unauthenticated');
-                }}
-              />
+              <div className="space-y-4">
+                <PartnerSafetyPanel activeTask={selectedTaskForMap} />
+                <RiderProfile
+                  rider={rider}
+                  onSwitchRider={handleSwitchRider}
+                  onLogout={() => {
+                    clearDeliveryAccessToken();
+                    if (isDeliveryDemoMode()) {
+                      handleSwitchRider(DEMO_RIDERS[0]);
+                      return;
+                    }
+                    setRider(null);
+                    setTasks([]);
+                    setAuthStatus('unauthenticated');
+                  }}
+                />
+              </div>
             )}
           </div>
 

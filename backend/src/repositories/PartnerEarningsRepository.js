@@ -148,6 +148,13 @@ class PartnerEarningsRepository {
           ErrorCodes.CONFLICT
         );
       }
+      if (task.vendorOrder && task.vendorOrder.paymentStatus !== 'PAID') {
+        throw new AppError(
+          'Earnings cannot be generated until order payment is PAID',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
 
       const policy = await this.findApplicablePolicy({
         districtId: task.branch?.district?.id || null,
@@ -251,6 +258,9 @@ class PartnerEarningsRepository {
     if (!description || String(description).trim().length < 3) {
       throw new AppError('Adjustment description is required', 400, ErrorCodes.VALIDATION_ERROR);
     }
+    if (!idempotencyKey || String(idempotencyKey).trim().length < 8) {
+      throw new AppError('A valid idempotencyKey (min 8 chars) is required', 400, ErrorCodes.VALIDATION_ERROR);
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.deliveryPartnerLedgerEntry.findUnique({ where: { idempotencyKey } });
@@ -295,7 +305,7 @@ class PartnerEarningsRepository {
     const startOfWeek = new Date(startOfToday.getTime() - 6 * 86400000);
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    const [allEntries, payouts, completedCount, profile, activePolicy] = await Promise.all([
+    const [allEntries, payouts, completedCount, profile] = await Promise.all([
       this.prisma.deliveryPartnerLedgerEntry.findMany({
         where: { partnerId },
         orderBy: { createdAt: 'desc' },
@@ -312,8 +322,8 @@ class PartnerEarningsRepository {
         where: { userId: partnerId },
         select: { bankKycVerified: true, activationStatus: true, primaryDistrictId: true },
       }),
-      this.findApplicablePolicy(),
     ]);
+    const activePolicy = await this.findApplicablePolicy({ districtId: profile?.primaryDistrictId || null });
 
     let totalCredits = 0;
     let totalDebits = 0;
@@ -487,6 +497,15 @@ class PartnerEarningsRepository {
       const req = await tx.deliveryPartnerPayoutRequest.findUnique({ where: { id: requestId } });
       if (!req) {
         throw new AppError('Payout request not found', 404, ErrorCodes.NOT_FOUND);
+      }
+      if (actorContext.activeRole === 'REGIONAL_ADMIN') {
+        const partnerProfile = await tx.deliveryPartnerProfile.findUnique({
+          where: { userId: req.partnerId },
+          include: { primaryDistrict: { select: { regionId: true } } },
+        });
+        if (!actorContext.regionId || partnerProfile?.primaryDistrict?.regionId !== actorContext.regionId) {
+          throw new AppError('Forbidden: partner payout request is outside Regional Admin scope', 403, ErrorCodes.FORBIDDEN);
+        }
       }
       if (['PAID', 'REJECTED', 'FAILED'].includes(req.status)) {
         throw new AppError(`Payout request is already finalized (${req.status})`, 409, ErrorCodes.CONFLICT);

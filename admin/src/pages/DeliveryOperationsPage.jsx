@@ -37,6 +37,22 @@ export function DeliveryOperationsPage() {
     refetchInterval: 20000,
   });
 
+  const incidentsQuery = useQuery({
+    queryKey: ['admin-delivery-safety-incidents'],
+    queryFn: ({ signal }) => adminIntelligenceService.listSafetyIncidents({}, { signal }),
+    refetchInterval: 20000,
+  });
+
+  const incidentStatusMutation = useMutation({
+    mutationFn: ({ incidentId, status, resolutionNotes }) =>
+      adminIntelligenceService.updateSafetyIncidentStatus(incidentId, { status, resolutionNotes }),
+    onSuccess: () => {
+      setFeedback('Safety incident status updated.');
+      queryClient.invalidateQueries({ queryKey: ['admin-delivery-safety-incidents'] });
+    },
+    onError: (err) => setFeedback(err?.message || 'Unable to update safety incident (AAL2 MFA required).'),
+  });
+
   const invalidateDelivery = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-delivery-apps'] });
     queryClient.invalidateQueries({ queryKey: ['admin-delivery-ops'] });
@@ -460,6 +476,51 @@ export function DeliveryOperationsPage() {
                     GPS {p.gpsStatus}{p.gpsAgeSeconds != null ? ` (${p.gpsAgeSeconds}s)` : ''}
                   </span>
                   <span className="text-[var(--text-muted)]">Tasks: {p.activeTaskCount}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-extrabold font-['Outfit']">Safety &amp; SOS Incident Queue</h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Active: {(incidentsQuery.data?.incidents || []).filter((i) => ['OPEN', 'ACKNOWLEDGED', 'ESCALATED'].includes(i.status)).length}
+          </span>
+        </div>
+        {(incidentsQuery.data?.incidents || []).length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">No delivery safety or SOS incidents in your geographic scope.</p>
+        ) : (
+          <div className="space-y-2">
+            {(incidentsQuery.data?.incidents || []).map((inc) => (
+              <div key={inc.id} className="p-3 rounded-xl bg-[var(--bg-secondary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold text-rose-500">{inc.incidentNumber}</span>
+                  <span className="ml-2 font-semibold">{inc.incidentType} · {inc.severity}</span>
+                  <span className="ml-2 text-[var(--text-muted)]">{inc.status}</span>
+                  {inc.description && <p className="text-[11px] text-[var(--text-muted)] mt-0.5">{inc.description}</p>}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {inc.status === 'OPEN' && (
+                    <button
+                      type="button"
+                      onClick={() => incidentStatusMutation.mutate({ incidentId: inc.id, status: 'ACKNOWLEDGED' })}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]"
+                    >
+                      Acknowledge
+                    </button>
+                  )}
+                  {['OPEN', 'ACKNOWLEDGED', 'ESCALATED'].includes(inc.status) && (
+                    <button
+                      type="button"
+                      onClick={() => incidentStatusMutation.mutate({ incidentId: inc.id, status: 'RESOLVED', resolutionNotes: 'Resolved by Admin Operations' })}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px]"
+                    >
+                      Resolve
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

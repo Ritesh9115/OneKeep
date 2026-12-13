@@ -212,6 +212,33 @@ class AdminIntelligenceController {
     }
   }
 
+  async listSafetyIncidents(req, res, next) {
+    try {
+      const data = await this.service.listSafetyIncidents(req.auth, req.query || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateSafetyIncidentStatus(req, res, next) {
+    try {
+      const data = await this.service.updateSafetyIncidentStatus(req.auth, req.params.incidentId, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async moderateDeliveryRating(req, res, next) {
+    try {
+      const data = await this.service.moderateDeliveryRating(req.auth, req.params.ratingId, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async listEmployeePerformance(req, res, next) {
     try {
       const result = await this.service.listEmployeePerformance(req.auth, req.query);

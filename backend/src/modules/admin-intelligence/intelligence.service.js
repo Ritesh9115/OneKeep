@@ -144,6 +144,24 @@ class AdminIntelligenceService {
     return new PartnerEarningsRepository().recordLedgerAdjustment({ actorContext, ...body });
   }
 
+  async listSafetyIncidents(auth, query = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().listIncidentsForAdmin({ actorContext, ...query });
+  }
+
+  async updateSafetyIncidentStatus(auth, incidentId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().updateIncidentStatus({ actorContext, incidentId, ...body });
+  }
+
+  async moderateDeliveryRating(auth, ratingId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().moderateRating({ actorContext, ratingId, ...body });
+  }
+
   // 4. Workforce Performance
   async listEmployeePerformance(auth, query = {}) {
     const actorContext = await this._actor(auth);

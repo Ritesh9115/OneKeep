@@ -39,6 +39,9 @@ router.get('/delivery/fleet', authenticate, requireActiveUser, requireRole(...AD
 router.post('/delivery/earnings/policies', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.upsertDeliveryEarningPolicy);
 router.post('/delivery/payouts/:requestId/adjudicate', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.adjudicatePartnerPayout);
 router.post('/delivery/ledger/adjust', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.recordPartnerLedgerAdjustment);
+router.get('/delivery/safety/incidents', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), controller.listSafetyIncidents);
+router.post('/delivery/safety/incidents/:incidentId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR'), requireMfa, sensitiveActionRateLimiter, controller.updateSafetyIncidentStatus);
+router.post('/delivery/ratings/:ratingId/moderate', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN', 'CUSTOMER_CARE_SUPERVISOR'), requireMfa, sensitiveActionRateLimiter, controller.moderateDeliveryRating);
 
 // 4. Employee Performance & Workforce Analytics
 router.get('/workforce/performance', authenticate, requireActiveUser, controller.listEmployeePerformance);

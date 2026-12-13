@@ -7,6 +7,7 @@
 const DeliveryService = require('../../services/DeliveryService');
 const SmartDispatchService = require('../../services/SmartDispatchService');
 const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
+const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
 const {
   uuidSchema,
   dispatchDeliveryTaskSchema,
@@ -29,10 +30,11 @@ const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
 class DeliveryController {
-  constructor(deliveryService = null, smartDispatchService = null, partnerEarningsRepo = null) {
+  constructor(deliveryService = null, smartDispatchService = null, partnerEarningsRepo = null, deliverySafetyRepo = null) {
     this.deliveryService = deliveryService || new DeliveryService();
     this.smartDispatchService = smartDispatchService || new SmartDispatchService();
     this.partnerEarningsRepo = partnerEarningsRepo || new PartnerEarningsRepository();
+    this.deliverySafetyRepo = deliverySafetyRepo || new DeliverySafetyRepository();
 
     this.dispatchTask = this.dispatchTask.bind(this);
     this.listTasks = this.listTasks.bind(this);
@@ -59,6 +61,13 @@ class DeliveryController {
     this.getPartnerActiveBatch = this.getPartnerActiveBatch.bind(this);
     this.getPartnerEarnings = this.getPartnerEarnings.bind(this);
     this.requestPartnerPayout = this.requestPartnerPayout.bind(this);
+    this.submitRating = this.submitRating.bind(this);
+    this.getPartnerRatings = this.getPartnerRatings.bind(this);
+    this.createSupportTicket = this.createSupportTicket.bind(this);
+    this.getSupportTicket = this.getSupportTicket.bind(this);
+    this.addSupportMessage = this.addSupportMessage.bind(this);
+    this.updateSupportStatus = this.updateSupportStatus.bind(this);
+    this.triggerSos = this.triggerSos.bind(this);
   }
 
   _isPlatformDispatcher(req) {
@@ -772,6 +781,119 @@ class DeliveryController {
         idempotencyKey: parsed.data.idempotencyKey,
       });
       return res.status(result.idempotentReplay ? 200 : 201).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async submitRating(req, res, next) {
+    try {
+      const raterUserId = req.auth?.userId || req.user?.id || null;
+      const rating = await this.deliverySafetyRepo.submitRating({
+        raterUserId,
+        deliveryTaskId: req.body?.deliveryTaskId,
+        ratingDirection: req.body?.ratingDirection,
+        score: req.body?.score,
+        categories: req.body?.categories || null,
+        feedback: req.body?.feedback || null,
+        vendorId: req.vendorScopeId || req.vendorScope?.vendorId || null,
+      });
+      return res.status(201).json(formatSuccessResponse(rating, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getPartnerRatings(req, res, next) {
+    try {
+      const agg = await this.deliverySafetyRepo.getPartnerRatingAggregate({ partnerId: req.params.partnerId });
+      return res.status(200).json(formatSuccessResponse(agg, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async createSupportTicket(req, res, next) {
+    try {
+      const actor = this._buildDispatchActorContext(req);
+      const role = this._isRiderActor(req) ? 'DELIVERY_PARTNER' : actor.vendorId ? 'VENDOR' : 'CUSTOMER';
+      const ticket = await this.deliverySafetyRepo.createTicket({
+        reporterUserId: actor.userId,
+        reporterRole: role,
+        vendorId: actor.vendorId,
+        deliveryTaskId: req.body?.deliveryTaskId || null,
+        batchId: req.body?.batchId || null,
+        category: req.body?.category || 'OTHER',
+        priority: req.body?.priority || 'MEDIUM',
+        subject: req.body?.subject,
+        description: req.body?.description,
+        attachmentMediaIds: req.body?.attachmentMediaIds || [],
+      });
+      return res.status(201).json(formatSuccessResponse(ticket, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getSupportTicket(req, res, next) {
+    try {
+      const actorContext = this._buildDispatchActorContext(req);
+      const ticket = await this.deliverySafetyRepo.getTicket({ actorContext, ticketId: req.params.ticketId });
+      return res.status(200).json(formatSuccessResponse(ticket, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async addSupportMessage(req, res, next) {
+    try {
+      const actorContext = this._buildDispatchActorContext(req);
+      const msg = await this.deliverySafetyRepo.addTicketMessage({
+        actorContext,
+        ticketId: req.params.ticketId,
+        body: req.body?.body,
+        isInternalNote: req.body?.isInternalNote === true,
+        attachmentMediaId: req.body?.attachmentMediaId || null,
+      });
+      return res.status(201).json(formatSuccessResponse(msg, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async updateSupportStatus(req, res, next) {
+    try {
+      const actorContext = this._buildDispatchActorContext(req);
+      const updated = await this.deliverySafetyRepo.updateTicketStatus({
+        actorContext,
+        ticketId: req.params.ticketId,
+        status: req.body?.status,
+        assignedToUserId: req.body?.assignedToUserId || null,
+        resolutionSummary: req.body?.resolutionSummary || null,
+      });
+      return res.status(200).json(formatSuccessResponse(updated, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async triggerSos(req, res, next) {
+    try {
+      const actor = this._buildDispatchActorContext(req);
+      const role = this._isRiderActor(req) ? 'DELIVERY_PARTNER' : actor.vendorId ? 'VENDOR' : 'CUSTOMER';
+      const result = await this.deliverySafetyRepo.triggerSosIncident({
+        reporterUserId: actor.userId,
+        reporterRole: role,
+        incidentType: req.body?.incidentType || 'PARTNER_SOS',
+        severity: req.body?.severity || 'CRITICAL',
+        deliveryTaskId: req.body?.deliveryTaskId || null,
+        batchId: req.body?.batchId || null,
+        latitude: req.body?.latitude ?? null,
+        longitude: req.body?.longitude ?? null,
+        description: req.body?.description || 'Emergency SOS triggered',
+        idempotencyKey: req.body?.idempotencyKey,
+      });
+      return res.status(result.duplicateSuppressed ? 200 : 201).json(formatSuccessResponse(result, req.id));
     } catch (err) {
       next(err);
     }

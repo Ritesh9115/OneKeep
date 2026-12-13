@@ -116,6 +116,15 @@ model User {
   deliveryLedgerCreated        DeliveryPartnerLedgerEntry[]   @relation("PartnerLedgerCreatedBy")
   deliveryPayoutRequests       DeliveryPartnerPayoutRequest[] @relation("PartnerPayoutRequests")
   deliveryPayoutsReviewed      DeliveryPartnerPayoutRequest[] @relation("PartnerPayoutReviewedBy")
+  deliveryRatingsGiven         DeliveryRating[]               @relation("DeliveryRatingRater")
+  deliveryRatingsReceived      DeliveryRating[]               @relation("DeliveryRatingRatee")
+  deliveryRatingsModerated     DeliveryRating[]               @relation("DeliveryRatingModerator")
+  deliveryTicketsReported      DeliverySupportTicket[]        @relation("DeliveryTicketReporter")
+  deliveryTicketsAssigned      DeliverySupportTicket[]        @relation("DeliveryTicketAssignee")
+  deliveryTicketMessages       DeliverySupportMessage[]       @relation("DeliveryTicketMessageSender")
+  deliveryIncidentsReported    DeliverySafetyIncident[]       @relation("DeliveryIncidentReporter")
+  deliveryIncidentsAcked       DeliverySafetyIncident[]       @relation("DeliveryIncidentAck")
+  deliveryIncidentsResolved    DeliverySafetyIncident[]       @relation("DeliveryIncidentResolver")
   advertisingInquiries         AdvertisingInquiry[]           @relation("AdvertisingInquirySubmitter")
   advertisingInquiriesReviewed AdvertisingInquiry[]           @relation("AdvertisingInquiryReviewer")
   employee                     Employee?                      @relation("UserEmployee")
@@ -454,6 +463,8 @@ model PlatformDistrict {
   deliveryPartnerProfiles DeliveryPartnerProfile[]     @relation("DeliveryProfileDistrict")
   deliveryBatches         DeliveryBatch[]              @relation("DeliveryBatchDistrict")
   deliveryEarningPolicies DeliveryEarningPolicy[]      @relation("DeliveryEarningPolicyDistrict")
+  deliverySupportTickets  DeliverySupportTicket[]      @relation("DeliveryTicketDistrict")
+  deliverySafetyIncidents DeliverySafetyIncident[]     @relation("DeliveryIncidentDistrict")
 
   @@index([state])
   @@index([regionId])
@@ -2072,6 +2083,9 @@ model DeliveryTask {
   trackingEvents   DeliveryTrackingEvent[]
   batchMemberships DeliveryBatchTask[]
   ledgerEntries    DeliveryPartnerLedgerEntry[]
+  deliveryRatings  DeliveryRating[]
+  supportTickets   DeliverySupportTicket[]
+  safetyIncidents  DeliverySafetyIncident[]
 
   @@index([shipmentId])
   @@index([branchId])
@@ -2144,6 +2158,8 @@ model DeliveryBatch {
   createdBy       User?                        @relation("CreatedDeliveryBatches", fields: [createdByUserId], references: [id], onDelete: SetNull)
   batchTasks      DeliveryBatchTask[]
   ledgerEntries   DeliveryPartnerLedgerEntry[]
+  supportTickets  DeliverySupportTicket[]
+  safetyIncidents DeliverySafetyIncident[]
 
   @@index([branchId, status])
   @@index([districtId, status])
@@ -2261,6 +2277,121 @@ model DeliveryPartnerLedgerEntry {
   @@index([deliveryTaskId])
   @@index([payoutRequestId])
   @@map("delivery_partner_ledger_entries")
+}
+
+model DeliveryRating {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  deliveryTaskId    String    @map("delivery_task_id") @db.Uuid
+  raterUserId       String    @map("rater_user_id") @db.Uuid
+  rateeUserId       String?   @map("ratee_user_id") @db.Uuid
+  vendorId          String?   @map("vendor_id") @db.Uuid
+  ratingDirection   String    @map("rating_direction") @db.VarChar(30)
+  score             Int       @map("score")
+  categories        Json?     @map("categories") @db.JsonB
+  feedback          String?   @map("feedback") @db.Text
+  moderationStatus  String    @default("PUBLISHED") @map("moderation_status") @db.VarChar(20)
+  moderationReason  String?   @map("moderation_reason") @db.Text
+  moderatedByUserId String?   @map("moderated_by_user_id") @db.Uuid
+  moderatedAt       DateTime? @map("moderated_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  deliveryTask DeliveryTask @relation(fields: [deliveryTaskId], references: [id], onDelete: Cascade)
+  rater        User         @relation("DeliveryRatingRater", fields: [raterUserId], references: [id], onDelete: Restrict)
+  ratee        User?        @relation("DeliveryRatingRatee", fields: [rateeUserId], references: [id], onDelete: SetNull)
+  moderator    User?        @relation("DeliveryRatingModerator", fields: [moderatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([deliveryTaskId, raterUserId, ratingDirection])
+  @@index([rateeUserId, moderationStatus])
+  @@index([vendorId, moderationStatus])
+  @@map("delivery_ratings")
+}
+
+model DeliverySupportTicket {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  ticketNumber       String    @unique @map("ticket_number") @db.VarChar(50)
+  reporterUserId     String    @map("reporter_user_id") @db.Uuid
+  reporterRole       String    @map("reporter_role") @db.VarChar(30)
+  vendorId           String?   @map("vendor_id") @db.Uuid
+  deliveryTaskId     String?   @map("delivery_task_id") @db.Uuid
+  batchId            String?   @map("batch_id") @db.Uuid
+  districtId         String?   @map("district_id") @db.Uuid
+  category           String    @map("category") @db.VarChar(40)
+  priority           String    @default("MEDIUM") @map("priority") @db.VarChar(20)
+  status             String    @default("OPEN") @map("status") @db.VarChar(20)
+  assignedToUserId   String?   @map("assigned_to_user_id") @db.Uuid
+  subject            String    @map("subject") @db.VarChar(200)
+  description        String    @map("description") @db.Text
+  attachmentMediaIds Json?     @map("attachment_media_ids") @db.JsonB
+  resolutionSummary  String?   @map("resolution_summary") @db.Text
+  resolvedAt         DateTime? @map("resolved_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  reporter     User                     @relation("DeliveryTicketReporter", fields: [reporterUserId], references: [id], onDelete: Restrict)
+  assignedTo   User?                    @relation("DeliveryTicketAssignee", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+  deliveryTask DeliveryTask?            @relation(fields: [deliveryTaskId], references: [id], onDelete: SetNull)
+  batch        DeliveryBatch?           @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  district     PlatformDistrict?        @relation("DeliveryTicketDistrict", fields: [districtId], references: [id], onDelete: SetNull)
+  messages     DeliverySupportMessage[]
+
+  @@index([reporterUserId, status])
+  @@index([districtId, status])
+  @@index([vendorId, status])
+  @@map("delivery_support_tickets")
+}
+
+model DeliverySupportMessage {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  ticketId          String   @map("ticket_id") @db.Uuid
+  senderUserId      String   @map("sender_user_id") @db.Uuid
+  senderRole        String   @map("sender_role") @db.VarChar(30)
+  body              String   @map("body") @db.Text
+  isInternalNote    Boolean  @default(false) @map("is_internal_note")
+  attachmentMediaId String?  @map("attachment_media_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ticket DeliverySupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  sender User                  @relation("DeliveryTicketMessageSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@map("delivery_support_messages")
+}
+
+model DeliverySafetyIncident {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  incidentNumber       String    @unique @map("incident_number") @db.VarChar(50)
+  reporterUserId       String    @map("reporter_user_id") @db.Uuid
+  reporterRole         String    @map("reporter_role") @db.VarChar(30)
+  incidentType         String    @map("incident_type") @db.VarChar(40)
+  severity             String    @default("HIGH") @map("severity") @db.VarChar(20)
+  status               String    @default("OPEN") @map("status") @db.VarChar(20)
+  deliveryTaskId       String?   @map("delivery_task_id") @db.Uuid
+  batchId              String?   @map("batch_id") @db.Uuid
+  districtId           String?   @map("district_id") @db.Uuid
+  latitude             Decimal?  @map("latitude") @db.Decimal(10, 7)
+  longitude            Decimal?  @map("longitude") @db.Decimal(10, 7)
+  description          String    @map("description") @db.Text
+  idempotencyKey       String    @unique @map("idempotency_key") @db.VarChar(120)
+  acknowledgedByUserId String?   @map("acknowledged_by_user_id") @db.Uuid
+  acknowledgedAt       DateTime? @map("acknowledged_at") @db.Timestamptz(6)
+  resolvedByUserId     String?   @map("resolved_by_user_id") @db.Uuid
+  resolvedAt           DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolutionNotes      String?   @map("resolution_notes") @db.Text
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  reporter       User              @relation("DeliveryIncidentReporter", fields: [reporterUserId], references: [id], onDelete: Restrict)
+  acknowledgedBy User?             @relation("DeliveryIncidentAck", fields: [acknowledgedByUserId], references: [id], onDelete: SetNull)
+  resolvedBy     User?             @relation("DeliveryIncidentResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+  deliveryTask   DeliveryTask?     @relation(fields: [deliveryTaskId], references: [id], onDelete: SetNull)
+  batch          DeliveryBatch?    @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  district       PlatformDistrict? @relation("DeliveryIncidentDistrict", fields: [districtId], references: [id], onDelete: SetNull)
+
+  @@index([districtId, status])
+  @@index([reporterUserId, status])
+  @@index([status, severity])
+  @@map("delivery_safety_incidents")
 }
 
 model DeliveryFeeRule {
