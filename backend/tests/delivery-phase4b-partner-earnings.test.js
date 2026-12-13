@@ -124,3 +124,42 @@ test('Phase 4B Audit Regression: unpaid Digital POD tasks, missing idempotencyKe
     (err) => err.statusCode === 403
   );
 });
+
+test('Phase 4B Cross-Phase Regression: unassigned task, duplicate earning, and transactional rollback on failure', async () => {
+  const unassignedMock = {
+    $transaction: async (fn) => fn(unassignedMock),
+    deliveryPartnerLedgerEntry: { findUnique: async () => null },
+    deliveryTask: {
+      findUnique: async () => ({
+        id: 't-unassigned',
+        taskNumber: 'T-UNASSIGNED',
+        taskStatus: 'DELIVERED',
+        isOtpVerified: true,
+        assignedRiderId: null,
+        vendorOrder: { id: 'vo-1', paymentStatus: 'PAID' },
+      }),
+    },
+  };
+  const repo = new PartnerEarningsRepository(unassignedMock);
+  await assert.rejects(
+    () => repo.recordTaskEarning({ deliveryTaskId: 't-unassigned' }),
+    (err) => err.statusCode === 409 && /assigned partner/.test(err.message)
+  );
+
+  // Duplicate earning idempotency: existing ledger entry returns duplicate=true without creating another row
+  let createCalled = false;
+  const dupMock = {
+    $transaction: async (fn) => fn(dupMock),
+    deliveryPartnerLedgerEntry: {
+      findUnique: async () => ({ id: 'le-existing', deliveryTaskId: 't-1', entryType: 'TASK_EARNING' }),
+      create: async () => {
+        createCalled = true;
+        return {};
+      },
+    },
+  };
+  const dupRepo = new PartnerEarningsRepository(dupMock);
+  const dupRes = await dupRepo.recordTaskEarning({ deliveryTaskId: 't-1' });
+  assert.strictEqual(dupRes.idempotentReplay, true);
+  assert.strictEqual(createCalled, false);
+});

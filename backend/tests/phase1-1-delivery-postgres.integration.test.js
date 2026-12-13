@@ -40,6 +40,7 @@ test(
     const ids = {
       customer: crypto.randomUUID(),
       rider: crypto.randomUUID(),
+      verifiedRider: crypto.randomUUID(),
       admin: crypto.randomUUID(),
       vendor: crypto.randomUUID(),
       branch: crypto.randomUUID(),
@@ -51,6 +52,8 @@ test(
       region: crypto.randomUUID(),
       district: crypto.randomUUID(),
       app: crypto.randomUUID(),
+      verifiedApp: crypto.randomUUID(),
+      verifiedMedia: crypto.randomUUID(),
     };
 
     try {
@@ -103,6 +106,7 @@ test(
         data: [
           { id: ids.customer, email: `cust_${suffix}@wynkie.test`, displayName: 'PG Customer', isActive: true },
           { id: ids.rider, email: `rider_${suffix}@wynkie.test`, displayName: 'PG Partner', isActive: true },
+          { id: ids.verifiedRider, email: `verified_rider_${suffix}@wynkie.test`, displayName: 'PG Verified Partner', isActive: true },
           { id: ids.admin, email: `admin_${suffix}@wynkie.test`, displayName: 'PG Core Admin', isActive: true },
         ],
       });
@@ -120,6 +124,7 @@ test(
       await prisma.userPlatformRole.createMany({
         data: [
           { userId: ids.rider, roleId: partnerRole.id, grantedByUserId: ids.admin },
+          { userId: ids.verifiedRider, roleId: partnerRole.id, grantedByUserId: ids.admin },
           { userId: ids.admin, roleId: adminRole.id, grantedByUserId: ids.admin },
         ],
       });
@@ -245,6 +250,81 @@ test(
       assert.strictEqual(approved.status, 'APPROVED');
       assert.strictEqual(approved.districtId, ids.district);
 
+      // Seed a genuinely KYC-approved & active partner fixture for the valid handover scenario
+      await prisma.employee.create({
+        data: {
+          userId: ids.verifiedRider,
+          employeeId: `96${suffix.slice(0, 3)}`,
+          idRange: 'DELIVERY_FLEET',
+          primaryRole: 'DELIVERY_PARTNER',
+          status: 'ACTIVE',
+          privateEmail: `verified_rider_${suffix}@wynkie.test`,
+          fullName: 'PG Verified Partner',
+        },
+      });
+      await prisma.deliveryPartnerApplication.create({
+        data: {
+          id: ids.verifiedApp,
+          userId: ids.verifiedRider,
+          applicationNumber: `DPA-V-PG-${suffix}`,
+          fullName: 'PG Verified Partner',
+          phoneNumber: '+919800000019',
+          city: 'Jalandhar',
+          districtId: ids.district,
+          vehicleType: 'SCOOTER',
+          vehicleCategory: 'SCOOTER',
+          bankAccountLast4: '4321',
+          ifscCode: 'ICIC0000123',
+          status: 'APPROVED',
+          bankVerificationStatus: 'VERIFIED',
+          backgroundCheckStatus: 'PASSED',
+          trainingCompletedAt: new Date(),
+          assessmentPassed: true,
+          agreementAcceptedAt: new Date(),
+          agreementVersion: '2026-12-v1',
+        },
+      });
+      const verifiedProfile = await prisma.deliveryPartnerProfile.create({
+        data: {
+          userId: ids.verifiedRider,
+          applicationId: ids.verifiedApp,
+          primaryDistrictId: ids.district,
+          vehicleCategory: 'SCOOTER',
+          identityKycVerified: true,
+          vehicleKycVerified: true,
+          bankKycVerified: true,
+          documentsVerified: true,
+          backgroundVerified: true,
+          trainingCompleted: true,
+          agreementSigned: true,
+          activationStatus: 'ACTIVE',
+          activatedByUserId: ids.admin,
+          activatedAt: new Date(),
+        },
+      });
+      await prisma.mediaAsset.create({
+        data: {
+          id: ids.verifiedMedia,
+          uploadedByUserId: ids.verifiedRider,
+          s3Bucket: 'wynkie-kyc-ci',
+          s3Key: `kyc/p11/${suffix}.jpg`,
+          originalFileName: 'id.jpg',
+          mimeType: 'image/jpeg',
+          fileSizeBytes: 102400n,
+          contentSha256: crypto.createHash('sha256').update(ids.verifiedMedia).digest('hex'),
+        },
+      });
+      await prisma.deliveryPartnerDocument.create({
+        data: {
+          applicationId: ids.verifiedApp,
+          partnerProfileId: verifiedProfile.id,
+          mediaAssetId: ids.verifiedMedia,
+          documentType: 'IDENTITY_PROOF',
+          reviewStatus: 'VERIFIED',
+          expiresAt: new Date(Date.now() + 365 * 86400000),
+        },
+      });
+
       const deliveryService = new DeliveryService({ prisma, redis: redisAdapter });
       const taskRepo = new DeliveryTaskRepository(prisma);
 
@@ -340,10 +420,28 @@ test(
       assert.strictEqual(fulfilled.length, 1);
       assert.strictEqual(rejected.length, 1);
 
-      const consumedTask = await prisma.deliveryTask.findUnique({ where: { id: taskId } });
+      const unassignedTask = await prisma.deliveryTask.findUnique({ where: { id: taskId } });
+      // Unassigned task MUST fail closed on _finalizeVerifiedDelivery and roll back atomically (Phase 4B invariant)
+      await assert.rejects(
+        () =>
+          deliveryService._finalizeVerifiedDelivery({
+            task: unassignedTask,
+            changedByUserId: ids.rider,
+            reason: 'Unassigned task finalization must fail closed',
+          }),
+        /assigned partner/
+      );
+      const taskAfterFailedFinalize = await prisma.deliveryTask.findUnique({ where: { id: taskId } });
+      const shipmentAfterFailedFinalize = await prisma.shipment.findUnique({ where: { id: dispatched.shipment.id } });
+      assert.notStrictEqual(taskAfterFailedFinalize.taskStatus, 'DELIVERED');
+      assert.notStrictEqual(shipmentAfterFailedFinalize.status, 'DELIVERED');
+
+      // Assign genuinely KYC-approved partner for the valid atomic handover scenario
+      await deliveryService.assignRiderToTask({ taskId, riderId: ids.verifiedRider });
+      const assignedTask = await prisma.deliveryTask.findUnique({ where: { id: taskId } });
       await deliveryService._finalizeVerifiedDelivery({
-        task: consumedTask,
-        changedByUserId: ids.rider,
+        task: assignedTask,
+        changedByUserId: ids.verifiedRider,
         reason: 'PG integration verified OTP finalization',
       });
 
@@ -459,20 +557,26 @@ test(
         await prisma.transactionalOutboxEvent.deleteMany({
           where: { aggregateId: { in: [ids.vendorOrder, ids.podVendorOrder, ...taskIds] } },
         });
+        await prisma.deliveryPartnerLedgerEntry.deleteMany({
+          where: { deliveryTaskId: { in: taskIds } },
+        });
         await prisma.deliveryTask.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
         await prisma.shipment.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
         await prisma.orderStatusHistory.deleteMany({ where: { vendorOrderId: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
         await prisma.doorstepPodQr.deleteMany({ where: { id: ids.podQr } });
         await prisma.vendorOrder.deleteMany({ where: { id: { in: [ids.vendorOrder, ids.podVendorOrder] } } });
         await prisma.customerOrder.deleteMany({ where: { id: { in: [ids.order, ids.podOrder] } } });
-        await prisma.deliveryPartnerApplication.deleteMany({ where: { id: ids.app } });
-        await prisma.employee.deleteMany({ where: { userId: ids.rider } });
-        await prisma.userPlatformRole.deleteMany({ where: { userId: ids.rider } });
+        await prisma.deliveryPartnerDocument.deleteMany({ where: { applicationId: ids.verifiedApp } });
+        await prisma.deliveryPartnerProfile.deleteMany({ where: { userId: ids.verifiedRider } });
+        await prisma.mediaAsset.deleteMany({ where: { id: ids.verifiedMedia } });
+        await prisma.deliveryPartnerApplication.deleteMany({ where: { id: { in: [ids.app, ids.verifiedApp] } } });
+        await prisma.employee.deleteMany({ where: { userId: { in: [ids.rider, ids.verifiedRider] } } });
+        await prisma.userPlatformRole.deleteMany({ where: { userId: { in: [ids.rider, ids.verifiedRider] } } });
         await prisma.platformDistrict.deleteMany({ where: { id: ids.district } });
         await prisma.platformRegion.deleteMany({ where: { id: ids.region } });
         await prisma.vendorBranch.deleteMany({ where: { id: ids.branch } });
         await prisma.vendor.deleteMany({ where: { id: ids.vendor } });
-        await prisma.user.deleteMany({ where: { id: { in: [ids.customer, ids.rider] } } });
+        await prisma.user.deleteMany({ where: { id: { in: [ids.customer, ids.rider, ids.verifiedRider] } } });
       } finally {
         await Promise.race([
           redisRaw.quit(),
