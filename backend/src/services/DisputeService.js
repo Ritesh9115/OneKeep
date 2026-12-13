@@ -33,11 +33,19 @@ class DisputeService {
     eventType = 'DISPUTE_CREATED',
     payload,
   }) {
+    const cleanProvider = String(gatewayProvider || '').toUpperCase();
+    if (!['CASHFREE', 'RAZORPAY', 'STRIPE'].includes(cleanProvider)) {
+      throw new AppError(`Unsupported dispute gatewayProvider: ${gatewayProvider}`, 400, ErrorCodes.BAD_REQUEST);
+    }
+    if (!eventId || String(eventId).trim().length === 0) {
+      throw new AppError('Missing dispute webhook eventId', 400, ErrorCodes.BAD_REQUEST);
+    }
+
     return this.prisma.$transaction(async (tx) => {
       // 1. Idempotent webhook deduplication
       const { isDuplicate, event } = await this.paymentRepo.recordWebhookEvent({
-        gatewayProvider,
-        eventId,
+        gatewayProvider: cleanProvider,
+        eventId: String(eventId).trim(),
         eventType,
         payloadJson: payload,
         tx,
@@ -50,12 +58,19 @@ class DisputeService {
         };
       }
 
-      // 2. Parse dispute payload
+      // 2. Parse dispute payload using provider-specific documented amount units (no threshold heuristics)
       const disputeData = payload.data || payload;
       const gatewayDisputeId = disputeData.dispute_id || disputeData.disputeId || eventId;
       const orderId = disputeData.order_id || disputeData.orderId || payload.order_id;
-      const amountPaise = disputeData.dispute_amount || disputeData.amount || 0;
-      const amountDecimal = new Prisma.Decimal(typeof amountPaise === 'number' && amountPaise > 500 ? (amountPaise / 100).toFixed(2) : amountPaise);
+      const rawAmount = disputeData.dispute_amount ?? disputeData.amount ?? 0;
+      const numericAmount = Number(rawAmount);
+      if (!Number.isFinite(numericAmount) || numericAmount < 0) {
+        throw new AppError('Invalid dispute amount in webhook payload', 422, ErrorCodes.VALIDATION_ERROR);
+      }
+      // Cashfree reports major currency units (INR decimal); Razorpay & Stripe report minor units (paise/cents)
+      const majorAmount = cleanProvider === 'CASHFREE' ? numericAmount : numericAmount / 100;
+      const amountDecimal = new Prisma.Decimal(majorAmount.toFixed(2));
+      const payloadCurrency = disputeData.currency ? String(disputeData.currency).toUpperCase() : null;
       const reason = disputeData.dispute_reason || disputeData.reason || 'Customer Chargeback / Payment Dispute';
 
       // 3. Find payment intent
@@ -89,6 +104,15 @@ class DisputeService {
         };
       }
 
+      const expectedCurrency = (paymentIntent.currency || 'INR').toUpperCase();
+      if (payloadCurrency && payloadCurrency !== expectedCurrency) {
+        throw new AppError(`Dispute currency ${payloadCurrency} does not match payment currency ${expectedCurrency}`, 422, ErrorCodes.VALIDATION_ERROR);
+      }
+      const effectiveAmount = amountDecimal.gt(0) ? amountDecimal : paymentIntent.amount;
+      if (effectiveAmount.gt(paymentIntent.amount)) {
+        throw new AppError('Dispute amount cannot exceed original payment intent amount', 422, ErrorCodes.VALIDATION_ERROR);
+      }
+
       // Determine vendor and vendor order
       const vendorOrderId = paymentIntent.vendorOrderId || paymentIntent.allocations[0]?.vendorOrderId || null;
       let vendorId = null;
@@ -110,7 +134,7 @@ class DisputeService {
           paymentIntentId: paymentIntent.id,
           vendorOrderId,
           vendorId,
-          amount: amountDecimal.gt(0) ? amountDecimal : paymentIntent.amount,
+          amount: effectiveAmount,
           currency: paymentIntent.currency || 'INR',
           reason,
           status: 'INITIATED',

@@ -5,6 +5,8 @@
 // =========================================================================
 
 const { Prisma } = require('@prisma/client');
+const AppError = require('../shared/errors/AppError');
+const { ErrorCodes } = require('../shared/errors/constants');
 
 class InventoryRepository {
   /**
@@ -137,8 +139,16 @@ class InventoryRepository {
    * @param {import('@prisma/client').Prisma.TransactionClient} [params.tx]
    * @returns {Promise<{success: boolean}>}
    */
-  async consumeReservation({ reservationId, referenceOrderId, orderId, performedByUserId = null, tx = null }) {
+  async consumeReservation({
+    reservationId,
+    referenceOrderId,
+    orderId,
+    performedByUserId = null,
+    allowInternalFulfillment = false,
+    tx = null,
+  }) {
     const targetOrderId = referenceOrderId || orderId || null;
+    const isInternalTxFlow = Boolean(tx || allowInternalFulfillment);
     const execute = async (client) => {
       // 1. Fetch reservation details
       const reservation = await client.stockReservation.findUnique({
@@ -146,7 +156,61 @@ class InventoryRepository {
       });
 
       if (!reservation) {
-        throw new Error('Reservation not found');
+        throw new AppError('Reservation not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      // Enforce strict ownership + expiry + checkout-session/order + authoritative PAID verification for non-internal callers
+      if (!isInternalTxFlow) {
+        if (
+          reservation.expiresAt &&
+          new Date(reservation.expiresAt).getTime() <= Date.now() &&
+          reservation.reservationStatus !== 'ORDER_COMMITTED'
+        ) {
+          throw new AppError('Reservation has expired and cannot be consumed', 409, ErrorCodes.CONFLICT);
+        }
+        if (!performedByUserId) {
+          throw new AppError('Authentication required to consume reservation', 401, ErrorCodes.AUTH_REQUIRED);
+        }
+        if (!reservation.userId || reservation.userId !== performedByUserId) {
+          throw new AppError('Forbidden: reservation belongs to another user', 403, ErrorCodes.FORBIDDEN);
+        }
+        if (!targetOrderId) {
+          throw new AppError('Authoritative order reference is required to consume reservation', 400, ErrorCodes.BAD_REQUEST);
+        }
+        let order = null;
+        if (client.customerOrder?.findUnique) {
+          order = await client.customerOrder.findUnique({
+            where: { id: targetOrderId },
+            select: { id: true, userId: true, paymentStatus: true, checkoutSessionId: true },
+          });
+        }
+        if (!order && client.vendorOrder?.findUnique) {
+          const vo = await client.vendorOrder.findUnique({
+            where: { id: targetOrderId },
+            select: {
+              id: true,
+              paymentStatus: true,
+              customerOrder: { select: { id: true, userId: true, paymentStatus: true, checkoutSessionId: true } },
+            },
+          });
+          if (vo) {
+            order = {
+              id: vo.id,
+              userId: vo.customerOrder?.userId || null,
+              paymentStatus: vo.paymentStatus || vo.customerOrder?.paymentStatus,
+              checkoutSessionId: vo.customerOrder?.checkoutSessionId || null,
+            };
+          }
+        }
+        if (!order || order.userId !== performedByUserId) {
+          throw new AppError('Forbidden: order does not belong to authenticated reservation owner', 403, ErrorCodes.FORBIDDEN);
+        }
+        if (reservation.checkoutSessionId && order.checkoutSessionId && order.checkoutSessionId !== reservation.checkoutSessionId) {
+          throw new AppError('Forbidden: order is not linked to reservation checkout session', 403, ErrorCodes.FORBIDDEN);
+        }
+        if (String(order.paymentStatus || '').toUpperCase() !== 'PAID') {
+          throw new AppError('Conflict: unpaid order cannot consume stock reservation', 409, ErrorCodes.CONFLICT);
+        }
       }
 
       // 2. Atomic conditional state transition: PENDING, ACTIVE, or ORDER_COMMITTED -> CONSUMED
@@ -224,14 +288,30 @@ class InventoryRepository {
    * @param {import('@prisma/client').Prisma.TransactionClient} [params.tx]
    * @returns {Promise<{success: boolean}>}
    */
-  async cancelReservation({ reservationId, userId = null, reason = 'Checkout cancelled', tx = null }) {
+  async cancelReservation({
+    reservationId,
+    userId = null,
+    reason = 'Checkout cancelled',
+    allowSystemCancel = false,
+    tx = null,
+  }) {
+    const isInternalTxFlow = Boolean(tx || allowSystemCancel);
     const execute = async (client) => {
       const reservation = await client.stockReservation.findUnique({
         where: { id: reservationId },
       });
 
       if (!reservation) {
-        throw new Error('Reservation not found');
+        throw new AppError('Reservation not found', 404, ErrorCodes.NOT_FOUND);
+      }
+
+      if (!isInternalTxFlow) {
+        if (!userId) {
+          throw new AppError('Authentication required to cancel reservation', 401, ErrorCodes.AUTH_REQUIRED);
+        }
+        if (!reservation.userId || reservation.userId !== userId) {
+          throw new AppError('Forbidden: cannot cancel another user reservation', 403, ErrorCodes.FORBIDDEN);
+        }
       }
 
       // 1. Atomic conditional state transition: PENDING, ACTIVE, or ORDER_COMMITTED -> RELEASED_CANCELLED
