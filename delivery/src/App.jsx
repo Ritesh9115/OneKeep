@@ -18,6 +18,7 @@ import { DeliveryHistory } from './features/history/DeliveryHistory';
 import { RiderProfile } from './features/profile/RiderProfile';
 import { NotificationsDrawer } from './features/notifications/NotificationsDrawer';
 import { PartnerOnboardingPortal } from './features/onboarding/PartnerOnboardingPortal';
+import { PartnerBatchPanel } from './features/routes/PartnerBatchPanel';
 import {
   DEMO_RIDERS,
   INITIAL_DELIVERY_TASKS,
@@ -42,6 +43,7 @@ export function App() {
   });
 
   const [tasks, setTasks] = useState(() => (demoMode ? INITIAL_DELIVERY_TASKS : []));
+  const [activeBatch, setActiveBatch] = useState(null);
   const [onboardingState, setOnboardingState] = useState(null);
   const [activeTab, setActiveTab] = useState('tasks'); // 'tasks' | 'map' | 'history' | 'profile'
   const [selectedTaskForMap, setSelectedTaskForMap] = useState(null);
@@ -119,8 +121,14 @@ export function App() {
 
       setAuthStatus('authenticated');
       try {
-        const liveTasks = await deliveryApi.getTasks();
+        const [liveTasks, batch] = await Promise.all([
+          deliveryApi.getTasks(),
+          typeof deliveryApi.getActiveBatch === 'function'
+            ? deliveryApi.getActiveBatch().catch(() => null)
+            : Promise.resolve(null),
+        ]);
         setTasks(Array.isArray(liveTasks) ? liveTasks : []);
+        setActiveBatch(batch);
       } catch (taskErr) {
         if (taskErr?.status === 401 || taskErr?.status === 403) {
           setTasks([]);
@@ -145,6 +153,31 @@ export function App() {
   useEffect(() => {
     runAuthBootstrap();
   }, []);
+
+  // Periodic presence + GPS heartbeat while partner is authenticated and online (keeps 180s presence & 120s GPS fresh)
+  useEffect(() => {
+    if (demoMode || authStatus !== 'authenticated' || !isOnline) return undefined;
+    const sendHeartbeat = () => {
+      if (typeof navigator !== 'undefined' && navigator.geolocation && typeof navigator.geolocation.getCurrentPosition === 'function') {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            deliveryApi.updateAvailability(true, {
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+            }).catch(() => {});
+          },
+          () => {
+            deliveryApi.updateAvailability(true).catch(() => {});
+          },
+          { maximumAge: 30000, timeout: 5000 }
+        );
+      } else {
+        deliveryApi.updateAvailability(true).catch(() => {});
+      }
+    };
+    const timer = setInterval(sendHeartbeat, 60000);
+    return () => clearInterval(timer);
+  }, [demoMode, authStatus, isOnline]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
@@ -331,14 +364,17 @@ export function App() {
               </div>
             )}
             {activeTab === 'tasks' && (
-              <DeliveryDashboard
-                rider={rider}
-                tasks={tasks}
-                onUpdateTaskStatus={handleUpdateTaskStatus}
-                onVerifyOtp={handleVerifyOtp}
-                onVerifyPodPayment={handleVerifyPodPayment}
-                onSelectForMap={handleSelectForMap}
-              />
+              <>
+                <PartnerBatchPanel batch={activeBatch} />
+                <DeliveryDashboard
+                  rider={rider}
+                  tasks={tasks}
+                  onUpdateTaskStatus={handleUpdateTaskStatus}
+                  onVerifyOtp={handleVerifyOtp}
+                  onVerifyPodPayment={handleVerifyPodPayment}
+                  onSelectForMap={handleSelectForMap}
+                />
+              </>
             )}
             {activeTab === 'map' && (
               <RouteMapPanel

@@ -111,6 +111,8 @@ const USER_RELATION_MATRIX = {
     'deliveryPartnerProfile.userId',
     'deliveryPartnerProfile.activatedByUserId',
     'deliveryPartnerDocument.reviewedByUserId',
+    'deliveryBatch.assignedPartnerId',
+    'deliveryBatch.createdByUserId',
     'moderationAction.moderatorUserId',
     'couponCampaign.createdByUserId',
     'couponCampaign.approvedByUserId',

@@ -141,4 +141,25 @@ export const adminIntelligenceService = {
     const res = await apiRequest('/admin/intelligence/control/catalog-promotions', { signal });
     return res?.data || { coupons: [], campaigns: [], categories: [], brands: [] };
   },
+
+  // Phase 3 Smart Dispatch & Route Optimization
+  async previewSmartBatches(payload = {}, { signal } = {}) {
+    const res = await apiRequest('/delivery/dispatch/batches/preview', { method: 'POST', body: payload, signal });
+    return res?.data || res;
+  },
+  async confirmSmartBatch(payload) {
+    const res = await apiRequest('/delivery/dispatch/batches/confirm', { method: 'POST', body: payload });
+    return res?.data || res;
+  },
+  async getSmartBatch(batchId, { signal } = {}) {
+    const res = await apiRequest(`/delivery/dispatch/batches/${batchId}`, { signal });
+    return res?.data || res;
+  },
+  async cancelSmartBatch(batchId, { reason }) {
+    const res = await apiRequest(`/delivery/dispatch/batches/${batchId}/cancel`, {
+      method: 'POST',
+      body: { reason },
+    });
+    return res?.data || res;
+  },
 };

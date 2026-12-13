@@ -9,6 +9,7 @@ const { getPrismaClient } = require('../infrastructure/prisma/client');
 const { getLogisticsAdapter } = require('../infrastructure/logistics');
 const ShipmentRepository = require('../repositories/ShipmentRepository');
 const DeliveryTaskRepository = require('../repositories/DeliveryTaskRepository');
+const DeliveryBatchRepository = require('../repositories/DeliveryBatchRepository');
 const DeliveryFeeRuleRepository = require('../repositories/DeliveryFeeRuleRepository');
 const SpatialRepository = require('../repositories/SpatialRepository');
 const OrderRepository = require('../repositories/OrderRepository');
@@ -20,6 +21,7 @@ const {
   ELIGIBLE_DELIVERY_ROLES,
   assertStrictPartnerKycEligibility,
 } = require('../modules/delivery/partnerEligibility');
+const { getSmartDispatchConfig } = require('../modules/delivery/smartDispatchConfig');
 const INSECURE_FALLBACK_OTP_SECRET = 'wynkie_delivery_otp_handover_secret_key';
 
 class DeliveryService {
@@ -38,6 +40,7 @@ class DeliveryService {
     this.prisma = params.prisma || getPrismaClient();
     this.shipmentRepo = params.shipmentRepo || new ShipmentRepository(this.prisma);
     this.deliveryTaskRepo = params.deliveryTaskRepo || new DeliveryTaskRepository(this.prisma);
+    this.deliveryBatchRepo = params.deliveryBatchRepo || new DeliveryBatchRepository(this.prisma);
     this.deliveryFeeRuleRepo = params.deliveryFeeRuleRepo || new DeliveryFeeRuleRepository(this.prisma);
     this.spatialRepo = params.spatialRepo || new SpatialRepository(this.prisma);
     this.orderRepo = params.orderRepo || new OrderRepository(this.prisma);
@@ -215,6 +218,10 @@ class DeliveryService {
         } catch (_) {
           // Order may already be DELIVERED idempotently
         }
+      }
+
+      if (this.deliveryBatchRepo) {
+        await this.deliveryBatchRepo.syncBatchCompletionForTask({ taskId: task.id, tx });
       }
     });
   }
@@ -720,21 +727,53 @@ class DeliveryService {
   }
 
   /**
-   * 4d. Update rider online/offline availability and location.
+   * 4d. Update rider online/offline availability, short-lived presence heartbeat (180s),
+   * and ephemeral GPS location (120s). Clears presence/location when offline.
    */
   async updateRiderAvailability({ riderId, isOnline, latitude = null, longitude = null, user = null }) {
     await this._assertPartnerEligible({ riderId, user });
+    const cfg = getSmartDispatchConfig();
+    const nowIso = new Date().toISOString();
+    const online = Boolean(isOnline);
+    const hasCoords = latitude !== null && latitude !== undefined && longitude !== null && longitude !== undefined;
     const key = `rider:availability:${riderId}`;
+    const presenceKey = `rider:presence:${riderId}`;
+    const locationKey = `rider:location:${riderId}`;
+
     const payload = {
       riderId,
-      isOnline: Boolean(isOnline),
-      latitude,
-      longitude,
-      updatedAt: new Date().toISOString(),
+      isOnline: online,
+      latitude: online && hasCoords ? Number(latitude) : null,
+      longitude: online && hasCoords ? Number(longitude) : null,
+      presenceTtlSeconds: cfg.presenceTtlSeconds,
+      gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
+      updatedAt: nowIso,
     };
+
     try {
       if (this.redis?.isReady()) {
-        await this.redis.set(key, JSON.stringify(payload), 86400);
+        if (online) {
+          await this.redis.set(key, JSON.stringify(payload), cfg.presenceTtlSeconds);
+          await this.redis.set(
+            presenceKey,
+            JSON.stringify({ riderId, isOnline: true, heartbeatAt: nowIso }),
+            cfg.presenceTtlSeconds
+          );
+          if (hasCoords) {
+            await this.redis.set(
+              locationKey,
+              JSON.stringify({ riderId, latitude: Number(latitude), longitude: Number(longitude), capturedAt: nowIso }),
+              cfg.gpsFreshnessSeconds
+            );
+          }
+        } else {
+          const client = typeof this.redis.getClient === 'function' ? this.redis.getClient() : null;
+          if (typeof this.redis.del === 'function') {
+            await this.redis.del(key, presenceKey, locationKey);
+          } else if (client && typeof client.del === 'function') {
+            await client.del(key, presenceKey, locationKey);
+          }
+        }
       }
     } catch (_) {}
     return payload;

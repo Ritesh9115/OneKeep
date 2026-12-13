@@ -8,6 +8,7 @@ const { authenticate } = require('../../middleware/auth/authenticate');
 const {
   requireActiveUser,
   requireRole,
+  requireMfa,
   matchesVendorRole,
   resolveVendorContext,
 } = require('../../middleware/auth/authorize');
@@ -28,7 +29,14 @@ function requireDispatcherOrVendorManager(req, res, next) {
       });
     }
     const platformRoles = Array.isArray(req.auth.roles) ? req.auth.roles : [];
-    if (req.auth.isCoreAdmin || req.auth.isDistrictAdmin || platformRoles.includes('CORE_ADMIN') || platformRoles.includes('DISTRICT_ADMIN')) {
+    if (
+      req.auth.isCoreAdmin ||
+      req.auth.isRegionalAdmin ||
+      req.auth.isDistrictAdmin ||
+      platformRoles.includes('CORE_ADMIN') ||
+      platformRoles.includes('REGIONAL_ADMIN') ||
+      platformRoles.includes('DISTRICT_ADMIN')
+    ) {
       return next();
     }
     const scope = resolveVendorContext(req, { allowImplicitSingleVendor: true });
@@ -97,6 +105,28 @@ router.post('/tasks/:id/complete', authenticate, requireActiveUser, requireRole(
 // 1b. Rider Availability & Location (strictly authenticated delivery partner self-service)
 router.post('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.updateRiderAvailability);
 router.get('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getRiderAvailability);
+
+// 1c. Phase 3 Smart Dispatch & Batching
+function requireMfaIfPlatformDispatcher(req, res, next) {
+  const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+  if (
+    req.auth?.isCoreAdmin ||
+    req.auth?.isRegionalAdmin ||
+    req.auth?.isDistrictAdmin ||
+    roles.includes('CORE_ADMIN') ||
+    roles.includes('REGIONAL_ADMIN') ||
+    roles.includes('DISTRICT_ADMIN')
+  ) {
+    return requireMfa(req, res, next);
+  }
+  return next();
+}
+
+router.post('/dispatch/batches/preview', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.previewSmartBatches);
+router.post('/dispatch/batches/confirm', authenticate, requireActiveUser, requireDispatcherOrVendorManager, requireMfaIfPlatformDispatcher, sensitiveActionRateLimiter, controller.confirmSmartBatch);
+router.get('/dispatch/batches/:id', authenticate, requireActiveUser, requireDeliveryActor, controller.getSmartBatch);
+router.post('/dispatch/batches/:id/cancel', authenticate, requireActiveUser, requireDispatcherOrVendorManager, requireMfaIfPlatformDispatcher, sensitiveActionRateLimiter, controller.cancelSmartBatch);
+router.get('/partner/batches/active', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getPartnerActiveBatch);
 
 // 2. Public Tracking (Privacy-Safe DTO, Rate-Limited)
 router.get('/tracking/:trackingNumber', generalRateLimiter, controller.getPublicTracking);

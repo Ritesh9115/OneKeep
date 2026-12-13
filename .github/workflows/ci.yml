@@ -241,31 +241,37 @@ jobs:
       - name: Run Phase 6A, Phase 6C & Delivery Phase 1.1/2 PostgreSQL Integration Tests + Search Evaluation
         run: |
           set -o pipefail
-          echo "=== [1/5] Phase 6A Disposable PostgreSQL & Redis Integration ==="
+          echo "=== [1/6] Phase 6A Disposable PostgreSQL & Redis Integration ==="
           timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration-6a.log
           if grep -q "# SKIP" /tmp/pg-integration-6a.log; then
             echo "FATAL: Phase 6A PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          echo "=== [2/5] Phase 6C Disposable PostgreSQL Hybrid Search & RLS Integration ==="
+          echo "=== [2/6] Phase 6C Disposable PostgreSQL Hybrid Search & RLS Integration ==="
           timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration-6c.log
           if grep -q "# SKIP" /tmp/pg-integration-6c.log; then
             echo "FATAL: Phase 6C PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          echo "=== [3/5] Delivery Phase 1.1 Disposable PostgreSQL & Redis Integration ==="
+          echo "=== [3/6] Delivery Phase 1.1 Disposable PostgreSQL & Redis Integration ==="
           timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase1-1-delivery-postgres.integration.test.js | tee /tmp/pg-integration-p11.log
           if grep -q "# SKIP" /tmp/pg-integration-p11.log; then
             echo "FATAL: Delivery Phase 1.1 PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          echo "=== [4/5] Delivery Phase 2 Disposable PostgreSQL Integration ==="
+          echo "=== [4/6] Delivery Phase 2 Disposable PostgreSQL Integration ==="
           timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase2-delivery-partner-postgres.integration.test.js | tee /tmp/pg-integration-p2.log
           if grep -q "# SKIP" /tmp/pg-integration-p2.log; then
             echo "FATAL: Delivery Phase 2 PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          echo "=== [5/5] Hybrid Search Evaluation Benchmark ==="
+          echo "=== [5/6] Delivery Phase 3 Smart Dispatch Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase3-delivery-smart-dispatch-postgres.integration.test.js | tee /tmp/pg-integration-p3.log
+          if grep -q "# SKIP" /tmp/pg-integration-p3.log; then
+            echo "FATAL: Delivery Phase 3 PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [6/6] Hybrid Search Evaluation Benchmark ==="
           timeout 120s npm --prefix backend run test:search-eval
 
   apps-verify:

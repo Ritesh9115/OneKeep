@@ -87,6 +87,51 @@ const deliveryQuoteSchema = z.object({
   orderAmount: z.number().nonnegative().optional().default(0.0),
 });
 
+const previewBatchesSchema = z.object({
+  branchId: uuidSchema.optional().nullable(),
+  districtId: uuidSchema.optional().nullable(),
+}).strict();
+
+const batchStopPlanSchema = z.object({
+  taskId: uuidSchema,
+  taskNumber: z.string().max(50).optional(),
+  stopSequence: z.number().int().min(1).max(5),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  h3Cell: z.string().max(20).optional().nullable(),
+  legDistanceMeters: z.number().int().nonnegative(),
+  legDurationSeconds: z.number().int().nonnegative(),
+  dropSummary: z.record(z.any()).optional().nullable(),
+}).strict();
+
+const confirmBatchSchema = z.object({
+  idempotencyKey: z.string().trim().min(8).max(120),
+  partnerId: uuidSchema,
+  plan: z.object({
+    branchId: uuidSchema,
+    districtId: uuidSchema.optional().nullable(),
+    deliveryType: z.enum(['STANDARD', 'EXPRESS']).default('STANDARD'),
+    routingProvider: z.string().min(2).max(50),
+    routingProfile: z.string().min(2).max(50).optional(),
+    routingVersion: z.string().max(40).optional(),
+    h3Resolution: z.number().int().min(5).max(11).optional(),
+    totalDistanceMeters: z.number().int().nonnegative(),
+    totalDurationSeconds: z.number().int().nonnegative(),
+    individualDistanceMeters: z.number().int().nonnegative().optional().nullable(),
+    individualDurationSeconds: z.number().int().nonnegative().optional().nullable(),
+    savingsDistanceMeters: z.number().int().nonnegative().optional().nullable(),
+    savingsDurationSeconds: z.number().int().nonnegative().optional().nullable(),
+    routeGeometry: z.record(z.any()).optional().nullable(),
+    solver: z.string().max(50).optional(),
+    planHash: z.string().length(64).optional(),
+    stops: z.array(batchStopPlanSchema).min(1).max(5),
+  }).strict(),
+}).strict();
+
+const cancelBatchSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+
 module.exports = {
   uuidSchema,
   createShipmentSchema,
@@ -99,5 +144,8 @@ module.exports = {
   completeTaskSchema,
   createFeeRuleSchema,
   deliveryQuoteSchema,
+  previewBatchesSchema,
+  confirmBatchSchema,
+  cancelBatchSchema,
 };
 

@@ -503,6 +503,12 @@ export const deliveryApi = {
     return json?.data;
   },
 
+  async getActiveBatch() {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    const json = await deliveryFetch('/api/v1/delivery/partner/batches/active');
+    return json?.data?.batch || null;
+  },
+
   async loginWithPassword({ email, password }) {
     const res = await fetch('/api/v1/auth/login', {
       method: 'POST',

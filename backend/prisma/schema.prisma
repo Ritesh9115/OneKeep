@@ -109,6 +109,8 @@ model User {
   deliveryPartnerProfile       DeliveryPartnerProfile?      @relation("DeliveryPartnerProfileUser")
   deliveryProfilesActivated    DeliveryPartnerProfile[]     @relation("DeliveryPartnerActivatedBy")
   deliveryDocumentsReviewed    DeliveryPartnerDocument[]    @relation("DeliveryDocumentReviewer")
+  deliveryBatchesAssigned      DeliveryBatch[]              @relation("PartnerDeliveryBatches")
+  deliveryBatchesCreated       DeliveryBatch[]              @relation("CreatedDeliveryBatches")
   advertisingInquiries         AdvertisingInquiry[]         @relation("AdvertisingInquirySubmitter")
   advertisingInquiriesReviewed AdvertisingInquiry[]         @relation("AdvertisingInquiryReviewer")
   employee                     Employee?                    @relation("UserEmployee")
@@ -445,6 +447,7 @@ model PlatformDistrict {
   platformConfigs         PlatformConfigPolicy[]
   deliveryApplications    DeliveryPartnerApplication[] @relation("DeliveryAppDistrict")
   deliveryPartnerProfiles DeliveryPartnerProfile[]     @relation("DeliveryProfileDistrict")
+  deliveryBatches         DeliveryBatch[]              @relation("DeliveryBatchDistrict")
 
   @@index([state])
   @@index([regionId])
@@ -616,6 +619,7 @@ model VendorBranch {
   // Part 2 Relations
   vendorOrders     VendorOrder[]
   deliveryTasks    DeliveryTask[]
+  deliveryBatches  DeliveryBatch[]   @relation("DeliveryBatchBranch")
   checkoutItems    CheckoutItem[]
   cartItems        CartItem[]
   deliveryFeeRules DeliveryFeeRule[]
@@ -2055,11 +2059,12 @@ model DeliveryTask {
   updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // Relations
-  shipment       Shipment                @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
-  branch         VendorBranch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  vendorOrder    VendorOrder?            @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
-  assignedRider  User?                   @relation("RiderDeliveryTasks", fields: [assignedRiderId], references: [id], onDelete: SetNull)
-  trackingEvents DeliveryTrackingEvent[]
+  shipment         Shipment                @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+  branch           VendorBranch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  vendorOrder      VendorOrder?            @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict)
+  assignedRider    User?                   @relation("RiderDeliveryTasks", fields: [assignedRiderId], references: [id], onDelete: SetNull)
+  trackingEvents   DeliveryTrackingEvent[]
+  batchMemberships DeliveryBatchTask[]
 
   @@index([shipmentId])
   @@index([branchId])
@@ -2091,6 +2096,78 @@ model DeliveryTrackingEvent {
   @@index([deliveryTaskId, eventTimestamp])
   @@index([deliveryTaskId, status])
   @@map("delivery_tracking_events")
+}
+
+model DeliveryBatch {
+  id                        String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  batchNumber               String    @unique @map("batch_number") @db.VarChar(50)
+  branchId                  String    @map("branch_id") @db.Uuid
+  districtId                String?   @map("district_id") @db.Uuid
+  assignedPartnerId         String?   @map("assigned_partner_id") @db.Uuid
+  createdByUserId           String?   @map("created_by_user_id") @db.Uuid
+  status                    String    @default("ASSIGNED") @map("status") @db.VarChar(30)
+  deliveryType              String    @default("STANDARD") @map("delivery_type") @db.VarChar(20)
+  providerName              String    @default("WYNKIE_FLEET") @map("provider_name") @db.VarChar(50)
+  routingProvider           String    @map("routing_provider") @db.VarChar(50)
+  routingProfile            String    @default("driving") @map("routing_profile") @db.VarChar(50)
+  routingVersion            String    @default("v1") @map("routing_version") @db.VarChar(40)
+  h3Resolution              Int       @default(8) @map("h3_resolution")
+  totalDistanceMeters       Int       @map("total_distance_meters")
+  totalDurationSeconds      Int       @map("total_duration_seconds")
+  individualDistanceMeters  Int?      @map("individual_distance_meters")
+  individualDurationSeconds Int?      @map("individual_duration_seconds")
+  savingsDistanceMeters     Int?      @map("savings_distance_meters")
+  savingsDurationSeconds    Int?      @map("savings_duration_seconds")
+  routeGeometry             Json?     @map("route_geometry") @db.JsonB
+  planSnapshot              Json      @map("plan_snapshot") @db.JsonB
+  idempotencyKey            String    @unique @map("idempotency_key") @db.VarChar(120)
+  cancellationReason        String?   @map("cancellation_reason") @db.Text
+  assignedAt                DateTime? @map("assigned_at") @db.Timestamptz(6)
+  acceptedAt                DateTime? @map("accepted_at") @db.Timestamptz(6)
+  startedAt                 DateTime? @map("started_at") @db.Timestamptz(6)
+  completedAt               DateTime? @map("completed_at") @db.Timestamptz(6)
+  cancelledAt               DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  createdAt                 DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  // Relations
+  branch          VendorBranch        @relation("DeliveryBatchBranch", fields: [branchId], references: [id], onDelete: Restrict)
+  district        PlatformDistrict?   @relation("DeliveryBatchDistrict", fields: [districtId], references: [id], onDelete: SetNull)
+  assignedPartner User?               @relation("PartnerDeliveryBatches", fields: [assignedPartnerId], references: [id], onDelete: SetNull)
+  createdBy       User?               @relation("CreatedDeliveryBatches", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  batchTasks      DeliveryBatchTask[]
+
+  @@index([branchId, status])
+  @@index([districtId, status])
+  @@index([assignedPartnerId, status])
+  @@index([status])
+  @@map("delivery_batches")
+}
+
+model DeliveryBatchTask {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  batchId            String    @map("batch_id") @db.Uuid
+  deliveryTaskId     String    @map("delivery_task_id") @db.Uuid
+  stopSequence       Int       @map("stop_sequence")
+  legDistanceMeters  Int       @map("leg_distance_meters")
+  legDurationSeconds Int       @map("leg_duration_seconds")
+  estimatedArrivalAt DateTime? @map("estimated_arrival_at") @db.Timestamptz(6)
+  membershipStatus   String    @default("ACTIVE") @map("membership_status") @db.VarChar(20)
+  isActive           Boolean   @default(true) @map("is_active")
+  h3Cell             String?   @map("h3_cell") @db.VarChar(20)
+  addedAt            DateTime  @default(now()) @map("added_at") @db.Timestamptz(6)
+  removedAt          DateTime? @map("removed_at") @db.Timestamptz(6)
+  completedAt        DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  // Relations
+  batch        DeliveryBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  deliveryTask DeliveryTask  @relation(fields: [deliveryTaskId], references: [id], onDelete: Restrict)
+
+  @@unique([batchId, deliveryTaskId])
+  @@unique([batchId, stopSequence])
+  @@index([deliveryTaskId, isActive])
+  @@index([batchId, isActive])
+  @@map("delivery_batch_tasks")
 }
 
 model DeliveryFeeRule {

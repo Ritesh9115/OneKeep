@@ -5,6 +5,7 @@
 // =========================================================================
 
 const DeliveryService = require('../../services/DeliveryService');
+const SmartDispatchService = require('../../services/SmartDispatchService');
 const {
   uuidSchema,
   dispatchDeliveryTaskSchema,
@@ -16,14 +17,18 @@ const {
   completeTaskSchema,
   createFeeRuleSchema,
   deliveryQuoteSchema,
+  previewBatchesSchema,
+  confirmBatchSchema,
+  cancelBatchSchema,
 } = require('./delivery.validation');
 const { formatSuccessResponse } = require('../../shared/utils/responseFormatter');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 
 class DeliveryController {
-  constructor(deliveryService = null) {
+  constructor(deliveryService = null, smartDispatchService = null) {
     this.deliveryService = deliveryService || new DeliveryService();
+    this.smartDispatchService = smartDispatchService || new SmartDispatchService();
 
     this.dispatchTask = this.dispatchTask.bind(this);
     this.listTasks = this.listTasks.bind(this);
@@ -41,6 +46,11 @@ class DeliveryController {
     this.listFeeRules = this.listFeeRules.bind(this);
     this.createFeeRule = this.createFeeRule.bind(this);
     this.getDeliveryQuote = this.getDeliveryQuote.bind(this);
+    this.previewSmartBatches = this.previewSmartBatches.bind(this);
+    this.confirmSmartBatch = this.confirmSmartBatch.bind(this);
+    this.getSmartBatch = this.getSmartBatch.bind(this);
+    this.cancelSmartBatch = this.cancelSmartBatch.bind(this);
+    this.getPartnerActiveBatch = this.getPartnerActiveBatch.bind(this);
   }
 
   _isPlatformDispatcher(req) {
@@ -562,6 +572,114 @@ class DeliveryController {
       const result = await this.deliveryService.calculateDeliveryQuote(parsed.data);
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  _buildDispatchActorContext(req) {
+    const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+    const activeRole = req.auth?.isCoreAdmin || roles.includes('CORE_ADMIN')
+      ? 'CORE_ADMIN'
+      : req.auth?.isRegionalAdmin || roles.includes('REGIONAL_ADMIN')
+        ? 'REGIONAL_ADMIN'
+        : req.auth?.isDistrictAdmin || roles.includes('DISTRICT_ADMIN')
+          ? 'DISTRICT_ADMIN'
+          : (req.auth?.activeRole || req.user?.role || '');
+    return {
+      userId: req.auth?.userId || req.user?.id || null,
+      activeRole,
+      roles,
+      isCoreAdmin: Boolean(req.auth?.isCoreAdmin || roles.includes('CORE_ADMIN')),
+      isRegionalAdmin: Boolean(req.auth?.isRegionalAdmin || roles.includes('REGIONAL_ADMIN')),
+      isDistrictAdmin: Boolean(req.auth?.isDistrictAdmin || roles.includes('DISTRICT_ADMIN')),
+      districtId: req.auth?.districtId || req.employeeWorkspace?.districtId || null,
+      regionId: req.auth?.regionId || req.employeeWorkspace?.regionId || null,
+      vendorId: req.vendorScopeId || req.vendorScope?.vendorId || null,
+    };
+  }
+
+  async previewSmartBatches(req, res, next) {
+    try {
+      const parsed = previewBatchesSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const actorContext = this._buildDispatchActorContext(req);
+      const result = await this.smartDispatchService.previewSmartBatches({
+        actorContext,
+        branchId: parsed.data.branchId || null,
+        districtId: parsed.data.districtId || null,
+      });
+      return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async confirmSmartBatch(req, res, next) {
+    try {
+      const parsed = confirmBatchSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const actorContext = this._buildDispatchActorContext(req);
+      const result = await this.smartDispatchService.confirmBatch({
+        actorContext,
+        idempotencyKey: parsed.data.idempotencyKey,
+        partnerId: parsed.data.partnerId,
+        plan: parsed.data.plan,
+      });
+      return res.status(result.idempotentReplay ? 200 : 201).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getSmartBatch(req, res, next) {
+    try {
+      const idParsed = uuidSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        throw new AppError('Invalid delivery batch ID', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const actorContext = this._buildDispatchActorContext(req);
+      const batch = await this.smartDispatchService.getBatchById({
+        actorContext,
+        batchId: req.params.id,
+      });
+      return res.status(200).json(formatSuccessResponse(batch, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async cancelSmartBatch(req, res, next) {
+    try {
+      const idParsed = uuidSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        throw new AppError('Invalid delivery batch ID', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const parsed = cancelBatchSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+      const actorContext = this._buildDispatchActorContext(req);
+      const cancelled = await this.smartDispatchService.cancelBatch({
+        actorContext,
+        batchId: req.params.id,
+        reason: parsed.data.reason,
+      });
+      return res.status(200).json(formatSuccessResponse(cancelled, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getPartnerActiveBatch(req, res, next) {
+    try {
+      const partnerId = req.auth?.userId || req.user?.id || null;
+      const batch = await this.smartDispatchService.getActiveBatchForPartner({ partnerId });
+      return res.status(200).json(formatSuccessResponse({ batch }, req.id));
     } catch (err) {
       next(err);
     }
