@@ -10,7 +10,10 @@ const {
   dispatchDeliveryTaskSchema,
   updateTaskStatusSchema,
   verifyOtpSchema,
+  updateAvailabilitySchema,
+  podVerifySchema,
   assignRiderSchema,
+  completeTaskSchema,
   createFeeRuleSchema,
   deliveryQuoteSchema,
 } = require('./delivery.validation');
@@ -29,6 +32,8 @@ class DeliveryController {
     this.updateTaskStatus = this.updateTaskStatus.bind(this);
     this.verifyOtp = this.verifyOtp.bind(this);
     this.generatePodQr = this.generatePodQr.bind(this);
+    this.verifyTaskPodPayment = this.verifyTaskPodPayment.bind(this);
+    this.completeTaskDelivery = this.completeTaskDelivery.bind(this);
     this.updateRiderAvailability = this.updateRiderAvailability.bind(this);
     this.getRiderAvailability = this.getRiderAvailability.bind(this);
     this.getPublicTracking = this.getPublicTracking.bind(this);
@@ -52,9 +57,10 @@ class DeliveryController {
     const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
     const userRole = req.user?.role;
     return (
+      roles.includes('DELIVERY_PARTNER') ||
       roles.includes('DELIVERY_AGENT') ||
       roles.includes('RIDER') ||
-      ['DELIVERY_AGENT', 'RIDER'].includes(userRole)
+      ['DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'].includes(userRole)
     );
   }
 
@@ -67,6 +73,25 @@ class DeliveryController {
       ? null
       : (req.vendorScopeId || req.vendorScope?.vendorId || req.user?.vendorId || null);
     return { userId, isDispatcher, isRider, riderId, vendorId };
+  }
+
+  _assertSelfRiderAvailabilityAccess(req) {
+    const actorUserId = req.auth?.userId || req.user?.id || null;
+    if (!actorUserId) {
+      throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
+    }
+    if (!this._isRiderActor(req)) {
+      throw new AppError('Forbidden: delivery partner role required for availability operations', 403, ErrorCodes.FORBIDDEN);
+    }
+    const requestedBodyId = req.body?.riderId;
+    const requestedQueryId = req.query?.riderId;
+    if (requestedBodyId !== undefined && requestedBodyId !== null) {
+      throw new AppError('Forbidden: client-supplied riderId is not allowed on partner availability updates', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (requestedQueryId !== undefined && requestedQueryId !== null && String(requestedQueryId) !== String(actorUserId)) {
+      throw new AppError('Forbidden: cannot access another partner availability', 403, ErrorCodes.FORBIDDEN);
+    }
+    return actorUserId;
   }
 
   /**
@@ -119,19 +144,92 @@ class DeliveryController {
   }
 
   /**
+   * POST /api/v1/delivery/tasks/:id/pod-verify
+   * Server-authoritative check of Cashfree POD QR payment status.
+   */
+  async verifyTaskPodPayment(req, res, next) {
+    try {
+      const idParsed = uuidSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        throw new AppError('Invalid delivery task ID', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const parsed = podVerifySchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const actor = this._resolveActorContext(req);
+      const result = await this.deliveryService.verifyTaskPodPayment({
+        taskId: req.params.id,
+        qrCodeId: parsed.data.qrCodeId || null,
+        user: { ...(req.user || {}), id: actor.userId, role: actor.isRider ? 'DELIVERY_PARTNER' : req.user?.role },
+        vendorId: actor.vendorId,
+        riderId: actor.riderId,
+      });
+
+      return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/delivery/tasks/:id/complete
+   * Authoritative delivery completion endpoint requiring OTP + payment verification.
+   */
+  async completeTaskDelivery(req, res, next) {
+    try {
+      const idParsed = uuidSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        throw new AppError('Invalid delivery task ID', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      const bodyParsed = completeTaskSchema.safeParse(req.body || {});
+      if (!bodyParsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, bodyParsed.error.issues);
+      }
+
+      if (
+        req.query &&
+        ('allowVerifiedDelivered' in req.query ||
+          '_internalVerifiedTransition' in req.query ||
+          'isOtpVerified' in req.query)
+      ) {
+        throw new AppError('Forbidden internal override parameter', 403, ErrorCodes.FORBIDDEN);
+      }
+
+      const actor = this._resolveActorContext(req);
+      const result = await this.deliveryService.completeTaskDelivery({
+        taskId: req.params.id,
+        user: { ...(req.user || {}), id: actor.userId },
+        vendorId: actor.vendorId,
+        riderId: actor.riderId,
+      });
+
+      return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
    * POST /api/v1/delivery/rider/availability
-   * Update rider online/offline availability
+   * Update authenticated delivery partner's own online/offline availability
    */
   async updateRiderAvailability(req, res, next) {
     try {
-      const riderId = ['DELIVERY_AGENT', 'RIDER'].includes(req.user?.role) ? req.user.id : req.body?.riderId || req.user?.id;
-      const { isOnline, latitude, longitude } = req.body;
+      const riderId = this._assertSelfRiderAvailabilityAccess(req);
+      const parsed = updateAvailabilitySchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
 
       const result = await this.deliveryService.updateRiderAvailability({
         riderId,
-        isOnline,
-        latitude,
-        longitude,
+        isOnline: parsed.data.isOnline,
+        latitude: parsed.data.latitude ?? null,
+        longitude: parsed.data.longitude ?? null,
       });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
@@ -142,11 +240,11 @@ class DeliveryController {
 
   /**
    * GET /api/v1/delivery/rider/availability
-   * Query rider online/offline availability
+   * Query authenticated delivery partner's own online/offline availability
    */
   async getRiderAvailability(req, res, next) {
     try {
-      const riderId = ['DELIVERY_AGENT', 'RIDER'].includes(req.user?.role) ? req.user.id : req.query?.riderId || req.user?.id;
+      const riderId = this._assertSelfRiderAvailabilityAccess(req);
       const result = await this.deliveryService.getRiderAvailability({ riderId });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
@@ -247,6 +345,15 @@ class DeliveryController {
       const idParsed = uuidSchema.safeParse(req.params.id);
       if (!idParsed.success) {
         throw new AppError('Invalid delivery task ID', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+
+      if (
+        req.query &&
+        ('allowVerifiedDelivered' in req.query ||
+          '_internalVerifiedTransition' in req.query ||
+          'isOtpVerified' in req.query)
+      ) {
+        throw new AppError('Forbidden internal override parameter', 403, ErrorCodes.FORBIDDEN);
       }
 
       const parsed = updateTaskStatusSchema.safeParse(req.body);

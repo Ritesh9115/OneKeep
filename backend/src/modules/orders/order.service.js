@@ -526,20 +526,31 @@ class OrderService {
             orderBy: { createdAt: 'asc' },
           });
           for (const shp of shipments) {
-            const safeTasks = (shp.deliveryTasks || []).map((dt) => ({
-              id: dt.id,
-              taskNumber: dt.taskNumber,
-              providerName: dt.providerName,
-              taskStatus: dt.taskStatus,
-              deliveryType: dt.deliveryType,
-              driverName: dt.driverName,
-              driverPhone: dt.driverPhone,
-              trackingUrl: dt.trackingUrl,
-              estimatedDeliveryAt: dt.estimatedDeliveryAt,
-              pickedUpAt: dt.pickedUpAt,
-              deliveredAt: dt.deliveredAt,
-              trackingEvents: dt.trackingEvents || [],
-            }));
+            const safeTasks = (shp.deliveryTasks || []).map((dt) => {
+              const isTerminal = ['DELIVERED', 'CANCELLED'].includes(dt.taskStatus);
+              const cleanedPhone = dt.driverPhone ? String(dt.driverPhone).replace(/\s+/g, '') : '';
+              const maskedDriverPhone = isTerminal
+                ? null
+                : cleanedPhone
+                  ? cleanedPhone.length <= 4
+                    ? '****'
+                    : `${'*'.repeat(Math.max(4, cleanedPhone.length - 4))}${cleanedPhone.slice(-4)}`
+                  : null;
+              return {
+                id: dt.id,
+                taskNumber: dt.taskNumber,
+                providerName: dt.providerName,
+                taskStatus: dt.taskStatus,
+                deliveryType: dt.deliveryType,
+                driverName: isTerminal ? null : dt.driverName,
+                driverPhone: maskedDriverPhone,
+                trackingUrl: dt.trackingUrl,
+                estimatedDeliveryAt: dt.estimatedDeliveryAt,
+                pickedUpAt: dt.pickedUpAt,
+                deliveredAt: dt.deliveredAt,
+                trackingEvents: dt.trackingEvents || [],
+              };
+            });
             const list = shipmentsByVo.get(shp.vendorOrderId) || [];
             list.push({
               id: shp.id,

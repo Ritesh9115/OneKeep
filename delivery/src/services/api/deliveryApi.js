@@ -58,7 +58,8 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Pooja Varma',
-      phone: '+91 98712 34567',
+      phone: null,
+      maskedPhone: '******4567',
       address: 'Flat 402, Shipra Sun City, Indirapuram, Ghaziabad',
       instructions: 'Gate code 4021. Leave at door if OTP verified.',
       latitude: 28.6415,
@@ -69,7 +70,6 @@ export const INITIAL_DELIVERY_TASKS = [
     ],
     isReadyForPickup: true,
     pickupInstructions: 'Pickup at Front Counter #2. Mention Order VO-2026-8921.',
-    otp: '582914',
     otpAttempts: 0,
     createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
   },
@@ -97,7 +97,8 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Rahul Mehta',
-      phone: '+91 98101 98765',
+      phone: null,
+      maskedPhone: '******8765',
       address: 'Tower 4, Apt 1102, Stellar Park, Sector 62, Noida',
       instructions: 'Ring doorbell twice. Fragile bakery box.',
       latitude: 28.632,
@@ -108,7 +109,6 @@ export const INITIAL_DELIVERY_TASKS = [
     ],
     isReadyForPickup: true,
     pickupInstructions: 'Dispatch counter at side alley. Order packed in thermal cooler.',
-    otp: '318492',
     otpAttempts: 0,
     createdAt: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
   },
@@ -136,7 +136,8 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Anjali Saxena',
-      phone: '+91 98188 12340',
+      phone: null,
+      maskedPhone: '******2340',
       address: 'B-74, Logix Technova, Sector 137, Noida',
       instructions: 'Reception desk drop. Hand over to security supervisor.',
       latitude: 28.514,
@@ -147,7 +148,6 @@ export const INITIAL_DELIVERY_TASKS = [
     ],
     isReadyForPickup: false, // Invariant: Vendor has NOT marked READY_FOR_PICKUP!
     pickupInstructions: 'Awaiting vendor packaging completion. Package is not ready for pickup.',
-    otp: '942183',
     otpAttempts: 0,
     createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
   },
@@ -175,8 +175,9 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Kabir Verma',
-      phone: '+91 98733 44556',
-      address: 'C-12, Sector 62, Noida',
+      phone: null,
+      maskedPhone: null,
+      address: 'Noida',
       instructions: 'Handed over directly.',
       latitude: 28.63,
       longitude: 77.367,
@@ -184,7 +185,6 @@ export const INITIAL_DELIVERY_TASKS = [
     items: [{ name: 'Dutch Truffle Cake (500g)', quantity: 1, price: 890.0 }],
     isReadyForPickup: true,
     pickupInstructions: 'Completed',
-    otp: '726351',
     otpAttempts: 0,
     completedAt: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
     createdAt: new Date(Date.now() - 150 * 60 * 1000).toISOString(),
@@ -343,9 +343,13 @@ export const deliveryApi = {
   },
 
   /**
-   * Update task status (ACCEPTED, AT_PICKUP, PICKED_UP, OUT_FOR_DELIVERY, DELIVERED, FAILED, etc.)
+   * Update task status (ACCEPTED, AT_PICKUP, PICKED_UP, OUT_FOR_DELIVERY, FAILED, EXCEPTION, etc.)
+   * Direct DELIVERED / HANDOVER_VERIFIED_PAYMENT_PENDING transitions must use verifyOtp / verifyPodPayment / completeDelivery.
    */
   async updateStatus(taskId, status, metadata = {}) {
+    if (['DELIVERED', 'HANDOVER_VERIFIED_PAYMENT_PENDING', 'PAYMENT_CONFIRMED', 'OTP_VERIFIED'].includes(status)) {
+      throw new Error(`Direct ${status} status updates are prohibited; use server verification endpoints.`);
+    }
     if (isDeliveryDemoMode()) {
       return { success: true, isDemoData: true, status };
     }
@@ -366,16 +370,36 @@ export const deliveryApi = {
   },
 
   /**
-   * Verify customer OTP at doorstep
+   * Verify customer OTP at doorstep (strictly server-verified; zero client-side fallback)
    */
   async verifyOtp(taskId, otp) {
-    if (isDeliveryDemoMode()) {
-      return { success: true, verified: true, isDemoData: true };
-    }
     const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/verify-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ otp }),
+    });
+    return json?.data;
+  },
+
+  /**
+   * Verify dynamic Digital POD UPI QR settlement from backend gateway check
+   */
+  async verifyPodPayment(taskId, qrCodeId = null) {
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/pod-verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(qrCodeId ? { qrCodeId } : {}),
+    });
+    return json?.data;
+  },
+
+  /**
+   * Finalize verified delivery via dedicated completion endpoint
+   */
+  async completeDelivery(taskId) {
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
     });
     return json?.data;
   },

@@ -125,14 +125,21 @@ export function TaskCard({
           <div className="flex items-center justify-between">
             <p className="font-extrabold text-[var(--text-main)] flex items-center gap-1">
               <User className="w-3.5 h-3.5 text-[#FF5722]" />
-              {task.customer.name}
+              {task.customer?.name || 'Customer'}
             </p>
-            <a
-              href={`tel:${task.customer.phone}`}
-              className="text-[10px] font-semibold text-[#FF5722] hover:underline flex items-center gap-0.5"
-            >
-              <Phone className="w-3 h-3" /> Call
-            </a>
+            {['DELIVERED', 'CANCELLED'].includes(task.taskStatus) ? (
+              <span className="text-[10px] font-medium text-[var(--text-muted)]">
+                Contact hidden
+              </span>
+            ) : (
+              <span
+                className="text-[10px] font-semibold text-[#FF5722] flex items-center gap-1"
+                title="Customer phone number is privacy-masked; use support relay if needed"
+              >
+                <Phone className="w-3 h-3" />{' '}
+                {task.customer?.maskedPhone || task.dropAddressSnapshot?.maskedCustomerPhone || 'Protected'}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{task.customer.address}</p>
           {task.customer.instructions && (

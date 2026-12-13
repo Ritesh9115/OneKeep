@@ -18,6 +18,8 @@ export function DeliveryDashboard({
   rider,
   tasks,
   onUpdateTaskStatus,
+  onVerifyOtp,
+  onVerifyPodPayment,
   onSelectForMap,
 }) {
   const [activeFilter, setActiveFilter] = useState('ALL');
@@ -174,9 +176,7 @@ export function DeliveryDashboard({
         <DigitalPodQrModal
           task={selectedPodTask}
           onClose={() => setSelectedPodTask(null)}
-          onSimulatePaymentSuccess={(taskId) => {
-            onUpdateTaskStatus(taskId, 'PAYMENT_CONFIRMED');
-          }}
+          onVerifyPodPayment={onVerifyPodPayment}
         />
       )}
 
@@ -185,9 +185,7 @@ export function DeliveryDashboard({
         <OtpModal
           task={selectedOtpTask}
           onClose={() => setSelectedOtpTask(null)}
-          onVerifySuccess={(taskId) => {
-            onUpdateTaskStatus(taskId, 'OTP_VERIFIED');
-          }}
+          onVerifyOtp={onVerifyOtp}
         />
       )}
 

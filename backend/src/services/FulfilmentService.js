@@ -1,6 +1,9 @@
 // =========================================================================
-// ONE KEEP — Fulfilment & Delivery Application Service
+// ONE KEEP — Fulfilment & Delivery Application Service (LEGACY 3PL MODULE)
 // Orchestrates vendor fulfillment, 3PL dispatch, tracking, and grocery substitutions
+// @deprecated For new hyperlocal & Digital POD delivery flows, use DeliveryService
+// (MOD-08) which enforces OTP verification, strict server-side completion, and
+// atomic multi-aggregate synchronization.
 // =========================================================================
 
 class FulfilmentService {

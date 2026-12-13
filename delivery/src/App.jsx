@@ -43,6 +43,7 @@ export function App() {
   const [tasks, setTasks] = useState(() => (demoMode ? INITIAL_DELIVERY_TASKS : []));
   const [activeTab, setActiveTab] = useState('tasks'); // 'tasks' | 'map' | 'history' | 'profile'
   const [selectedTaskForMap, setSelectedTaskForMap] = useState(null);
+  const [taskActionError, setTaskActionError] = useState(null);
   const [isOnline, setIsOnline] = useState(true);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -147,56 +148,72 @@ export function App() {
     setActiveTab('map');
   };
 
-  // State machine transition handler
+  // State machine transition handler (lifecycle states only; handover/POD use server verification endpoints)
   const handleUpdateTaskStatus = async (taskId, newStatus, metadata = {}) => {
-    // Optimistically update local task state
+    setTaskActionError(null);
+    const previousTasks = tasks;
     setTasks((prevTasks) =>
       prevTasks.map((t) => {
         if (t.id !== taskId) return t;
-
-        // Invariant: Handover verified + payment confirmed
-        if (newStatus === 'PAYMENT_CONFIRMED') {
-          // If task already has OTP verified, mark DELIVERED!
-          // Else if OTP not yet verified, mark HANDOVER_VERIFIED_PAYMENT_PENDING
-          const isDelivered = t.isOtpVerified || t.taskStatus === 'HANDOVER_VERIFIED_PAYMENT_PENDING';
-          return {
-            ...t,
-            paymentStatus: 'PAID',
-            taskStatus: isDelivered ? 'DELIVERED' : 'OUT_FOR_DELIVERY',
-            completedAt: isDelivered ? new Date().toISOString() : t.completedAt,
-          };
-        }
-
-        if (newStatus === 'OTP_VERIFIED') {
-          // For Digital POD: if not yet paid, hold in HANDOVER_VERIFIED_PAYMENT_PENDING
-          if (t.paymentMethod === 'DIGITAL_POD' && t.paymentStatus !== 'PAID') {
-            return {
-              ...t,
-              isOtpVerified: true,
-              taskStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
-            };
-          }
-          // Prepaid order or already paid: move directly to DELIVERED
-          return {
-            ...t,
-            isOtpVerified: true,
-            taskStatus: 'DELIVERED',
-            completedAt: new Date().toISOString(),
-          };
-        }
-
         return {
           ...t,
           taskStatus: newStatus,
           failureReason: metadata.failureReason || t.failureReason,
           exceptionDetails: metadata.exceptionDetails || t.exceptionDetails,
-          completedAt: newStatus === 'DELIVERED' ? new Date().toISOString() : t.completedAt,
         };
       })
     );
 
-    // Call backend API
-    await deliveryApi.updateStatus(taskId, newStatus, metadata);
+    try {
+      await deliveryApi.updateStatus(taskId, newStatus, metadata);
+    } catch (err) {
+      setTasks(previousTasks);
+      setTaskActionError(err?.message || 'Unable to update task status.');
+    }
+  };
+
+  const handleVerifyOtp = async (taskId, otp) => {
+    setTaskActionError(null);
+    const result = await deliveryApi.verifyOtp(taskId, otp);
+    if (result?.success) {
+      setTasks((prevTasks) =>
+        prevTasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const nextStatus = result.pendingPayment
+            ? 'HANDOVER_VERIFIED_PAYMENT_PENDING'
+            : result.isDelivered
+              ? 'DELIVERED'
+              : t.taskStatus;
+          return {
+            ...t,
+            isOtpVerified: true,
+            taskStatus: nextStatus,
+            completedAt: nextStatus === 'DELIVERED' ? new Date().toISOString() : t.completedAt,
+          };
+        })
+      );
+    }
+    return result;
+  };
+
+  const handleVerifyPodPayment = async (taskId, qrCodeId = null) => {
+    setTaskActionError(null);
+    const result = await deliveryApi.verifyPodPayment(taskId, qrCodeId);
+    if (result?.isPaid) {
+      setTasks((prevTasks) =>
+        prevTasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                paymentStatus: 'PAID',
+                taskStatus: 'DELIVERED',
+                completedAt: new Date().toISOString(),
+              }
+            : t
+        )
+      );
+    }
+    return result;
   };
 
   // Active tasks count for tab badge
@@ -268,11 +285,18 @@ export function App() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Main Tab Content (Full width on mobile, 7 cols on desktop) */}
           <div className="lg:col-span-7 space-y-4">
+            {taskActionError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs font-semibold">
+                {taskActionError}
+              </div>
+            )}
             {activeTab === 'tasks' && (
               <DeliveryDashboard
                 rider={rider}
                 tasks={tasks}
                 onUpdateTaskStatus={handleUpdateTaskStatus}
+                onVerifyOtp={handleVerifyOtp}
+                onVerifyPodPayment={handleVerifyPodPayment}
                 onSelectForMap={handleSelectForMap}
               />
             )}

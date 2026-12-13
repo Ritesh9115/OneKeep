@@ -448,6 +448,35 @@ class PaymentRepository {
       },
     });
 
+    // Sync waiting Digital POD delivery tasks (OTP already verified) & shipments atomically
+    if (client.deliveryTask && typeof client.deliveryTask.updateMany === 'function') {
+      await client.deliveryTask.updateMany({
+        where: {
+          vendorOrderId,
+          taskStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
+          isOtpVerified: true,
+        },
+        data: {
+          taskStatus: 'DELIVERED',
+          deliveredAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
+    }
+    if (client.shipment && typeof client.shipment.updateMany === 'function') {
+      await client.shipment.updateMany({
+        where: {
+          vendorOrderId,
+          status: { in: ['OUT_FOR_DELIVERY', 'IN_TRANSIT'] },
+        },
+        data: {
+          status: 'DELIVERED',
+          deliveredAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
+    }
+
     // 5. Check all sibling suborders to determine parent CustomerOrder paymentStatus
     const allSiblings = suborder.customerOrder.vendorOrders.map((vo) =>
       vo.id === vendorOrderId ? { ...vo, paymentStatus: 'PAID' } : vo

@@ -63,6 +63,7 @@ function requireDeliveryActor(req, res, next) {
       req.auth.isDistrictAdmin ||
       platformRoles.includes('CORE_ADMIN') ||
       platformRoles.includes('DISTRICT_ADMIN') ||
+      platformRoles.includes('DELIVERY_PARTNER') ||
       platformRoles.includes('DELIVERY_AGENT') ||
       platformRoles.includes('RIDER')
     ) {
@@ -90,10 +91,12 @@ router.post('/tasks/:id/assign', authenticate, requireActiveUser, requireDispatc
 router.patch('/tasks/:id/status', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.updateTaskStatus);
 router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.verifyOtp);
 router.post('/tasks/:id/pod-qr', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.generatePodQr);
+router.post('/tasks/:id/pod-verify', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.verifyTaskPodPayment);
+router.post('/tasks/:id/complete', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.completeTaskDelivery);
 
-// 1b. Rider Availability & Location
-router.post('/rider/availability', authenticate, requireActiveUser, controller.updateRiderAvailability);
-router.get('/rider/availability', authenticate, requireActiveUser, controller.getRiderAvailability);
+// 1b. Rider Availability & Location (strictly authenticated delivery partner self-service)
+router.post('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.updateRiderAvailability);
+router.get('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getRiderAvailability);
 
 // 2. Public Tracking (Privacy-Safe DTO, Rate-Limited)
 router.get('/tracking/:trackingNumber', generalRateLimiter, controller.getPublicTracking);

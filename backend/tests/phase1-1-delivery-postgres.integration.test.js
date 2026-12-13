@@ -1,0 +1,261 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { Client } = require('pg');
+const Redis = require('ioredis');
+const { getPrismaClient, disconnectPrisma } = require('../src/infrastructure/prisma/client');
+const DeliveryService = require('../src/services/DeliveryService');
+const DeliveryTaskRepository = require('../src/repositories/DeliveryTaskRepository');
+const AdminDeliveryControlRepository = require('../src/repositories/AdminDeliveryControlRepository');
+
+const RUN_PG = process.env.RUN_POSTGRES_INTEGRATION === 'true' && Boolean(process.env.TEST_DATABASE_URL);
+
+test(
+  'Phase 1.1 Disposable PostgreSQL & Redis Integration: Constraints, Strict Eligibility, OTP Concurrency & Handover Atomicity',
+  { skip: !RUN_PG },
+  async () => {
+    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+    process.env.DELIVERY_OTP_SECRET =
+      process.env.DELIVERY_OTP_SECRET || 'ci_disposable_delivery_otp_secret_min_32_chars';
+
+    const prisma = getPrismaClient();
+    const pgClient = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+    await pgClient.connect();
+
+    const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
+    const redisRaw = new Redis(redisUrl, { maxRetriesPerRequest: 2, lazyConnect: true });
+    await redisRaw.connect();
+    assert.strictEqual(await redisRaw.ping(), 'PONG');
+
+    const redisAdapter = {
+      isAvailable: () => redisRaw.status === 'ready',
+      isReady: () => redisRaw.status === 'ready',
+      getClient: () => redisRaw,
+      get: (k) => redisRaw.get(k),
+      set: (k, v, ttlSec = 86400) => redisRaw.set(k, v, 'EX', ttlSec),
+    };
+
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const ids = {
+      customer: crypto.randomUUID(),
+      rider: crypto.randomUUID(),
+      admin: crypto.randomUUID(),
+      vendor: crypto.randomUUID(),
+      branch: crypto.randomUUID(),
+      order: crypto.randomUUID(),
+      vendorOrder: crypto.randomUUID(),
+      app: crypto.randomUUID(),
+    };
+
+    try {
+      // 1. Verify required extensions (vector & postgis) and applied constraint migration
+      const extRes = await pgClient.query(
+        "SELECT extname FROM pg_extension WHERE extname IN ('vector', 'postgis') ORDER BY extname"
+      );
+      assert.deepStrictEqual(
+        extRes.rows.map((r) => r.extname),
+        ['postgis', 'vector']
+      );
+
+      const migRes = await pgClient.query(
+        "SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations WHERE migration_name = '20261213160000_delivery_task_status_constraint_sync'"
+      );
+      assert.strictEqual(migRes.rows.length, 1);
+      assert.ok(migRes.rows[0].finished_at);
+      assert.strictEqual(migRes.rows[0].rolled_back_at, null);
+
+      const chkRes = await pgClient.query(
+        "SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname IN ('chk_dt_status', 'chk_shipments_status') ORDER BY conname"
+      );
+      const dtDef = chkRes.rows.find((r) => r.conname === 'chk_dt_status')?.def || '';
+      const shpDef = chkRes.rows.find((r) => r.conname === 'chk_shipments_status')?.def || '';
+      for (const expectedState of ['ACCEPTED', 'AT_PICKUP', 'OUT_FOR_DELIVERY', 'HANDOVER_VERIFIED_PAYMENT_PENDING', 'EXCEPTION', 'FAILED']) {
+        assert.ok(dtDef.includes(expectedState), `chk_dt_status missing ${expectedState}: ${dtDef}`);
+      }
+      assert.ok(shpDef.includes('OUT_FOR_DELIVERY'), `chk_shipments_status missing OUT_FOR_DELIVERY: ${shpDef}`);
+
+      // 2. Seed minimal canonical relational graph
+      await prisma.user.createMany({
+        data: [
+          { id: ids.customer, email: `cust_${suffix}@wynkie.test`, displayName: 'PG Customer', role: 'CUSTOMER', isActive: true },
+          { id: ids.rider, email: `rider_${suffix}@wynkie.test`, displayName: 'PG Partner', role: 'DELIVERY_PARTNER', isActive: true },
+          { id: ids.admin, email: `admin_${suffix}@wynkie.test`, displayName: 'PG Core Admin', role: 'CORE_ADMIN', isActive: true },
+        ],
+      });
+
+      await prisma.vendor.create({
+        data: {
+          id: ids.vendor,
+          legalName: `PG Vendor ${suffix}`,
+          tradeName: `PG Store ${suffix}`,
+          slug: `pg-store-${suffix}`,
+          status: 'ACTIVE',
+          primaryContactName: 'Vendor Owner',
+          primaryContactEmail: `vendor_${suffix}@wynkie.test`,
+          primaryContactPhone: '+919900000001',
+        },
+      });
+
+      await prisma.vendorBranch.create({
+        data: {
+          id: ids.branch,
+          vendorId: ids.vendor,
+          branchCode: `BR-${suffix}`,
+          name: 'PG Main Hub',
+          slug: `pg-hub-${suffix}`,
+          phoneNumber: '+919900000002',
+          addressLine1: '100 PG Street',
+          city: 'Jalandhar',
+          state: 'Punjab',
+          postalCode: '144001',
+          latitude: 31.326,
+          longitude: 75.5762,
+        },
+      });
+
+      await prisma.customerOrder.create({
+        data: {
+          id: ids.order,
+          orderNumber: `ORD-PG-${suffix}`,
+          userId: ids.customer,
+          shippingAddressSnapshot: {
+            recipientName: 'PG Customer',
+            addressLine1: 'Secret Line 1',
+            city: 'Jalandhar',
+            postalCode: '144001',
+            phone: '+919871234567',
+          },
+          subtotalAmount: '499.00',
+          totalAmount: '499.00',
+          paymentStatus: 'PAID',
+          orderStatus: 'CONFIRMED',
+        },
+      });
+
+      await prisma.vendorOrder.create({
+        data: {
+          id: ids.vendorOrder,
+          vendorOrderNumber: `VO-PG-${suffix}`,
+          customerOrderId: ids.order,
+          vendorId: ids.vendor,
+          branchId: ids.branch,
+          subtotalAmount: '499.00',
+          totalAmount: '499.00',
+          vendorPayoutAmount: '449.10',
+          fulfillmentStatus: 'READY_FOR_PICKUP',
+          paymentStatus: 'PAID',
+        },
+      });
+
+      // 3. Admin approval & active employee MUST fail closed in Phase 1.1 because DeliveryPartnerProfile does not exist yet
+      await prisma.employee.create({
+        data: {
+          userId: ids.rider,
+          employeeId: `9${suffix.slice(0, 4)}`,
+          idRange: 'DELIVERY_FLEET',
+          primaryRole: 'DELIVERY_PARTNER',
+          status: 'ACTIVE',
+          privateEmail: `rider_${suffix}@wynkie.test`,
+          fullName: 'PG Partner',
+        },
+      });
+      await prisma.deliveryPartnerApplication.create({
+        data: {
+          id: ids.app,
+          userId: ids.rider,
+          applicationNumber: `DPA-PG-${suffix}`,
+          fullName: 'PG Partner',
+          phoneNumber: '+919800000009',
+          city: 'Jalandhar',
+          vehicleType: 'SCOOTER',
+          availabilityType: 'FULL_TIME',
+          status: 'SUBMITTED',
+        },
+      });
+
+      const controlRepo = new AdminDeliveryControlRepository(prisma);
+      const approved = await controlRepo.reviewDeliveryApplication(ids.app, {
+        actorContext: { userId: ids.admin, activeRole: 'CORE_ADMIN' },
+        action: 'APPROVE',
+        districtId: 'dist-pg-1',
+        notes: 'CI test approval',
+      });
+      assert.strictEqual(approved.status, 'APPROVED');
+
+      const deliveryService = new DeliveryService({ prisma, redis: redisAdapter });
+      const taskRepo = new DeliveryTaskRepository(prisma);
+
+      await assert.rejects(
+        () => deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder, assignedRiderId: ids.rider }),
+        /Phase 2 partner profile model is not yet provisioned/
+      );
+      await assert.rejects(
+        () => deliveryService.updateRiderAvailability({ riderId: ids.rider, isOnline: true }),
+        /Phase 2 partner profile model is not yet provisioned/
+      );
+
+      // 4. Dispatch unassigned task -> verify PostgreSQL chk_dt_status enforcement + Phase 1.1 states + concurrent OTP consumption
+      const dispatched = await deliveryService.dispatchDeliveryTask({ vendorOrderId: ids.vendorOrder });
+      const taskId = dispatched.deliveryTask.id;
+
+      await assert.rejects(
+        () => deliveryService.assignRiderToTask({ taskId, riderId: ids.rider }),
+        /Phase 2 partner profile model is not yet provisioned/
+      );
+
+      // Bogus status blocked by real chk_dt_status CHECK constraint (SQLSTATE 23514)
+      await assert.rejects(
+        () =>
+          pgClient.query('UPDATE delivery_tasks SET task_status = $1 WHERE id = $2', [
+            'BOGUS_UNCHECKED_STATUS',
+            taskId,
+          ]),
+        (err) => err.code === '23514'
+      );
+
+      // Phase 1.1 states ACCEPTED -> AT_PICKUP -> PICKED_UP -> OUT_FOR_DELIVERY persist in real PG
+      await deliveryService.updateDeliveryTaskStatus({ taskId, newStatus: 'ACCEPTED' });
+      await deliveryService.updateDeliveryTaskStatus({ taskId, newStatus: 'AT_PICKUP' });
+      await deliveryService.updateDeliveryTaskStatus({ taskId, newStatus: 'PICKED_UP' });
+      await deliveryService.updateDeliveryTaskStatus({ taskId, newStatus: 'OUT_FOR_DELIVERY' });
+
+      // Direct DELIVERED blocked even at repository layer without internal verified flag
+      await assert.rejects(
+        () => taskRepo.updateDeliveryTaskStatus({ taskId, newStatus: 'DELIVERED' }),
+        /Direct transition to DELIVERED is forbidden/
+      );
+
+      // Concurrent OTP verification race against real PG + real Redis
+      const [otpA, otpB] = await Promise.allSettled([
+        deliveryService.verifyDeliveryOtp({ taskId, otp: dispatched.customerDeliveryOtp, verifiedByUserId: ids.admin }),
+        deliveryService.verifyDeliveryOtp({ taskId, otp: dispatched.customerDeliveryOtp, verifiedByUserId: ids.admin }),
+      ]);
+      const fulfilled = [otpA, otpB].filter((r) => r.status === 'fulfilled');
+      const rejected = [otpA, otpB].filter((r) => r.status === 'rejected');
+      assert.strictEqual(fulfilled.length, 1);
+      assert.strictEqual(rejected.length, 1);
+
+      const finalTask = await prisma.deliveryTask.findUnique({ where: { id: taskId } });
+      const finalShipment = await prisma.shipment.findUnique({ where: { id: dispatched.shipment.id } });
+      const finalVo = await prisma.vendorOrder.findUnique({ where: { id: ids.vendorOrder } });
+      assert.strictEqual(finalTask.taskStatus, 'DELIVERED');
+      assert.strictEqual(finalTask.isOtpVerified, true);
+      assert.strictEqual(finalShipment.status, 'DELIVERED');
+      assert.strictEqual(finalVo.fulfillmentStatus, 'DELIVERED');
+
+      // 5. Verify SecurityAuditLog and RLS catalog visibility on delivery_tasks
+      const auditCount = await prisma.securityAuditLog.count({
+        where: { targetEntityId: ids.app, action: 'DELIVERY_PARTNER_APP_APPROVED' },
+      });
+      assert.strictEqual(auditCount, 1);
+      const rlsRes = await pgClient.query(
+        "SELECT relname, relrowsecurity FROM pg_class WHERE relname IN ('delivery_tasks', 'shipments', 'vendor_orders') ORDER BY relname"
+      );
+      assert.strictEqual(rlsRes.rows.length, 3);
+    } finally {
+      await redisRaw.quit().catch(() => {});
+      await pgClient.end().catch(() => {});
+      await disconnectPrisma().catch(() => {});
+    }
+  }
+);

@@ -76,17 +76,44 @@ class AdminDeliveryControlRepository {
     return this.prisma.$transaction(async (tx) => {
       const app = await tx.deliveryPartnerApplication.findUnique({ where: { id: applicationId } });
       if (!app) throw new AppError('Delivery partner application not found', 404, ErrorCodes.NOT_FOUND);
+      if (['APPROVED', 'REJECTED'].includes(app.status)) {
+        throw new AppError(
+          `Delivery partner application has already been ${String(app.status).toLowerCase()}`,
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
 
       const nextStatus = cleanAction === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-      const updated = await tx.deliveryPartnerApplication.update({
-        where: { id: applicationId },
-        data: {
-          status: nextStatus,
-          reviewNotes: notes ? String(notes).trim() : null,
-          reviewedByUserId: actorContext.userId,
-          reviewedAt: new Date(),
-        },
-      });
+      const reviewData = {
+        status: nextStatus,
+        reviewNotes: notes ? String(notes).trim() : null,
+        reviewedByUserId: actorContext.userId,
+        reviewedAt: new Date(),
+      };
+      let updated;
+      if (typeof tx.deliveryPartnerApplication.updateMany === 'function') {
+        const claimed = await tx.deliveryPartnerApplication.updateMany({
+          where: {
+            id: applicationId,
+            status: { in: ['PENDING', 'SUBMITTED', 'UNDER_REVIEW'] },
+          },
+          data: reviewData,
+        });
+        if (!claimed || claimed.count === 0) {
+          throw new AppError(
+            `Delivery partner application has already been reviewed`,
+            409,
+            ErrorCodes.CONFLICT
+          );
+        }
+        updated = await tx.deliveryPartnerApplication.findUnique({ where: { id: applicationId } });
+      } else {
+        updated = await tx.deliveryPartnerApplication.update({
+          where: { id: applicationId },
+          data: reviewData,
+        });
+      }
 
       await tx.securityAuditLog.create({
         data: {

@@ -156,6 +156,7 @@ jobs:
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: test_jwt_secret_0123456789abcdef0123456789abcdef
       COOKIE_SECRET: test_cookie_secret_0123456789abcdef0123456789abcdef
+      DELIVERY_OTP_SECRET: test_delivery_otp_secret_0123456789abcdef012345
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -202,8 +203,21 @@ jobs:
       - name: Generate Prisma Client & Apply Clean Migrations to Disposable CI PostgreSQL
         run: |
           npm run prisma:generate
+          cd backend && npx prisma migrate status || true
           cd backend && npx prisma migrate deploy
-      - name: Run Phase 6A & Phase 6C PostgreSQL Integration Tests + Search Evaluation
+          node -e '
+            const { Client } = require("pg");
+            (async () => {
+              const c = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+              await c.connect();
+              const migs = await c.query("SELECT migration_name, finished_at IS NOT NULL AS applied FROM _prisma_migrations ORDER BY started_at DESC LIMIT 5");
+              console.log("Latest applied migrations:", JSON.stringify(migs.rows));
+              const cons = await c.query("SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname IN (\x27chk_dt_status\x27, \x27chk_shipments_status\x27) ORDER BY conname");
+              console.log("Delivery constraints after migrate deploy:", JSON.stringify(cons.rows));
+              await c.end();
+            })().catch((err) => { console.error(err); process.exit(1); });
+          '
+      - name: Run Phase 6A, Phase 6C & Delivery Phase 1.1 PostgreSQL Integration Tests + Search Evaluation
         run: |
           set -o pipefail
           node --test --test-timeout=30000 backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration-6a.log
@@ -214,6 +228,11 @@ jobs:
           node --test --test-timeout=30000 backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration-6c.log
           if grep -q "# SKIP" /tmp/pg-integration-6c.log; then
             echo "FATAL: Phase 6C PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          node --test --test-timeout=30000 backend/tests/phase1-1-delivery-postgres.integration.test.js | tee /tmp/pg-integration-p11.log
+          if grep -q "# SKIP" /tmp/pg-integration-p11.log; then
+            echo "FATAL: Delivery Phase 1.1 PostgreSQL integration tests were skipped!"
             exit 1
           fi
           npm --prefix backend run test:search-eval

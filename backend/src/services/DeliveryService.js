@@ -16,6 +16,11 @@ const { redisManager } = require('../infrastructure/cache/redis.client');
 const { emailService } = require('../infrastructure/email/email.service');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const {
+  ELIGIBLE_DELIVERY_ROLES,
+  assertStrictPartnerKycEligibility,
+} = require('../modules/delivery/partnerEligibility');
+const INSECURE_FALLBACK_OTP_SECRET = 'wynkie_delivery_otp_handover_secret_key';
 
 class DeliveryService {
   /**
@@ -38,7 +43,144 @@ class DeliveryService {
     this.orderRepo = params.orderRepo || new OrderRepository(this.prisma);
     this.redis = params.redis || redisManager;
     this.emailService = params.emailService || emailService;
-    this.otpSecret = process.env.DELIVERY_OTP_SECRET || 'wynkie_delivery_otp_handover_secret_key';
+    this.otpSecret = typeof params.otpSecret === 'string'
+      ? params.otpSecret.trim()
+      : String(process.env.DELIVERY_OTP_SECRET || '').trim();
+    this._otpVerificationLocks = new Set();
+
+    if (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging') {
+      this._requireOtpSecret();
+    }
+  }
+
+  _requireOtpSecret() {
+    const secret = String(this.otpSecret || process.env.DELIVERY_OTP_SECRET || '').trim();
+    if (!secret || secret.length < 32 || secret === INSECURE_FALLBACK_OTP_SECRET) {
+      throw new AppError(
+        'DELIVERY_OTP_SECRET must be explicitly configured with at least 32 characters and cannot use the legacy default secret',
+        500,
+        ErrorCodes.INTERNAL_ERROR
+      );
+    }
+    this.otpSecret = secret;
+    return secret;
+  }
+
+  _maskPhone(phone) {
+    if (!phone) return null;
+    const cleaned = String(phone).replace(/\s+/g, '');
+    if (cleaned.length <= 4) return '****';
+    return `${'*'.repeat(Math.max(4, cleaned.length - 4))}${cleaned.slice(-4)}`;
+  }
+
+  _sanitizeTaskForActor(task, { user = null, isRider = false } = {}) {
+    if (!task) return task;
+    const { otpHash: _omittedOtpHash, ...safeTask } = task;
+    const roleIsRider = isRider || ELIGIBLE_DELIVERY_ROLES.includes(user?.role);
+    const isTerminal = ['DELIVERED', 'CANCELLED'].includes(safeTask.taskStatus);
+
+    if (safeTask.driverPhone && (roleIsRider || isTerminal)) {
+      safeTask.driverPhone = this._maskPhone(safeTask.driverPhone);
+    }
+
+    if (safeTask.assignedRider && safeTask.assignedRider.phoneNumber && (roleIsRider || isTerminal)) {
+      safeTask.assignedRider = {
+        ...safeTask.assignedRider,
+        phoneNumber: this._maskPhone(safeTask.assignedRider.phoneNumber),
+      };
+    }
+
+    if (safeTask.dropAddressSnapshot && typeof safeTask.dropAddressSnapshot === 'object') {
+      const drop = { ...safeTask.dropAddressSnapshot };
+      const rawPhone = drop.phone || drop.phoneNumber || drop.recipientPhone || drop.contactPhone || null;
+      const maskedPhone = isTerminal ? null : this._maskPhone(rawPhone);
+      if (roleIsRider || isTerminal) {
+        if ('phone' in drop) drop.phone = maskedPhone;
+        if ('phoneNumber' in drop) drop.phoneNumber = maskedPhone;
+        if ('recipientPhone' in drop) drop.recipientPhone = maskedPhone;
+        if ('contactPhone' in drop) drop.contactPhone = maskedPhone;
+      }
+      if (roleIsRider && isTerminal) {
+        delete drop.addressLine1;
+        delete drop.addressLine2;
+        delete drop.landmark;
+        delete drop.street;
+      }
+      drop.maskedCustomerPhone = maskedPhone;
+      drop.supportContactEnabled = !isTerminal;
+      safeTask.dropAddressSnapshot = drop;
+    }
+
+    if (safeTask.shipment?.vendorOrder?.customerOrder?.shippingAddressSnapshot && (roleIsRider || isTerminal)) {
+      const snap = { ...safeTask.shipment.vendorOrder.customerOrder.shippingAddressSnapshot };
+      const masked = isTerminal ? null : this._maskPhone(snap.phone || snap.phoneNumber || snap.recipientPhone);
+      if ('phone' in snap) snap.phone = masked;
+      if ('phoneNumber' in snap) snap.phoneNumber = masked;
+      if ('recipientPhone' in snap) snap.recipientPhone = masked;
+      if (roleIsRider && isTerminal) {
+        delete snap.addressLine1;
+        delete snap.addressLine2;
+        delete snap.landmark;
+      }
+      safeTask.shipment = {
+        ...safeTask.shipment,
+        vendorOrder: {
+          ...safeTask.shipment.vendorOrder,
+          customerOrder: {
+            ...safeTask.shipment.vendorOrder.customerOrder,
+            shippingAddressSnapshot: snap,
+          },
+        },
+      };
+    }
+
+    return safeTask;
+  }
+
+  async _runInTransaction(callback) {
+    if (this.prisma && typeof this.prisma.$transaction === 'function') {
+      return this.prisma.$transaction((tx) => callback(tx));
+    }
+    return callback(null);
+  }
+
+  async _assertPartnerEligible({ riderId, user = null } = {}) {
+    return assertStrictPartnerKycEligibility({
+      prisma: this.prisma,
+      riderId,
+      user,
+    });
+  }
+
+  async _finalizeVerifiedDelivery({ task, changedByUserId = null, reason = null }) {
+    return this._runInTransaction(async (tx) => {
+      await this.deliveryTaskRepo.updateDeliveryTaskStatus({
+        taskId: task.id,
+        newStatus: 'DELIVERED',
+        description: reason || 'Delivery handover verified and completed',
+        changedByUserId,
+        allowVerifiedDelivered: true,
+        tx,
+      });
+
+      if (task.shipmentId) {
+        await this.shipmentRepo.updateShipmentStatus(task.shipmentId, 'DELIVERED', { tx });
+      }
+
+      if (task.vendorOrderId) {
+        try {
+          await this.orderRepo.transitionVendorOrderStatus({
+            vendorOrderId: task.vendorOrderId,
+            newStatus: 'DELIVERED',
+            reason: reason || `Delivery verified (${task.taskNumber})`,
+            changedByUserId,
+            tx,
+          });
+        } catch (_) {
+          // Order may already be DELIVERED idempotently
+        }
+      }
+    });
   }
 
   /**
@@ -256,8 +398,9 @@ class DeliveryService {
     }
 
     // Generate 6-digit cryptographic delivery OTP
+    const otpSecret = this._requireOtpSecret();
     const rawOtp = crypto.randomInt(100000, 1000000).toString();
-    const otpHash = crypto.createHmac('sha256', this.otpSecret).update(rawOtp).digest('hex');
+    const otpHash = crypto.createHmac('sha256', otpSecret).update(rawOtp).digest('hex');
     const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000); // 24-hour validity
 
     const taskNumber = `TSK-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -274,6 +417,11 @@ class DeliveryService {
 
     const dropAddressSnapshot = vendorOrder.customerOrder?.shippingAddressSnapshot || {};
 
+    // Fail-closed strict KYC/activation precheck BEFORE task creation when rider is assigned at dispatch
+    if (assignedRiderId) {
+      await this._assertPartnerEligible({ riderId: assignedRiderId });
+    }
+
     const task = await this.deliveryTaskRepo.createDeliveryTask({
       taskNumber,
       shipmentId: shipment.id,
@@ -281,7 +429,7 @@ class DeliveryService {
       vendorOrderId,
       providerName,
       deliveryType,
-      assignedRiderId,
+      assignedRiderId: null,
       pickupAddressSnapshot,
       dropAddressSnapshot,
       deliveryFeeCharged: vendorOrder.deliveryFeeAmount || 0,
@@ -294,13 +442,13 @@ class DeliveryService {
       deliveryLongitude: dropAddressSnapshot.longitude || null,
     });
 
-    if (assignedRiderId) {
-      await this.deliveryTaskRepo.assignRider({
-        taskId: task.id,
-        riderId: assignedRiderId,
-        assignedByUserId: user?.id,
-      });
-    }
+    const finalTask = assignedRiderId
+      ? await this.deliveryTaskRepo.assignRider({
+          taskId: task.id,
+          riderId: assignedRiderId,
+          assignedByUserId: user?.id,
+        })
+      : task;
 
     // Wire customer Delivery OTP notification via Resend EmailService if customer email is available
     const customerEmail =
@@ -323,7 +471,7 @@ class DeliveryService {
     }
 
     return {
-      deliveryTask: task,
+      deliveryTask: this._sanitizeTaskForActor(finalTask, { user }),
       shipment,
       // The plain OTP is returned strictly to the caller for sending to the customer (SMS/email)
       customerDeliveryOtp: rawOtp,
@@ -335,7 +483,7 @@ class DeliveryService {
    * 4b. List delivery tasks for assigned rider or platform managers.
    */
   async listDeliveryTasks({ riderId = null, vendorId = null, status = null, user = null, limit = 50, offset = 0 } = {}) {
-    const isRider = ['DELIVERY_AGENT', 'RIDER'].includes(user?.role);
+    const isRider = ELIGIBLE_DELIVERY_ROLES.includes(user?.role);
     // Riders can ONLY view their own assigned tasks
     const effectiveRiderId = isRider ? user.id : riderId;
     const tasks = await this.deliveryTaskRepo.listDeliveryTasks({
@@ -354,11 +502,12 @@ class DeliveryService {
         task.shipment?.vendorOrder?.fulfillmentStatus === 'READY_FOR_PICKUP' ||
         ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(task.taskStatus);
 
+      const safeTask = this._sanitizeTaskForActor(task, { user, isRider });
       return {
-        ...task,
+        ...safeTask,
         isReadyForPickup: isVendorReady,
         pickupInstructions: isVendorReady
-          ? task.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
+          ? safeTask.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
           : 'Awaiting vendor packaging completion. Package is not ready for pickup.',
       };
     });
@@ -373,7 +522,7 @@ class DeliveryService {
       throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    if ((riderId || ['DELIVERY_AGENT', 'RIDER'].includes(user?.role)) && task.assignedRiderId !== (riderId || user?.id)) {
+    if ((riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role)) && task.assignedRiderId !== (riderId || user?.id)) {
       throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
     }
 
@@ -397,9 +546,148 @@ class DeliveryService {
   }
 
   /**
+   * 4c-ii. Verify dynamic POD QR payment status from server/gateway before completing handover.
+   */
+  async verifyTaskPodPayment({
+    taskId,
+    qrCodeId = null,
+    user = null,
+    vendorId = null,
+    riderId = null,
+    mockProviderConfirmation = null,
+  } = {}) {
+    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+    if (!task) {
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const actorIsRider = Boolean(riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role));
+    if (actorIsRider && task.assignedRiderId !== (riderId || user?.id)) {
+      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
+    if (vendorId && taskVendorId !== vendorId) {
+      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    if (!task.isOtpVerified) {
+      throw new AppError('Delivery OTP must be verified before Digital POD completion', 409, ErrorCodes.CONFLICT);
+    }
+
+    if (!task.vendorOrderId) {
+      throw new AppError('Task has no associated vendor order for payment verification', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const PaymentService = require('../modules/payments/payment.service');
+    const paymentService = new PaymentService();
+    const podResult = await paymentService.verifyPodPayment({
+      suborderId: task.vendorOrderId,
+      qrCodeId,
+      mockProviderConfirmation: process.env.NODE_ENV === 'test' ? mockProviderConfirmation : null,
+    });
+
+    if (!podResult.isPaid) {
+      return {
+        ...podResult,
+        isDelivered: false,
+        pendingPayment: true,
+        taskStatus: task.taskStatus,
+      };
+    }
+
+    if (task.taskStatus !== 'DELIVERED') {
+      await this._finalizeVerifiedDelivery({
+        task,
+        changedByUserId: user?.id || riderId || null,
+        reason: `Digital POD payment verified & handover complete (${task.taskNumber})`,
+      });
+    }
+
+    return {
+      ...podResult,
+      success: true,
+      isDelivered: true,
+      pendingPayment: false,
+      taskStatus: 'DELIVERED',
+    };
+  }
+
+  /**
+   * 4c-iii. Explicit verified completion endpoint for delivery handover.
+   */
+  async completeTaskDelivery({ taskId, user = null, vendorId = null, riderId = null } = {}) {
+    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+    if (!task) {
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const actorIsRider = Boolean(riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role));
+    if (actorIsRider && task.assignedRiderId !== (riderId || user?.id)) {
+      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
+    if (vendorId && taskVendorId !== vendorId) {
+      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    if (!task.isOtpVerified) {
+      throw new AppError(
+        'Cannot complete delivery: Customer OTP verification is required first',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
+    const vendorOrder = task.vendorOrderId
+      ? await this.prisma.vendorOrder.findUnique({
+          where: { id: task.vendorOrderId },
+          include: {
+            customerOrder: {
+              include: { checkoutSession: true },
+            },
+          },
+        })
+      : null;
+
+    const paymentMethod = vendorOrder?.customerOrder?.checkoutSession?.paymentMethod;
+    const isPodUnpaid =
+      Boolean(vendorOrder) &&
+      (paymentMethod === 'DIGITAL_POD' || paymentMethod === 'POD' || vendorOrder.paymentStatus !== 'PAID') &&
+      vendorOrder.paymentStatus !== 'PAID';
+
+    if (isPodUnpaid) {
+      throw new AppError(
+        'Cannot complete delivery: Digital POD payment has not yet been confirmed by gateway',
+        409,
+        ErrorCodes.CONFLICT
+      );
+    }
+
+    if (task.taskStatus !== 'DELIVERED') {
+      await this._finalizeVerifiedDelivery({
+        task,
+        changedByUserId: user?.id || riderId || null,
+        reason: `Delivery verified and completed (${task.taskNumber})`,
+      });
+    }
+
+    return {
+      success: true,
+      taskId: task.id,
+      taskStatus: 'DELIVERED',
+      isDelivered: true,
+      pendingPayment: false,
+      message: 'Delivery completed successfully.',
+    };
+  }
+
+  /**
    * 4d. Update rider online/offline availability and location.
    */
-  async updateRiderAvailability({ riderId, isOnline, latitude = null, longitude = null }) {
+  async updateRiderAvailability({ riderId, isOnline, latitude = null, longitude = null, user = null }) {
+    await this._assertPartnerEligible({ riderId, user });
     const key = `rider:availability:${riderId}`;
     const payload = {
       riderId,
@@ -419,7 +707,8 @@ class DeliveryService {
   /**
    * 4e. Query rider online/offline availability status.
    */
-  async getRiderAvailability({ riderId }) {
+  async getRiderAvailability({ riderId, user = null }) {
+    await this._assertPartnerEligible({ riderId, user });
     const key = `rider:availability:${riderId}`;
     try {
       if (this.redis?.isReady()) {
@@ -429,7 +718,7 @@ class DeliveryService {
     } catch (_) {}
     return {
       riderId,
-      isOnline: true,
+      isOnline: false,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -456,11 +745,16 @@ class DeliveryService {
       task.shipment?.vendorOrder?.fulfillmentStatus === 'READY_FOR_PICKUP' ||
       ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(task.taskStatus);
 
+    const safeTask = this._sanitizeTaskForActor(task, {
+      user,
+      isRider: Boolean(riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role)),
+    });
+
     return {
-      ...task,
+      ...safeTask,
       isReadyForPickup: isVendorReady,
       pickupInstructions: isVendorReady
-        ? task.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
+        ? safeTask.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
         : 'Awaiting vendor packaging completion. Package is not ready for pickup.',
     };
   }
@@ -502,7 +796,16 @@ class DeliveryService {
     changedByUserId = null,
     vendorId = null,
     riderId = null,
+    _internalVerifiedTransition = false,
   }) {
+    if (['DELIVERED', 'HANDOVER_VERIFIED_PAYMENT_PENDING'].includes(newStatus) && !_internalVerifiedTransition) {
+      throw new AppError(
+        `Direct transition to ${newStatus} is forbidden. Complete delivery via OTP verification and POD settlement.`,
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
     if (vendorId || riderId || newStatus === 'PICKED_UP') {
       const currentTask = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
       if (!currentTask) {
@@ -538,6 +841,7 @@ class DeliveryService {
       failureReason,
       exceptionDetails,
       changedByUserId,
+      allowVerifiedDelivered: Boolean(_internalVerifiedTransition),
     });
 
     const task = result.task;
@@ -576,148 +880,162 @@ class DeliveryService {
    * If prepaid, transitions to DELIVERED and stamps UTC returnDeadlineAt.
    */
   async verifyDeliveryOtp({ taskId, otp, verifiedByUserId = null, vendorId = null, riderId = null }) {
-    if (!otp || typeof otp !== 'string' || otp.trim().length !== 6) {
-      throw new Error('Delivery OTP must be a 6-digit numeric string');
+    if (!otp || typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim())) {
+      throw new AppError('Delivery OTP must be a 6-digit numeric string', 400, ErrorCodes.BAD_REQUEST);
     }
 
-    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
-    if (!task) {
-      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
-    }
+    const otpSecret = this._requireOtpSecret();
 
-    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
-    if (vendorId && taskVendorId !== vendorId) {
-      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    if (this._otpVerificationLocks.has(taskId)) {
+      throw new AppError('Delivery OTP verification already in progress for this task', 409, ErrorCodes.CONFLICT);
     }
-    if (riderId && task.assignedRiderId !== riderId) {
-      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
-    }
+    this._otpVerificationLocks.add(taskId);
 
-    // Direct status skipping protection: Handover OTP verification requires package to be in delivery transit
-    const validOtpStates = ['OUT_FOR_DELIVERY', 'IN_TRANSIT'];
-    if (!validOtpStates.includes(task.taskStatus)) {
-      throw new Error(
-        `Cannot verify delivery OTP: Package must be OUT_FOR_DELIVERY before completing doorstep handover (current status: ${task.taskStatus})`
-      );
-    }
-
-    if (task.isOtpVerified) {
-      return {
-        success: true,
-        alreadyVerified: true,
-        message: 'Delivery OTP has already been verified for this task',
-      };
-    }
-
-    // Rate limiting via Redis
-    const redisKey = `delivery:otp:attempts:${taskId}`;
-    const maxAttempts = 5;
-
-    let attemptsCount = task.otpAttempts;
-    let redisAvailable = false;
+    const lockKey = `delivery:otp:lock:${taskId}`;
+    let redisLockAcquired = false;
+    let redisClient = null;
 
     try {
-      if (this.redis && typeof this.redis.isAvailable === 'function' && this.redis.isAvailable()) {
-        const client = this.redis.getClient();
-        if (client) {
-          attemptsCount = await client.incr(redisKey);
-          if (attemptsCount === 1) {
-            await client.expire(redisKey, 3600); // 1 hour TTL
+      try {
+        if (this.redis && typeof this.redis.isAvailable === 'function' && this.redis.isAvailable()) {
+          redisClient = this.redis.getClient();
+          if (redisClient && typeof redisClient.set === 'function') {
+            const acquired = await redisClient.set(lockKey, 'locked', 'PX', 5000, 'NX');
+            if (!acquired) {
+              throw new AppError('Delivery OTP verification already in progress', 409, ErrorCodes.CONFLICT);
+            }
+            redisLockAcquired = true;
           }
-          redisAvailable = true;
+        }
+      } catch (lockErr) {
+        if (lockErr instanceof AppError) throw lockErr;
+      }
+
+      const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+      if (!task) {
+        throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+
+      const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
+      if (vendorId && taskVendorId !== vendorId) {
+        throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+      }
+      if (riderId && task.assignedRiderId !== riderId) {
+        throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
+      }
+
+      // Direct status skipping protection: Handover OTP verification requires package to be in delivery transit
+      const validOtpStates = ['OUT_FOR_DELIVERY', 'IN_TRANSIT'];
+      if (!validOtpStates.includes(task.taskStatus)) {
+        throw new Error(
+          `Cannot verify delivery OTP: Package must be OUT_FOR_DELIVERY before completing doorstep handover (current status: ${task.taskStatus})`
+        );
+      }
+
+      if (task.isOtpVerified) {
+        throw new AppError('Delivery OTP has already been verified for this task', 409, ErrorCodes.CONFLICT);
+      }
+
+      // Rate limiting via Redis
+      const redisKey = `delivery:otp:attempts:${taskId}`;
+      const maxAttempts = 5;
+
+      let attemptsCount = task.otpAttempts;
+
+      try {
+        if (this.redis && typeof this.redis.isAvailable === 'function' && this.redis.isAvailable()) {
+          const client = this.redis.getClient();
+          if (client) {
+            attemptsCount = await client.incr(redisKey);
+            if (attemptsCount === 1) {
+              await client.expire(redisKey, 3600); // 1 hour TTL
+            }
+          }
+        } else if (process.env.NODE_ENV === 'production') {
+          throw new Error('Security protection unavailable: rate limiting service offline');
+        }
+      } catch (redisErr) {
+        if (process.env.NODE_ENV === 'production') {
+          throw new Error('Security protection unavailable: rate limiting service offline');
         }
       }
-    } catch (redisErr) {
-      // In production, fail-closed if Redis fails
-      if (process.env.NODE_ENV === 'production') {
-        throw new Error('Security protection unavailable: rate limiting service offline');
+
+      if (attemptsCount > maxAttempts) {
+        throw new Error(`Max OTP verification attempts (${maxAttempts}) exceeded for task ${taskId}. OTP locked.`);
       }
-    }
 
-    if (attemptsCount > maxAttempts) {
-      throw new Error(`Max OTP verification attempts (${maxAttempts}) exceeded for task ${taskId}. OTP locked.`);
-    }
-
-    // Verify hash constant-time
-    const verifyResult = await this.deliveryTaskRepo.verifyOtp({
-      taskId,
-      enteredOtp: otp,
-      secretKey: this.otpSecret,
-      maxAttempts,
-    });
-
-    if (!verifyResult.success) {
-      return verifyResult;
-    }
-
-    // OTP verified successfully!
-    // Check if parent order is Digital POD or prepaid
-    const vendorOrder = task.vendorOrderId
-      ? await this.prisma.vendorOrder.findUnique({
-          where: { id: task.vendorOrderId },
-          include: {
-            customerOrder: {
-              include: { checkoutSession: true },
-            },
-          },
-        })
-      : null;
-
-    const isPod =
-      vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'DIGITAL_POD' ||
-      vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'POD' ||
-      (vendorOrder && vendorOrder.paymentStatus !== 'PAID');
-
-    // If it is Digital POD and payment is NOT yet paid
-    if (isPod && vendorOrder && vendorOrder.paymentStatus !== 'PAID') {
-      // Mark task as HANDOVER_VERIFIED_PAYMENT_PENDING
-      await this.deliveryTaskRepo.updateDeliveryTaskStatus({
+      // Verify hash constant-time
+      const verifyResult = await this.deliveryTaskRepo.verifyOtp({
         taskId,
-        newStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
-        description: 'Physical handover OTP verified; awaiting dynamic UPI QR payment capture',
+        enteredOtp: otp,
+        secretKey: otpSecret,
+        maxAttempts,
+      });
+
+      if (!verifyResult.success) {
+        return verifyResult;
+      }
+
+      // OTP verified successfully!
+      // Check if parent order is Digital POD or prepaid
+      const vendorOrder = task.vendorOrderId
+        ? await this.prisma.vendorOrder.findUnique({
+            where: { id: task.vendorOrderId },
+            include: {
+              customerOrder: {
+                include: { checkoutSession: true },
+              },
+            },
+          })
+        : null;
+
+      const isPod =
+        vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'DIGITAL_POD' ||
+        vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'POD' ||
+        (vendorOrder && vendorOrder.paymentStatus !== 'PAID');
+
+      // If it is Digital POD and payment is NOT yet paid
+      if (isPod && vendorOrder && vendorOrder.paymentStatus !== 'PAID') {
+        await this._runInTransaction(async (tx) => {
+          await this.deliveryTaskRepo.updateDeliveryTaskStatus({
+            taskId,
+            newStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
+            description: 'Physical handover OTP verified; awaiting dynamic UPI QR payment capture',
+            changedByUserId: verifiedByUserId,
+            allowVerifiedDelivered: true,
+            tx,
+          });
+        });
+
+        return {
+          success: true,
+          isDelivered: false,
+          pendingPayment: true,
+          message: 'Delivery OTP verified successfully. Awaiting Digital POD payment confirmation to complete delivery.',
+        };
+      }
+
+      // If Prepaid or already Paid, atomically transition DeliveryTask + Shipment + VendorOrder to DELIVERED
+      await this._finalizeVerifiedDelivery({
+        task,
         changedByUserId: verifiedByUserId,
+        reason: `Delivery verified via customer OTP (${task.taskNumber})`,
       });
 
       return {
         success: true,
-        isDelivered: false,
-        pendingPayment: true,
-        message: 'Delivery OTP verified successfully. Awaiting Digital POD payment confirmation to complete delivery.',
+        isDelivered: true,
+        pendingPayment: false,
+        message: 'Delivery OTP verified successfully and order marked DELIVERED.',
       };
-    }
-
-    // If Prepaid or already Paid, transition to DELIVERED
-    await this.deliveryTaskRepo.updateDeliveryTaskStatus({
-      taskId,
-      newStatus: 'DELIVERED',
-      description: 'Customer delivery OTP verified. Handover complete.',
-      changedByUserId: verifiedByUserId,
-    });
-
-    if (task.shipmentId) {
-      await this.shipmentRepo.updateShipmentStatus(task.shipmentId, 'DELIVERED');
-    }
-
-    // Transition Vendor Order to DELIVERED -> stamps returnDeadlineAt in UTC via OrderRepository
-    if (task.vendorOrderId) {
-      try {
-        await this.orderRepo.transitionVendorOrderStatus({
-          vendorOrderId: task.vendorOrderId,
-          newStatus: 'DELIVERED',
-          reason: `Delivery verified via customer OTP (${task.taskNumber})`,
-          changedByUserId: verifiedByUserId,
-        });
-      } catch (_) {
-        // May already be DELIVERED
+    } finally {
+      this._otpVerificationLocks.delete(taskId);
+      if (redisLockAcquired && redisClient && typeof redisClient.del === 'function') {
+        try {
+          await redisClient.del(lockKey);
+        } catch (_) {}
       }
     }
-
-    return {
-      success: true,
-      isDelivered: true,
-      pendingPayment: false,
-      message: 'Delivery OTP verified successfully and order marked DELIVERED.',
-    };
   }
 
   /**

@@ -28,14 +28,13 @@ const dispatchDeliveryTaskSchema = z.object({
 const updateTaskStatusSchema = z.object({
   status: z.enum([
     'ACCEPTED',
+    'AT_PICKUP',
     'PICKED_UP',
     'IN_TRANSIT',
     'OUT_FOR_DELIVERY',
-    'DELIVERED',
     'FAILED',
     'CANCELLED',
     'EXCEPTION',
-    'HANDOVER_VERIFIED_PAYMENT_PENDING',
   ]),
   latitude: z.number().min(-90).max(90).optional().nullable(),
   longitude: z.number().min(-180).max(180).optional().nullable(),
@@ -43,15 +42,27 @@ const updateTaskStatusSchema = z.object({
   description: z.string().max(500).optional().nullable(),
   failureReason: z.string().max(500).optional().nullable(),
   exceptionDetails: z.record(z.any()).optional().nullable(),
-});
+}).strict();
 
 const verifyOtpSchema = z.object({
   otp: z.string().regex(/^\d{6}$/, 'OTP must be exactly 6 numeric digits'),
-});
+}).strict();
+
+const updateAvailabilitySchema = z.object({
+  isOnline: z.boolean(),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+}).strict();
+
+const podVerifySchema = z.object({
+  qrCodeId: z.string().trim().min(3).max(120).optional().nullable(),
+}).strict();
 
 const assignRiderSchema = z.object({
   riderId: uuidSchema,
-});
+}).strict();
+
+const completeTaskSchema = z.object({}).strict();
 
 const createFeeRuleSchema = z.object({
   vendorId: uuidSchema.optional().nullable(),
@@ -82,7 +93,10 @@ module.exports = {
   dispatchDeliveryTaskSchema,
   updateTaskStatusSchema,
   verifyOtpSchema,
+  updateAvailabilitySchema,
+  podVerifySchema,
   assignRiderSchema,
+  completeTaskSchema,
   createFeeRuleSchema,
   deliveryQuoteSchema,
 };
