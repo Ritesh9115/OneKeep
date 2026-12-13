@@ -108,6 +108,24 @@ export function OrdersPage() {
     }
   };
 
+  const handleDispatchDelivery = async (order) => {
+    if (busyId === order.id) return;
+    setBusyId(order.id);
+    setError('');
+    try {
+      const res = await orderService.dispatchDeliveryTask(activeVendorId, {
+        vendorOrderId: order.id,
+        deliveryType: order.deliveryType || 'STANDARD',
+      });
+      setSuccessMsg(`WYNKIE delivery requested (${res?.deliveryTask?.taskNumber || 'queued'}).`);
+      await refreshOrders();
+    } catch (err) {
+      setError(err?.message || 'Unable to request WYNKIE delivery.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleGeneratePodQr = async (order) => {
     setBusyId(order.id);
     setError('');
@@ -348,15 +366,28 @@ export function OrdersPage() {
                     )}
 
                     {st === 'READY_FOR_PICKUP' && (
-                      <button
-                        type="button"
-                        disabled={busyId === order.id}
-                        onClick={() => handleStatusTransition(order.id, 'IN_TRANSIT')}
-                        className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <Truck className="w-3.5 h-3.5" />
-                        <span>Handover to Rider</span>
-                      </button>
+                      <>
+                        {!isSelfDelivery && !(order.deliveryTasks?.length > 0 || order.shipments?.some((s) => s.deliveryTasks?.length > 0)) && (
+                          <button
+                            type="button"
+                            disabled={busyId === order.id}
+                            onClick={() => handleDispatchDelivery(order)}
+                            className="px-3.5 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                          >
+                            <Truck className="w-3.5 h-3.5" />
+                            <span>Request WYNKIE Delivery</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyId === order.id}
+                          onClick={() => handleStatusTransition(order.id, 'IN_TRANSIT')}
+                          className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Truck className="w-3.5 h-3.5" />
+                          <span>Handover to Rider</span>
+                        </button>
+                      </>
                     )}
 
                     {/* Digital POD: Vendor QR generation allowed ONLY for MERCHANT_SELF_DELIVERY */}

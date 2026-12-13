@@ -162,4 +162,8 @@ export const adminIntelligenceService = {
     });
     return res?.data || res;
   },
+  async getDeliveryFleetTelemetry({ signal } = {}) {
+    const res = await apiRequest('/admin/intelligence/delivery/fleet', { signal });
+    return res?.data || res;
+  },
 };

@@ -31,6 +31,12 @@ export function DeliveryOperationsPage() {
     enabled: Boolean(selectedAppId),
   });
 
+  const fleetQuery = useQuery({
+    queryKey: ['admin-delivery-fleet'],
+    queryFn: ({ signal }) => adminIntelligenceService.getDeliveryFleetTelemetry({ signal }),
+    refetchInterval: 20000,
+  });
+
   const invalidateDelivery = () => {
     queryClient.invalidateQueries({ queryKey: ['admin-delivery-apps'] });
     queryClient.invalidateQueries({ queryKey: ['admin-delivery-ops'] });
@@ -426,6 +432,39 @@ export function DeliveryOperationsPage() {
             </div>
           );
         })}
+      </div>
+
+      <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-extrabold font-['Outfit']">Live Fleet Monitoring ({fleetQuery.data?.scope || activeRole})</h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Online: {fleetQuery.data?.summary?.onlineCount ?? 0} · Live GPS: {fleetQuery.data?.summary?.liveGpsCount ?? 0}
+          </span>
+        </div>
+        {(fleetQuery.data?.partners || []).length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">No active delivery partners in your authorized geographic scope.</p>
+        ) : (
+          <div className="space-y-2">
+            {(fleetQuery.data?.partners || []).map((p) => (
+              <div key={p.userId} className="p-3 rounded-xl bg-[var(--bg-secondary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-bold">{p.displayName}</span>
+                  <span className="ml-2 text-[var(--text-muted)]">{p.vehicleCategory} · {p.district?.name || 'Unassigned'}</span>
+                  {p.activeBatch && <span className="ml-2 text-[#FF5722] font-bold">Batch {p.activeBatch.batchNumber}</span>}
+                </div>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className={`px-2 py-0.5 rounded-full font-bold ${p.isOnline ? 'bg-emerald-500/15 text-emerald-600' : 'bg-zinc-500/15 text-zinc-500'}`}>
+                    {p.isOnline ? 'ONLINE' : 'OFFLINE'}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full font-bold ${p.gpsStatus === 'LIVE' ? 'bg-emerald-500/15 text-emerald-600' : 'bg-amber-500/15 text-amber-600'}`}>
+                    GPS {p.gpsStatus}{p.gpsAgeSeconds != null ? ` (${p.gpsAgeSeconds}s)` : ''}
+                  </span>
+                  <span className="text-[var(--text-muted)]">Tasks: {p.activeTaskCount}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">

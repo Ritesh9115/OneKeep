@@ -95,6 +95,7 @@ function requireDeliveryActor(req, res, next) {
 router.post('/tasks/dispatch', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.dispatchTask);
 router.get('/tasks', authenticate, requireActiveUser, requireDeliveryActor, controller.listTasks);
 router.get('/tasks/:id', authenticate, requireActiveUser, requireDeliveryActor, controller.getTask);
+router.get('/tasks/:id/route', authenticate, requireActiveUser, requireDeliveryActor, controller.getTaskRoute);
 router.post('/tasks/:id/assign', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.assignRider);
 router.patch('/tasks/:id/status', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.updateTaskStatus);
 router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.verifyOtp);
@@ -105,6 +106,7 @@ router.post('/tasks/:id/complete', authenticate, requireActiveUser, requireRole(
 // 1b. Rider Availability & Location (strictly authenticated delivery partner self-service)
 router.post('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.updateRiderAvailability);
 router.get('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getRiderAvailability);
+router.post('/rider/location', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.updateRiderLocation);
 
 // 1c. Phase 3 Smart Dispatch & Batching
 function requireMfaIfPlatformDispatcher(req, res, next) {

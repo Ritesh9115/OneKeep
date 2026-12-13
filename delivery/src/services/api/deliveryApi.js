@@ -509,6 +509,29 @@ export const deliveryApi = {
     return json?.data?.batch || null;
   },
 
+  async sendLocationPing({ latitude, longitude, accuracyMeters = null, heading = null, speedKmh = null, capturedAt = null }) {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    const json = await deliveryFetch('/api/v1/delivery/rider/location', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        latitude,
+        longitude,
+        ...(accuracyMeters != null ? { accuracyMeters } : {}),
+        ...(heading != null ? { heading } : {}),
+        ...(speedKmh != null ? { speedKmh } : {}),
+        ...(capturedAt ? { capturedAt } : {}),
+      }),
+    });
+    return json?.data || null;
+  },
+
+  async getTaskRoute(taskId) {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken || !taskId) return null;
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${encodeURIComponent(taskId)}/route`);
+    return json?.data || null;
+  },
+
   async loginWithPassword({ email, password }) {
     const res = await fetch('/api/v1/auth/login', {
       method: 'POST',

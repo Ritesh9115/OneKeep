@@ -121,6 +121,11 @@ class AdminIntelligenceService {
     return this.controlRepo.getDeliveryOperationsDashboard({ actorContext });
   }
 
+  async getDeliveryFleetTelemetry(auth) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.getDeliveryFleetTelemetry({ actorContext });
+  }
+
   // 4. Workforce Performance
   async listEmployeePerformance(auth, query = {}) {
     const actorContext = await this._actor(auth);

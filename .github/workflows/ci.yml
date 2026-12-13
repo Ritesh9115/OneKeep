@@ -265,13 +265,19 @@ jobs:
             echo "FATAL: Delivery Phase 2 PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          echo "=== [5/6] Delivery Phase 3 Smart Dispatch Disposable PostgreSQL & Redis Integration ==="
+          echo "=== [5/7] Delivery Phase 3 Smart Dispatch Disposable PostgreSQL & Redis Integration ==="
           timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase3-delivery-smart-dispatch-postgres.integration.test.js | tee /tmp/pg-integration-p3.log
           if grep -q "# SKIP" /tmp/pg-integration-p3.log; then
             echo "FATAL: Delivery Phase 3 PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          echo "=== [6/6] Hybrid Search Evaluation Benchmark ==="
+          echo "=== [6/7] Delivery Phase 4A Live Tracking Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase4a-delivery-live-tracking-postgres.integration.test.js | tee /tmp/pg-integration-p4a.log
+          if grep -q "# SKIP" /tmp/pg-integration-p4a.log; then
+            echo "FATAL: Delivery Phase 4A PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [7/7] Hybrid Search Evaluation Benchmark ==="
           timeout 120s npm --prefix backend run test:search-eval
 
   apps-verify:

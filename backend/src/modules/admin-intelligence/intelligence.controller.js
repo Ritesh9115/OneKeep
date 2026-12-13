@@ -176,6 +176,15 @@ class AdminIntelligenceController {
     }
   }
 
+  async getDeliveryFleetTelemetry(req, res, next) {
+    try {
+      const data = await this.service.getDeliveryFleetTelemetry(req.auth);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async listEmployeePerformance(req, res, next) {
     try {
       const result = await this.service.listEmployeePerformance(req.auth, req.query);

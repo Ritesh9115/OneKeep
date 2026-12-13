@@ -22,6 +22,8 @@ const {
   assertStrictPartnerKycEligibility,
 } = require('../modules/delivery/partnerEligibility');
 const { getSmartDispatchConfig } = require('../modules/delivery/smartDispatchConfig');
+const { createRoutingProvider } = require('../infrastructure/routing');
+const { isValidLatLng, haversineDistanceKm } = require('../infrastructure/routing/routing-provider.interface');
 const INSECURE_FALLBACK_OTP_SECRET = 'wynkie_delivery_otp_handover_secret_key';
 
 class DeliveryService {
@@ -46,6 +48,7 @@ class DeliveryService {
     this.orderRepo = params.orderRepo || new OrderRepository(this.prisma);
     this.redis = params.redis || redisManager;
     this.emailService = params.emailService || emailService;
+    this.routingProvider = params.routingProvider || null;
     this.otpSecret = typeof params.otpSecret === 'string'
       ? params.otpSecret.trim()
       : String(process.env.DELIVERY_OTP_SECRET || '').trim();
@@ -769,14 +772,186 @@ class DeliveryService {
         } else {
           const client = typeof this.redis.getClient === 'function' ? this.redis.getClient() : null;
           if (typeof this.redis.del === 'function') {
-            await this.redis.del(key, presenceKey, locationKey);
+            await this.redis.del(key, presenceKey, locationKey, `rider:location:throttle:${riderId}`);
           } else if (client && typeof client.del === 'function') {
-            await client.del(key, presenceKey, locationKey);
+            await client.del(key, presenceKey, locationKey, `rider:location:throttle:${riderId}`);
           }
         }
       }
     } catch (_) {}
     return payload;
+  }
+
+  /**
+   * 4d-ii. Record authenticated partner foreground GPS ping with accuracy,
+   * freshness, and throttling checks.
+   */
+  async updateRiderLocation({
+    riderId,
+    latitude,
+    longitude,
+    accuracyMeters = null,
+    heading = null,
+    speedKmh = null,
+    capturedAt = null,
+    user = null,
+    bypassThrottle = false,
+  }) {
+    await this._assertPartnerEligible({ riderId, user });
+    if (!isValidLatLng(latitude, longitude)) {
+      throw new AppError('Valid latitude and longitude are required', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (accuracyMeters !== null && accuracyMeters !== undefined && Number(accuracyMeters) > 500) {
+      throw new AppError('GPS accuracy is too coarse (> 500m) for live dispatch telemetry', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const cfg = getSmartDispatchConfig();
+    const nowMs = Date.now();
+    const capturedMs = capturedAt ? new Date(capturedAt).getTime() : nowMs;
+    if (!Number.isFinite(capturedMs)) {
+      throw new AppError('Invalid capturedAt timestamp', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (capturedMs > nowMs + 30000) {
+      throw new AppError('Location timestamp cannot be in the future', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    const ageSeconds = Math.max(0, Math.round((nowMs - capturedMs) / 1000));
+    if (ageSeconds > cfg.gpsFreshnessSeconds) {
+      throw new AppError(
+        `Stale GPS location rejected (age ${ageSeconds}s exceeds ${cfg.gpsFreshnessSeconds}s limit)`,
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    const throttleKey = `rider:location:throttle:${riderId}`;
+    const locationKey = `rider:location:${riderId}`;
+    const presenceKey = `rider:presence:${riderId}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const capturedIso = new Date(capturedMs).toISOString();
+
+    if (this.redis?.isReady()) {
+      if (!bypassThrottle) {
+        const throttled = await this.redis.get(throttleKey).catch(() => null);
+        if (throttled) {
+          const prevRaw = await this.redis.get(locationKey).catch(() => null);
+          const prev = prevRaw ? JSON.parse(prevRaw) : null;
+          const movedKm = prev && isValidLatLng(prev.latitude, prev.longitude)
+            ? haversineDistanceKm(prev.latitude, prev.longitude, Number(latitude), Number(longitude))
+            : 1;
+          if (movedKm < 0.1) {
+            return {
+              riderId,
+              accepted: true,
+              throttled: true,
+              capturedAt: capturedIso,
+              gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
+            };
+          }
+        }
+      }
+
+      const locationPayload = {
+        riderId,
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        accuracyMeters: accuracyMeters != null ? Number(accuracyMeters) : null,
+        heading: heading != null ? Number(heading) : null,
+        speedKmh: speedKmh != null ? Number(speedKmh) : null,
+        capturedAt: capturedIso,
+        source: 'BROWSER_FOREGROUND',
+        updatedAt: nowIso,
+      };
+      await this.redis.set(locationKey, JSON.stringify(locationPayload), cfg.gpsFreshnessSeconds);
+      await this.redis.set(
+        presenceKey,
+        JSON.stringify({ riderId, isOnline: true, heartbeatAt: nowIso }),
+        cfg.presenceTtlSeconds
+      );
+      await this.redis.set(throttleKey, '1', 8);
+
+      return {
+        ...locationPayload,
+        accepted: true,
+        throttled: false,
+        presenceTtlSeconds: cfg.presenceTtlSeconds,
+        gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
+      };
+    }
+
+    return {
+      riderId,
+      latitude: Number(latitude),
+      longitude: Number(longitude),
+      capturedAt: capturedIso,
+      accepted: true,
+      throttled: false,
+      redisUnavailable: true,
+    };
+  }
+
+  /**
+   * 4d-iii. Compute operational OSRM road route & ETA for an authorized task actor.
+   */
+  async getTaskRoute({ taskId, user = null, vendorId = null, riderId = null } = {}) {
+    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+    if (!task) {
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (vendorId && task.shipment?.vendorOrder?.vendorId !== vendorId) {
+      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (riderId && task.assignedRiderId !== riderId) {
+      throw new AppError('Forbidden: Delivery task is not assigned to this partner', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const pickup = {
+      latitude: Number(task.pickupLatitude ?? task.branch?.latitude),
+      longitude: Number(task.pickupLongitude ?? task.branch?.longitude),
+    };
+    const drop = {
+      latitude: Number(task.deliveryLatitude),
+      longitude: Number(task.deliveryLongitude),
+    };
+    if (!isValidLatLng(pickup.latitude, pickup.longitude) || !isValidLatLng(drop.latitude, drop.longitude)) {
+      throw new AppError('Task is missing valid pickup or drop-off coordinates', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    let origin = pickup;
+    let originSource = 'PICKUP_BRANCH';
+    if (task.assignedRiderId && this.redis?.isReady()) {
+      const rawLoc = await this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null);
+      if (rawLoc) {
+        const loc = JSON.parse(rawLoc);
+        const ageSec = loc?.capturedAt ? (Date.now() - new Date(loc.capturedAt).getTime()) / 1000 : Infinity;
+        if (isValidLatLng(loc?.latitude, loc?.longitude) && ageSec <= getSmartDispatchConfig().gpsFreshnessSeconds) {
+          origin = { latitude: Number(loc.latitude), longitude: Number(loc.longitude) };
+          originSource = 'LIVE_PARTNER_GPS';
+        }
+      }
+    }
+
+    const waypoints =
+      originSource === 'LIVE_PARTNER_GPS' && ['ASSIGNED', 'ACCEPTED', 'AT_PICKUP'].includes(task.taskStatus)
+        ? [origin, pickup, drop]
+        : [origin, drop];
+
+    const provider = this.routingProvider || createRoutingProvider();
+    const route = await provider.getRoute(waypoints);
+    return {
+      taskId: task.id,
+      taskNumber: task.taskNumber,
+      originSource,
+      routingProvider: route.provider,
+      routingProfile: route.profile,
+      isRoadEstimate: true,
+      distanceMeters: route.distanceMeters,
+      durationSeconds: route.durationSeconds,
+      etaMinutes: Math.max(1, Math.round(route.durationSeconds / 60)),
+      estimatedArrivalAt: new Date(Date.now() + route.durationSeconds * 1000).toISOString(),
+      legs: route.legs,
+      geometry: route.geometry,
+      waypoints,
+    };
   }
 
   /**
@@ -1128,16 +1303,100 @@ class DeliveryService {
 
     const task = shipment.deliveryTasks?.[0];
     const dropSnapshot = task?.dropAddressSnapshot || {};
+    const pickupSnapshot = task?.pickupAddressSnapshot || {};
+    const cfg = getSmartDispatchConfig();
+    const taskStatus = task?.taskStatus || shipment.status;
+    const isActiveTransit = ['ACCEPTED', 'AT_PICKUP', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(taskStatus);
+
+    const progressByStatus = {
+      PENDING: 10,
+      ASSIGNED: 25,
+      ACCEPTED: 35,
+      AT_PICKUP: 45,
+      PICKED_UP: 60,
+      IN_TRANSIT: 75,
+      OUT_FOR_DELIVERY: 88,
+      HANDOVER_VERIFIED_PAYMENT_PENDING: 95,
+      DELIVERED: 100,
+    };
+
+    let gpsStatus = 'UNAVAILABLE';
+    let lastUpdatedAt = null;
+    let coarsePartnerArea = null;
+    let etaMinutes = null;
+    let etaSource = 'SCHEDULED_FALLBACK';
+    let estimatedDeliveryAt = task?.estimatedDeliveryAt || null;
+
+    if (task?.assignedRiderId && isActiveTransit && this.redis?.isReady()) {
+      const [rawPresence, rawLocation] = await Promise.all([
+        this.redis.get(`rider:presence:${task.assignedRiderId}`).catch(() => null),
+        this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null),
+      ]);
+      const presence = rawPresence ? JSON.parse(rawPresence) : null;
+      const loc = rawLocation ? JSON.parse(rawLocation) : null;
+      if (!presence?.isOnline) {
+        gpsStatus = 'OFFLINE';
+      } else if (loc && isValidLatLng(loc.latitude, loc.longitude) && loc.capturedAt) {
+        const ageSec = Math.max(0, Math.round((Date.now() - new Date(loc.capturedAt).getTime()) / 1000));
+        lastUpdatedAt = loc.capturedAt;
+        if (ageSec <= cfg.gpsFreshnessSeconds) {
+          gpsStatus = 'LIVE';
+          // Privacy-safe coarse neighborhood projection (~1.1 km) — never expose exact partner GPS publicly
+          coarsePartnerArea = {
+            approximateLatitude: Math.round(Number(loc.latitude) * 100) / 100,
+            approximateLongitude: Math.round(Number(loc.longitude) * 100) / 100,
+            precisionMeters: 1100,
+          };
+
+          // Compute OSRM ETA only if a routing provider is configured (never substitute straight-line as road ETA)
+          const dropLat = Number(task.deliveryLatitude);
+          const dropLng = Number(task.deliveryLongitude);
+          if ((this.routingProvider || cfg.osrmBaseUrl) && isValidLatLng(dropLat, dropLng)) {
+            try {
+              const provider = this.routingProvider || createRoutingProvider();
+              const route = await provider.getRoute([
+                { latitude: Number(loc.latitude), longitude: Number(loc.longitude) },
+                { latitude: dropLat, longitude: dropLng },
+              ]);
+              etaMinutes = Math.max(1, Math.round(route.durationSeconds / 60));
+              estimatedDeliveryAt = new Date(Date.now() + route.durationSeconds * 1000).toISOString();
+              etaSource = provider.name.toUpperCase();
+            } catch (_) {
+              etaSource = 'ROUTING_UNAVAILABLE';
+            }
+          }
+        } else {
+          gpsStatus = 'STALE';
+        }
+      }
+    } else if (!isActiveTransit && taskStatus === 'DELIVERED') {
+      gpsStatus = 'COMPLETED';
+    }
+
+    const rawRiderName = task?.driverName || task?.assignedRider?.displayName || null;
+    const partnerFirstName = rawRiderName ? String(rawRiderName).trim().split(/\s+/)[0] : null;
 
     return {
       trackingNumber: shipment.trackingNumber,
       carrierCode: shipment.carrierCode,
       status: shipment.status,
-      taskStatus: task?.taskStatus || shipment.status,
+      taskStatus,
       deliveryType: task?.deliveryType || 'STANDARD',
-      estimatedDeliveryAt: task?.estimatedDeliveryAt || null,
+      routeProgressPercent: progressByStatus[taskStatus] ?? 20,
+      estimatedDeliveryAt,
+      etaMinutes,
+      etaSource,
       dispatchedAt: shipment.dispatchedAt || shipment.createdAt,
       deliveredAt: shipment.deliveredAt || null,
+      liveTelemetry: {
+        gpsStatus,
+        lastUpdatedAt,
+        coarsePartnerArea,
+        partnerFirstName,
+      },
+      pickupArea: {
+        city: pickupSnapshot.city || null,
+      },
       destination: {
         city: dropSnapshot.city || 'Dest City',
         postalCode: dropSnapshot.postalCode || 'XXXXXX',

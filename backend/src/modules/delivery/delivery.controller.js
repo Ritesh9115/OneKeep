@@ -12,6 +12,7 @@ const {
   updateTaskStatusSchema,
   verifyOtpSchema,
   updateAvailabilitySchema,
+  updateLocationSchema,
   podVerifySchema,
   assignRiderSchema,
   completeTaskSchema,
@@ -41,6 +42,8 @@ class DeliveryController {
     this.completeTaskDelivery = this.completeTaskDelivery.bind(this);
     this.updateRiderAvailability = this.updateRiderAvailability.bind(this);
     this.getRiderAvailability = this.getRiderAvailability.bind(this);
+    this.updateRiderLocation = this.updateRiderLocation.bind(this);
+    this.getTaskRoute = this.getTaskRoute.bind(this);
     this.getPublicTracking = this.getPublicTracking.bind(this);
     this.handleCarrierWebhook = this.handleCarrierWebhook.bind(this);
     this.listFeeRules = this.listFeeRules.bind(this);
@@ -280,6 +283,58 @@ class DeliveryController {
       const result = await this.deliveryService.getRiderAvailability({ riderId });
 
       return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/delivery/rider/location
+   * Record authenticated delivery partner's own live foreground GPS ping.
+   */
+  async updateRiderLocation(req, res, next) {
+    try {
+      const riderId = this._assertSelfRiderAvailabilityAccess(req);
+      const parsed = updateLocationSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        throw new AppError('Validation failed', 400, ErrorCodes.VALIDATION_ERROR, parsed.error.issues);
+      }
+
+      const result = await this.deliveryService.updateRiderLocation({
+        riderId,
+        latitude: parsed.data.latitude,
+        longitude: parsed.data.longitude,
+        accuracyMeters: parsed.data.accuracyMeters ?? null,
+        heading: parsed.data.heading ?? null,
+        speedKmh: parsed.data.speedKmh ?? null,
+        capturedAt: parsed.data.capturedAt ?? null,
+        user: req.user,
+      });
+
+      return res.status(200).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * GET /api/v1/delivery/tasks/:id/route
+   * Operational OSRM route & ETA for assigned partner or authorized dispatcher.
+   */
+  async getTaskRoute(req, res, next) {
+    try {
+      const idParsed = uuidSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        throw new AppError('Invalid delivery task ID', 400, ErrorCodes.VALIDATION_ERROR);
+      }
+      const actor = this._resolveActorContext(req);
+      const route = await this.deliveryService.getTaskRoute({
+        taskId: req.params.id,
+        user: { ...(req.user || {}), id: actor.userId, role: actor.isRider ? 'DELIVERY_PARTNER' : req.user?.role },
+        vendorId: actor.vendorId,
+        riderId: actor.isRider ? actor.riderId : null,
+      });
+      return res.status(200).json(formatSuccessResponse(route, req.id));
     } catch (err) {
       next(err);
     }

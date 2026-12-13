@@ -1100,6 +1100,119 @@ class AdminDeliveryControlRepository {
     ]);
     return { coupons, campaigns, categories, brands };
   }
+
+  /**
+   * Geo-scoped live fleet telemetry for authorized platform admins.
+   * Respects CORE_ADMIN (global), REGIONAL_ADMIN (region), and DISTRICT_ADMIN (district).
+   */
+  async getDeliveryFleetTelemetry({ actorContext, redis = null } = {}) {
+    this._assertAdminHierarchy(actorContext);
+    const { redisManager } = require('../infrastructure/cache/redis.client');
+    const { getSmartDispatchConfig, ACTIVE_BATCH_STATUSES, TERMINAL_TASK_STATUSES } = require('../modules/delivery/smartDispatchConfig');
+    const cache = redis || redisManager;
+    const cfg = getSmartDispatchConfig();
+
+    const where = { activationStatus: 'ACTIVE' };
+    if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+      where.primaryDistrictId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
+    } else if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+      where.primaryDistrict = { regionId: actorContext.regionId || '00000000-0000-0000-0000-000000000000' };
+    }
+
+    const profiles = await this.prisma.deliveryPartnerProfile.findMany({
+      where,
+      include: {
+        user: { select: { id: true, displayName: true } },
+        employee: { select: { id: true, employeeId: true, status: true } },
+        primaryDistrict: { select: { id: true, name: true, districtCode: true, regionId: true } },
+      },
+      orderBy: { activatedAt: 'desc' },
+      take: 100,
+    });
+
+    const userIds = profiles.map((p) => p.userId);
+    const [activeTasks, activeBatches] = userIds.length > 0
+      ? await Promise.all([
+          this.prisma.deliveryTask.findMany({
+            where: { assignedRiderId: { in: userIds }, taskStatus: { notIn: [...TERMINAL_TASK_STATUSES] } },
+            select: { id: true, taskNumber: true, taskStatus: true, assignedRiderId: true },
+          }),
+          this.prisma.deliveryBatch.findMany({
+            where: { assignedPartnerId: { in: userIds }, status: { in: [...ACTIVE_BATCH_STATUSES] } },
+            select: { id: true, batchNumber: true, status: true, assignedPartnerId: true },
+          }),
+        ])
+      : [[], []];
+
+    const tasksByPartner = new Map();
+    for (const t of activeTasks) {
+      if (!tasksByPartner.has(t.assignedRiderId)) tasksByPartner.set(t.assignedRiderId, []);
+      tasksByPartner.get(t.assignedRiderId).push(t);
+    }
+    const batchByPartner = new Map();
+    for (const b of activeBatches) {
+      if (!batchByPartner.has(b.assignedPartnerId)) batchByPartner.set(b.assignedPartnerId, b);
+    }
+
+    const partners = [];
+    for (const p of profiles) {
+      let presence = null;
+      let location = null;
+      try {
+        if (cache && typeof cache.isReady === 'function' && cache.isReady()) {
+          const [rawPres, rawLoc] = await Promise.all([
+            cache.get(`rider:presence:${p.userId}`),
+            cache.get(`rider:location:${p.userId}`),
+          ]);
+          if (rawPres) presence = JSON.parse(rawPres);
+          if (rawLoc) location = JSON.parse(rawLoc);
+        }
+      } catch (_) {}
+
+      const nowMs = Date.now();
+      const presenceAgeSec = presence?.heartbeatAt ? Math.max(0, Math.round((nowMs - new Date(presence.heartbeatAt).getTime()) / 1000)) : null;
+      const isOnline = Boolean(presence?.isOnline === true && presenceAgeSec !== null && presenceAgeSec <= cfg.presenceTtlSeconds);
+      const gpsAgeSec = location?.capturedAt ? Math.max(0, Math.round((nowMs - new Date(location.capturedAt).getTime()) / 1000)) : null;
+      const gpsStatus = !isOnline
+        ? 'OFFLINE'
+        : gpsAgeSec === null
+          ? 'MISSING'
+          : gpsAgeSec <= cfg.gpsFreshnessSeconds
+            ? 'LIVE'
+            : 'STALE';
+
+      const partnerTasks = tasksByPartner.get(p.userId) || [];
+      const activeBatch = batchByPartner.get(p.userId) || null;
+
+      partners.push({
+        userId: p.userId,
+        displayName: p.user?.displayName || 'Delivery Partner',
+        employeeCode: p.employee?.employeeId || null,
+        vehicleCategory: p.vehicleCategory,
+        district: p.primaryDistrict,
+        isOnline,
+        presenceAgeSeconds: presenceAgeSec,
+        gpsStatus,
+        gpsAgeSeconds: gpsAgeSec,
+        location: gpsStatus === 'LIVE' ? { latitude: location.latitude, longitude: location.longitude, accuracyMeters: location.accuracyMeters ?? null, capturedAt: location.capturedAt } : null,
+        activeTaskCount: partnerTasks.length,
+        activeTasks: partnerTasks,
+        activeBatch,
+      });
+    }
+
+    return {
+      scope: actorContext.activeRole,
+      summary: {
+        totalActivePartners: partners.length,
+        onlineCount: partners.filter((p) => p.isOnline).length,
+        liveGpsCount: partners.filter((p) => p.gpsStatus === 'LIVE').length,
+        activeTaskCount: activeTasks.length,
+        activeBatchCount: activeBatches.length,
+      },
+      partners,
+    };
+  }
 }
 
 module.exports = AdminDeliveryControlRepository;
