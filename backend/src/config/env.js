@@ -27,6 +27,7 @@ const ALLOWED_ORIGINS = rawOrigins
       'https://shop.wynkie.in',
       'https://vendor.wynkie.in',
       'https://admin.wynkie.in',
+      'https://partner.wynkie.in',
       'https://delivery.wynkie.in',
       'https://api.wynkie.in',
       '*',
@@ -35,31 +36,49 @@ const ALLOWED_ORIGINS = rawOrigins
 /**
  * Validate that mandatory environment variables exist
  */
-function validateEnv() {
+function validateEnv(env = process.env) {
+  const activeEnv = env.NODE_ENV || NODE_ENV || 'development';
   const missing = [];
-  if (!DATABASE_URL) {
+  if (!(env.DATABASE_URL || DATABASE_URL)) {
     missing.push('DATABASE_URL');
   }
 
-  if (NODE_ENV === 'staging') {
-    validateStagingIsolation(process.env);
+  if (activeEnv === 'staging') {
+    validateStagingIsolation(env);
   }
 
-  if (NODE_ENV === 'production') {
-    if (!process.env.SUPABASE_URL && !process.env.SUPABASE_ISSUER) {
+  if (activeEnv === 'production') {
+    if (!env.SUPABASE_URL && !env.SUPABASE_ISSUER) {
       missing.push('SUPABASE_URL or SUPABASE_ISSUER');
     } else {
-      const url = process.env.SUPABASE_ISSUER || process.env.SUPABASE_URL;
+      const url = env.SUPABASE_ISSUER || env.SUPABASE_URL;
       if (url.includes('wvsytgquphupjitscwoe.supabase.co')) {
         throw new Error('[EnvConfig] Production environment cannot use development Supabase project URL');
       }
     }
-    if (process.env.DEMO_MODE === 'true') {
+    if (env.DEMO_MODE === 'true') {
       throw new Error('[EnvConfig] DEMO_MODE is strictly prohibited in production runtime');
+    }
+    const otpSecret = String(env.DELIVERY_OTP_SECRET || '').trim();
+    if (!otpSecret || otpSecret.length < 32 || otpSecret === 'wynkie_delivery_otp_handover_secret_key') {
+      missing.push('DELIVERY_OTP_SECRET (min 32 chars)');
+    }
+    if (env.REDIS_URL && !String(env.REDIS_URL).trim().startsWith('rediss://')) {
+      throw new Error('[EnvConfig] Production REDIS_URL must use TLS (rediss://)');
+    }
+    if (env.OSRM_BASE_URL && /project-osrm\.org/i.test(String(env.OSRM_BASE_URL))) {
+      throw new Error('[EnvConfig] Public OSRM demo server (project-osrm.org) is prohibited in production');
     }
   }
 
-  if (NODE_ENV === 'production' && missing.length > 0) {
+  if (activeEnv === 'staging') {
+    const otpSecret = String(env.DELIVERY_OTP_SECRET || '').trim();
+    if (!otpSecret || otpSecret.length < 32 || otpSecret === 'wynkie_delivery_otp_handover_secret_key') {
+      throw new Error('[EnvConfig] DELIVERY_OTP_SECRET (min 32 chars, non-default) is required in staging');
+    }
+  }
+
+  if (activeEnv === 'production' && missing.length > 0) {
     throw new Error(`[EnvConfig] Missing mandatory environment variables in production: ${missing.join(', ')}`);
   }
 

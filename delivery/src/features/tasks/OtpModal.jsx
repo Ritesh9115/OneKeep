@@ -1,31 +1,44 @@
 import React, { useState } from 'react';
-import { KeyRound, X, CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react';
+import { KeyRound, X, CheckCircle2, AlertCircle } from 'lucide-react';
+import { deliveryApi } from '../../services/api/deliveryApi';
 
-export function OtpModal({ task, onClose, onVerifySuccess }) {
+export function OtpModal({ task, onClose, onVerifyOtp, onVerifySuccess }) {
   const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (otp.trim().length !== 6) {
-      setError('Please enter a valid 6-digit customer handover OTP');
+    if (isVerifying) return;
+    const trimmed = otp.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setError('Please enter a valid 6-digit numeric customer handover OTP');
       return;
     }
 
     setIsVerifying(true);
     setError('');
 
-    // Check against task OTP (or allow simulated valid code)
-    setTimeout(() => {
-      setIsVerifying(false);
-      if (otp.trim() === task.otp || otp.trim() === '123456') {
-        onVerifySuccess(task.id, otp.trim());
-        onClose();
-      } else {
-        setError(`Invalid OTP. Please ask ${task.customer.name} for the 6-digit code shown in their app.`);
+    try {
+      const verifier = onVerifyOtp || ((id, code) => deliveryApi.verifyOtp(id, code));
+      const result = await verifier(task.id, trimmed);
+      if (!result || result.success !== true) {
+        const remaining =
+          typeof result?.attemptsRemaining === 'number'
+            ? ` (${result.attemptsRemaining} attempts remaining)`
+            : '';
+        setError(result?.reason || result?.message || `Invalid OTP. Ask ${task.customer?.name || 'the customer'} for the 6-digit code.${remaining}`);
+        return;
       }
-    }, 600);
+      if (onVerifySuccess) {
+        onVerifySuccess(task.id, result);
+      }
+      onClose();
+    } catch (err) {
+      setError(err?.message || 'Unable to verify customer OTP with backend.');
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   return (
@@ -43,6 +56,7 @@ export function OtpModal({ task, onClose, onVerifySuccess }) {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-secondary)]"
           >
@@ -54,11 +68,11 @@ export function OtpModal({ task, onClose, onVerifySuccess }) {
         <div className="my-3 p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs">
           <div className="flex justify-between items-center mb-1">
             <span className="text-[var(--text-muted)] font-medium">Customer:</span>
-            <span className="font-bold">{task.customer.name}</span>
+            <span className="font-bold">{task.customer?.name || 'Customer'}</span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-[var(--text-muted)] font-medium">Recipient Address:</span>
-            <span className="font-medium text-right max-w-[180px] truncate">{task.customer.address}</span>
+            <span className="font-medium text-right max-w-[180px] truncate">{task.customer?.address || 'On file'}</span>
           </div>
         </div>
 
@@ -81,9 +95,8 @@ export function OtpModal({ task, onClose, onVerifySuccess }) {
               autoFocus
               className="w-full text-center text-3xl font-mono tracking-[0.4em] py-3 px-4 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] focus:outline-none focus:ring-2 focus:ring-[#FF5722] font-black"
             />
-            {/* Helpful hint for reviewers */}
-            <p className="mt-1 text-center text-[10px] text-[var(--text-muted)]">
-              (Customer OTP for review: <span className="font-mono font-bold text-[#FF5722]">{task.otp}</span>)
+            <p className="mt-1.5 text-center text-[10px] text-[var(--text-muted)]">
+              Ask the customer for the 6-digit handover code shown in their WYNKIE app.
             </p>
           </div>
 

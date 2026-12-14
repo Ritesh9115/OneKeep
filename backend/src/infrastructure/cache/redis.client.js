@@ -15,6 +15,7 @@ class RedisClientManager {
   constructor(options = {}) {
     this.url = options.url || process.env.REDIS_URL || '';
     this.keyPrefix = options.keyPrefix || process.env.REDIS_KEY_PREFIX || 'onekeep:';
+    this.tlsCaCert = options.tlsCaCert || process.env.REDIS_TLS_CA_CERT || '';
     this.client = null;
     this.isReady = false;
     this.hasLoggedOffline = false;
@@ -25,9 +26,20 @@ class RedisClientManager {
     }
   }
 
+  _buildTlsOptions() {
+    if (!this.url || !this.url.startsWith('rediss://')) {
+      return undefined;
+    }
+    const tlsOptions = { rejectUnauthorized: true };
+    if (this.tlsCaCert && this.tlsCaCert.trim().length > 0) {
+      tlsOptions.ca = [this.tlsCaCert.replace(/\\n/g, '\n')];
+    }
+    return tlsOptions;
+  }
+
   _initClient() {
     try {
-      const isTls = this.url.startsWith('rediss://');
+      const tlsConfig = this._buildTlsOptions();
       this.client = new Redis(this.url, {
         lazyConnect: true,
         maxRetriesPerRequest: 2,
@@ -43,7 +55,7 @@ class RedisClientManager {
           }
           return Math.min(times * 300, 3000);
         },
-        tls: isTls ? { rejectUnauthorized: false } : undefined,
+        tls: tlsConfig,
       });
 
       this.client.on('connect', () => {
@@ -68,8 +80,10 @@ class RedisClientManager {
         this.isReady = false;
       });
 
-      // Asynchronously initiate background connection through single-flight connect()
-      this.connect().catch(() => {});
+      // Defer background auto-connect under NODE_ENV=test so test imports never leave idle sockets open
+      if (process.env.NODE_ENV !== 'test') {
+        this.connect().catch(() => {});
+      }
     } catch (err) {
       this.client = null;
       this.isReady = false;
@@ -184,15 +198,57 @@ class RedisClientManager {
   }
 
   /**
+   * Read a key via the canonical Redis facade
+   * @param {string} key
+   * @returns {Promise<string|null>}
+   */
+  async get(key) {
+    if (!this.isAvailable()) return null;
+    return this.client.get(key);
+  }
+
+  /**
+   * Write a key via the canonical Redis facade (fails explicitly when unavailable)
+   * @param {string} key
+   * @param {string} value
+   * @param {number|null} [ttlSeconds]
+   */
+  async set(key, value, ttlSeconds = null) {
+    if (!this.isAvailable()) {
+      throw new Error('Redis client is not connected or available');
+    }
+    if (ttlSeconds !== null && ttlSeconds !== undefined && Number(ttlSeconds) > 0) {
+      return this.client.set(key, value, 'EX', Math.floor(Number(ttlSeconds)));
+    }
+    return this.client.set(key, value);
+  }
+
+  /**
+   * Delete keys via the canonical Redis facade
+   * @param {...string} keys
+   * @returns {Promise<number>}
+   */
+  async del(...keys) {
+    if (!this.isAvailable() || keys.length === 0) return 0;
+    return this.client.del(...keys);
+  }
+
+  /**
    * Graceful shutdown of connection
    */
   async disconnect() {
     this.connectionPromise = null;
     if (this.client) {
+      const client = this.client;
       try {
-        await this.client.quit();
+        await Promise.race([
+          client.quit(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Redis quit timeout')), 1500).unref()),
+        ]);
       } catch (err) {
-        this.client.disconnect();
+        try {
+          client.disconnect();
+        } catch (_) {}
       } finally {
         this.client = null;
         this.isReady = false;

@@ -17,6 +17,13 @@ on:
       - 'chore/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend-verify:
     name: Backend Platform Integrity (Node ${{ matrix.node-version }})
@@ -156,6 +163,7 @@ jobs:
       REDIS_URL: redis://localhost:6379
       JWT_SECRET: test_jwt_secret_0123456789abcdef0123456789abcdef
       COOKIE_SECRET: test_cookie_secret_0123456789abcdef0123456789abcdef
+      DELIVERY_OTP_SECRET: test_delivery_otp_secret_0123456789abcdef012345
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -195,7 +203,15 @@ jobs:
               }
               await c.query("CREATE TEMP TABLE pgvector_smoke_test (embedding vector(3)); INSERT INTO pgvector_smoke_test (embedding) VALUES (\x27[1,2,3]\x27); DROP TABLE pgvector_smoke_test;");
               console.log("pgvector smoke test passed.");
+              const pgVer = await c.query("SELECT version()");
+              console.log("PostgreSQL version:", pgVer.rows[0]?.version);
               await require("./backend/scripts/bootstrap-fresh-database").applyFreshBootstrapSql(c);
+              const roleChk = await c.query("SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = \x27onekeep_app\x27");
+              console.log("Runtime app role flags:", JSON.stringify(roleChk.rows));
+              if (roleChk.rows.length !== 1 || roleChk.rows[0].rolsuper || roleChk.rows[0].rolbypassrls) {
+                console.error("FATAL: onekeep_app must exist as non-superuser NOBYPASSRLS:", roleChk.rows);
+                process.exit(1);
+              }
               await c.end();
             })().catch((err) => { console.error(err); process.exit(1); });
           '
@@ -203,20 +219,78 @@ jobs:
         run: |
           npm run prisma:generate
           cd backend && npx prisma migrate deploy
-      - name: Run Phase 6A & Phase 6C PostgreSQL Integration Tests + Search Evaluation
+          cd backend && npx prisma migrate status
+          node -e '
+            const { Client } = require("pg");
+            (async () => {
+              const c = new Client({ connectionString: process.env.TEST_DATABASE_URL });
+              await c.connect();
+              const migs = await c.query("SELECT migration_name, finished_at IS NOT NULL AS applied FROM _prisma_migrations ORDER BY started_at DESC LIMIT 5");
+              console.log("Latest applied migrations:", JSON.stringify(migs.rows));
+              const cons = await c.query("SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname IN (\x27chk_dt_status\x27, \x27chk_shipments_status\x27) ORDER BY conname");
+              console.log("Delivery constraints after migrate deploy:", JSON.stringify(cons.rows));
+              const col = await c.query("SELECT column_name, data_type, character_maximum_length FROM information_schema.columns WHERE table_schema = \x27public\x27 AND table_name = \x27delivery_tasks\x27 AND column_name = \x27task_status\x27");
+              console.log("delivery_tasks.task_status column:", JSON.stringify(col.rows));
+              if (col.rows[0]?.character_maximum_length !== 50) {
+                console.error("FATAL: delivery_tasks.task_status expected VARCHAR(50):", col.rows);
+                process.exit(1);
+              }
+              await c.end();
+            })().catch((err) => { console.error(err); process.exit(1); });
+          '
+      - name: Run Phase 6A, Phase 6C & Delivery Phase 1.1/2 PostgreSQL Integration Tests + Search Evaluation
         run: |
           set -o pipefail
-          node --test --test-timeout=30000 backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration-6a.log
+          echo "=== [1/6] Phase 6A Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase6a-postgres.integration.test.js | tee /tmp/pg-integration-6a.log
           if grep -q "# SKIP" /tmp/pg-integration-6a.log; then
             echo "FATAL: Phase 6A PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          node --test --test-timeout=30000 backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration-6c.log
+          echo "=== [2/6] Phase 6C Disposable PostgreSQL Hybrid Search & RLS Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase6c-postgres.integration.test.js | tee /tmp/pg-integration-6c.log
           if grep -q "# SKIP" /tmp/pg-integration-6c.log; then
             echo "FATAL: Phase 6C PostgreSQL integration tests were skipped!"
             exit 1
           fi
-          npm --prefix backend run test:search-eval
+          echo "=== [3/6] Delivery Phase 1.1 Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase1-1-delivery-postgres.integration.test.js | tee /tmp/pg-integration-p11.log
+          if grep -q "# SKIP" /tmp/pg-integration-p11.log; then
+            echo "FATAL: Delivery Phase 1.1 PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [4/6] Delivery Phase 2 Disposable PostgreSQL Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase2-delivery-partner-postgres.integration.test.js | tee /tmp/pg-integration-p2.log
+          if grep -q "# SKIP" /tmp/pg-integration-p2.log; then
+            echo "FATAL: Delivery Phase 2 PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [5/7] Delivery Phase 3 Smart Dispatch Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase3-delivery-smart-dispatch-postgres.integration.test.js | tee /tmp/pg-integration-p3.log
+          if grep -q "# SKIP" /tmp/pg-integration-p3.log; then
+            echo "FATAL: Delivery Phase 3 PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [6/8] Delivery Phase 4A Live Tracking Disposable PostgreSQL & Redis Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase4a-delivery-live-tracking-postgres.integration.test.js | tee /tmp/pg-integration-p4a.log
+          if grep -q "# SKIP" /tmp/pg-integration-p4a.log; then
+            echo "FATAL: Delivery Phase 4A PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [7/9] Delivery Phase 4B Partner Earnings Disposable PostgreSQL Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase4b-delivery-earnings-postgres.integration.test.js | tee /tmp/pg-integration-p4b.log
+          if grep -q "# SKIP" /tmp/pg-integration-p4b.log; then
+            echo "FATAL: Delivery Phase 4B PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [8/9] Delivery Phase 4C Ratings, Support & SOS Disposable PostgreSQL Integration ==="
+          timeout 120s node --test --test-reporter=spec --test-timeout=30000 backend/tests/phase4c-delivery-safety-postgres.integration.test.js | tee /tmp/pg-integration-p4c.log
+          if grep -q "# SKIP" /tmp/pg-integration-p4c.log; then
+            echo "FATAL: Delivery Phase 4C PostgreSQL integration tests were skipped!"
+            exit 1
+          fi
+          echo "=== [9/9] Hybrid Search Evaluation Benchmark ==="
+          timeout 120s npm --prefix backend run test:search-eval
 
   apps-verify:
     name: Web Portals Build & Test (Node ${{ matrix.node-version }})

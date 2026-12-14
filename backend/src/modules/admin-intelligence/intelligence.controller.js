@@ -108,6 +108,38 @@ class AdminIntelligenceController {
     }
   }
 
+  async getDeliveryApplicationDetail(req, res, next) {
+    try {
+      const data = await this.service.getDeliveryApplicationDetail(req.auth, req.params.applicationId);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async reviewDeliveryDocument(req, res, next) {
+    try {
+      const data = await this.service.reviewDeliveryDocument(
+        req.auth,
+        req.params.applicationId,
+        req.params.documentId,
+        req.body
+      );
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateDeliveryVerification(req, res, next) {
+    try {
+      const data = await this.service.updateDeliveryVerification(req.auth, req.params.applicationId, req.body);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async reviewDeliveryApplication(req, res, next) {
     try {
       const data = await this.service.reviewDeliveryApplication(req.auth, req.params.applicationId, req.body);
@@ -117,9 +149,126 @@ class AdminIntelligenceController {
     }
   }
 
+  async activateDeliveryPartner(req, res, next) {
+    try {
+      const data = await this.service.activateDeliveryPartner(req.auth, req.params.applicationId);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updatePartnerActivationStatus(req, res, next) {
+    try {
+      const data = await this.service.updatePartnerActivationStatus(req.auth, req.params.userId, req.body);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   async getDeliveryOperationsDashboard(req, res, next) {
     try {
       const data = await this.service.getDeliveryOperationsDashboard(req.auth);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async getDeliveryFleetTelemetry(req, res, next) {
+    try {
+      const data = await this.service.getDeliveryFleetTelemetry(req.auth);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async upsertDeliveryEarningPolicy(req, res, next) {
+    try {
+      const data = await this.service.upsertDeliveryEarningPolicy(req.auth, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async adjudicatePartnerPayout(req, res, next) {
+    try {
+      const data = await this.service.adjudicatePartnerPayout(req.auth, req.params.requestId, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async recordPartnerLedgerAdjustment(req, res, next) {
+    try {
+      const data = await this.service.recordPartnerLedgerAdjustment(req.auth, req.body || {});
+      return res.status(201).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listSafetyIncidents(req, res, next) {
+    try {
+      const data = await this.service.listSafetyIncidents(req.auth, req.query || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateSafetyIncidentStatus(req, res, next) {
+    try {
+      const data = await this.service.updateSafetyIncidentStatus(req.auth, req.params.incidentId, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async moderateDeliveryRating(req, res, next) {
+    try {
+      const data = await this.service.moderateDeliveryRating(req.auth, req.params.ratingId, req.body || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async listDeliverySupportTickets(req, res, next) {
+    try {
+      const data = await this.service.listDeliverySupportTickets(req.auth, req.query || {});
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async getDeliverySupportTicket(req, res, next) {
+    try {
+      const data = await this.service.getDeliverySupportTicket(req.auth, req.params.ticketId);
+      return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async addDeliverySupportTicketMessage(req, res, next) {
+    try {
+      const data = await this.service.addDeliverySupportTicketMessage(req.auth, req.params.ticketId, req.body || {});
+      return res.status(201).json({ status: 'success', data });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  async updateDeliverySupportTicketStatus(req, res, next) {
+    try {
+      const data = await this.service.updateDeliverySupportTicketStatus(req.auth, req.params.ticketId, req.body || {});
       return res.status(200).json({ status: 'success', data });
     } catch (err) {
       return next(err);

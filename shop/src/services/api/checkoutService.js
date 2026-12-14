@@ -289,4 +289,15 @@ export const checkoutService = {
     });
     return res.data;
   },
+
+  /**
+   * Privacy-safe live shipment tracking (coarse neighborhood GPS + milestone timeline + ETA)
+   */
+  async getPublicTracking(trackingNumber, signal) {
+    const res = await apiRequest(`/delivery/tracking/${encodeURIComponent(trackingNumber)}`, {
+      method: 'GET',
+      signal,
+    });
+    return res?.data || res;
+  },
 };

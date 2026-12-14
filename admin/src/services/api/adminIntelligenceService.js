@@ -54,13 +54,45 @@ export const adminIntelligenceService = {
     return res?.data || res;
   },
 
-  // Delivery
+  // Delivery (Phase 2 KYC Review, Verification & Atomic Activation)
   async listDeliveryApplications(params = {}, { signal } = {}) {
     const res = await apiRequest(`/admin/intelligence/delivery/applications${qs(params)}`, { signal });
     return { applications: res?.data || [], total: res?.meta?.total || 0 };
   },
+  async getDeliveryApplicationDetail(applicationId, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}`, { signal });
+    return res?.data || res;
+  },
+  async reviewDeliveryDocument(applicationId, documentId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/documents/${documentId}/review`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
+  async updateDeliveryVerification(applicationId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/verification`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
   async reviewDeliveryApplication(applicationId, payload) {
     const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/review`, {
+      method: 'POST',
+      body: payload,
+    });
+    return res?.data || res;
+  },
+  async activateDeliveryPartner(applicationId) {
+    const res = await apiRequest(`/admin/intelligence/delivery/applications/${applicationId}/activate`, {
+      method: 'POST',
+      body: {},
+    });
+    return res?.data || res;
+  },
+  async updatePartnerActivationStatus(userId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/partners/${userId}/status`, {
       method: 'POST',
       body: payload,
     });
@@ -108,5 +140,79 @@ export const adminIntelligenceService = {
   async listCouponsAndCampaigns({ signal } = {}) {
     const res = await apiRequest('/admin/intelligence/control/catalog-promotions', { signal });
     return res?.data || { coupons: [], campaigns: [], categories: [], brands: [] };
+  },
+
+  // Phase 3 Smart Dispatch & Route Optimization
+  async previewSmartBatches(payload = {}, { signal } = {}) {
+    const res = await apiRequest('/delivery/dispatch/batches/preview', { method: 'POST', body: payload, signal });
+    return res?.data || res;
+  },
+  async confirmSmartBatch(payload) {
+    const res = await apiRequest('/delivery/dispatch/batches/confirm', { method: 'POST', body: payload });
+    return res?.data || res;
+  },
+  async getSmartBatch(batchId, { signal } = {}) {
+    const res = await apiRequest(`/delivery/dispatch/batches/${batchId}`, { signal });
+    return res?.data || res;
+  },
+  async cancelSmartBatch(batchId, { reason }) {
+    const res = await apiRequest(`/delivery/dispatch/batches/${batchId}/cancel`, {
+      method: 'POST',
+      body: { reason },
+    });
+    return res?.data || res;
+  },
+  async getDeliveryFleetTelemetry({ signal } = {}) {
+    const res = await apiRequest('/admin/intelligence/delivery/fleet', { signal });
+    return res?.data || res;
+  },
+
+  async listSafetyIncidents(params = {}, { signal } = {}) {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.severity) query.set('severity', params.severity);
+    const qs = query.toString();
+    const res = await apiRequest(`/admin/intelligence/delivery/safety/incidents${qs ? `?${qs}` : ''}`, { signal });
+    const raw = res?.data ?? res;
+    return Array.isArray(raw) ? { incidents: raw } : (raw || { incidents: [] });
+  },
+
+  async updateSafetyIncidentStatus(incidentId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/safety/incidents/${incidentId}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res?.data || res;
+  },
+
+  async listDeliverySupportTickets(params = {}, { signal } = {}) {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.priority) query.set('priority', params.priority);
+    if (params.page) query.set('page', String(params.page));
+    const qs = query.toString();
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets${qs ? `?${qs}` : ''}`, { signal });
+    return res?.data || { tickets: [], pagination: { page: 1, limit: 20, total: 0 } };
+  },
+
+  async getDeliverySupportTicket(ticketId, { signal } = {}) {
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets/${ticketId}`, { signal });
+    return res?.data || res;
+  },
+
+  async replyDeliverySupportTicket(ticketId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets/${ticketId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res?.data || res;
+  },
+
+  async updateDeliverySupportTicketStatus(ticketId, payload) {
+    const res = await apiRequest(`/admin/intelligence/delivery/support/tickets/${ticketId}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res?.data || res;
   },
 };

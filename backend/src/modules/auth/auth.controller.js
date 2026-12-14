@@ -27,7 +27,7 @@ function resolvePortalBaseUrl(portal = null) {
     return String(process.env.VENDOR_PORTAL_URL || 'https://vendor.wynkie.in').trim().replace(/\/+$/, '');
   }
   if (normalizedPortal === 'DELIVERY') {
-    return String(process.env.DELIVERY_PORTAL_URL || 'https://delivery.wynkie.in').trim().replace(/\/+$/, '');
+    return String(process.env.DELIVERY_PORTAL_URL || 'https://partner.wynkie.in').trim().replace(/\/+$/, '');
   }
   if (normalizedPortal === 'ADMIN') {
     return String(process.env.ADMIN_PORTAL_URL || 'https://admin.wynkie.in').trim().replace(/\/+$/, '');

@@ -298,14 +298,83 @@ class PaymentController {
    */
   async handleDisputeWebhook(req, res, next) {
     try {
-      const gatewayProvider = req.body.gatewayProvider || 'CASHFREE';
-      const eventId = req.body.eventId || req.headers['x-event-id'] || `cf_disp_evt_${Date.now()}`;
-      const eventType = req.body.eventType || req.body.type || 'DISPUTE_CREATED';
-      const payload = req.body.payload || req.body;
+      let gatewayProvider = null;
+      let signature = null;
+      const timestamp = req.headers['x-webhook-timestamp'] || req.headers['X-Webhook-Timestamp'] || null;
+
+      if (req.headers['x-webhook-signature'] || req.headers['X-Webhook-Signature']) {
+        gatewayProvider = 'CASHFREE';
+        signature = req.headers['x-webhook-signature'] || req.headers['X-Webhook-Signature'];
+      } else if (req.headers['x-razorpay-signature']) {
+        gatewayProvider = 'RAZORPAY';
+        signature = req.headers['x-razorpay-signature'];
+      } else if (req.headers['stripe-signature']) {
+        gatewayProvider = 'STRIPE';
+        signature = req.headers['stripe-signature'];
+      }
+
+      if (!gatewayProvider || !req.rawBody || !signature) {
+        throw new AppError(
+          'Missing dispute webhook signature, supported gateway header, or raw request body',
+          401,
+          ErrorCodes.UNAUTHORIZED
+        );
+      }
+
+      if (gatewayProvider === 'CASHFREE' && !timestamp) {
+        throw new AppError(
+          'Missing Cashfree webhook timestamp header (x-webhook-timestamp)',
+          401,
+          ErrorCodes.UNAUTHORIZED
+        );
+      }
+
+      // Verify cryptographic signature + timestamp replay window BEFORE any dispute/ledger write
+      const corePayment = this.service?.corePaymentService || this.service;
+      if (!corePayment || typeof corePayment.verifyWebhookSignature !== 'function') {
+        throw new AppError('Payment signature verifier unavailable', 503, ErrorCodes.SERVICE_UNAVAILABLE);
+      }
+      if (gatewayProvider === 'RAZORPAY' && !process.env.RAZORPAY_WEBHOOK_SECRET) {
+        throw new AppError('Razorpay webhook secret not configured', 401, ErrorCodes.UNAUTHORIZED);
+      }
+      if (gatewayProvider === 'STRIPE' && !process.env.STRIPE_WEBHOOK_SECRET) {
+        throw new AppError('Stripe webhook secret not configured', 401, ErrorCodes.UNAUTHORIZED);
+      }
+
+      let isValidSig = false;
+      try {
+        isValidSig = corePayment.verifyWebhookSignature({
+          gatewayProvider,
+          rawBody: req.rawBody,
+          signature,
+          timestamp,
+          headers: req.headers,
+        });
+      } catch (sigErr) {
+        throw new AppError(sigErr.message || 'Invalid dispute webhook signature', 401, ErrorCodes.UNAUTHORIZED);
+      }
+      if (!isValidSig) {
+        throw new AppError('Invalid dispute webhook signature', 401, ErrorCodes.UNAUTHORIZED);
+      }
+
+      const eventId =
+        req.body?.eventId ||
+        req.body?.event_id ||
+        req.body?.id ||
+        req.headers['x-razorpay-event-id'] ||
+        req.headers['stripe-event-id'] ||
+        req.headers['x-cashfree-event-id'] ||
+        null;
+      if (!eventId || String(eventId).trim().length === 0) {
+        throw new AppError('Missing deterministic dispute webhook eventId', 400, ErrorCodes.BAD_REQUEST);
+      }
+
+      const eventType = String(req.body?.eventType || req.body?.event_type || req.body?.type || 'DISPUTE_CREATED').trim();
+      const payload = req.body?.payload || req.body?.data || req.body;
 
       const result = await this.disputeService.handleDisputeWebhook({
         gatewayProvider,
-        eventId,
+        eventId: String(eventId).trim(),
         eventType,
         payload,
       });

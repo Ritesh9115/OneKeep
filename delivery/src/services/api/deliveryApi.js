@@ -58,7 +58,8 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Pooja Varma',
-      phone: '+91 98712 34567',
+      phone: null,
+      maskedPhone: '******4567',
       address: 'Flat 402, Shipra Sun City, Indirapuram, Ghaziabad',
       instructions: 'Gate code 4021. Leave at door if OTP verified.',
       latitude: 28.6415,
@@ -69,7 +70,6 @@ export const INITIAL_DELIVERY_TASKS = [
     ],
     isReadyForPickup: true,
     pickupInstructions: 'Pickup at Front Counter #2. Mention Order VO-2026-8921.',
-    otp: '582914',
     otpAttempts: 0,
     createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
   },
@@ -97,7 +97,8 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Rahul Mehta',
-      phone: '+91 98101 98765',
+      phone: null,
+      maskedPhone: '******8765',
       address: 'Tower 4, Apt 1102, Stellar Park, Sector 62, Noida',
       instructions: 'Ring doorbell twice. Fragile bakery box.',
       latitude: 28.632,
@@ -108,7 +109,6 @@ export const INITIAL_DELIVERY_TASKS = [
     ],
     isReadyForPickup: true,
     pickupInstructions: 'Dispatch counter at side alley. Order packed in thermal cooler.',
-    otp: '318492',
     otpAttempts: 0,
     createdAt: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
   },
@@ -136,7 +136,8 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Anjali Saxena',
-      phone: '+91 98188 12340',
+      phone: null,
+      maskedPhone: '******2340',
       address: 'B-74, Logix Technova, Sector 137, Noida',
       instructions: 'Reception desk drop. Hand over to security supervisor.',
       latitude: 28.514,
@@ -147,7 +148,6 @@ export const INITIAL_DELIVERY_TASKS = [
     ],
     isReadyForPickup: false, // Invariant: Vendor has NOT marked READY_FOR_PICKUP!
     pickupInstructions: 'Awaiting vendor packaging completion. Package is not ready for pickup.',
-    otp: '942183',
     otpAttempts: 0,
     createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
   },
@@ -175,8 +175,9 @@ export const INITIAL_DELIVERY_TASKS = [
     },
     customer: {
       name: 'Kabir Verma',
-      phone: '+91 98733 44556',
-      address: 'C-12, Sector 62, Noida',
+      phone: null,
+      maskedPhone: null,
+      address: 'Noida',
       instructions: 'Handed over directly.',
       latitude: 28.63,
       longitude: 77.367,
@@ -184,7 +185,6 @@ export const INITIAL_DELIVERY_TASKS = [
     items: [{ name: 'Dutch Truffle Cake (500g)', quantity: 1, price: 890.0 }],
     isReadyForPickup: true,
     pickupInstructions: 'Completed',
-    otp: '726351',
     otpAttempts: 0,
     completedAt: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
     createdAt: new Date(Date.now() - 150 * 60 * 1000).toISOString(),
@@ -343,9 +343,13 @@ export const deliveryApi = {
   },
 
   /**
-   * Update task status (ACCEPTED, AT_PICKUP, PICKED_UP, OUT_FOR_DELIVERY, DELIVERED, FAILED, etc.)
+   * Update task status (ACCEPTED, AT_PICKUP, PICKED_UP, OUT_FOR_DELIVERY, FAILED, EXCEPTION, etc.)
+   * Direct DELIVERED / HANDOVER_VERIFIED_PAYMENT_PENDING transitions must use verifyOtp / verifyPodPayment / completeDelivery.
    */
   async updateStatus(taskId, status, metadata = {}) {
+    if (['DELIVERED', 'HANDOVER_VERIFIED_PAYMENT_PENDING', 'PAYMENT_CONFIRMED', 'OTP_VERIFIED'].includes(status)) {
+      throw new Error(`Direct ${status} status updates are prohibited; use server verification endpoints.`);
+    }
     if (isDeliveryDemoMode()) {
       return { success: true, isDemoData: true, status };
     }
@@ -366,16 +370,36 @@ export const deliveryApi = {
   },
 
   /**
-   * Verify customer OTP at doorstep
+   * Verify customer OTP at doorstep (strictly server-verified; zero client-side fallback)
    */
   async verifyOtp(taskId, otp) {
-    if (isDeliveryDemoMode()) {
-      return { success: true, verified: true, isDemoData: true };
-    }
     const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/verify-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ otp }),
+    });
+    return json?.data;
+  },
+
+  /**
+   * Verify dynamic Digital POD UPI QR settlement from backend gateway check
+   */
+  async verifyPodPayment(taskId, qrCodeId = null) {
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/pod-verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(qrCodeId ? { qrCodeId } : {}),
+    });
+    return json?.data;
+  },
+
+  /**
+   * Finalize verified delivery via dedicated completion endpoint
+   */
+  async completeDelivery(taskId) {
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${taskId}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
     });
     return json?.data;
   },
@@ -435,6 +459,127 @@ export const deliveryApi = {
     }
     const json = await deliveryFetch('/api/v1/delivery/rider/availability');
     return json?.data;
+  },
+
+  // --- Phase 2: Partner Onboarding, KYC & Training APIs ---
+  async getOnboardingState() {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/me');
+    return json?.data;
+  },
+
+  async saveOnboardingDraft(payload) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/draft', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return json?.data;
+  },
+
+  async attachOnboardingDocument({ documentType, mediaAssetId, expiresAt = null }) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/documents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ documentType, mediaAssetId, ...(expiresAt ? { expiresAt } : {}) }),
+    });
+    return json?.data;
+  },
+
+  async completeTraining(answers) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/training/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answers }),
+    });
+    return json?.data;
+  },
+
+  async submitOnboarding(acceptAgreement = false) {
+    const json = await deliveryFetch('/api/v1/partner-applications/delivery/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acceptAgreement }),
+    });
+    return json?.data;
+  },
+
+  async getActiveBatch() {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    const json = await deliveryFetch('/api/v1/delivery/partner/batches/active');
+    return json?.data?.batch || null;
+  },
+
+  async sendLocationPing({ latitude, longitude, accuracyMeters = null, heading = null, speedKmh = null, capturedAt = null }) {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    const json = await deliveryFetch('/api/v1/delivery/rider/location', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        latitude,
+        longitude,
+        ...(accuracyMeters != null ? { accuracyMeters } : {}),
+        ...(heading != null ? { heading } : {}),
+        ...(speedKmh != null ? { speedKmh } : {}),
+        ...(capturedAt ? { capturedAt } : {}),
+      }),
+    });
+    return json?.data || null;
+  },
+
+  async getTaskRoute(taskId) {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken || !taskId) return null;
+    const json = await deliveryFetch(`/api/v1/delivery/tasks/${encodeURIComponent(taskId)}/route`);
+    return json?.data || null;
+  },
+
+  async getPartnerEarnings() {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    const json = await deliveryFetch('/api/v1/delivery/partner/earnings');
+    return json?.data || null;
+  },
+
+  async requestPartnerPayout({ amount, idempotencyKey }) {
+    const json = await deliveryFetch('/api/v1/delivery/partner/payouts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount, idempotencyKey }),
+    });
+    return json?.data || null;
+  },
+
+  async triggerSos({ deliveryTaskId, batchId, incidentType = 'SOS', latitude, longitude, description, idempotencyKey }) {
+    const json = await deliveryFetch('/api/v1/delivery/safety/sos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deliveryTaskId,
+        batchId,
+        incidentType,
+        latitude,
+        longitude,
+        description,
+        idempotencyKey,
+      }),
+    });
+    return json?.data || null;
+  },
+
+  async createSupportTicket({ deliveryTaskId, category, priority = 'NORMAL', subject, description }) {
+    const json = await deliveryFetch('/api/v1/delivery/support/tickets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deliveryTaskId, category, priority, subject, description }),
+    });
+    return json?.data || null;
+  },
+
+  async submitRating({ deliveryTaskId, ratingDirection, score, feedback }) {
+    const json = await deliveryFetch('/api/v1/delivery/ratings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deliveryTaskId, ratingDirection, score, feedback }),
+    });
+    return json?.data || null;
   },
 
   async loginWithPassword({ email, password }) {

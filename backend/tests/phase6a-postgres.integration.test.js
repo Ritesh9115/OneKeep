@@ -35,6 +35,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
   const dupId = crypto.randomUUID();
 
   try {
+    console.log('[Phase6A-PG] 1/4 Seeding canonical users & testing OTP concurrency/fencing...');
     // 1. Seed canonical Vendor user + duplicate Shop user in real PostgreSQL
     await prisma.user.create({
       data: {
@@ -152,6 +153,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     assert.ok(siblingRow.consumedAt);
     assert.equal(siblingRow.resetStatus, 'COMPLETED');
 
+    console.log('[Phase6A-PG] 2/4 Testing session revocation & concurrent confirmPasswordReset...');
     // 8. Cross-instance SessionService revocation against real PostgreSQL
     const sess = await sessionA.findOrCreateByProviderSession({
       userId: canonId,
@@ -217,6 +219,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     });
     assert.equal(remainingUnconsumed, 0);
 
+    console.log('[Phase6A-PG] 3/4 Testing Phase 6B refresh rotation CAS, step-up & dual-control recovery...');
     // 10. Phase 6B Live PostgreSQL: Atomic refresh-token generation CAS & Step-Up single-use proof
     const rotSess = await sessionA.createSession({
       userId: canonId,
@@ -302,6 +305,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
     const relRes = await sessionA.releaseRefreshReservation(resvSess.sessionId, winnerLock);
     assert.equal(relRes.released, true);
 
+    console.log('[Phase6A-PG] 4/4 Testing Redis NX lock + Lua CAS release...');
     // 13. Phase 6B Live Redis (when REDIS_URL is configured in CI): NX lock + Lua CAS delete + expiry
     const { redisManager } = require('../src/infrastructure/cache/redis.client');
     if (process.env.REDIS_URL) {
@@ -327,6 +331,7 @@ test('Phase 6A Live PostgreSQL Integration: Concurrent OTP Claim/Attempts & Tran
       }
     }
   } finally {
+    console.log('[Phase6A-PG] Cleaning up & disconnecting Redis/Prisma...');
     await prisma.adminRecoveryRequest.deleteMany({ where: { targetUserId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authStepUpChallenge.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});
     await prisma.authAuditEvent.deleteMany({ where: { userId: { in: [canonId, dupId] } } }).catch(() => {});

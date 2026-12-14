@@ -114,4 +114,13 @@ export const orderService = {
     });
     return res?.data || res;
   },
+
+  async dispatchDeliveryTask(vendorId, { vendorOrderId, deliveryType = 'STANDARD' }) {
+    const res = await apiRequest('/delivery/tasks/dispatch', {
+      method: 'POST',
+      headers: { 'x-vendor-id': vendorId },
+      body: { vendorOrderId, deliveryType, providerName: 'WYNKIE_FLEET' },
+    });
+    return res?.data || res;
+  },
 };

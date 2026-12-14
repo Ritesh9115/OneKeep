@@ -6,7 +6,7 @@ import { DeliveryAuthPanel } from '../components/DeliveryAuthPanel';
 import { RiderProfile } from '../features/profile/RiderProfile';
 import { deliveryApi, setDeliveryAccessToken, clearDeliveryAccessToken } from '../services/api/deliveryApi';
 
-describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
+describe('WYNKIE Delivery Partner App (partner.wynkie.in)', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
@@ -20,7 +20,7 @@ describe('WYNKIE Delivery Partner App (delivery.wynkie.in)', () => {
   it('renders authentic Delivery Partner branding and verified rider identity', () => {
     render(<App />);
 
-    expect(screen.getByText(/Rider Ops/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Partner$/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Ravi Kumar/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/ONLINE/i)).toBeInTheDocument();
   });

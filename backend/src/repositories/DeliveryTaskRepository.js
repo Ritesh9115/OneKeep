@@ -7,6 +7,10 @@
 const { Prisma } = require('@prisma/client');
 const crypto = require('crypto');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
+const {
+  ELIGIBLE_DELIVERY_ROLES,
+  assertStrictPartnerKycEligibility,
+} = require('../modules/delivery/partnerEligibility');
 
 class DeliveryTaskRepository {
   /**
@@ -82,9 +86,8 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
-            role: true,
           },
         },
       },
@@ -117,9 +120,8 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
-            role: true,
           },
         },
         trackingEvents: includeEvents
@@ -145,9 +147,8 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
-            role: true,
           },
         },
         trackingEvents: {
@@ -172,7 +173,7 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
           },
         },
@@ -196,7 +197,7 @@ class DeliveryTaskRepository {
         assignedRider: {
           select: {
             id: true,
-            fullName: true,
+            displayName: true,
             phoneNumber: true,
           },
         },
@@ -235,6 +236,7 @@ class DeliveryTaskRepository {
     failureReason = null,
     exceptionDetails = null,
     changedByUserId = null,
+    allowVerifiedDelivered = false,
     tx = null,
   }) {
     const client = tx || this.prisma;
@@ -256,8 +258,9 @@ class DeliveryTaskRepository {
     }
 
     const validTransitions = {
-      ASSIGNED: ['ACCEPTED', 'PICKED_UP', 'CANCELLED', 'FAILED'],
-      ACCEPTED: ['PICKED_UP', 'CANCELLED', 'FAILED'],
+      ASSIGNED: ['ACCEPTED', 'AT_PICKUP', 'PICKED_UP', 'CANCELLED', 'FAILED'],
+      ACCEPTED: ['AT_PICKUP', 'PICKED_UP', 'CANCELLED', 'FAILED'],
+      AT_PICKUP: ['PICKED_UP', 'CANCELLED', 'FAILED'],
       PICKED_UP: [
         'IN_TRANSIT',
         'OUT_FOR_DELIVERY',
@@ -295,6 +298,17 @@ class DeliveryTaskRepository {
     const allowed = validTransitions[task.taskStatus] || [];
     if (!allowed.includes(newStatus) && task.taskStatus !== newStatus) {
       throw new Error(`Invalid status transition from ${task.taskStatus} to ${newStatus}`);
+    }
+
+    if (
+      (newStatus === 'DELIVERED' || newStatus === 'HANDOVER_VERIFIED_PAYMENT_PENDING') &&
+      !allowVerifiedDelivered &&
+      task.taskStatus !== newStatus
+    ) {
+      throw Object.assign(
+        new Error(`Direct transition to ${newStatus} is forbidden without verified OTP / POD settlement`),
+        { statusCode: 403, code: 'DELIVERY_VERIFICATION_REQUIRED' }
+      );
     }
 
     const updateData = {
@@ -405,18 +419,11 @@ class DeliveryTaskRepository {
           throw new Error(`Delivery task ${taskId} not found`);
         }
 
-        const rider = await client.user.findUnique({
-          where: { id: riderId },
+        const { rider } = await assertStrictPartnerKycEligibility({
+          prisma: this.prisma,
+          riderId,
+          tx: client,
         });
-
-        if (!rider) {
-          throw new Error(`Rider user ${riderId} not found`);
-        }
-
-        const allowedRoles = ['DELIVERY_AGENT', 'RIDER', 'ADMIN', 'SUPER_ADMIN'];
-        if (!allowedRoles.includes(rider.role)) {
-          throw new Error(`User ${riderId} does not have rider role (current role: ${rider.role})`);
-        }
 
         // Check active workload capacity with serializing row-lock held
         const activeTasksCount = await client.deliveryTask.count({
@@ -436,11 +443,12 @@ class DeliveryTaskRepository {
         const isReassignment = task.assignedRiderId && task.assignedRiderId !== riderId;
         const reassignmentCount = isReassignment ? (task.reassignmentCount || 0) + 1 : (task.reassignmentCount || 0);
 
+        const riderDisplay = rider.displayName || rider.fullName || 'Delivery Partner';
         const updated = await client.deliveryTask.update({
           where: { id: taskId },
           data: {
             assignedRiderId: riderId,
-            driverName: rider.fullName,
+            driverName: riderDisplay,
             driverPhone: rider.phoneNumber,
             reassignmentCount,
             updatedAt: new Date(),
@@ -449,9 +457,8 @@ class DeliveryTaskRepository {
             assignedRider: {
               select: {
                 id: true,
-                fullName: true,
+                displayName: true,
                 phoneNumber: true,
-                role: true,
               },
             },
           },
@@ -463,7 +470,7 @@ class DeliveryTaskRepository {
             deliveryTaskId: taskId,
             eventType: isReassignment ? 'RIDER_REASSIGNED' : 'RIDER_ASSIGNED',
             status: task.taskStatus,
-            description: `Task assigned to rider ${rider.fullName} (${rider.phoneNumber || 'no phone'})`,
+            description: `Task assigned to rider ${riderDisplay} (${rider.phoneNumber || 'no phone'})`,
             metadata: {
               riderId,
               assignedByUserId,
@@ -515,6 +522,10 @@ class DeliveryTaskRepository {
    * Constant-time hash verification.
    */
   async verifyOtp({ taskId, enteredOtp, secretKey, maxAttempts = 5, tx = null }) {
+    if (typeof secretKey !== 'string' || secretKey.trim().length < 32) {
+      throw new Error('DELIVERY_OTP_SECRET must be explicitly configured with at least 32 characters');
+    }
+
     const client = tx || this.prisma;
 
     const task = await client.deliveryTask.findUnique({
@@ -530,23 +541,49 @@ class DeliveryTaskRepository {
     }
 
     if (task.isOtpVerified) {
-      return { success: true, alreadyVerified: true };
+      throw Object.assign(new Error(`Delivery OTP for task ${taskId} has already been verified`), {
+        statusCode: 409,
+        code: 'OTP_ALREADY_VERIFIED',
+      });
     }
 
     if (task.otpAttempts >= maxAttempts) {
-      throw new Error(`Max OTP attempts (${maxAttempts}) exceeded for task ${taskId}. OTP locked.`);
+      throw Object.assign(new Error(`Max OTP attempts (${maxAttempts}) exceeded for task ${taskId}. OTP locked.`), {
+        statusCode: 423,
+        code: 'OTP_LOCKED',
+      });
     }
 
     if (task.otpExpiresAt && new Date() > new Date(task.otpExpiresAt)) {
-      throw new Error(`Delivery OTP for task ${taskId} has expired.`);
+      throw Object.assign(new Error(`Delivery OTP for task ${taskId} has expired.`), {
+        statusCode: 410,
+        code: 'OTP_EXPIRED',
+      });
     }
 
-    // Increment attempts
+    // Increment attempts (atomic guard when updateMany is available)
     const attempts = task.otpAttempts + 1;
-    await client.deliveryTask.update({
-      where: { id: taskId },
-      data: { otpAttempts: attempts },
-    });
+    if (typeof client.deliveryTask.updateMany === 'function') {
+      const attemptClaim = await client.deliveryTask.updateMany({
+        where: {
+          id: taskId,
+          isOtpVerified: false,
+          otpAttempts: { lt: maxAttempts },
+        },
+        data: { otpAttempts: { increment: 1 } },
+      });
+      if (!attemptClaim || attemptClaim.count === 0) {
+        throw Object.assign(new Error(`Delivery OTP for task ${taskId} is already verified or locked`), {
+          statusCode: 409,
+          code: 'OTP_CONFLICT',
+        });
+      }
+    } else {
+      await client.deliveryTask.update({
+        where: { id: taskId },
+        data: { otpAttempts: attempts },
+      });
+    }
 
     // Compute expected hash using same secret
     const expectedHash = crypto.createHmac('sha256', secretKey).update(enteredOtp.toString().trim()).digest('hex');
@@ -568,15 +605,35 @@ class DeliveryTaskRepository {
       };
     }
 
-    // OTP is valid!
-    const updated = await client.deliveryTask.update({
-      where: { id: taskId },
-      data: {
-        isOtpVerified: true,
-        otpVerifiedAt: new Date(),
-        updatedAt: new Date(),
-      },
-    });
+    // Atomic single-use OTP consumption
+    if (typeof client.deliveryTask.updateMany === 'function') {
+      const consumed = await client.deliveryTask.updateMany({
+        where: { id: taskId, isOtpVerified: false },
+        data: {
+          isOtpVerified: true,
+          otpVerifiedAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
+      if (!consumed || consumed.count === 0) {
+        throw Object.assign(new Error(`Delivery OTP for task ${taskId} was already consumed`), {
+          statusCode: 409,
+          code: 'OTP_ALREADY_VERIFIED',
+        });
+      }
+    }
+
+    const updated =
+      typeof client.deliveryTask.updateMany === 'function'
+        ? await client.deliveryTask.findUnique({ where: { id: taskId } })
+        : await client.deliveryTask.update({
+            where: { id: taskId },
+            data: {
+              isOtpVerified: true,
+              otpVerifiedAt: new Date(),
+              updatedAt: new Date(),
+            },
+          });
 
     await client.deliveryTrackingEvent.create({
       data: {

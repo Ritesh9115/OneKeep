@@ -137,12 +137,13 @@ class InventoryService {
     return result;
   }
 
-  async consumeReservation({ reservationId, referenceOrderId, performedByUserId }) {
+  async consumeReservation({ reservationId, referenceOrderId, performedByUserId, allowInternalFulfillment = false }) {
     try {
       return await this.inventoryRepo.consumeReservation({
         reservationId,
         referenceOrderId,
         performedByUserId,
+        allowInternalFulfillment,
       });
     } catch (err) {
       if (err instanceof AppError) throw err;
@@ -153,12 +154,13 @@ class InventoryService {
     }
   }
 
-  async cancelReservation({ reservationId, userId, reason }) {
+  async cancelReservation({ reservationId, userId, reason, allowSystemCancel = false }) {
     try {
       return await this.inventoryRepo.cancelReservation({
         reservationId,
         userId,
         reason,
+        allowSystemCancel,
       });
     } catch (err) {
       if (err instanceof AppError) throw err;

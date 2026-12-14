@@ -195,5 +195,25 @@ describe('Redis Distributed Cache & Rate Limiter', () => {
     assert.strictEqual(manager.isAvailable(), false);
     assert.strictEqual(manager.client, null);
   });
+
+  test('RedisClientManager enforces TLS certificate verification for rediss:// and fails closed on offline set()', async () => {
+    const tlsManager = new RedisClientManager({
+      url: 'rediss://default:secret@redis.example.com:6379',
+      tlsCaCert: '-----BEGIN CERTIFICATE-----\\nTESTCERT\\n-----END CERTIFICATE-----',
+    });
+    const tlsOpts = tlsManager._buildTlsOptions();
+    assert.strictEqual(tlsOpts.rejectUnauthorized, true);
+    assert.ok(Array.isArray(tlsOpts.ca) && tlsOpts.ca[0].includes('BEGIN CERTIFICATE'));
+    await tlsManager.disconnect();
+
+    const plainManager = new RedisClientManager({ url: 'redis://localhost:6379' });
+    assert.strictEqual(plainManager._buildTlsOptions(), undefined);
+    await plainManager.disconnect();
+
+    const offline = new RedisClientManager({ url: '' });
+    assert.strictEqual(await offline.get('k'), null);
+    assert.strictEqual(await offline.del('k'), 0);
+    await assert.rejects(() => offline.set('k', 'v', 10), /not connected or available/);
+  });
 });
 

@@ -86,14 +86,104 @@ class AdminIntelligenceService {
     return this.controlRepo.listDeliveryApplications({ actorContext, ...query });
   }
 
+  async getDeliveryApplicationDetail(auth, applicationId) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.getDeliveryApplicationDetail(applicationId, { actorContext });
+  }
+
+  async reviewDeliveryDocument(auth, applicationId, documentId, data = {}) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.reviewDeliveryDocument(applicationId, documentId, { actorContext, ...data });
+  }
+
+  async updateDeliveryVerification(auth, applicationId, data = {}) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.updateDeliveryVerification(applicationId, { actorContext, ...data });
+  }
+
   async reviewDeliveryApplication(auth, applicationId, data = {}) {
     const actorContext = await this._actor(auth);
     return this.controlRepo.reviewDeliveryApplication(applicationId, { actorContext, ...data });
   }
 
+  async activateDeliveryPartner(auth, applicationId) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.activateDeliveryPartner(applicationId, { actorContext });
+  }
+
+  async updatePartnerActivationStatus(auth, userId, data = {}) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.updatePartnerActivationStatus(userId, { actorContext, ...data });
+  }
+
   async getDeliveryOperationsDashboard(auth) {
     const actorContext = await this._actor(auth);
     return this.controlRepo.getDeliveryOperationsDashboard({ actorContext });
+  }
+
+  async getDeliveryFleetTelemetry(auth) {
+    const actorContext = await this._actor(auth);
+    return this.controlRepo.getDeliveryFleetTelemetry({ actorContext });
+  }
+
+  async upsertDeliveryEarningPolicy(auth, body = {}) {
+    const actorContext = await this._actor(auth);
+    const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
+    return new PartnerEarningsRepository().upsertEarningPolicy({ actorContext, ...body });
+  }
+
+  async adjudicatePartnerPayout(auth, requestId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
+    return new PartnerEarningsRepository().adjudicatePayoutRequest({ actorContext, requestId, ...body });
+  }
+
+  async recordPartnerLedgerAdjustment(auth, body = {}) {
+    const actorContext = await this._actor(auth);
+    const PartnerEarningsRepository = require('../../repositories/PartnerEarningsRepository');
+    return new PartnerEarningsRepository().recordLedgerAdjustment({ actorContext, ...body });
+  }
+
+  async listSafetyIncidents(auth, query = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().listIncidentsForAdmin({ actorContext, ...query });
+  }
+
+  async updateSafetyIncidentStatus(auth, incidentId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().updateIncidentStatus({ actorContext, incidentId, ...body });
+  }
+
+  async moderateDeliveryRating(auth, ratingId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().moderateRating({ actorContext, ratingId, ...body });
+  }
+
+  async listDeliverySupportTickets(auth, query = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().listTicketsForStaff({ actorContext, ...query });
+  }
+
+  async getDeliverySupportTicket(auth, ticketId) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().getTicket({ actorContext, ticketId });
+  }
+
+  async addDeliverySupportTicketMessage(auth, ticketId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().addTicketMessage({ actorContext, ticketId, ...body });
+  }
+
+  async updateDeliverySupportTicketStatus(auth, ticketId, body = {}) {
+    const actorContext = await this._actor(auth);
+    const DeliverySafetyRepository = require('../../repositories/DeliverySafetyRepository');
+    return new DeliverySafetyRepository().updateTicketStatus({ actorContext, ticketId, ...body });
   }
 
   // 4. Workforce Performance

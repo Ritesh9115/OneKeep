@@ -139,8 +139,8 @@ async function lookupBranchOwnership(branchId) {
       });
     }
     return null;
-  } catch (_) {
-    return null;
+  } catch (err) {
+    return { lookupError: true, errorMessage: err?.message || 'Database branch lookup failed' };
   }
 }
 
@@ -473,6 +473,10 @@ function requireBranchScope(branchParam = 'branchId', vendorParam = 'vendorId') 
 
       lookupBranchOwnership(targetBranchId)
         .then((branchRecord) => {
+          if (branchRecord?.lookupError) {
+            return next(new AppError('Branch authorization verification unavailable', 503, ErrorCodes.SERVICE_UNAVAILABLE));
+          }
+
           if (branchRecord && branchRecord.vendorId) {
             if (explicitVendorId && branchRecord.vendorId !== explicitVendorId) {
               return next(new AppError('Unauthorized: branch does not belong to selected vendor', 403, ErrorCodes.FORBIDDEN));
@@ -494,8 +498,12 @@ function requireBranchScope(branchParam = 'branchId', vendorParam = 'vendorId') 
             return next();
           }
 
-          // Fallback when running unit tests without database branch records:
-          // never permit isAllBranches if explicitVendorId contradicts or if scopes span multiple vendors without branch match
+          // In production/staging, missing branch record MUST fail closed — never fall back to isAllBranches
+          if (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging') {
+            return next(new AppError('Unauthorized: branch not found or not within user authorized scope', 403, ErrorCodes.FORBIDDEN));
+          }
+
+          // Fallback strictly for unit tests without database branch records:
           const candidateScopes = explicitVendorId
             ? scopes.filter((vs) => vs.vendorId === explicitVendorId)
             : scopes;

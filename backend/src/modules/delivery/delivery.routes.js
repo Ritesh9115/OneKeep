@@ -8,6 +8,7 @@ const { authenticate } = require('../../middleware/auth/authenticate');
 const {
   requireActiveUser,
   requireRole,
+  requireMfa,
   matchesVendorRole,
   resolveVendorContext,
 } = require('../../middleware/auth/authorize');
@@ -28,7 +29,14 @@ function requireDispatcherOrVendorManager(req, res, next) {
       });
     }
     const platformRoles = Array.isArray(req.auth.roles) ? req.auth.roles : [];
-    if (req.auth.isCoreAdmin || req.auth.isDistrictAdmin || platformRoles.includes('CORE_ADMIN') || platformRoles.includes('DISTRICT_ADMIN')) {
+    if (
+      req.auth.isCoreAdmin ||
+      req.auth.isRegionalAdmin ||
+      req.auth.isDistrictAdmin ||
+      platformRoles.includes('CORE_ADMIN') ||
+      platformRoles.includes('REGIONAL_ADMIN') ||
+      platformRoles.includes('DISTRICT_ADMIN')
+    ) {
       return next();
     }
     const scope = resolveVendorContext(req, { allowImplicitSingleVendor: true });
@@ -63,6 +71,7 @@ function requireDeliveryActor(req, res, next) {
       req.auth.isDistrictAdmin ||
       platformRoles.includes('CORE_ADMIN') ||
       platformRoles.includes('DISTRICT_ADMIN') ||
+      platformRoles.includes('DELIVERY_PARTNER') ||
       platformRoles.includes('DELIVERY_AGENT') ||
       platformRoles.includes('RIDER')
     ) {
@@ -86,14 +95,53 @@ function requireDeliveryActor(req, res, next) {
 router.post('/tasks/dispatch', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.dispatchTask);
 router.get('/tasks', authenticate, requireActiveUser, requireDeliveryActor, controller.listTasks);
 router.get('/tasks/:id', authenticate, requireActiveUser, requireDeliveryActor, controller.getTask);
+router.get('/tasks/:id/route', authenticate, requireActiveUser, requireDeliveryActor, controller.getTaskRoute);
 router.post('/tasks/:id/assign', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.assignRider);
 router.patch('/tasks/:id/status', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.updateTaskStatus);
-router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.verifyOtp);
-router.post('/tasks/:id/pod-qr', authenticate, requireActiveUser, requireDeliveryActor, sensitiveActionRateLimiter, controller.generatePodQr);
+router.post('/tasks/:id/verify-otp', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.verifyOtp);
+router.post('/tasks/:id/pod-qr', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.generatePodQr);
+router.post('/tasks/:id/pod-verify', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.verifyTaskPodPayment);
+router.post('/tasks/:id/complete', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.completeTaskDelivery);
 
-// 1b. Rider Availability & Location
-router.post('/rider/availability', authenticate, requireActiveUser, controller.updateRiderAvailability);
-router.get('/rider/availability', authenticate, requireActiveUser, controller.getRiderAvailability);
+// 1b. Rider Availability & Location (strictly authenticated delivery partner self-service)
+router.post('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.updateRiderAvailability);
+router.get('/rider/availability', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getRiderAvailability);
+router.post('/rider/location', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.updateRiderLocation);
+
+// 1c. Phase 3 Smart Dispatch & Batching
+function requireMfaIfPlatformDispatcher(req, res, next) {
+  const roles = Array.isArray(req.auth?.roles) ? req.auth.roles : [];
+  if (
+    req.auth?.isCoreAdmin ||
+    req.auth?.isRegionalAdmin ||
+    req.auth?.isDistrictAdmin ||
+    roles.includes('CORE_ADMIN') ||
+    roles.includes('REGIONAL_ADMIN') ||
+    roles.includes('DISTRICT_ADMIN')
+  ) {
+    return requireMfa(req, res, next);
+  }
+  return next();
+}
+
+router.post('/dispatch/batches/preview', authenticate, requireActiveUser, requireDispatcherOrVendorManager, sensitiveActionRateLimiter, controller.previewSmartBatches);
+router.post('/dispatch/batches/confirm', authenticate, requireActiveUser, requireDispatcherOrVendorManager, requireMfaIfPlatformDispatcher, sensitiveActionRateLimiter, controller.confirmSmartBatch);
+router.get('/dispatch/batches/:id', authenticate, requireActiveUser, requireDeliveryActor, controller.getSmartBatch);
+router.post('/dispatch/batches/:id/cancel', authenticate, requireActiveUser, requireDispatcherOrVendorManager, requireMfaIfPlatformDispatcher, sensitiveActionRateLimiter, controller.cancelSmartBatch);
+router.get('/partner/batches/active', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getPartnerActiveBatch);
+
+// 1d. Phase 4B Partner Earnings & Payout Requests (self-only authenticated partner)
+router.get('/partner/earnings', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), controller.getPartnerEarnings);
+router.post('/partner/payouts', authenticate, requireActiveUser, requireRole('DELIVERY_PARTNER', 'DELIVERY_AGENT', 'RIDER'), sensitiveActionRateLimiter, controller.requestPartnerPayout);
+
+// 1e. Phase 4C Three-Way Ratings, Delivery Support & SOS
+router.post('/ratings', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.submitRating);
+router.get('/ratings/partner/:partnerId', authenticate, requireActiveUser, controller.getPartnerRatings);
+router.post('/support/tickets', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.createSupportTicket);
+router.get('/support/tickets/:ticketId', authenticate, requireActiveUser, controller.getSupportTicket);
+router.post('/support/tickets/:ticketId/messages', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.addSupportMessage);
+router.patch('/support/tickets/:ticketId/status', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.updateSupportStatus);
+router.post('/safety/sos', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.triggerSos);
 
 // 2. Public Tracking (Privacy-Safe DTO, Rate-Limited)
 router.get('/tracking/:trackingNumber', generalRateLimiter, controller.getPublicTracking);

@@ -964,6 +964,7 @@ describe('ONE KEEP — Part 5: Inventory, Stock Reservations, Transfers & POS', 
         reservationId: res.reservationId,
         referenceOrderId: 'ord_12345',
         performedByUserId: user1,
+        allowInternalFulfillment: true,
       });
 
       assert.strictEqual(consumeRes.success, true);

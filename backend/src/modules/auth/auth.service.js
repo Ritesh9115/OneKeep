@@ -1424,7 +1424,7 @@ class AuthService {
       );
     }
 
-    const baseUrl = (process.env.DELIVERY_PORTAL_URL || 'https://delivery.wynkie.in').replace(/\/+$/, '');
+    const baseUrl = (process.env.DELIVERY_PORTAL_URL || 'https://partner.wynkie.in').replace(/\/+$/, '');
     const handoffToken = this._signPortalSsoToken({
       sub: userId,
       email: context.user.email || null,
@@ -2121,7 +2121,7 @@ class AuthService {
       SHOP: (process.env.SHOP_PORTAL_URL || 'https://shop.wynkie.in').replace(/\/+$/, ''),
       VENDOR: (process.env.VENDOR_PORTAL_URL || 'https://vendor.wynkie.in').replace(/\/+$/, ''),
       ADMIN: (process.env.ADMIN_PORTAL_URL || 'https://admin.wynkie.in').replace(/\/+$/, ''),
-      DELIVERY: (process.env.DELIVERY_PORTAL_URL || 'https://delivery.wynkie.in').replace(/\/+$/, ''),
+      DELIVERY: (process.env.DELIVERY_PORTAL_URL || 'https://partner.wynkie.in').replace(/\/+$/, ''),
     };
     if (!defaults[normalizedPortal]) {
       throw new AppError('Unsupported recovery portal', 400, ErrorCodes.VALIDATION_ERROR);
@@ -2132,6 +2132,7 @@ class AuthService {
       'https://shop.wynkie.in',
       'https://vendor.wynkie.in',
       'https://admin.wynkie.in',
+      'https://partner.wynkie.in',
       'https://delivery.wynkie.in',
       'http://localhost:3000',
       'http://localhost:3001',

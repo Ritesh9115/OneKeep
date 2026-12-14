@@ -9,6 +9,8 @@ const { getPrismaClient } = require('../infrastructure/prisma/client');
 const { getLogisticsAdapter } = require('../infrastructure/logistics');
 const ShipmentRepository = require('../repositories/ShipmentRepository');
 const DeliveryTaskRepository = require('../repositories/DeliveryTaskRepository');
+const DeliveryBatchRepository = require('../repositories/DeliveryBatchRepository');
+const PartnerEarningsRepository = require('../repositories/PartnerEarningsRepository');
 const DeliveryFeeRuleRepository = require('../repositories/DeliveryFeeRuleRepository');
 const SpatialRepository = require('../repositories/SpatialRepository');
 const OrderRepository = require('../repositories/OrderRepository');
@@ -16,6 +18,14 @@ const { redisManager } = require('../infrastructure/cache/redis.client');
 const { emailService } = require('../infrastructure/email/email.service');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
+const {
+  ELIGIBLE_DELIVERY_ROLES,
+  assertStrictPartnerKycEligibility,
+} = require('../modules/delivery/partnerEligibility');
+const { getSmartDispatchConfig } = require('../modules/delivery/smartDispatchConfig');
+const { createRoutingProvider } = require('../infrastructure/routing');
+const { isValidLatLng, haversineDistanceKm } = require('../infrastructure/routing/routing-provider.interface');
+const INSECURE_FALLBACK_OTP_SECRET = 'wynkie_delivery_otp_handover_secret_key';
 
 class DeliveryService {
   /**
@@ -33,12 +43,199 @@ class DeliveryService {
     this.prisma = params.prisma || getPrismaClient();
     this.shipmentRepo = params.shipmentRepo || new ShipmentRepository(this.prisma);
     this.deliveryTaskRepo = params.deliveryTaskRepo || new DeliveryTaskRepository(this.prisma);
+    this.deliveryBatchRepo = params.deliveryBatchRepo || new DeliveryBatchRepository(this.prisma);
+    this.partnerEarningsRepo = params.partnerEarningsRepo || new PartnerEarningsRepository(this.prisma);
     this.deliveryFeeRuleRepo = params.deliveryFeeRuleRepo || new DeliveryFeeRuleRepository(this.prisma);
     this.spatialRepo = params.spatialRepo || new SpatialRepository(this.prisma);
     this.orderRepo = params.orderRepo || new OrderRepository(this.prisma);
     this.redis = params.redis || redisManager;
     this.emailService = params.emailService || emailService;
-    this.otpSecret = process.env.DELIVERY_OTP_SECRET || 'wynkie_delivery_otp_handover_secret_key';
+    this.routingProvider = params.routingProvider || null;
+    this.otpSecret = typeof params.otpSecret === 'string'
+      ? params.otpSecret.trim()
+      : String(process.env.DELIVERY_OTP_SECRET || '').trim();
+    this._otpVerificationLocks = new Set();
+
+    if (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging') {
+      this._requireOtpSecret();
+    }
+  }
+
+  _requireOtpSecret() {
+    const secret = String(this.otpSecret || process.env.DELIVERY_OTP_SECRET || '').trim();
+    if (!secret || secret.length < 32 || secret === INSECURE_FALLBACK_OTP_SECRET) {
+      throw new AppError(
+        'DELIVERY_OTP_SECRET must be explicitly configured with at least 32 characters and cannot use the legacy default secret',
+        500,
+        ErrorCodes.INTERNAL_ERROR
+      );
+    }
+    this.otpSecret = secret;
+    return secret;
+  }
+
+  _maskPhone(phone) {
+    if (!phone) return null;
+    const cleaned = String(phone).replace(/\s+/g, '');
+    if (cleaned.length <= 4) return '****';
+    return `${'*'.repeat(Math.max(4, cleaned.length - 4))}${cleaned.slice(-4)}`;
+  }
+
+  _sanitizeTaskForActor(task, { user = null, isRider = false } = {}) {
+    if (!task) return task;
+    const { otpHash: _omittedOtpHash, ...safeTask } = task;
+    const roleIsRider = isRider || ELIGIBLE_DELIVERY_ROLES.includes(user?.role);
+    const isTerminal = ['DELIVERED', 'CANCELLED'].includes(safeTask.taskStatus);
+
+    if (safeTask.driverPhone && (roleIsRider || isTerminal)) {
+      safeTask.driverPhone = this._maskPhone(safeTask.driverPhone);
+    }
+
+    if (safeTask.assignedRider && safeTask.assignedRider.phoneNumber && (roleIsRider || isTerminal)) {
+      safeTask.assignedRider = {
+        ...safeTask.assignedRider,
+        phoneNumber: this._maskPhone(safeTask.assignedRider.phoneNumber),
+      };
+    }
+
+    if (safeTask.dropAddressSnapshot && typeof safeTask.dropAddressSnapshot === 'object') {
+      const drop = { ...safeTask.dropAddressSnapshot };
+      const rawPhone = drop.phone || drop.phoneNumber || drop.recipientPhone || drop.contactPhone || null;
+      const maskedPhone = isTerminal ? null : this._maskPhone(rawPhone);
+      if (roleIsRider || isTerminal) {
+        if ('phone' in drop) drop.phone = maskedPhone;
+        if ('phoneNumber' in drop) drop.phoneNumber = maskedPhone;
+        if ('recipientPhone' in drop) drop.recipientPhone = maskedPhone;
+        if ('contactPhone' in drop) drop.contactPhone = maskedPhone;
+      }
+      if (roleIsRider && isTerminal) {
+        delete drop.addressLine1;
+        delete drop.addressLine2;
+        delete drop.landmark;
+        delete drop.street;
+      }
+      drop.maskedCustomerPhone = maskedPhone;
+      drop.supportContactEnabled = !isTerminal;
+      safeTask.dropAddressSnapshot = drop;
+    }
+
+    if (safeTask.shipment?.vendorOrder?.customerOrder?.shippingAddressSnapshot && (roleIsRider || isTerminal)) {
+      const snap = { ...safeTask.shipment.vendorOrder.customerOrder.shippingAddressSnapshot };
+      const masked = isTerminal ? null : this._maskPhone(snap.phone || snap.phoneNumber || snap.recipientPhone);
+      if ('phone' in snap) snap.phone = masked;
+      if ('phoneNumber' in snap) snap.phoneNumber = masked;
+      if ('recipientPhone' in snap) snap.recipientPhone = masked;
+      if (roleIsRider && isTerminal) {
+        delete snap.addressLine1;
+        delete snap.addressLine2;
+        delete snap.landmark;
+      }
+      safeTask.shipment = {
+        ...safeTask.shipment,
+        vendorOrder: {
+          ...safeTask.shipment.vendorOrder,
+          customerOrder: {
+            ...safeTask.shipment.vendorOrder.customerOrder,
+            shippingAddressSnapshot: snap,
+          },
+        },
+      };
+    }
+
+    return safeTask;
+  }
+
+  async _runInTransaction(callback) {
+    if (this.prisma && typeof this.prisma.$transaction === 'function') {
+      return this.prisma.$transaction((tx) => callback(tx));
+    }
+    return callback(null);
+  }
+
+  async _assertPartnerEligible({ riderId, user = null } = {}) {
+    return assertStrictPartnerKycEligibility({
+      prisma: this.prisma,
+      riderId,
+      user,
+    });
+  }
+
+  async _assertAssignedEligiblePartnerActor({ task, user = null, vendorId = null, riderId = null } = {}) {
+    if (vendorId && !riderId) {
+      throw new AppError(
+        'Forbidden: Vendors cannot verify delivery OTP, verify delivery POD, or complete delivery tasks',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    const callerRoles = [user?.role, ...(Array.isArray(user?.roles) ? user.roles : [])].filter(Boolean);
+    const hasPartnerRole = callerRoles.some((r) => ELIGIBLE_DELIVERY_ROLES.includes(r));
+    if (user && !hasPartnerRole) {
+      throw new AppError(
+        'Forbidden: only the assigned delivery partner can verify OTP, POD, or complete delivery',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    const effectiveRiderId = riderId || (hasPartnerRole ? user?.id : null);
+    if (!effectiveRiderId) {
+      throw new AppError(
+        'Forbidden: assigned delivery partner identity is required',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    if (!task.assignedRiderId || task.assignedRiderId !== effectiveRiderId) {
+      throw new AppError(
+        'Forbidden: Delivery task is not assigned to this delivery partner',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+    await this._assertPartnerEligible({ riderId: effectiveRiderId, user });
+    return effectiveRiderId;
+  }
+
+  async _finalizeVerifiedDelivery({ task, changedByUserId = null, reason = null }) {
+    return this._runInTransaction(async (tx) => {
+      await this.deliveryTaskRepo.updateDeliveryTaskStatus({
+        taskId: task.id,
+        newStatus: 'DELIVERED',
+        description: reason || 'Delivery handover verified and completed',
+        changedByUserId,
+        allowVerifiedDelivered: true,
+        tx,
+      });
+
+      if (task.shipmentId) {
+        await this.shipmentRepo.updateShipmentStatus(task.shipmentId, 'DELIVERED', { tx });
+      }
+
+      if (task.vendorOrderId) {
+        try {
+          await this.orderRepo.transitionVendorOrderStatus({
+            vendorOrderId: task.vendorOrderId,
+            newStatus: 'DELIVERED',
+            reason: reason || `Delivery verified (${task.taskNumber})`,
+            changedByUserId,
+            tx,
+          });
+        } catch (_) {
+          // Order may already be DELIVERED idempotently
+        }
+      }
+
+      if (this.deliveryBatchRepo) {
+        await this.deliveryBatchRepo.syncBatchCompletionForTask({ taskId: task.id, tx });
+      }
+      if (this.partnerEarningsRepo) {
+        await this.partnerEarningsRepo.recordTaskEarning({
+          deliveryTaskId: task.id,
+          createdByUserId: changedByUserId,
+          tx,
+        });
+      }
+    });
   }
 
   /**
@@ -252,12 +449,17 @@ class DeliveryService {
       (t) => !['DELIVERED', 'CANCELLED', 'FAILED'].includes(t.taskStatus)
     );
     if (activeTask) {
-      throw new Error(`An active delivery task (${activeTask.taskNumber}) is already in progress for this order`);
+      throw new AppError(
+        `An active delivery task (${activeTask.taskNumber}) is already in progress for this order`,
+        409,
+        ErrorCodes.CONFLICT
+      );
     }
 
     // Generate 6-digit cryptographic delivery OTP
+    const otpSecret = this._requireOtpSecret();
     const rawOtp = crypto.randomInt(100000, 1000000).toString();
-    const otpHash = crypto.createHmac('sha256', this.otpSecret).update(rawOtp).digest('hex');
+    const otpHash = crypto.createHmac('sha256', otpSecret).update(rawOtp).digest('hex');
     const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000); // 24-hour validity
 
     const taskNumber = `TSK-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -274,6 +476,11 @@ class DeliveryService {
 
     const dropAddressSnapshot = vendorOrder.customerOrder?.shippingAddressSnapshot || {};
 
+    // Fail-closed strict KYC/activation precheck BEFORE task creation when rider is assigned at dispatch
+    if (assignedRiderId) {
+      await this._assertPartnerEligible({ riderId: assignedRiderId });
+    }
+
     const task = await this.deliveryTaskRepo.createDeliveryTask({
       taskNumber,
       shipmentId: shipment.id,
@@ -281,7 +488,7 @@ class DeliveryService {
       vendorOrderId,
       providerName,
       deliveryType,
-      assignedRiderId,
+      assignedRiderId: null,
       pickupAddressSnapshot,
       dropAddressSnapshot,
       deliveryFeeCharged: vendorOrder.deliveryFeeAmount || 0,
@@ -294,13 +501,13 @@ class DeliveryService {
       deliveryLongitude: dropAddressSnapshot.longitude || null,
     });
 
-    if (assignedRiderId) {
-      await this.deliveryTaskRepo.assignRider({
-        taskId: task.id,
-        riderId: assignedRiderId,
-        assignedByUserId: user?.id,
-      });
-    }
+    const finalTask = assignedRiderId
+      ? await this.deliveryTaskRepo.assignRider({
+          taskId: task.id,
+          riderId: assignedRiderId,
+          assignedByUserId: user?.id,
+        })
+      : task;
 
     // Wire customer Delivery OTP notification via Resend EmailService if customer email is available
     const customerEmail =
@@ -323,7 +530,7 @@ class DeliveryService {
     }
 
     return {
-      deliveryTask: task,
+      deliveryTask: this._sanitizeTaskForActor(finalTask, { user }),
       shipment,
       // The plain OTP is returned strictly to the caller for sending to the customer (SMS/email)
       customerDeliveryOtp: rawOtp,
@@ -335,7 +542,7 @@ class DeliveryService {
    * 4b. List delivery tasks for assigned rider or platform managers.
    */
   async listDeliveryTasks({ riderId = null, vendorId = null, status = null, user = null, limit = 50, offset = 0 } = {}) {
-    const isRider = ['DELIVERY_AGENT', 'RIDER'].includes(user?.role);
+    const isRider = ELIGIBLE_DELIVERY_ROLES.includes(user?.role);
     // Riders can ONLY view their own assigned tasks
     const effectiveRiderId = isRider ? user.id : riderId;
     const tasks = await this.deliveryTaskRepo.listDeliveryTasks({
@@ -354,11 +561,12 @@ class DeliveryService {
         task.shipment?.vendorOrder?.fulfillmentStatus === 'READY_FOR_PICKUP' ||
         ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(task.taskStatus);
 
+      const safeTask = this._sanitizeTaskForActor(task, { user, isRider });
       return {
-        ...task,
+        ...safeTask,
         isReadyForPickup: isVendorReady,
         pickupInstructions: isVendorReady
-          ? task.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
+          ? safeTask.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
           : 'Awaiting vendor packaging completion. Package is not ready for pickup.',
       };
     });
@@ -373,14 +581,12 @@ class DeliveryService {
       throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
     }
 
-    if ((riderId || ['DELIVERY_AGENT', 'RIDER'].includes(user?.role)) && task.assignedRiderId !== (riderId || user?.id)) {
-      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
-    }
-
-    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
-    if (vendorId && taskVendorId !== vendorId) {
-      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
-    }
+    const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+      task,
+      user,
+      vendorId,
+      riderId,
+    });
 
     if (!task.vendorOrderId) {
       throw new Error('Task has no associated vendor order for payment');
@@ -391,45 +597,410 @@ class DeliveryService {
 
     return paymentService.generatePodQrForSuborder({
       suborderId: task.vendorOrderId,
-      userId: user?.id,
+      userId: effectiveRiderId,
       forceRefresh,
     });
   }
 
   /**
-   * 4d. Update rider online/offline availability and location.
+   * 4c-ii. Verify dynamic POD QR payment status from server/gateway before completing handover.
    */
-  async updateRiderAvailability({ riderId, isOnline, latitude = null, longitude = null }) {
+  async verifyTaskPodPayment({
+    taskId,
+    qrCodeId = null,
+    user = null,
+    vendorId = null,
+    riderId = null,
+    mockProviderConfirmation = null,
+  } = {}) {
+    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+    if (!task) {
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+      task,
+      user,
+      vendorId,
+      riderId,
+    });
+
+    if (['CANCELLED', 'FAILED'].includes(task.taskStatus)) {
+      throw new AppError(`Cannot verify Digital POD for task in terminal state ${task.taskStatus}`, 409, ErrorCodes.CONFLICT);
+    }
+
+    if (!task.isOtpVerified) {
+      throw new AppError('Delivery OTP must be verified before Digital POD completion', 409, ErrorCodes.CONFLICT);
+    }
+
+    if (!task.vendorOrderId) {
+      throw new AppError('Task has no associated vendor order for payment verification', 400, ErrorCodes.BAD_REQUEST);
+    }
+
+    const PaymentService = require('../modules/payments/payment.service');
+    const paymentService = new PaymentService();
+    const podResult = await paymentService.verifyPodPayment({
+      suborderId: task.vendorOrderId,
+      qrCodeId,
+      mockProviderConfirmation: process.env.NODE_ENV === 'test' ? mockProviderConfirmation : null,
+    });
+
+    if (!podResult.isPaid) {
+      return {
+        ...podResult,
+        isDelivered: false,
+        pendingPayment: true,
+        taskStatus: task.taskStatus,
+      };
+    }
+
+    if (task.taskStatus !== 'DELIVERED') {
+      await this._finalizeVerifiedDelivery({
+        task,
+        changedByUserId: effectiveRiderId,
+        reason: `Digital POD payment verified & handover complete (${task.taskNumber})`,
+      });
+    }
+
+    return {
+      ...podResult,
+      success: true,
+      isDelivered: true,
+      pendingPayment: false,
+      taskStatus: 'DELIVERED',
+    };
+  }
+
+  /**
+   * 4c-iii. Explicit verified completion endpoint for delivery handover (assigned partner only).
+   */
+  async completeTaskDelivery({ taskId, user = null, vendorId = null, riderId = null } = {}) {
+    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+    if (!task) {
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+
+    const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+      task,
+      user,
+      vendorId,
+      riderId,
+    });
+
+    if (['CANCELLED', 'FAILED'].includes(task.taskStatus)) {
+      throw new AppError(`Cannot complete delivery task in state ${task.taskStatus}`, 409, ErrorCodes.CONFLICT);
+    }
+
+    if (!task.isOtpVerified) {
+      throw new AppError(
+        'Cannot complete delivery: Customer OTP verification is required first',
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
+    const vendorOrder = task.vendorOrderId
+      ? await this.prisma.vendorOrder.findUnique({
+          where: { id: task.vendorOrderId },
+          include: {
+            customerOrder: {
+              include: { checkoutSession: true },
+            },
+          },
+        })
+      : null;
+
+    const paymentMethod = vendorOrder?.customerOrder?.checkoutSession?.paymentMethod;
+    const isPodUnpaid =
+      Boolean(vendorOrder) &&
+      (paymentMethod === 'DIGITAL_POD' || paymentMethod === 'POD' || vendorOrder.paymentStatus !== 'PAID') &&
+      vendorOrder.paymentStatus !== 'PAID';
+
+    if (isPodUnpaid) {
+      throw new AppError(
+        'Cannot complete delivery: Digital POD payment has not yet been confirmed by gateway',
+        409,
+        ErrorCodes.CONFLICT
+      );
+    }
+
+    if (task.taskStatus !== 'DELIVERED') {
+      await this._finalizeVerifiedDelivery({
+        task,
+        changedByUserId: user?.id || riderId || null,
+        reason: `Delivery verified and completed (${task.taskNumber})`,
+      });
+    }
+
+    return {
+      success: true,
+      taskId: task.id,
+      taskStatus: 'DELIVERED',
+      isDelivered: true,
+      pendingPayment: false,
+      message: 'Delivery completed successfully.',
+    };
+  }
+
+  /**
+   * 4d. Update rider online/offline availability, short-lived presence heartbeat (180s),
+   * and ephemeral GPS location (120s). Clears presence/location when offline.
+   */
+  async updateRiderAvailability({ riderId, isOnline, latitude = null, longitude = null, user = null }) {
+    await this._assertPartnerEligible({ riderId, user });
+    const cfg = getSmartDispatchConfig();
+    const nowIso = new Date().toISOString();
+    const online = Boolean(isOnline);
+    const hasCoords = latitude !== null && latitude !== undefined && longitude !== null && longitude !== undefined;
     const key = `rider:availability:${riderId}`;
+    const presenceKey = `rider:presence:${riderId}`;
+    const locationKey = `rider:location:${riderId}`;
+
     const payload = {
       riderId,
-      isOnline: Boolean(isOnline),
-      latitude,
-      longitude,
-      updatedAt: new Date().toISOString(),
+      isOnline: online,
+      latitude: online && hasCoords ? Number(latitude) : null,
+      longitude: online && hasCoords ? Number(longitude) : null,
+      presenceTtlSeconds: cfg.presenceTtlSeconds,
+      gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
+      updatedAt: nowIso,
+    };
+
+    if (online) {
+      if (!this.redis?.isAvailable?.()) {
+        throw new AppError(
+          'Live dispatch presence store (Redis) is currently unavailable. Cannot mark partner ONLINE.',
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
+      try {
+        await this.redis.set(key, JSON.stringify(payload), cfg.presenceTtlSeconds);
+        await this.redis.set(
+          presenceKey,
+          JSON.stringify({ riderId, isOnline: true, heartbeatAt: nowIso }),
+          cfg.presenceTtlSeconds
+        );
+        if (hasCoords) {
+          await this.redis.set(
+            locationKey,
+            JSON.stringify({ riderId, latitude: Number(latitude), longitude: Number(longitude), capturedAt: nowIso }),
+            cfg.gpsFreshnessSeconds
+          );
+        }
+      } catch (err) {
+        throw new AppError(
+          `Failed to persist partner ONLINE presence in Redis: ${err.message}`,
+          503,
+          ErrorCodes.SERVICE_UNAVAILABLE
+        );
+      }
+      return payload;
+    }
+
+    if (this.redis?.isAvailable?.()) {
+      try {
+        await this.redis.del(key, presenceKey, locationKey, `rider:location:throttle:${riderId}`);
+      } catch (_) {}
+    }
+    return payload;
+  }
+
+  /**
+   * 4d-ii. Record authenticated partner foreground GPS ping with accuracy,
+   * freshness, and throttling checks.
+   */
+  async updateRiderLocation({
+    riderId,
+    latitude,
+    longitude,
+    accuracyMeters = null,
+    heading = null,
+    speedKmh = null,
+    capturedAt = null,
+    user = null,
+    bypassThrottle = false,
+  }) {
+    await this._assertPartnerEligible({ riderId, user });
+    if (!isValidLatLng(latitude, longitude)) {
+      throw new AppError('Valid latitude and longitude are required', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (accuracyMeters !== null && accuracyMeters !== undefined && Number(accuracyMeters) > 500) {
+      throw new AppError('GPS accuracy is too coarse (> 500m) for live dispatch telemetry', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    const cfg = getSmartDispatchConfig();
+    const nowMs = Date.now();
+    const capturedMs = capturedAt ? new Date(capturedAt).getTime() : nowMs;
+    if (!Number.isFinite(capturedMs)) {
+      throw new AppError('Invalid capturedAt timestamp', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    if (capturedMs > nowMs + 30000) {
+      throw new AppError('Location timestamp cannot be in the future', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    const ageSeconds = Math.max(0, Math.round((nowMs - capturedMs) / 1000));
+    if (ageSeconds > cfg.gpsFreshnessSeconds) {
+      throw new AppError(
+        `Stale GPS location rejected (age ${ageSeconds}s exceeds ${cfg.gpsFreshnessSeconds}s limit)`,
+        422,
+        ErrorCodes.VALIDATION_ERROR
+      );
+    }
+
+    const throttleKey = `rider:location:throttle:${riderId}`;
+    const locationKey = `rider:location:${riderId}`;
+    const presenceKey = `rider:presence:${riderId}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const capturedIso = new Date(capturedMs).toISOString();
+
+    if (!this.redis?.isAvailable?.()) {
+      throw new AppError(
+        'Live GPS telemetry store (Redis) is currently unavailable. Location was not persisted.',
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    if (!bypassThrottle) {
+      const throttled = await this.redis.get(throttleKey).catch(() => null);
+      if (throttled) {
+        const prevRaw = await this.redis.get(locationKey).catch(() => null);
+        let prev = null;
+        try { prev = prevRaw ? JSON.parse(prevRaw) : null; } catch (_) {}
+        const movedKm = prev && isValidLatLng(prev.latitude, prev.longitude)
+          ? haversineDistanceKm(prev.latitude, prev.longitude, Number(latitude), Number(longitude))
+          : 1;
+        if (movedKm < 0.1) {
+          return {
+            riderId,
+            accepted: true,
+            throttled: true,
+            capturedAt: capturedIso,
+            gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
+          };
+        }
+      }
+    }
+
+    const locationPayload = {
+      riderId,
+      latitude: Number(latitude),
+      longitude: Number(longitude),
+      accuracyMeters: accuracyMeters != null ? Number(accuracyMeters) : null,
+      heading: heading != null ? Number(heading) : null,
+      speedKmh: speedKmh != null ? Number(speedKmh) : null,
+      capturedAt: capturedIso,
+      source: 'BROWSER_FOREGROUND',
+      updatedAt: nowIso,
     };
     try {
-      if (this.redis?.isReady()) {
-        await this.redis.set(key, JSON.stringify(payload), 86400);
+      await this.redis.set(locationKey, JSON.stringify(locationPayload), cfg.gpsFreshnessSeconds);
+      await this.redis.set(
+        presenceKey,
+        JSON.stringify({ riderId, isOnline: true, heartbeatAt: nowIso }),
+        cfg.presenceTtlSeconds
+      );
+      await this.redis.set(throttleKey, '1', 8);
+    } catch (err) {
+      throw new AppError(
+        `Failed to persist GPS telemetry in Redis: ${err.message}`,
+        503,
+        ErrorCodes.SERVICE_UNAVAILABLE
+      );
+    }
+
+    return {
+      ...locationPayload,
+      accepted: true,
+      throttled: false,
+      presenceTtlSeconds: cfg.presenceTtlSeconds,
+      gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
+    };
+  }
+
+  /**
+   * 4d-iii. Compute operational OSRM road route & ETA for an authorized task actor.
+   */
+  async getTaskRoute({ taskId, user = null, vendorId = null, riderId = null } = {}) {
+    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+    if (!task) {
+      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+    }
+    if (vendorId && task.shipment?.vendorOrder?.vendorId !== vendorId) {
+      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+    if (riderId && task.assignedRiderId !== riderId) {
+      throw new AppError('Forbidden: Delivery task is not assigned to this partner', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const pickup = {
+      latitude: Number(task.pickupLatitude ?? task.branch?.latitude),
+      longitude: Number(task.pickupLongitude ?? task.branch?.longitude),
+    };
+    const drop = {
+      latitude: Number(task.deliveryLatitude),
+      longitude: Number(task.deliveryLongitude),
+    };
+    if (!isValidLatLng(pickup.latitude, pickup.longitude) || !isValidLatLng(drop.latitude, drop.longitude)) {
+      throw new AppError('Task is missing valid pickup or drop-off coordinates', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+
+    let origin = pickup;
+    let originSource = 'PICKUP_BRANCH';
+    if (task.assignedRiderId && this.redis?.isAvailable?.()) {
+      const rawLoc = await this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null);
+      if (rawLoc) {
+        try {
+          const loc = JSON.parse(rawLoc);
+          const ageSec = loc?.capturedAt ? (Date.now() - new Date(loc.capturedAt).getTime()) / 1000 : Infinity;
+          if (isValidLatLng(loc?.latitude, loc?.longitude) && ageSec <= getSmartDispatchConfig().gpsFreshnessSeconds) {
+            origin = { latitude: Number(loc.latitude), longitude: Number(loc.longitude) };
+            originSource = 'LIVE_PARTNER_GPS';
+          }
+        } catch (_) {}
       }
-    } catch (_) {}
-    return payload;
+    }
+
+    const waypoints =
+      originSource === 'LIVE_PARTNER_GPS' && ['ASSIGNED', 'ACCEPTED', 'AT_PICKUP'].includes(task.taskStatus)
+        ? [origin, pickup, drop]
+        : [origin, drop];
+
+    const provider = this.routingProvider || createRoutingProvider();
+    const route = await provider.getRoute(waypoints);
+    return {
+      taskId: task.id,
+      taskNumber: task.taskNumber,
+      originSource,
+      routingProvider: route.provider,
+      routingProfile: route.profile,
+      isRoadEstimate: true,
+      distanceMeters: route.distanceMeters,
+      durationSeconds: route.durationSeconds,
+      etaMinutes: Math.max(1, Math.round(route.durationSeconds / 60)),
+      estimatedArrivalAt: new Date(Date.now() + route.durationSeconds * 1000).toISOString(),
+      legs: route.legs,
+      geometry: route.geometry,
+      waypoints,
+    };
   }
 
   /**
    * 4e. Query rider online/offline availability status.
    */
-  async getRiderAvailability({ riderId }) {
+  async getRiderAvailability({ riderId, user = null }) {
+    await this._assertPartnerEligible({ riderId, user });
     const key = `rider:availability:${riderId}`;
     try {
-      if (this.redis?.isReady()) {
+      if (this.redis?.isAvailable?.()) {
         const raw = await this.redis.get(key);
         if (raw) return JSON.parse(raw);
       }
     } catch (_) {}
     return {
       riderId,
-      isOnline: true,
+      isOnline: false,
+      redisUnavailable: !this.redis?.isAvailable?.(),
       updatedAt: new Date().toISOString(),
     };
   }
@@ -456,11 +1027,16 @@ class DeliveryService {
       task.shipment?.vendorOrder?.fulfillmentStatus === 'READY_FOR_PICKUP' ||
       ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(task.taskStatus);
 
+    const safeTask = this._sanitizeTaskForActor(task, {
+      user,
+      isRider: Boolean(riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role)),
+    });
+
     return {
-      ...task,
+      ...safeTask,
       isReadyForPickup: isVendorReady,
       pickupInstructions: isVendorReady
-        ? task.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
+        ? safeTask.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
         : 'Awaiting vendor packaging completion. Package is not ready for pickup.',
     };
   }
@@ -502,7 +1078,16 @@ class DeliveryService {
     changedByUserId = null,
     vendorId = null,
     riderId = null,
+    _internalVerifiedTransition = false,
   }) {
+    if (['DELIVERED', 'HANDOVER_VERIFIED_PAYMENT_PENDING'].includes(newStatus) && !_internalVerifiedTransition) {
+      throw new AppError(
+        `Direct transition to ${newStatus} is forbidden. Complete delivery via OTP verification and POD settlement.`,
+        403,
+        ErrorCodes.FORBIDDEN
+      );
+    }
+
     if (vendorId || riderId || newStatus === 'PICKED_UP') {
       const currentTask = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
       if (!currentTask) {
@@ -538,6 +1123,7 @@ class DeliveryService {
       failureReason,
       exceptionDetails,
       changedByUserId,
+      allowVerifiedDelivered: Boolean(_internalVerifiedTransition),
     });
 
     const task = result.task;
@@ -575,149 +1161,163 @@ class DeliveryService {
    * verification AND dynamic UPI QR payment before moving to DELIVERED.
    * If prepaid, transitions to DELIVERED and stamps UTC returnDeadlineAt.
    */
-  async verifyDeliveryOtp({ taskId, otp, verifiedByUserId = null, vendorId = null, riderId = null }) {
-    if (!otp || typeof otp !== 'string' || otp.trim().length !== 6) {
-      throw new Error('Delivery OTP must be a 6-digit numeric string');
+  async verifyDeliveryOtp({ taskId, otp, verifiedByUserId = null, user = null, vendorId = null, riderId = null }) {
+    if (!otp || typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim())) {
+      throw new AppError('Delivery OTP must be a 6-digit numeric string', 400, ErrorCodes.BAD_REQUEST);
     }
 
-    const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
-    if (!task) {
-      throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
-    }
+    const otpSecret = this._requireOtpSecret();
 
-    const taskVendorId = task.shipment?.vendorOrder?.vendorId || task.branch?.vendorId || null;
-    if (vendorId && taskVendorId !== vendorId) {
-      throw new AppError('Forbidden: Delivery task does not belong to authorized vendor', 403, ErrorCodes.FORBIDDEN);
+    if (this._otpVerificationLocks.has(taskId)) {
+      throw new AppError('Delivery OTP verification already in progress for this task', 409, ErrorCodes.CONFLICT);
     }
-    if (riderId && task.assignedRiderId !== riderId) {
-      throw new AppError('Forbidden: Delivery task is not assigned to this rider', 403, ErrorCodes.FORBIDDEN);
-    }
+    this._otpVerificationLocks.add(taskId);
 
-    // Direct status skipping protection: Handover OTP verification requires package to be in delivery transit
-    const validOtpStates = ['OUT_FOR_DELIVERY', 'IN_TRANSIT'];
-    if (!validOtpStates.includes(task.taskStatus)) {
-      throw new Error(
-        `Cannot verify delivery OTP: Package must be OUT_FOR_DELIVERY before completing doorstep handover (current status: ${task.taskStatus})`
-      );
-    }
-
-    if (task.isOtpVerified) {
-      return {
-        success: true,
-        alreadyVerified: true,
-        message: 'Delivery OTP has already been verified for this task',
-      };
-    }
-
-    // Rate limiting via Redis
-    const redisKey = `delivery:otp:attempts:${taskId}`;
-    const maxAttempts = 5;
-
-    let attemptsCount = task.otpAttempts;
-    let redisAvailable = false;
+    const lockKey = `delivery:otp:lock:${taskId}`;
+    let redisLockAcquired = false;
+    let redisClient = null;
 
     try {
-      if (this.redis && typeof this.redis.isAvailable === 'function' && this.redis.isAvailable()) {
-        const client = this.redis.getClient();
-        if (client) {
-          attemptsCount = await client.incr(redisKey);
-          if (attemptsCount === 1) {
-            await client.expire(redisKey, 3600); // 1 hour TTL
+      try {
+        if (this.redis && typeof this.redis.isAvailable === 'function' && this.redis.isAvailable()) {
+          redisClient = this.redis.getClient();
+          if (redisClient && typeof redisClient.set === 'function') {
+            const acquired = await redisClient.set(lockKey, 'locked', 'PX', 5000, 'NX');
+            if (!acquired) {
+              throw new AppError('Delivery OTP verification already in progress', 409, ErrorCodes.CONFLICT);
+            }
+            redisLockAcquired = true;
           }
-          redisAvailable = true;
+        }
+      } catch (lockErr) {
+        if (lockErr instanceof AppError) throw lockErr;
+      }
+
+      const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
+      if (!task) {
+        throw new AppError(`Delivery task ${taskId} not found`, 404, ErrorCodes.NOT_FOUND);
+      }
+
+      const effectiveRiderId = await this._assertAssignedEligiblePartnerActor({
+        task,
+        user,
+        vendorId,
+        riderId,
+      });
+      verifiedByUserId = verifiedByUserId || effectiveRiderId;
+
+      // Direct status skipping protection: Handover OTP verification requires package to be in delivery transit
+      const validOtpStates = ['OUT_FOR_DELIVERY', 'IN_TRANSIT'];
+      if (!validOtpStates.includes(task.taskStatus)) {
+        throw new Error(
+          `Cannot verify delivery OTP: Package must be OUT_FOR_DELIVERY before completing doorstep handover (current status: ${task.taskStatus})`
+        );
+      }
+
+      if (task.isOtpVerified) {
+        throw new AppError('Delivery OTP has already been verified for this task', 409, ErrorCodes.CONFLICT);
+      }
+
+      // Rate limiting via Redis
+      const redisKey = `delivery:otp:attempts:${taskId}`;
+      const maxAttempts = 5;
+
+      let attemptsCount = task.otpAttempts;
+
+      try {
+        if (this.redis && typeof this.redis.isAvailable === 'function' && this.redis.isAvailable()) {
+          const client = this.redis.getClient();
+          if (client) {
+            attemptsCount = await client.incr(redisKey);
+            if (attemptsCount === 1) {
+              await client.expire(redisKey, 3600); // 1 hour TTL
+            }
+          }
+        } else if (process.env.NODE_ENV === 'production') {
+          throw new Error('Security protection unavailable: rate limiting service offline');
+        }
+      } catch (redisErr) {
+        if (process.env.NODE_ENV === 'production') {
+          throw new Error('Security protection unavailable: rate limiting service offline');
         }
       }
-    } catch (redisErr) {
-      // In production, fail-closed if Redis fails
-      if (process.env.NODE_ENV === 'production') {
-        throw new Error('Security protection unavailable: rate limiting service offline');
+
+      if (attemptsCount > maxAttempts) {
+        throw new Error(`Max OTP verification attempts (${maxAttempts}) exceeded for task ${taskId}. OTP locked.`);
       }
-    }
 
-    if (attemptsCount > maxAttempts) {
-      throw new Error(`Max OTP verification attempts (${maxAttempts}) exceeded for task ${taskId}. OTP locked.`);
-    }
-
-    // Verify hash constant-time
-    const verifyResult = await this.deliveryTaskRepo.verifyOtp({
-      taskId,
-      enteredOtp: otp,
-      secretKey: this.otpSecret,
-      maxAttempts,
-    });
-
-    if (!verifyResult.success) {
-      return verifyResult;
-    }
-
-    // OTP verified successfully!
-    // Check if parent order is Digital POD or prepaid
-    const vendorOrder = task.vendorOrderId
-      ? await this.prisma.vendorOrder.findUnique({
-          where: { id: task.vendorOrderId },
-          include: {
-            customerOrder: {
-              include: { checkoutSession: true },
-            },
-          },
-        })
-      : null;
-
-    const isPod =
-      vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'DIGITAL_POD' ||
-      vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'POD' ||
-      (vendorOrder && vendorOrder.paymentStatus !== 'PAID');
-
-    // If it is Digital POD and payment is NOT yet paid
-    if (isPod && vendorOrder && vendorOrder.paymentStatus !== 'PAID') {
-      // Mark task as HANDOVER_VERIFIED_PAYMENT_PENDING
-      await this.deliveryTaskRepo.updateDeliveryTaskStatus({
+      // Verify hash constant-time
+      const verifyResult = await this.deliveryTaskRepo.verifyOtp({
         taskId,
-        newStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
-        description: 'Physical handover OTP verified; awaiting dynamic UPI QR payment capture',
+        enteredOtp: otp,
+        secretKey: otpSecret,
+        maxAttempts,
+      });
+
+      if (!verifyResult.success) {
+        return verifyResult;
+      }
+
+      // OTP verified successfully!
+      // Check if parent order is Digital POD or prepaid
+      const vendorOrder = task.vendorOrderId
+        ? await this.prisma.vendorOrder.findUnique({
+            where: { id: task.vendorOrderId },
+            include: {
+              customerOrder: {
+                include: { checkoutSession: true },
+              },
+            },
+          })
+        : null;
+
+      const isPod =
+        vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'DIGITAL_POD' ||
+        vendorOrder?.customerOrder?.checkoutSession?.paymentMethod === 'POD' ||
+        (vendorOrder && vendorOrder.paymentStatus !== 'PAID');
+
+      // If it is Digital POD and payment is NOT yet paid
+      if (isPod && vendorOrder && vendorOrder.paymentStatus !== 'PAID') {
+        await this._runInTransaction(async (tx) => {
+          await this.deliveryTaskRepo.updateDeliveryTaskStatus({
+            taskId,
+            newStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
+            description: 'Physical handover OTP verified; awaiting dynamic UPI QR payment capture',
+            changedByUserId: verifiedByUserId,
+            allowVerifiedDelivered: true,
+            tx,
+          });
+        });
+
+        return {
+          success: true,
+          isDelivered: false,
+          pendingPayment: true,
+          message: 'Delivery OTP verified successfully. Awaiting Digital POD payment confirmation to complete delivery.',
+        };
+      }
+
+      // If Prepaid or already Paid, atomically transition DeliveryTask + Shipment + VendorOrder to DELIVERED
+      await this._finalizeVerifiedDelivery({
+        task,
         changedByUserId: verifiedByUserId,
+        reason: `Delivery verified via customer OTP (${task.taskNumber})`,
       });
 
       return {
         success: true,
-        isDelivered: false,
-        pendingPayment: true,
-        message: 'Delivery OTP verified successfully. Awaiting Digital POD payment confirmation to complete delivery.',
+        isDelivered: true,
+        pendingPayment: false,
+        message: 'Delivery OTP verified successfully and order marked DELIVERED.',
       };
-    }
-
-    // If Prepaid or already Paid, transition to DELIVERED
-    await this.deliveryTaskRepo.updateDeliveryTaskStatus({
-      taskId,
-      newStatus: 'DELIVERED',
-      description: 'Customer delivery OTP verified. Handover complete.',
-      changedByUserId: verifiedByUserId,
-    });
-
-    if (task.shipmentId) {
-      await this.shipmentRepo.updateShipmentStatus(task.shipmentId, 'DELIVERED');
-    }
-
-    // Transition Vendor Order to DELIVERED -> stamps returnDeadlineAt in UTC via OrderRepository
-    if (task.vendorOrderId) {
-      try {
-        await this.orderRepo.transitionVendorOrderStatus({
-          vendorOrderId: task.vendorOrderId,
-          newStatus: 'DELIVERED',
-          reason: `Delivery verified via customer OTP (${task.taskNumber})`,
-          changedByUserId: verifiedByUserId,
-        });
-      } catch (_) {
-        // May already be DELIVERED
+    } finally {
+      this._otpVerificationLocks.delete(taskId);
+      if (redisLockAcquired && redisClient && typeof redisClient.del === 'function') {
+        try {
+          await redisClient.del(lockKey);
+        } catch (_) {}
       }
     }
-
-    return {
-      success: true,
-      isDelivered: true,
-      pendingPayment: false,
-      message: 'Delivery OTP verified successfully and order marked DELIVERED.',
-    };
   }
 
   /**
@@ -735,16 +1335,122 @@ class DeliveryService {
 
     const task = shipment.deliveryTasks?.[0];
     const dropSnapshot = task?.dropAddressSnapshot || {};
+    const pickupSnapshot = task?.pickupAddressSnapshot || {};
+    const cfg = getSmartDispatchConfig();
+    const taskStatus = task?.taskStatus || shipment.status;
+    const isActiveTransit = ['ACCEPTED', 'AT_PICKUP', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(taskStatus);
+
+    const progressByStatus = {
+      PENDING: 10,
+      ASSIGNED: 25,
+      ACCEPTED: 35,
+      AT_PICKUP: 45,
+      PICKED_UP: 60,
+      IN_TRANSIT: 75,
+      OUT_FOR_DELIVERY: 88,
+      HANDOVER_VERIFIED_PAYMENT_PENDING: 95,
+      DELIVERED: 100,
+    };
+
+    let gpsStatus = 'UNAVAILABLE';
+    let lastUpdatedAt = null;
+    let coarsePartnerArea = null;
+    let etaMinutes = null;
+    let etaSource = 'SCHEDULED_FALLBACK';
+    let etaComputedAt = null;
+    let estimatedDeliveryAt = task?.estimatedDeliveryAt || null;
+
+    if (task?.assignedRiderId && isActiveTransit && this.redis?.isAvailable?.()) {
+      const etaCacheKey = `delivery:task:eta:${task.id}`;
+      const [rawPresence, rawLocation, rawEtaCache] = await Promise.all([
+        this.redis.get(`rider:presence:${task.assignedRiderId}`).catch(() => null),
+        this.redis.get(`rider:location:${task.assignedRiderId}`).catch(() => null),
+        this.redis.get(etaCacheKey).catch(() => null),
+      ]);
+      let presence = null;
+      let loc = null;
+      let cachedEta = null;
+      try { if (rawPresence) presence = JSON.parse(rawPresence); } catch (_) {}
+      try { if (rawLocation) loc = JSON.parse(rawLocation); } catch (_) {}
+      try { if (rawEtaCache) cachedEta = JSON.parse(rawEtaCache); } catch (_) {}
+      if (!presence?.isOnline) {
+        gpsStatus = 'OFFLINE';
+      } else if (loc && isValidLatLng(loc.latitude, loc.longitude) && loc.capturedAt) {
+        const ageSec = Math.max(0, Math.round((Date.now() - new Date(loc.capturedAt).getTime()) / 1000));
+        lastUpdatedAt = loc.capturedAt;
+        if (ageSec <= cfg.gpsFreshnessSeconds) {
+          gpsStatus = 'LIVE';
+          // Privacy-safe coarse neighborhood projection (~1.1 km) — never expose exact partner GPS publicly
+          coarsePartnerArea = {
+            approximateLatitude: Math.round(Number(loc.latitude) * 100) / 100,
+            approximateLongitude: Math.round(Number(loc.longitude) * 100) / 100,
+            precisionMeters: 1100,
+          };
+
+          // Reuse cached per-task OSRM ETA (30s debounce) so repeated customer polls don't spam OSRM
+          if (cachedEta && Number.isFinite(cachedEta.etaMinutes) && cachedEta.etaComputedAt) {
+            etaMinutes = cachedEta.etaMinutes;
+            estimatedDeliveryAt = cachedEta.estimatedDeliveryAt;
+            etaSource = cachedEta.etaSource;
+            etaComputedAt = cachedEta.etaComputedAt;
+          } else {
+            // Compute OSRM ETA only if a routing provider is configured (never substitute straight-line as road ETA)
+            const dropLat = Number(task.deliveryLatitude);
+            const dropLng = Number(task.deliveryLongitude);
+            if ((this.routingProvider || cfg.osrmBaseUrl) && isValidLatLng(dropLat, dropLng)) {
+              try {
+                const provider = this.routingProvider || createRoutingProvider();
+                const route = await provider.getRoute([
+                  { latitude: Number(loc.latitude), longitude: Number(loc.longitude) },
+                  { latitude: dropLat, longitude: dropLng },
+                ]);
+                etaMinutes = Math.max(1, Math.round(route.durationSeconds / 60));
+                estimatedDeliveryAt = new Date(Date.now() + route.durationSeconds * 1000).toISOString();
+                etaSource = provider.name.toUpperCase();
+                etaComputedAt = new Date().toISOString();
+                await this.redis.set(
+                  etaCacheKey,
+                  JSON.stringify({ etaMinutes, estimatedDeliveryAt, etaSource, etaComputedAt }),
+                  30
+                ).catch(() => {});
+              } catch (_) {
+                etaSource = 'ROUTING_UNAVAILABLE';
+              }
+            }
+          }
+        } else {
+          gpsStatus = 'STALE';
+        }
+      }
+    } else if (!isActiveTransit && taskStatus === 'DELIVERED') {
+      gpsStatus = 'COMPLETED';
+    }
+
+    const rawRiderName = task?.driverName || task?.assignedRider?.displayName || null;
+    const partnerFirstName = rawRiderName ? String(rawRiderName).trim().split(/\s+/)[0] : null;
 
     return {
       trackingNumber: shipment.trackingNumber,
       carrierCode: shipment.carrierCode,
       status: shipment.status,
-      taskStatus: task?.taskStatus || shipment.status,
+      taskStatus,
       deliveryType: task?.deliveryType || 'STANDARD',
-      estimatedDeliveryAt: task?.estimatedDeliveryAt || null,
+      routeProgressPercent: progressByStatus[taskStatus] ?? 20,
+      estimatedDeliveryAt,
+      etaMinutes,
+      etaSource,
+      etaComputedAt,
       dispatchedAt: shipment.dispatchedAt || shipment.createdAt,
       deliveredAt: shipment.deliveredAt || null,
+      liveTelemetry: {
+        gpsStatus,
+        lastUpdatedAt,
+        coarsePartnerArea,
+        partnerFirstName,
+      },
+      pickupArea: {
+        city: pickupSnapshot.city || null,
+      },
       destination: {
         city: dropSnapshot.city || 'Dest City',
         postalCode: dropSnapshot.postalCode || 'XXXXXX',

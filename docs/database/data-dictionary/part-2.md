@@ -460,7 +460,7 @@ Physical packages prepared by vendor branches for dispatch.
 | `vendor_order_id` | `vendorOrderId` | `UUID` | Yes | None | FK -> `vendor_orders(id)` ON DELETE RESTRICT | Index on `vendor_order_id` | Multi-Tenant | Associated vendor order |
 | `provider_name` | `providerName` | `VARCHAR(50)` | No | `'WYNKIE_FLEET'` | None | Index on provider | Integration | Partner (`"WYNKIE_FLEET"`, `"SHADOWFAX"`, `"DUNZO"`) |
 | `provider_task_id`| `providerTaskId`| `VARCHAR(100)`| Yes | None | None | Index on 3PL task ID | Integration | 3PL external ID |
-| `task_status` | `taskStatus` | `VARCHAR(30)` | No | `'ASSIGNED'` | State machine validated | Index on `task_status` | State | Task state (`"ASSIGNED"`, `"PICKED_UP"`, `"DELIVERED"`) |
+| `task_status` | `taskStatus` | `VARCHAR(50)` | No | `'ASSIGNED'` | State machine validated (`chk_dt_status`) | Index on `task_status` | State | Task state (`"ASSIGNED"`, `"ACCEPTED"`, `"AT_PICKUP"`, `"PICKED_UP"`, `"OUT_FOR_DELIVERY"`, `"HANDOVER_VERIFIED_PAYMENT_PENDING"`, `"DELIVERED"`) |
 | `delivery_type` | `deliveryType` | `VARCHAR(20)` | No | `'STANDARD'` | None | None | Operational | Delivery SLA (`"STANDARD"`, `"EXPRESS"`) |
 | `assigned_rider_id` | `assignedRiderId` | `UUID` | Yes | None | FK -> `users(id)` ON DELETE SET NULL | Index on `assigned_rider_id` | Operations | Assigned platform rider |
 | `driver_name` | `driverName` | `VARCHAR(100)` | Yes | None | None | None | Operational | Rider display name |

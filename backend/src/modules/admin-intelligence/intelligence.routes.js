@@ -26,10 +26,26 @@ router.post('/finance/commissions/:policyId/approve', authenticate, requireActiv
 router.get('/finance/payouts', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listPayoutRequests);
 router.post('/finance/payouts/:payoutId/action', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.processPayoutAction);
 
-// 3. Delivery Workforce & Operations
+// 3. Delivery Workforce & Operations (Phase 2 KYC Review & Atomic Activation)
 router.get('/delivery/applications', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.listDeliveryApplications);
+router.get('/delivery/applications/:applicationId', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryApplicationDetail);
+router.post('/delivery/applications/:applicationId/documents/:documentId/review', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.reviewDeliveryDocument);
+router.post('/delivery/applications/:applicationId/verification', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.updateDeliveryVerification);
 router.post('/delivery/applications/:applicationId/review', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.reviewDeliveryApplication);
+router.post('/delivery/applications/:applicationId/activate', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.activateDeliveryPartner);
+router.post('/delivery/partners/:userId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), requireMfa, sensitiveActionRateLimiter, controller.updatePartnerActivationStatus);
 router.get('/delivery/operations', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryOperationsDashboard);
+router.get('/delivery/fleet', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES), controller.getDeliveryFleetTelemetry);
+router.post('/delivery/earnings/policies', authenticate, requireActiveUser, requireRole('CORE_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.upsertDeliveryEarningPolicy);
+router.post('/delivery/payouts/:requestId/adjudicate', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.adjudicatePartnerPayout);
+router.post('/delivery/ledger/adjust', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN'), requireMfa, sensitiveActionRateLimiter, controller.recordPartnerLedgerAdjustment);
+router.get('/delivery/safety/incidents', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), controller.listSafetyIncidents);
+router.post('/delivery/safety/incidents/:incidentId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR'), requireMfa, sensitiveActionRateLimiter, controller.updateSafetyIncidentStatus);
+router.post('/delivery/ratings/:ratingId/moderate', authenticate, requireActiveUser, requireRole('CORE_ADMIN', 'REGIONAL_ADMIN', 'CUSTOMER_CARE_SUPERVISOR'), requireMfa, sensitiveActionRateLimiter, controller.moderateDeliveryRating);
+router.get('/delivery/support/tickets', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), controller.listDeliverySupportTickets);
+router.get('/delivery/support/tickets/:ticketId', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), controller.getDeliverySupportTicket);
+router.post('/delivery/support/tickets/:ticketId/messages', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), sensitiveActionRateLimiter, controller.addDeliverySupportTicketMessage);
+router.post('/delivery/support/tickets/:ticketId/status', authenticate, requireActiveUser, requireRole(...ADMIN_HIERARCHY_ROLES, 'CUSTOMER_CARE_SUPERVISOR', 'CUSTOMER_CARE_AGENT'), sensitiveActionRateLimiter, controller.updateDeliverySupportTicketStatus);
 
 // 4. Employee Performance & Workforce Analytics
 router.get('/workforce/performance', authenticate, requireActiveUser, controller.listEmployeePerformance);

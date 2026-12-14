@@ -17,6 +17,10 @@ import { RouteMapPanel } from './features/routes/RouteMapPanel';
 import { DeliveryHistory } from './features/history/DeliveryHistory';
 import { RiderProfile } from './features/profile/RiderProfile';
 import { NotificationsDrawer } from './features/notifications/NotificationsDrawer';
+import { PartnerOnboardingPortal } from './features/onboarding/PartnerOnboardingPortal';
+import { PartnerBatchPanel } from './features/routes/PartnerBatchPanel';
+import { PartnerEarningsPanel } from './features/earnings/PartnerEarningsPanel';
+import { PartnerSafetyPanel } from './features/safety/PartnerSafetyPanel';
 import {
   DEMO_RIDERS,
   INITIAL_DELIVERY_TASKS,
@@ -41,8 +45,11 @@ export function App() {
   });
 
   const [tasks, setTasks] = useState(() => (demoMode ? INITIAL_DELIVERY_TASKS : []));
+  const [activeBatch, setActiveBatch] = useState(null);
+  const [onboardingState, setOnboardingState] = useState(null);
   const [activeTab, setActiveTab] = useState('tasks'); // 'tasks' | 'map' | 'history' | 'profile'
   const [selectedTaskForMap, setSelectedTaskForMap] = useState(null);
+  const [taskActionError, setTaskActionError] = useState(null);
   const [isOnline, setIsOnline] = useState(true);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -95,16 +102,44 @@ export function App() {
       if (session.rider) {
         setRider(session.rider);
       }
+
+      // Check authoritative Phase 2 activation profile before granting operational dashboard access
+      let partnerOnboarding = null;
+      if (typeof deliveryApi.getOnboardingState === 'function') {
+        try {
+          partnerOnboarding = await deliveryApi.getOnboardingState();
+        } catch {
+          partnerOnboarding = null;
+        }
+      }
+      setOnboardingState(partnerOnboarding);
+
+      if (partnerOnboarding && partnerOnboarding.profile?.activationStatus !== 'ACTIVE') {
+        setTasks([]);
+        setIsOnline(false);
+        setAuthStatus('onboarding');
+        return;
+      }
+
       setAuthStatus('authenticated');
       try {
-        const liveTasks = await deliveryApi.getTasks();
+        const [liveTasks, batch] = await Promise.all([
+          deliveryApi.getTasks(),
+          typeof deliveryApi.getActiveBatch === 'function'
+            ? deliveryApi.getActiveBatch().catch(() => null)
+            : Promise.resolve(null),
+        ]);
         setTasks(Array.isArray(liveTasks) ? liveTasks : []);
+        setActiveBatch(batch);
       } catch (taskErr) {
         if (taskErr?.status === 401 || taskErr?.status === 403) {
-          clearDeliveryAccessToken();
-          setRider(null);
           setTasks([]);
-          setAuthStatus('unauthenticated');
+          setIsOnline(false);
+          setAuthStatus(partnerOnboarding ? 'onboarding' : 'unauthenticated');
+          if (!partnerOnboarding) {
+            clearDeliveryAccessToken();
+            setRider(null);
+          }
           return;
         }
         setTasks([]);
@@ -120,6 +155,31 @@ export function App() {
   useEffect(() => {
     runAuthBootstrap();
   }, []);
+
+  // Periodic presence + GPS heartbeat while partner is authenticated and online (keeps 180s presence & 120s GPS fresh)
+  useEffect(() => {
+    if (demoMode || authStatus !== 'authenticated' || !isOnline) return undefined;
+    const sendHeartbeat = () => {
+      if (typeof navigator !== 'undefined' && navigator.geolocation && typeof navigator.geolocation.getCurrentPosition === 'function') {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            deliveryApi.updateAvailability(true, {
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+            }).catch(() => {});
+          },
+          () => {
+            deliveryApi.updateAvailability(true).catch(() => {});
+          },
+          { maximumAge: 30000, timeout: 5000 }
+        );
+      } else {
+        deliveryApi.updateAvailability(true).catch(() => {});
+      }
+    };
+    const timer = setInterval(sendHeartbeat, 60000);
+    return () => clearInterval(timer);
+  }, [demoMode, authStatus, isOnline]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
@@ -147,56 +207,72 @@ export function App() {
     setActiveTab('map');
   };
 
-  // State machine transition handler
+  // State machine transition handler (lifecycle states only; handover/POD use server verification endpoints)
   const handleUpdateTaskStatus = async (taskId, newStatus, metadata = {}) => {
-    // Optimistically update local task state
+    setTaskActionError(null);
+    const previousTasks = tasks;
     setTasks((prevTasks) =>
       prevTasks.map((t) => {
         if (t.id !== taskId) return t;
-
-        // Invariant: Handover verified + payment confirmed
-        if (newStatus === 'PAYMENT_CONFIRMED') {
-          // If task already has OTP verified, mark DELIVERED!
-          // Else if OTP not yet verified, mark HANDOVER_VERIFIED_PAYMENT_PENDING
-          const isDelivered = t.isOtpVerified || t.taskStatus === 'HANDOVER_VERIFIED_PAYMENT_PENDING';
-          return {
-            ...t,
-            paymentStatus: 'PAID',
-            taskStatus: isDelivered ? 'DELIVERED' : 'OUT_FOR_DELIVERY',
-            completedAt: isDelivered ? new Date().toISOString() : t.completedAt,
-          };
-        }
-
-        if (newStatus === 'OTP_VERIFIED') {
-          // For Digital POD: if not yet paid, hold in HANDOVER_VERIFIED_PAYMENT_PENDING
-          if (t.paymentMethod === 'DIGITAL_POD' && t.paymentStatus !== 'PAID') {
-            return {
-              ...t,
-              isOtpVerified: true,
-              taskStatus: 'HANDOVER_VERIFIED_PAYMENT_PENDING',
-            };
-          }
-          // Prepaid order or already paid: move directly to DELIVERED
-          return {
-            ...t,
-            isOtpVerified: true,
-            taskStatus: 'DELIVERED',
-            completedAt: new Date().toISOString(),
-          };
-        }
-
         return {
           ...t,
           taskStatus: newStatus,
           failureReason: metadata.failureReason || t.failureReason,
           exceptionDetails: metadata.exceptionDetails || t.exceptionDetails,
-          completedAt: newStatus === 'DELIVERED' ? new Date().toISOString() : t.completedAt,
         };
       })
     );
 
-    // Call backend API
-    await deliveryApi.updateStatus(taskId, newStatus, metadata);
+    try {
+      await deliveryApi.updateStatus(taskId, newStatus, metadata);
+    } catch (err) {
+      setTasks(previousTasks);
+      setTaskActionError(err?.message || 'Unable to update task status.');
+    }
+  };
+
+  const handleVerifyOtp = async (taskId, otp) => {
+    setTaskActionError(null);
+    const result = await deliveryApi.verifyOtp(taskId, otp);
+    if (result?.success) {
+      setTasks((prevTasks) =>
+        prevTasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const nextStatus = result.pendingPayment
+            ? 'HANDOVER_VERIFIED_PAYMENT_PENDING'
+            : result.isDelivered
+              ? 'DELIVERED'
+              : t.taskStatus;
+          return {
+            ...t,
+            isOtpVerified: true,
+            taskStatus: nextStatus,
+            completedAt: nextStatus === 'DELIVERED' ? new Date().toISOString() : t.completedAt,
+          };
+        })
+      );
+    }
+    return result;
+  };
+
+  const handleVerifyPodPayment = async (taskId, qrCodeId = null) => {
+    setTaskActionError(null);
+    const result = await deliveryApi.verifyPodPayment(taskId, qrCodeId);
+    if (result?.isPaid) {
+      setTasks((prevTasks) =>
+        prevTasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                paymentStatus: 'PAID',
+                taskStatus: 'DELIVERED',
+                completedAt: new Date().toISOString(),
+              }
+            : t
+        )
+      );
+    }
+    return result;
   };
 
   // Active tasks count for tab badge
@@ -219,6 +295,22 @@ export function App() {
           </p>
         </div>
       </div>
+    );
+  }
+
+  if (authStatus === 'onboarding') {
+    return (
+      <PartnerOnboardingPortal
+        onboardingState={onboardingState}
+        onReload={runAuthBootstrap}
+        onSignOut={() => {
+          clearDeliveryAccessToken();
+          setRider(null);
+          setTasks([]);
+          setOnboardingState(null);
+          setAuthStatus('unauthenticated');
+        }}
+      />
     );
   }
 
@@ -268,13 +360,23 @@ export function App() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Main Tab Content (Full width on mobile, 7 cols on desktop) */}
           <div className="lg:col-span-7 space-y-4">
+            {taskActionError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs font-semibold">
+                {taskActionError}
+              </div>
+            )}
             {activeTab === 'tasks' && (
-              <DeliveryDashboard
-                rider={rider}
-                tasks={tasks}
-                onUpdateTaskStatus={handleUpdateTaskStatus}
-                onSelectForMap={handleSelectForMap}
-              />
+              <>
+                <PartnerBatchPanel batch={activeBatch} />
+                <DeliveryDashboard
+                  rider={rider}
+                  tasks={tasks}
+                  onUpdateTaskStatus={handleUpdateTaskStatus}
+                  onVerifyOtp={handleVerifyOtp}
+                  onVerifyPodPayment={handleVerifyPodPayment}
+                  onSelectForMap={handleSelectForMap}
+                />
+              </>
             )}
             {activeTab === 'map' && (
               <RouteMapPanel
@@ -287,22 +389,30 @@ export function App() {
                 isOnline={isOnline}
               />
             )}
-            {activeTab === 'history' && <DeliveryHistory tasks={tasks} rider={rider} />}
+            {activeTab === 'history' && (
+              <div className="space-y-4">
+                <PartnerEarningsPanel />
+                <DeliveryHistory tasks={tasks} rider={rider} />
+              </div>
+            )}
             {activeTab === 'profile' && (
-              <RiderProfile
-                rider={rider}
-                onSwitchRider={handleSwitchRider}
-                onLogout={() => {
-                  clearDeliveryAccessToken();
-                  if (isDeliveryDemoMode()) {
-                    handleSwitchRider(DEMO_RIDERS[0]);
-                    return;
-                  }
-                  setRider(null);
-                  setTasks([]);
-                  setAuthStatus('unauthenticated');
-                }}
-              />
+              <div className="space-y-4">
+                <PartnerSafetyPanel activeTask={selectedTaskForMap} />
+                <RiderProfile
+                  rider={rider}
+                  onSwitchRider={handleSwitchRider}
+                  onLogout={() => {
+                    clearDeliveryAccessToken();
+                    if (isDeliveryDemoMode()) {
+                      handleSwitchRider(DEMO_RIDERS[0]);
+                      return;
+                    }
+                    setRider(null);
+                    setTasks([]);
+                    setAuthStatus('unauthenticated');
+                  }}
+                />
+              </div>
             )}
           </div>
 

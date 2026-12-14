@@ -228,8 +228,8 @@ describe('ONE KEEP — Inventory Concurrency & Reservation Lifecycle', () => {
 
     // 2. Simulate two concurrent consumption calls (e.g. webhook duplicate or user double-click)
     const [result1, result2] = await Promise.allSettled([
-      repo.consumeReservation({ reservationId, referenceOrderId: 'ord_1' }),
-      repo.consumeReservation({ reservationId, referenceOrderId: 'ord_2' }),
+      repo.consumeReservation({ reservationId, referenceOrderId: 'ord_1', allowInternalFulfillment: true }),
+      repo.consumeReservation({ reservationId, referenceOrderId: 'ord_2', allowInternalFulfillment: true }),
     ]);
 
     // Exactly one must succeed and one must fail
@@ -261,6 +261,7 @@ describe('ONE KEEP — Inventory Concurrency & Reservation Lifecycle', () => {
     const consumeRes = await repo.consumeReservation({
       reservationId,
       referenceOrderId: 'ord_payment_won',
+      allowInternalFulfillment: true,
     });
     assert.equal(consumeRes.success, true);
 
@@ -292,6 +293,7 @@ describe('ONE KEEP — Inventory Concurrency & Reservation Lifecycle', () => {
     const cancelRes = await repo.cancelReservation({
       reservationId,
       reason: 'User cancelled cart',
+      allowSystemCancel: true,
     });
     assert.equal(cancelRes.success, true);
 
@@ -308,13 +310,13 @@ describe('ONE KEEP — Inventory Concurrency & Reservation Lifecycle', () => {
 
     // 4. Second cancel attempt must fail
     await assert.rejects(
-      repo.cancelReservation({ reservationId }),
+      repo.cancelReservation({ reservationId, allowSystemCancel: true }),
       /Reservation is not in a valid PENDING state for cancellation/
     );
 
     // 5. Subsequent consume attempt must also fail
     await assert.rejects(
-      repo.consumeReservation({ reservationId, referenceOrderId: 'ord_late' }),
+      repo.consumeReservation({ reservationId, referenceOrderId: 'ord_late', allowInternalFulfillment: true }),
       /Reservation is not in a valid PENDING state for consumption/
     );
   });

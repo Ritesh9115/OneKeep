@@ -191,6 +191,38 @@ class OutboxWorker {
         const GroupCommerceService = require('../modules/group-commerce/groupCommerce.service');
         const gcService = new GroupCommerceService({ prisma: this.repo.prisma });
         await gcService.processVendorRejectionRefundOutbox(payload);
+      } else if (eventType === 'DELIVERY_SOS_ALERT') {
+        const responderIds = Array.isArray(payload.recipientUserIds) ? payload.recipientUserIds.filter(Boolean) : [];
+        if (responderIds.length === 0) {
+          throw new Error(`No eligible responders resolved for DELIVERY_SOS_ALERT outbox event ${event.id}`);
+        }
+        for (const uid of responderIds) {
+          await this.repo.enqueueNotification({
+            recipientUserId: uid,
+            actorUserId: payload.actorUserId || null,
+            notificationType: 'DELIVERY_SOS_ALERT',
+            title: payload.title || `URGENT SOS: ${payload.incidentNumber || 'Delivery Incident'}`,
+            body:
+              payload.body ||
+              `Safety alert (${payload.incidentType || 'SOS'}) in authorized scope. Open Admin Delivery Operations to review and acknowledge.`,
+            referenceType: 'DELIVERY_SAFETY_INCIDENT',
+            referenceId: event.aggregateId || payload.incidentId || null,
+            actionUrl: payload.actionUrl || '/intelligence/delivery',
+          });
+        }
+      } else if (Array.isArray(payload.recipientUserIds) && payload.recipientUserIds.length > 0) {
+        for (const uid of payload.recipientUserIds.filter(Boolean)) {
+          await this.repo.enqueueNotification({
+            recipientUserId: uid,
+            actorUserId: payload.actorUserId || null,
+            notificationType: eventType,
+            title: payload.title || payload.subject || `Notification: ${eventType}`,
+            body: payload.body || payload.message || 'You have a new operational update.',
+            referenceType: payload.referenceType || event.aggregateType || null,
+            referenceId: payload.referenceId || event.aggregateId || null,
+            actionUrl: payload.actionUrl || null,
+          });
+        }
       } else {
         // A. Deliver In-App Notification if enabled or critical
         if (recipientUserId && inAppEnabled) {

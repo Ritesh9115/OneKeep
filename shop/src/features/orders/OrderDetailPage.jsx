@@ -32,6 +32,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { checkoutService } from '../../services/api/checkoutService';
+import { LiveTrackingPanel } from './LiveTrackingPanel';
 import { useAuth } from '../../context/AuthContext';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { WynkieLoader, SafeImage, OverlayPortal } from '../../components/ui';
@@ -602,9 +603,12 @@ export const OrderDetailPage = () => {
                             <span className="font-semibold text-[var(--brand-primary)]">{shp.status}</span>
                           </div>
                           {shp.trackingNumber && (
-                            <p className="text-[11px] text-[var(--text-muted)]">
-                              Tracking ID: <span className="font-mono text-[var(--text-main)]">{shp.trackingNumber}</span>
-                            </p>
+                            <>
+                              <p className="text-[11px] text-[var(--text-muted)]">
+                                Tracking ID: <span className="font-mono text-[var(--text-main)]">{shp.trackingNumber}</span>
+                              </p>
+                              <LiveTrackingPanel trackingNumber={shp.trackingNumber} />
+                            </>
                           )}
                           {Array.isArray(shp.deliveryTasks) &&
                             shp.deliveryTasks.map((task) => {
