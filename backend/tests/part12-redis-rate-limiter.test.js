@@ -334,5 +334,31 @@ describe('ONE KEEP — MOD-12: Distributed Redis Rate Limiter', () => {
       await limiter(req, res1, () => { next1 = true; });
       assert.equal(next1, true, 'Non-sensitive route should succeed using local memory fallback');
     });
+
+    it('isolates sensitiveActionKeyGenerator per user and route pattern', () => {
+      const { sensitiveActionKeyGenerator } = require('../src/middleware/rate-limit/redisRateLimiter');
+
+      const acceptReq = {
+        auth: { userId: 'u-1' },
+        method: 'POST',
+        baseUrl: '/api/v1/orders',
+        route: { path: '/suborders/:id/accept' },
+      };
+      const stockReq = {
+        auth: { userId: 'u-1' },
+        method: 'POST',
+        baseUrl: '/api/v1/inventory',
+        route: { path: '/branches/:branchId/adjust' },
+      };
+
+      assert.equal(
+        sensitiveActionKeyGenerator(acceptReq),
+        'user:u-1:POST:/api/v1/orders/suborders/:id/accept'
+      );
+      assert.notEqual(
+        sensitiveActionKeyGenerator(acceptReq),
+        sensitiveActionKeyGenerator(stockReq)
+      );
+    });
   });
 });

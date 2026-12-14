@@ -5,7 +5,11 @@
 
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
-const { createDistributedRateLimiter } = require('./redisRateLimiter');
+const {
+  createDistributedRateLimiter,
+  sensitiveActionKeyGenerator,
+  SENSITIVE_ACTION_MAX_REQUESTS,
+} = require('./redisRateLimiter');
 
 /**
  * Creates an Express rate-limiting middleware
@@ -80,7 +84,8 @@ module.exports = {
   sensitiveActionRateLimiter: createDistributedRateLimiter({
     name: 'sensitive_action',
     windowMs: 60 * 1000,
-    maxRequests: isProdOrStaging ? 10 : 10000,
+    maxRequests: isProdOrStaging ? SENSITIVE_ACTION_MAX_REQUESTS : 10000,
+    keyGenerator: sensitiveActionKeyGenerator,
     failClosed: isProdOrStaging,
     message: 'Too many sensitive operations requested, please wait before retrying',
   }),

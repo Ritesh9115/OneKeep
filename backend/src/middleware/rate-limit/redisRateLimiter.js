@@ -134,8 +134,24 @@ function createDistributedRateLimiter({
   };
 }
 
+function sensitiveActionKeyGenerator(req) {
+  const resolvedUserId = req.user?.id || req.auth?.userId || null;
+  const actor = resolvedUserId
+    ? `user:${resolvedUserId}`
+    : (req.ip || req.socket?.remoteAddress || 'unknown');
+  const routePath = req.route?.path ? `${req.baseUrl || ''}${req.route.path}` : (req.baseUrl || req.path || '');
+  return `${actor}:${req.method}:${routePath}`;
+}
+
+const SENSITIVE_ACTION_MAX_REQUESTS =
+  process.env.NODE_ENV === 'test'
+    ? 10000
+    : (parseInt(process.env.SENSITIVE_ACTION_RATE_LIMIT_MAX_REQUESTS, 10) || 30);
+
 module.exports = {
   createDistributedRateLimiter,
+  sensitiveActionKeyGenerator,
+  SENSITIVE_ACTION_MAX_REQUESTS,
   authRateLimiter: createDistributedRateLimiter({
     name: 'auth',
     windowMs: 60 * 1000,
@@ -160,7 +176,8 @@ module.exports = {
   sensitiveActionRateLimiter: createDistributedRateLimiter({
     name: 'sensitive',
     windowMs: 60 * 1000,
-    maxRequests: 10,
+    maxRequests: SENSITIVE_ACTION_MAX_REQUESTS,
+    keyGenerator: sensitiveActionKeyGenerator,
     message: 'Too many sensitive operations requested, please wait before retrying',
     failClosed: true,
   }),
