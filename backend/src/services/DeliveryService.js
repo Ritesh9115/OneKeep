@@ -146,6 +146,10 @@ class DeliveryService {
       };
     }
 
+    if (!safeTask.vendorOrderNumber) {
+      safeTask.vendorOrderNumber = safeTask.shipment?.vendorOrder?.vendorOrderNumber || null;
+    }
+
     return safeTask;
   }
 

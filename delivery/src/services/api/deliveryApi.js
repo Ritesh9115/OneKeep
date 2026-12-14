@@ -293,18 +293,29 @@ async function deliveryFetch(url, options = {}) {
     headers.Authorization = `Bearer ${inMemoryDeliveryToken}`;
   }
 
-  let res = await fetch(url, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
 
-  if (res.status === 401) {
-    const newToken = await refreshDeliveryToken().catch(() => null);
-    if (newToken) {
-      headers.Authorization = `Bearer ${newToken}`;
-      res = await fetch(url, { ...options, headers, credentials: 'include' });
+    if (res.status === 401) {
+      const newToken = await refreshDeliveryToken().catch(() => null);
+      if (newToken) {
+        headers.Authorization = `Bearer ${newToken}`;
+        res = await fetch(url, { ...options, headers, credentials: 'include' });
+      }
     }
+  } catch (networkErr) {
+    const err = new Error(
+      'Unable to reach the WYNKIE server. Please wait a moment and try again.'
+    );
+    err.status = 0;
+    err.code = 'NETWORK_ERROR';
+    err.cause = networkErr;
+    throw err;
   }
 
   const json = await res.json().catch(() => ({}));

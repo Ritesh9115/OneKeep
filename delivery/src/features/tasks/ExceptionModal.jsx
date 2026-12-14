@@ -36,7 +36,11 @@ export function ExceptionModal({ task, onClose, onConfirmException }) {
             <div>
               <h3 className="font-extrabold text-sm leading-tight">Report Delivery Issue</h3>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Order: {task.vendorOrderNumber || task.shipment?.vendorOrder?.orderNumber || task.taskNumber}
+                Order:{' '}
+                {task.vendorOrderNumber ||
+                  task.shipment?.vendorOrder?.vendorOrderNumber ||
+                  task.shipment?.vendorOrder?.orderNumber ||
+                  task.taskNumber}
               </p>
             </div>
           </div>
