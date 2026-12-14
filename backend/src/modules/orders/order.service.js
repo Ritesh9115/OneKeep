@@ -1221,7 +1221,13 @@ class OrderService {
     } else if (branchId) {
       where.branchId = branchId;
     }
-    if (status) where.fulfillmentStatus = status;
+    if (status) {
+      const normalizedStatus = String(status).trim().toUpperCase();
+      where.fulfillmentStatus =
+        normalizedStatus === 'INCOMING'
+          ? { in: ['PENDING_ACCEPTANCE', 'PLACED', 'CONFIRMED'] }
+          : normalizedStatus;
+    }
 
     const [suborders, total] = await Promise.all([
       this.prisma.vendorOrder.findMany({
@@ -1243,7 +1249,7 @@ class OrderService {
           },
           shipments: {
             orderBy: { createdAt: 'desc' },
-            select: { id: true, trackingNumber: true, shipmentStatus: true },
+            select: { id: true, trackingNumber: true, status: true },
           },
           customerOrder: {
             select: {

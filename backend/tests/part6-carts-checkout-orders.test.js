@@ -1995,5 +1995,27 @@ describe('WYNKIE — Part 6: Carts, Checkout & Orders Test Suite', () => {
       const bal = harness.state.balances.get(`${branch1}:${variantA}`);
       assert.strictEqual(bal.reservedQty.toString(), '0');
     });
+
+    it('listVendorOrders selects canonical Shipment.status (not shipmentStatus) and maps INCOMING status alias', async () => {
+      let capturedArgs = null;
+      const mockPrisma = {
+        vendorOrder: {
+          findMany: async (args) => {
+            capturedArgs = args;
+            return [];
+          },
+          count: async () => 0,
+        },
+      };
+      const svc = new OrderService({ prisma: mockPrisma });
+      await svc.listVendorOrders({ vendorId: 'ven-1', branchId: 'br-1', status: 'INCOMING' });
+
+      assert.ok(capturedArgs);
+      assert.deepStrictEqual(capturedArgs.where.fulfillmentStatus, {
+        in: ['PENDING_ACCEPTANCE', 'PLACED', 'CONFIRMED'],
+      });
+      assert.strictEqual(capturedArgs.include.shipments.select.status, true);
+      assert.strictEqual('shipmentStatus' in capturedArgs.include.shipments.select, false);
+    });
   });
 });

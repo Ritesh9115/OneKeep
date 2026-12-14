@@ -17,7 +17,7 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 
 const ORDER_TABS = [
   { id: 'ALL', label: 'All Orders' },
-  { id: 'INCOMING', label: 'Incoming' },
+  { id: 'PENDING_ACCEPTANCE', label: 'Incoming' },
   { id: 'PREPARING', label: 'Preparing' },
   { id: 'READY_FOR_PICKUP', label: 'Ready for Pickup' },
   { id: 'IN_TRANSIT', label: 'Handed Over' },
@@ -293,6 +293,17 @@ export function OrdersPage() {
         </div>
       ) : ordersQuery.isLoading ? (
         <div className="h-48 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] animate-pulse" />
+      ) : ordersQuery.isError ? (
+        <div role="alert" className="rounded-3xl bg-rose-500/10 border border-rose-500/25 p-6 text-center space-y-3 text-xs text-rose-600">
+          <p className="font-bold">{ordersQuery.error?.message || 'Unable to load orders.'}</p>
+          <button
+            type="button"
+            onClick={() => ordersQuery.refetch()}
+            className="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold"
+          >
+            Retry
+          </button>
+        </div>
       ) : orders.length === 0 ? (
         <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 text-center text-sm text-[var(--text-muted)]">
           No orders in this queue.
