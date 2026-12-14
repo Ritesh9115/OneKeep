@@ -608,3 +608,88 @@ describe('WYNKIE Phase 6 — Priority 5: Orders, Invoices, Receipts & Policy Can
     );
   });
 });
+
+describe('Delivery Handover OTP Regeneration (Customer Order Endpoint)', () => {
+  it('updates deliveryTask using canonical otpAttempts field (not otpAttemptCount) and verifies with hashHandoverOtp', async () => {
+    const prevSecret = process.env.DELIVERY_OTP_SECRET;
+    process.env.DELIVERY_OTP_SECRET = 'test_delivery_otp_secret_32_characters_minimum';
+
+    try {
+      const taskUpdates = [];
+      const orderId = '11111111-1111-4111-8111-111111111111';
+      const taskId = '22222222-2222-4222-8222-222222222222';
+      const userId = '33333333-3333-4333-8333-333333333333';
+
+      const mockPrisma = {
+        customerOrder: {
+          findUnique: async ({ where }) =>
+            where.id === orderId ? { id: orderId, userId } : null,
+        },
+        deliveryTask: {
+          findUnique: async ({ where }) =>
+            where.id === taskId
+              ? {
+                  id: taskId,
+                  taskNumber: 'TSK-OTP-9991',
+                  taskStatus: 'OUT_FOR_DELIVERY',
+                  isOtpVerified: false,
+                  vendorOrder: { customerOrderId: orderId },
+                  shipment: { vendorOrder: { customerOrderId: orderId } },
+                }
+              : null,
+          update: async ({ where, data }) => {
+            // Strictly reject invalid schema field name `otpAttemptCount`
+            if (Object.prototype.hasOwnProperty.call(data, 'otpAttemptCount')) {
+              throw new Error('Unknown argument `otpAttemptCount`. Did you mean `otpAttempts`?');
+            }
+            taskUpdates.push({ where, data });
+            return { id: where.id, ...data };
+          },
+        },
+      };
+
+      const orderService = new OrderService({ prisma: mockPrisma });
+      const controller = new OrderController(orderService);
+
+      let responseStatus = null;
+      let responseBody = null;
+      const req = {
+        auth: { userId },
+        params: { id: orderId, taskId },
+      };
+      const res = {
+        status(code) {
+          responseStatus = code;
+          return this;
+        },
+        json(payload) {
+          responseBody = payload;
+          return this;
+        },
+      };
+
+      await controller.regenerateDeliveryHandoverOtp(req, res, (err) => {
+        if (err) throw err;
+      });
+
+      assert.strictEqual(responseStatus, 200);
+      assert.strictEqual(responseBody.success, true);
+      assert.match(responseBody.data.handoverOtp, /^\d{6}$/);
+      assert.strictEqual(taskUpdates.length, 1);
+      assert.strictEqual(taskUpdates[0].data.otpAttempts, 0);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(taskUpdates[0].data, 'otpAttemptCount'), false);
+
+      const { hashHandoverOtp } = require('../src/modules/delivery/deliveryOtp');
+      assert.strictEqual(
+        taskUpdates[0].data.otpHash,
+        hashHandoverOtp(process.env.DELIVERY_OTP_SECRET, responseBody.data.handoverOtp)
+      );
+    } finally {
+      if (prevSecret === undefined) {
+        delete process.env.DELIVERY_OTP_SECRET;
+      } else {
+        process.env.DELIVERY_OTP_SECRET = prevSecret;
+      }
+    }
+  });
+});

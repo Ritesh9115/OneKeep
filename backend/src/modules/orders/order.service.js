@@ -801,6 +801,7 @@ class OrderService {
     const task = await this.prisma.deliveryTask.findUnique({
       where: { id: taskId },
       include: {
+        vendorOrder: { select: { customerOrderId: true } },
         shipment: {
           include: {
             vendorOrder: { select: { customerOrderId: true } },
@@ -808,7 +809,9 @@ class OrderService {
         },
       },
     });
-    if (!task || task.shipment?.vendorOrder?.customerOrderId !== orderId) {
+    const resolvedCustomerOrderId =
+      task?.shipment?.vendorOrder?.customerOrderId || task?.vendorOrder?.customerOrderId;
+    if (!task || resolvedCustomerOrderId !== orderId) {
       throw new AppError('Delivery task not found for this order', 404, ErrorCodes.NOT_FOUND);
     }
 
@@ -831,7 +834,7 @@ class OrderService {
       data: {
         otpHash,
         otpExpiresAt,
-        otpAttemptCount: 0,
+        otpAttempts: 0,
       },
     });
 

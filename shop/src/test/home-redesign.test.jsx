@@ -138,6 +138,14 @@ vi.mock('../services/api/cartService', () => ({
   },
 }));
 
+vi.mock('../services/api/checkoutService', () => ({
+  checkoutService: {
+    listOrders: vi.fn().mockResolvedValue({ orders: [] }),
+  },
+}));
+
+import { checkoutService } from '../services/api/checkoutService';
+
 function renderWithProviders(ui) {
   return render(
     <ThemeProvider>
@@ -436,5 +444,32 @@ describe('WYNKIE SHOP — Redesigned Navigation & Components', () => {
     expect(screen.getByText('Country Sourdough Loaf (750g)')).toBeInTheDocument();
     expect(screen.getByText('₹180')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add country sourdough loaf/i })).toBeInTheDocument();
+  });
+
+  // 9. HomePage Live Active Order Banner (Blinkit/Zomato style)
+  it('renders Blinkit/Zomato-style View Live Order banner on HomePage when an active order exists', async () => {
+    checkoutService.listOrders.mockResolvedValueOnce({
+      orders: [
+        {
+          id: 'ord-live-1',
+          orderNumber: 'ORD-LIVE-8821',
+          orderStatus: 'CONFIRMED',
+          vendorOrders: [
+            {
+              id: 'vo-1',
+              vendor: { tradeName: 'Fresh Mart' },
+            },
+          ],
+        },
+      ],
+    });
+
+    renderWithProviders(<HomePage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('home-live-order-banner')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Live Order #ORD-LIVE-8821/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /View Live Order/i })).toBeInTheDocument();
   });
 });
