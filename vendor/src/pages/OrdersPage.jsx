@@ -47,6 +47,8 @@ export function OrdersPage() {
         signal,
       }),
     enabled: Boolean(activeVendorId && tab !== 'RETURNS'),
+    refetchInterval: 60000,
+    refetchIntervalInBackground: false,
   });
 
   const returnsQuery = useQuery({
@@ -300,9 +302,12 @@ export function OrdersPage() {
             const st = String(order.fulfillmentStatus || order.status || '').toUpperCase();
             const isSelfDelivery = order.fulfillmentType === 'MERCHANT_SELF_DELIVERY';
             const isPod = order.paymentMethod === 'DIGITAL_POD' || order.paymentMode === 'DIGITAL_POD';
+            const isNewOrder = ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED', 'ACCEPTED'].includes(st);
+            const items = Array.isArray(order.items) ? order.items : [];
+            const shipping = order.shippingAddressSnapshot || null;
 
             return (
-              <div key={order.id} className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-4">
+              <div key={order.id} className={`rounded-3xl bg-[var(--bg-card)] border p-5 space-y-4 ${isNewOrder ? 'border-[#FF5722]/40' : 'border-[var(--border-line)]'}`}>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
@@ -310,12 +315,24 @@ export function OrdersPage() {
                         Order #{order.vendorOrderNumber || order.suborderNumber || order.orderNumber || order.id.slice(0, 8)}
                       </h2>
                       <StatusBadge status={st} />
+                      {isNewOrder && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#FF5722]/15 text-[#FF5722] text-[10px] font-extrabold uppercase tracking-wider">
+                          New
+                        </span>
+                      )}
                       {isPod && <StatusBadge status={order.paymentStatus || 'PENDING'} label={`POD: ${order.paymentStatus || 'PENDING'}`} />}
                     </div>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
                       Total: ₹{Number(order.totalAmount ?? order.subtotalAmount ?? 0).toFixed(2)} •{' '}
                       {isSelfDelivery ? 'Merchant Self-Delivery' : '3PL WYNKIE Rider Delivery'}
+                      {order.createdAt ? ` • ${new Date(order.createdAt).toLocaleString()}` : ''}
                     </p>
+                    {shipping && (
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        Customer: <strong className="text-[var(--text-main)]">{shipping.recipientName || shipping.fullName || 'Customer'}</strong>
+                        {shipping.city || shipping.postalCode ? ` — ${[shipping.addressLine1, shipping.city, shipping.postalCode].filter(Boolean).join(', ')}` : ''}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -404,6 +421,31 @@ export function OrdersPage() {
                     )}
                   </div>
                 </div>
+
+                {items.length > 0 && (
+                  <div className="rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] p-3 space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                      Ordered Items ({items.length})
+                    </p>
+                    <div className="divide-y divide-[var(--border-line)]">
+                      {items.map((item, idx) => (
+                        <div key={item.id || idx} className="py-1.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-[var(--text-main)]">
+                              {item.quantity ?? 1}× {item.productTitle || item.title || item.itemName || item.name || 'Item'}
+                            </span>
+                            {item.variantName && (
+                              <span className="text-[11px] text-[var(--text-muted)] ml-1.5">({item.variantName})</span>
+                            )}
+                          </div>
+                          <span className="font-bold text-[var(--text-main)] shrink-0">
+                            ₹{Number(item.lineTotal ?? (Number(item.unitPrice ?? 0) * Number(item.quantity ?? 1))).toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {isPod && !isSelfDelivery && (
                   <p className="text-[11px] text-[var(--text-muted)] bg-[var(--bg-secondary)]/60 px-3 py-2 rounded-xl">

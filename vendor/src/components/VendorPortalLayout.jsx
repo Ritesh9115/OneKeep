@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   ClipboardCheck,
@@ -25,11 +26,38 @@ import {
   CalendarClock,
   KeyRound,
   Monitor,
+  Bell,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { useAuth } from '../context/AuthContext';
 import { useVendor } from '../context/VendorContext';
+import { orderService } from '../services/api/orderService';
 import { StatusBadge, VerifiedBadge } from './ui/StatusBadge';
+
+function playNewOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.3);
+    });
+  } catch {
+    // Ignore autoplay/WebAudio restrictions
+  }
+}
 
 export function VendorPortalLayout({ children, theme, toggleTheme }) {
   const location = useLocation();
@@ -52,6 +80,61 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
   } = useVendor();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [newOrderAlert, setNewOrderAlert] = useState(null);
+  const seenOrderIdsRef = useRef(null);
+
+  const ordersPollQuery = useQuery({
+    queryKey: ['vendor-orders-poll', activeVendorId, activeBranchId],
+    queryFn: ({ signal }) =>
+      orderService.listVendorOrders(activeVendorId, {
+        branchId: activeBranchId,
+        limit: 30,
+        signal,
+      }),
+    enabled: Boolean(activeVendorId),
+    refetchInterval: 60000,
+    refetchIntervalInBackground: false,
+  });
+
+  const polledOrders = Array.isArray(ordersPollQuery.data?.suborders)
+    ? ordersPollQuery.data.suborders
+    : [];
+  const newOrdersBadgeCount = polledOrders.filter((o) =>
+    ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED', 'ACCEPTED'].includes(
+      String(o.fulfillmentStatus || o.status || '').toUpperCase()
+    )
+  ).length;
+
+  useEffect(() => {
+    seenOrderIdsRef.current = null;
+    setNewOrderAlert(null);
+  }, [activeVendorId, activeBranchId]);
+
+  useEffect(() => {
+    if (!activeVendorId || !ordersPollQuery.data) return;
+    const currentIds = new Set(polledOrders.map((o) => o.id));
+    if (seenOrderIdsRef.current === null) {
+      seenOrderIdsRef.current = currentIds;
+      return;
+    }
+    const brandNew = polledOrders.filter(
+      (o) =>
+        !seenOrderIdsRef.current.has(o.id) &&
+        ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED', 'ACCEPTED'].includes(
+          String(o.fulfillmentStatus || o.status || '').toUpperCase()
+        )
+    );
+    seenOrderIdsRef.current = currentIds;
+    if (brandNew.length > 0) {
+      const latest = brandNew[0];
+      setNewOrderAlert({
+        count: brandNew.length,
+        orderNumber: latest.vendorOrderNumber || latest.orderNumber || latest.id.slice(0, 8),
+        totalAmount: Number(latest.totalAmount ?? latest.subtotalAmount ?? 0).toFixed(2),
+      });
+      playNewOrderChime();
+    }
+  }, [activeVendorId, ordersPollQuery.data, polledOrders]);
 
   const primaryOnboardingId = activeVendorId || pendingApplications[0]?.id || null;
 
@@ -66,7 +149,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
       : []),
     ...(activeVendorId
       ? [
-          { to: '/orders', label: 'Orders & POD', icon: ShoppingBag },
+          { to: '/orders', label: 'Orders & POD', icon: ShoppingBag, badge: newOrdersBadgeCount },
           { to: '/finance', label: 'Finance', icon: IndianRupee },
           { to: '/coupons', label: 'Coupons', icon: Ticket },
         ]
@@ -306,7 +389,12 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
                       }
                     >
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <span className="flex-1">{item.label}</span>
+                      {item.badge > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#FF5722] text-white text-[10px] font-extrabold">
+                          {item.badge}
+                        </span>
+                      )}
                     </NavLink>
                   );
                 })}
@@ -365,7 +453,12 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
                   }
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <span className="flex-1">{item.label}</span>
+                  {item.badge > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#FF5722] text-white text-[10px] font-extrabold">
+                      {item.badge}
+                    </span>
+                  )}
                 </NavLink>
               );
             })}
@@ -386,6 +479,45 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
 
         {/* Page Body */}
         <main className="flex-1 min-w-0">
+          {newOrderAlert && (
+            <div
+              role="status"
+              className="mb-4 p-4 rounded-2xl bg-[#FF5722]/10 border border-[#FF5722]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#FF5722] text-white flex items-center justify-center shrink-0">
+                  <Bell className="w-4 h-4 animate-bounce" />
+                </div>
+                <div>
+                  <p className="text-xs font-extrabold text-[var(--text-main)]">
+                    {newOrderAlert.count > 1
+                      ? `${newOrderAlert.count} New Orders Received!`
+                      : `New Order Received: #${newOrderAlert.orderNumber}`}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Latest order total: ₹{newOrderAlert.totalAmount}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/orders"
+                  onClick={() => setNewOrderAlert(null)}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold"
+                >
+                  View Orders
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setNewOrderAlert(null)}
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  aria-label="Dismiss new order alert"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
           {requiresStoreSelection && !location.pathname.startsWith('/onboarding') ? (
             <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 sm:p-8 shadow-sm">
               <div className="flex items-center gap-3">
