@@ -13,6 +13,13 @@ import {
 
 export function DeliveryHistory({ tasks, rider }) {
   const completedTasks = tasks.filter((t) => t.taskStatus === 'DELIVERED');
+  const completedPayoutTotal = completedTasks.reduce(
+    (sum, t) => sum + (Number(t.payoutAmount ?? t.deliveryFeeCharged ?? 0) || 0),
+    0
+  );
+  const totalCycleEarnings = completedTasks.length > 0 ? completedPayoutTotal : Number(rider?.todayEarnings || 0);
+  const tripsCompleted = completedTasks.length > 0 ? completedTasks.length : Number(rider?.todayTrips || 0);
+  const avgPayoutPerTrip = tripsCompleted > 0 ? Math.round(totalCycleEarnings / tripsCompleted) : 0;
 
   return (
     <div className="space-y-4">
@@ -26,15 +33,15 @@ export function DeliveryHistory({ tasks, rider }) {
             Bi-Weekly Payout
           </span>
         </div>
-        <p className="text-3xl font-black mt-1 tracking-tight">₹{((rider?.todayEarnings || 0) * 7.5).toFixed(0)}</p>
+        <p className="text-3xl font-black mt-1 tracking-tight">₹{totalCycleEarnings.toFixed(0)}</p>
         <div className="mt-3 pt-3 border-t border-white/20 grid grid-cols-3 gap-2 text-center text-xs">
           <div>
             <p className="text-[10px] text-white/70">Trips Completed</p>
-            <p className="font-extrabold text-sm">{(rider?.todayTrips || 0) * 8}</p>
+            <p className="font-extrabold text-sm">{tripsCompleted}</p>
           </div>
           <div>
             <p className="text-[10px] text-white/70">Avg Payout/Trip</p>
-            <p className="font-extrabold text-sm">₹118</p>
+            <p className="font-extrabold text-sm">₹{avgPayoutPerTrip}</p>
           </div>
           <div>
             <p className="text-[10px] text-white/70">Customer Rating</p>
@@ -95,7 +102,14 @@ export function DeliveryHistory({ tasks, rider }) {
 
               <div className="pt-2 border-t border-[var(--border-line)] flex items-center justify-between text-[10px] text-[var(--text-muted)]">
                 <span>Settled to: Verified Partner Payout Ledger</span>
-                <span>Ref: {t.customerOrderNumber || t.shipment?.vendorOrder?.orderNumber || t.taskNumber}</span>
+                <span>
+                  Ref:{' '}
+                  {t.customerOrderNumber ||
+                    t.vendorOrderNumber ||
+                    t.shipment?.vendorOrder?.vendorOrderNumber ||
+                    t.shipment?.vendorOrder?.orderNumber ||
+                    t.taskNumber}
+                </span>
               </div>
             </div>
           ))
