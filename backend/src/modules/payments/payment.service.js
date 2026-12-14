@@ -866,9 +866,22 @@ class PaymentService {
 
     if (!isConfirmedByProvider && qrRecord.gatewayProvider === 'CASHFREE' && this.cashfreeAdapter) {
       try {
-        const orderStatus = await this.cashfreeAdapter.getOrderStatus({
-          orderId: qrRecord.cashfreeOrderId || qrRecord.qrCodeId,
-        });
+        const tnMatch = String(qrRecord.qrPayload || '').match(/(?:^|[?&])tn=(?:Suborder|Order)_([^&]+)/);
+        const merchantOrderId = tnMatch ? decodeURIComponent(tnMatch[1]) : null;
+        const candidateIds = Array.from(
+          new Set([merchantOrderId, qrRecord.cashfreeOrderId, qrRecord.qrCodeId].filter(Boolean))
+        );
+
+        let orderStatus = null;
+        for (const candidateId of candidateIds) {
+          try {
+            orderStatus = await this.cashfreeAdapter.getOrderStatus({ orderId: candidateId });
+            if (orderStatus?.orderStatus === 'PAID') break;
+          } catch (_) {
+            // Try next candidate identifier (merchant order_id vs cfOrderId)
+          }
+        }
+
         const providerAmount = orderStatus?.orderAmount != null ? Number(orderStatus.orderAmount) : expectedAmount;
         if (orderStatus?.orderStatus === 'PAID' && Math.abs(providerAmount - expectedAmount) <= 0.01) {
           isConfirmedByProvider = true;

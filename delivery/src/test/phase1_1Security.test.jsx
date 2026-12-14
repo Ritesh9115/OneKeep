@@ -131,7 +131,7 @@ describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
     });
 
     expect(screen.queryByRole('button', { name: /Confirm Webhook Payment Received/i })).toBeNull();
-    const qrSvg = screen.getByRole('img', { name: /UPI QR payload cf_qr_real_91/i });
+    const qrSvg = await screen.findByRole('img', { name: /UPI QR payload cf_qr_real_91/i });
     expect(qrSvg.getAttribute('data-qr-payload')).toContain('upi://pay?pa=wynkie@icici');
 
     fireEvent.click(screen.getByRole('button', { name: /Check Payment Status/i }));

@@ -1,43 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { QrCode, X, CheckCircle2, ShieldAlert, RefreshCw, AlertCircle, Clock } from 'lucide-react';
+import QRCode from 'qrcode';
 import { deliveryApi } from '../../services/api/deliveryApi';
-
-function isFinderCell(r, c, size) {
-  const inTopLeft = r < 7 && c < 7;
-  const inTopRight = r < 7 && c >= size - 7;
-  const inBottomLeft = r >= size - 7 && c < 7;
-  return inTopLeft || inTopRight || inBottomLeft;
-}
-
-function finderPixel(r, c) {
-  return r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4);
-}
-
-function buildPayloadMatrix(payload) {
-  const size = 21;
-  const text = String(payload || '');
-  const matrix = Array.from({ length: size }, () => Array(size).fill(false));
-
-  for (let r = 0; r < size; r += 1) {
-    for (let c = 0; c < size; c += 1) {
-      if (r < 7 && c < 7) {
-        matrix[r][c] = finderPixel(r, c);
-      } else if (r < 7 && c >= size - 7) {
-        matrix[r][c] = finderPixel(r, c - (size - 7));
-      } else if (r >= size - 7 && c < 7) {
-        matrix[r][c] = finderPixel(r - (size - 7), c);
-      } else if (r === 6 || c === 6) {
-        matrix[r][c] = (r + c) % 2 === 0;
-      } else if (!isFinderCell(r, c, size)) {
-        const idx = (r * size + c) % Math.max(1, text.length);
-        const code = text.charCodeAt(idx) || 0;
-        const mix = ((code * 31 + r * 17 + c * 13) ^ (text.length * 7)) & 1;
-        matrix[r][c] = Boolean(mix);
-      }
-    }
-  }
-  return matrix;
-}
 
 export function DigitalPodQrModal({
   task,
@@ -100,10 +64,31 @@ export function DigitalPodQrModal({
     }
   }, [isCheckingStatus, onClose, onPaymentVerified, onVerifyPodPayment, qrData?.qrCodeId, task.id]);
 
-  const payloadMatrix = useMemo(
-    () => (qrData?.qrPayload ? buildPayloadMatrix(qrData.qrPayload) : null),
-    [qrData?.qrPayload]
-  );
+  const [generatedQrDataUrl, setGeneratedQrDataUrl] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (qrData?.qrImageUrl || !qrData?.qrPayload) {
+      setGeneratedQrDataUrl('');
+      return undefined;
+    }
+    QRCode.toDataURL(String(qrData.qrPayload), { width: 240, margin: 1 })
+      .then((url) => {
+        if (!cancelled) setGeneratedQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setGeneratedQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrData?.qrImageUrl, qrData?.qrPayload]);
+
+  const resolvedQrImageSrc = qrData?.qrImageUrl || generatedQrDataUrl;
+  const sandboxMerchantOrderId = useMemo(() => {
+    const match = String(qrData?.qrPayload || '').match(/(?:^|[?&])tn=(?:Suborder|Order)_([^&]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }, [qrData?.qrPayload]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -117,7 +102,11 @@ export function DigitalPodQrModal({
             <div>
               <h3 className="font-extrabold text-sm leading-tight">Digital POD — UPI QR</h3>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Order: {task.vendorOrderNumber || task.shipment?.vendorOrder?.orderNumber || task.taskNumber}
+                Order:{' '}
+                {task.vendorOrderNumber ||
+                  task.shipment?.vendorOrder?.vendorOrderNumber ||
+                  task.shipment?.vendorOrder?.orderNumber ||
+                  task.taskNumber}
               </p>
             </div>
           </div>
@@ -148,27 +137,17 @@ export function DigitalPodQrModal({
               <RefreshCw className="w-6 h-6 animate-spin text-[#FF5722]" />
               <span>Generating Live QR...</span>
             </div>
-          ) : qrData?.qrImageUrl ? (
+          ) : resolvedQrImageSrc ? (
             <img
-              src={qrData.qrImageUrl}
-              alt={`Cashfree Dynamic UPI QR ${qrData.qrCodeId || ''}`}
+              src={resolvedQrImageSrc}
+              alt={`UPI QR payload ${qrData?.qrCodeId || ''}`}
+              data-qr-payload={qrData?.qrPayload || ''}
               className="w-48 h-48 object-contain rounded-lg border border-zinc-200 p-2 bg-white"
             />
-          ) : payloadMatrix ? (
-            <div className="w-48 h-48 bg-white p-2 flex items-center justify-center rounded-lg shadow-sm border border-zinc-200">
-              <svg
-                viewBox="0 0 21 21"
-                className="w-full h-full text-zinc-900"
-                data-qr-payload={qrData.qrPayload}
-                role="img"
-                aria-label={`UPI QR payload ${qrData.qrCodeId || ''}`}
-              >
-                {payloadMatrix.map((row, r) =>
-                  row.map((filled, c) =>
-                    filled ? <rect key={`${r}-${c}`} x={c} y={r} width="1" height="1" fill="currentColor" /> : null
-                  )
-                )}
-              </svg>
+          ) : qrData?.qrPayload ? (
+            <div className="w-48 h-48 flex flex-col items-center justify-center gap-2 text-zinc-500 text-xs">
+              <RefreshCw className="w-5 h-5 animate-spin text-[#FF5722]" />
+              <span>Rendering scannable QR...</span>
             </div>
           ) : (
             <div className="w-48 h-48 flex items-center justify-center text-xs text-rose-600 text-center px-3">
@@ -189,6 +168,12 @@ export function DigitalPodQrModal({
               {qrData.qrPayload && (
                 <p className="text-[9px] font-mono text-zinc-500 break-all line-clamp-2 px-1">
                   {qrData.qrPayload}
+                </p>
+              )}
+              {qrData.qrPayload?.includes('cashfree@bank') && sandboxMerchantOrderId && (
+                <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1 mt-1">
+                  Sandbox Mode: Use Cashfree Sandbox Dashboard → Orders →{' '}
+                  <span className="font-mono font-bold">{sandboxMerchantOrderId}</span> to simulate payment, then click Check Payment Status.
                 </p>
               )}
             </div>

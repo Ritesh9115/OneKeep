@@ -299,8 +299,22 @@ class CashfreeAdapter extends PaymentProvider {
     });
 
     const qrData = sessionRes.data || sessionRes || {};
-    let qrPayload = typeof qrData.payload === 'string' ? qrData.payload : (typeof sessionRes.payload === 'string' ? sessionRes.payload : '');
-    const qrImageUrl = qrData.url || sessionRes.url || '';
+    const payloadObj = qrData.payload && typeof qrData.payload === 'object' ? qrData.payload : null;
+    const base64Qr =
+      (typeof payloadObj?.qrcode === 'string' && payloadObj.qrcode) ||
+      (typeof sessionRes.payload?.qrcode === 'string' && sessionRes.payload.qrcode) ||
+      '';
+    let qrPayload =
+      typeof qrData.payload === 'string'
+        ? qrData.payload
+        : typeof sessionRes.payload === 'string'
+          ? sessionRes.payload
+          : typeof payloadObj?.upi === 'string'
+            ? payloadObj.upi
+            : typeof payloadObj?.link === 'string'
+              ? payloadObj.link
+              : '';
+    const qrImageUrl = qrData.url || sessionRes.url || base64Qr || '';
     const qrCodeId = sessionRes.cf_payment_id || qrData.qrCodeId || `cf_qr_${orderId}`;
 
     if (!qrPayload || !qrPayload.startsWith('upi://')) {
@@ -311,6 +325,7 @@ class CashfreeAdapter extends PaymentProvider {
       qrCodeId,
       orderId,
       cfOrderId: order.cfOrderId,
+      paymentSessionId: order.paymentSessionId,
       qrPayload,
       qrImageUrl,
       amount: orderAmountDecimal,
