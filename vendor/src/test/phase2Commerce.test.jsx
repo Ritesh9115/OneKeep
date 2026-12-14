@@ -6,20 +6,34 @@ import { CatalogPage } from '../pages/CatalogPage';
 import { InventoryPage } from '../pages/InventoryPage';
 import { OrdersPage } from '../pages/OrdersPage';
 import { FinancePage } from '../pages/FinancePage';
+import { DashboardHomePage } from '../pages/DashboardHomePage';
 import { catalogService } from '../services/api/catalogService';
 import { inventoryService } from '../services/api/inventoryService';
 import { orderService } from '../services/api/orderService';
 import { financeService } from '../services/api/financeService';
 import { mediaService } from '../services/api/mediaService';
+import { vendorService } from '../services/api/vendorService';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../context/VendorContext', () => ({
   useVendor: () => ({
     activeVendorId: 'v-1',
     activeBranchId: 'b-1',
+    activeVendorScope: {
+      vendorId: 'v-1',
+      vendorName: 'Demo',
+      vendorStatus: 'ACTIVE',
+      isVerified: true,
+    },
+    activeBranch: { id: 'b-1', name: 'Sector 62 Main', city: 'Noida' },
     availableBranches: [
       { id: 'b-1', name: 'Sector 62 Main', city: 'Noida' },
       { id: 'b-2', name: 'Indirapuram', city: 'Ghaziabad' },
     ],
+    pendingApplications: [],
+    underReviewApplication: null,
+    changesRequestedApplication: null,
+    isApplicationsLoading: false,
   }),
 }));
 
@@ -289,5 +303,47 @@ describe('Phase 2 Retail Commerce UI', () => {
       });
       expect(publishSpy).toHaveBeenCalledWith('v-1', 'lst-pub');
     });
+  });
+
+  it('DashboardHomePage renders real live store metrics instead of static hardcoded Pooja Verma / ₹42,850 demo data', async () => {
+    vi.spyOn(vendorService, 'getVendor').mockResolvedValue({
+      id: 'v-1',
+      tradeName: 'Demo',
+      taxIdentifier: '03ABCDE1234F1Z5',
+    });
+    vi.spyOn(orderService, 'listVendorOrders').mockResolvedValue({ suborders: [], total: 0 });
+    vi.spyOn(catalogService, 'getVendorListings').mockResolvedValue({
+      listings: [{ id: 'lst-1', title: 'chocolate', listingStatus: 'DRAFT' }],
+      total: 1,
+    });
+    vi.spyOn(inventoryService, 'getBranchInventory').mockResolvedValue([
+      {
+        id: 'inv-1',
+        onHandQty: 100,
+        listingVariant: { vendorSku: 'SKU-1', vendorListing: { title: 'chocolate' } },
+      },
+    ]);
+    vi.spyOn(financeService, 'getSummary').mockResolvedValue({ netRevenue: 0 });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <DashboardHomePage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/03ABCDE1234F1Z5/)).toBeInTheDocument();
+      expect(screen.getByText('₹0.00')).toBeInTheDocument();
+      expect(screen.getByText('0 Published')).toBeInTheDocument();
+      expect(screen.getByText('1 SKUs')).toBeInTheDocument();
+      expect(screen.getByText('chocolate')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/Pooja Verma/i)).toBeNull();
+    expect(screen.queryByText(/₹42,850/)).toBeNull();
+    expect(screen.queryByText(/182 SKUs/)).toBeNull();
   });
 });
