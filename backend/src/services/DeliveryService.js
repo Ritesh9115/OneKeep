@@ -476,9 +476,16 @@ class DeliveryService {
 
     const dropAddressSnapshot = vendorOrder.customerOrder?.shippingAddressSnapshot || {};
 
+    let effectiveAssignedRiderId = assignedRiderId;
+    if (!effectiveAssignedRiderId && typeof this.deliveryTaskRepo?.assignRider === 'function') {
+      effectiveAssignedRiderId = await this._selectEligibleOnlinePartner({
+        branch: vendorOrder.branch || null,
+      });
+    }
+
     // Fail-closed strict KYC/activation precheck BEFORE task creation when rider is assigned at dispatch
-    if (assignedRiderId) {
-      await this._assertPartnerEligible({ riderId: assignedRiderId });
+    if (effectiveAssignedRiderId) {
+      await this._assertPartnerEligible({ riderId: effectiveAssignedRiderId });
     }
 
     const task = await this.deliveryTaskRepo.createDeliveryTask({
@@ -501,13 +508,21 @@ class DeliveryService {
       deliveryLongitude: dropAddressSnapshot.longitude || null,
     });
 
-    const finalTask = assignedRiderId
+    const finalTask = effectiveAssignedRiderId
       ? await this.deliveryTaskRepo.assignRider({
           taskId: task.id,
-          riderId: assignedRiderId,
+          riderId: effectiveAssignedRiderId,
           assignedByUserId: user?.id,
         })
       : task;
+
+    if (finalTask?.assignedRiderId) {
+      await this._notifyAssignedPartner({
+        task: finalTask,
+        vendorOrder,
+        actorUserId: user?.id || null,
+      });
+    }
 
     // Wire customer Delivery OTP notification via Resend EmailService if customer email is available
     const customerEmail =
@@ -765,6 +780,15 @@ class DeliveryService {
       gpsFreshnessSeconds: cfg.gpsFreshnessSeconds,
       updatedAt: nowIso,
     };
+
+    if (this.prisma?.deliveryPartnerProfile?.updateMany) {
+      try {
+        await this.prisma.deliveryPartnerProfile.updateMany({
+          where: { userId: riderId },
+          data: { isAvailable: online },
+        });
+      } catch (_) {}
+    }
 
     if (online) {
       if (!this.redis?.isAvailable?.()) {
@@ -1044,6 +1068,86 @@ class DeliveryService {
   /**
    * 6. Assign or reassign rider to a delivery task.
    */
+  async _selectEligibleOnlinePartner({ branch = null } = {}) {
+    if (!this.prisma?.deliveryPartnerProfile?.findMany) return null;
+    try {
+      const profiles = await this.prisma.deliveryPartnerProfile.findMany({
+        where: {
+          activationStatus: 'ACTIVE',
+          isAvailable: true,
+          identityKycVerified: true,
+          vehicleKycVerified: true,
+          bankKycVerified: true,
+          documentsVerified: true,
+          backgroundVerified: true,
+          trainingCompleted: true,
+          agreementSigned: true,
+        },
+        include: {
+          primaryDistrict: { select: { id: true, districtCode: true } },
+          user: { select: { id: true, isActive: true, isSuspended: true } },
+        },
+        take: 25,
+      });
+
+      const activeCandidates = profiles.filter(
+        (p) => p.user && p.user.isActive !== false && p.user.isSuspended !== true
+      );
+      if (activeCandidates.length === 0) return null;
+
+      const branchDistrictCode = branch?.districtJurisdictionCode || null;
+      const ordered = [
+        ...activeCandidates.filter(
+          (p) => branchDistrictCode && p.primaryDistrict?.districtCode === branchDistrictCode
+        ),
+        ...activeCandidates.filter(
+          (p) => !branchDistrictCode || p.primaryDistrict?.districtCode !== branchDistrictCode
+        ),
+      ];
+
+      for (const candidate of ordered) {
+        if (this.prisma?.deliveryTask?.count) {
+          const activeCount = await this.prisma.deliveryTask.count({
+            where: {
+              assignedRiderId: candidate.userId,
+              taskStatus: { notIn: ['DELIVERED', 'CANCELLED', 'FAILED', 'RETURNED_TO_BRANCH'] },
+            },
+          });
+          if (activeCount >= 5) continue;
+        }
+        return candidate.userId;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async _notifyAssignedPartner({ task, vendorOrder = null, actorUserId = null } = {}) {
+    if (!task?.assignedRiderId || !this.prisma?.userNotification?.create) return;
+    try {
+      const storeName =
+        vendorOrder?.vendor?.tradeName ||
+        vendorOrder?.branch?.name ||
+        task.pickupAddressSnapshot?.name ||
+        'WYNKIE Store';
+      await this.prisma.userNotification.create({
+        data: {
+          recipientUserId: task.assignedRiderId,
+          actorUserId,
+          vendorId: vendorOrder?.vendorId || null,
+          notificationType: 'DELIVERY_ASSIGNMENT',
+          title: `New Delivery Task: ${task.taskNumber}`,
+          body: `Pickup from ${storeName}${vendorOrder?.vendorOrderNumber ? ` (Order #${vendorOrder.vendorOrderNumber})` : ''}.`,
+          referenceType: 'DELIVERY_TASK',
+          referenceId: task.id,
+          actionUrl: 'https://partner.wynkie.in',
+          isRead: false,
+        },
+      });
+    } catch (_) {}
+  }
+
   async assignRiderToTask({ taskId, riderId, assignedByUserId = null, vendorId = null }) {
     if (vendorId) {
       const task = await this.deliveryTaskRepo.getDeliveryTaskById(taskId);
@@ -1055,11 +1159,16 @@ class DeliveryService {
         throw new AppError('Unauthorized: Delivery task belongs to another vendor', 403, ErrorCodes.FORBIDDEN);
       }
     }
-    return this.deliveryTaskRepo.assignRider({
+    const updated = await this.deliveryTaskRepo.assignRider({
       taskId,
       riderId,
       assignedByUserId,
     });
+    await this._notifyAssignedPartner({
+      task: updated,
+      actorUserId: assignedByUserId,
+    });
+    return updated;
   }
 
   /**

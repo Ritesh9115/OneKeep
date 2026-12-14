@@ -748,5 +748,17 @@ export const deliveryApi = {
     }
     return json?.data || json;
   },
+
+  async getNotifications() {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return [];
+    const json = await deliveryFetch('/api/v1/notifications?limit=20');
+    const items = json?.data?.notifications || json?.data?.items || json?.data || [];
+    return Array.isArray(items) ? items : [];
+  },
+
+  async markNotificationsRead() {
+    if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return null;
+    return deliveryFetch('/api/v1/notifications/read-all', { method: 'POST' });
+  },
 };
 

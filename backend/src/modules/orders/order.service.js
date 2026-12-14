@@ -1230,6 +1230,21 @@ class OrderService {
           items: true,
           statusHistory: { orderBy: { createdAt: 'desc' }, take: 1 },
           branch: { select: { id: true, name: true } },
+          deliveryTasks: {
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              taskNumber: true,
+              taskStatus: true,
+              assignedRiderId: true,
+              estimatedDeliveryAt: true,
+              assignedRider: { select: { id: true, displayName: true } },
+            },
+          },
+          shipments: {
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, trackingNumber: true, shipmentStatus: true },
+          },
           customerOrder: {
             select: {
               id: true,

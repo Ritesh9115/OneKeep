@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Bike, 
   MapPin, 
@@ -52,6 +52,9 @@ export function App() {
   const [taskActionError, setTaskActionError] = useState(null);
   const [isOnline, setIsOnline] = useState(true);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [newTaskBanner, setNewTaskBanner] = useState(null);
+  const seenTaskIdsRef = useRef(null);
   const [theme, setTheme] = useState(() => {
     try {
       return localStorage.getItem('wynkie-delivery-theme') || 'light';
@@ -134,14 +137,20 @@ export function App() {
 
       setAuthStatus('authenticated');
       try {
-        const [liveTasks, batch] = await Promise.all([
+        const [liveTasks, batch, liveNotifs] = await Promise.all([
           deliveryApi.getTasks(),
           typeof deliveryApi.getActiveBatch === 'function'
             ? deliveryApi.getActiveBatch().catch(() => null)
             : Promise.resolve(null),
+          typeof deliveryApi.getNotifications === 'function'
+            ? deliveryApi.getNotifications().catch(() => [])
+            : Promise.resolve([]),
         ]);
-        setTasks(Array.isArray(liveTasks) ? liveTasks : []);
+        const safeTasks = Array.isArray(liveTasks) ? liveTasks : [];
+        seenTaskIdsRef.current = new Set(safeTasks.map((t) => t.id));
+        setTasks(safeTasks);
         setActiveBatch(batch);
+        setNotifications(Array.isArray(liveNotifs) ? liveNotifs : []);
       } catch (taskErr) {
         if (taskErr?.status === 401 || taskErr?.status === 403) {
           setTasks([]);
@@ -188,9 +197,70 @@ export function App() {
         deliveryApi.updateAvailability(true).catch(() => {});
       }
     };
+    sendHeartbeat();
     const timer = setInterval(sendHeartbeat, 60000);
     return () => clearInterval(timer);
   }, [demoMode, authStatus, isOnline]);
+
+  // Poll live delivery tasks, batch & notifications every 20 seconds
+  useEffect(() => {
+    if (demoMode || authStatus !== 'authenticated') return undefined;
+    const playTaskChime = () => {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        [784, 1046.5].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.14);
+          osc.stop(now + idx * 0.14 + 0.3);
+        });
+      } catch {}
+    };
+
+    const pollUpdates = async () => {
+      try {
+        const [liveTasks, batch, liveNotifs] = await Promise.all([
+          deliveryApi.getTasks(),
+          typeof deliveryApi.getActiveBatch === 'function'
+            ? deliveryApi.getActiveBatch().catch(() => null)
+            : Promise.resolve(null),
+          typeof deliveryApi.getNotifications === 'function'
+            ? deliveryApi.getNotifications().catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        const safeTasks = Array.isArray(liveTasks) ? liveTasks : [];
+        if (seenTaskIdsRef.current instanceof Set) {
+          const fresh = safeTasks.filter((t) => !seenTaskIdsRef.current.has(t.id));
+          if (fresh.length > 0) {
+            const latest = fresh[0];
+            setNewTaskBanner({
+              count: fresh.length,
+              taskNumber: latest.taskNumber || 'New Task',
+              storeName: latest.vendor?.name || latest.pickupAddressSnapshot?.name || 'WYNKIE Store',
+            });
+            playTaskChime();
+          }
+        }
+        seenTaskIdsRef.current = new Set(safeTasks.map((t) => t.id));
+        setTasks(safeTasks);
+        setActiveBatch(batch);
+        if (Array.isArray(liveNotifs)) setNotifications(liveNotifs);
+      } catch {}
+    };
+
+    const pollTimer = setInterval(pollUpdates, 20000);
+    return () => clearInterval(pollTimer);
+  }, [demoMode, authStatus]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
@@ -362,12 +432,55 @@ export function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
-        unreadCount={2}
+        unreadCount={
+          demoMode
+            ? 2
+            : notifications.filter((n) => !n.isRead).length || tasks.filter((t) => t.taskStatus === 'ASSIGNED').length
+        }
         onSwitchRider={() => setActiveTab('profile')}
       />
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 py-4 sm:py-6">
+        {newTaskBanner && (
+          <div
+            role="status"
+            className="mb-4 p-4 rounded-2xl bg-[#FF5722]/10 border border-[#FF5722]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3">
+              <Bell className="w-5 h-5 text-[#FF5722] shrink-0 animate-bounce" />
+              <div>
+                <p className="text-xs font-extrabold text-[var(--text-main)]">
+                  {newTaskBanner.count > 1
+                    ? `${newTaskBanner.count} New Delivery Tasks Assigned!`
+                    : `New Delivery Task Assigned: ${newTaskBanner.taskNumber}`}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Pickup: {newTaskBanner.storeName}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('tasks');
+                  setNewTaskBanner(null);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold"
+              >
+                View Task
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewTaskBanner(null)}
+                className="text-xs font-bold text-[var(--text-muted)] px-2 py-1"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-col lg:flex-row gap-6 items-start">
           {/* Desktop Side Navigation Tabs */}
           <aside
@@ -494,6 +607,14 @@ export function App() {
       <NotificationsDrawer
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
+        notifications={notifications}
+        demoMode={demoMode}
+        onMarkAllRead={async () => {
+          setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+          try {
+            await deliveryApi.markNotificationsRead?.();
+          } catch {}
+        }}
       />
 
       {/* Mobile Sticky Bottom Navigation Bar */}

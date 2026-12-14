@@ -518,6 +518,8 @@ class OrderRepository {
       vendorId: vendorOrder.vendorId,
       branchId: vendorOrder.branchId,
       fulfillmentStatus: vendorOrder.fulfillmentStatus,
+      paymentStatus: vendorOrder.paymentStatus,
+      fulfillmentType: '3PL_RIDER',
       subtotalAmount: vendorOrder.subtotalAmount,
       deliveryFeeAmount: vendorOrder.deliveryFeeAmount,
       packagingFeeAmount: vendorOrder.packagingFeeAmount ?? new Prisma.Decimal(0),
@@ -540,6 +542,8 @@ class OrderRepository {
       // Only vendor-owned items
       items: vendorOrder.items || [],
       statusHistory: vendorOrder.statusHistory || [],
+      deliveryTasks: vendorOrder.deliveryTasks || [],
+      shipments: vendorOrder.shipments || [],
       policySnapshot: vendorOrder.policySnapshot || null,
       branch: vendorOrder.branch || null,
     };

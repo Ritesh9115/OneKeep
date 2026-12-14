@@ -300,11 +300,31 @@ export function OrdersPage() {
         <div className="space-y-4">
           {orders.map((order) => {
             const st = String(order.fulfillmentStatus || order.status || '').toUpperCase();
-            const isSelfDelivery = order.fulfillmentType === 'MERCHANT_SELF_DELIVERY';
             const isPod = order.paymentMethod === 'DIGITAL_POD' || order.paymentMode === 'DIGITAL_POD';
             const isNewOrder = ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED', 'ACCEPTED'].includes(st);
             const items = Array.isArray(order.items) ? order.items : [];
             const shipping = order.shippingAddressSnapshot || null;
+            const activeTask =
+              (Array.isArray(order.deliveryTasks) && order.deliveryTasks.find((t) => !['CANCELLED', 'FAILED'].includes(t.taskStatus))) ||
+              order.shipments?.flatMap((s) => s.deliveryTasks || []).find((t) => !['CANCELLED', 'FAILED'].includes(t.taskStatus)) ||
+              null;
+            const createdMs = order.createdAt ? new Date(order.createdAt).getTime() : null;
+            const acceptDeadline = createdMs ? new Date(createdMs + 10 * 60 * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
+            const prepDeadline = createdMs ? new Date(createdMs + 25 * 60 * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
+
+            const nextStepHint = ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED'].includes(st)
+              ? `Next Step: Click Accept${acceptDeadline ? ` (accept by ${acceptDeadline} — 10 min SLA)` : ' (within 10 mins)'}`
+              : st === 'ACCEPTED'
+                ? `Next Step: Click Start Preparing & pack items${prepDeadline ? ` (pack by ${prepDeadline})` : ''}`
+                : st === 'PREPARING'
+                  ? `Next Step: Pack items and click Mark Ready for Pickup${prepDeadline ? ` (target ${prepDeadline})` : ''}`
+                  : st === 'READY_FOR_PICKUP'
+                    ? activeTask
+                      ? `WYNKIE Rider Dispatch: ${activeTask.taskNumber} (${activeTask.taskStatus})${activeTask.assignedRider?.displayName ? ` • Rider: ${activeTask.assignedRider.displayName}` : ' • Assigning Rider'}`
+                      : 'Next Step: Click Request WYNKIE Delivery to assign a WYNKIE rider'
+                    : st === 'IN_TRANSIT'
+                      ? 'Handed over to WYNKIE Rider for doorstep delivery.'
+                      : null;
 
             return (
               <div key={order.id} className={`rounded-3xl bg-[var(--bg-card)] border p-5 space-y-4 ${isNewOrder ? 'border-[#FF5722]/40' : 'border-[var(--border-line)]'}`}>
@@ -323,14 +343,18 @@ export function OrdersPage() {
                       {isPod && <StatusBadge status={order.paymentStatus || 'PENDING'} label={`POD: ${order.paymentStatus || 'PENDING'}`} />}
                     </div>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
-                      Total: ₹{Number(order.totalAmount ?? order.subtotalAmount ?? 0).toFixed(2)} •{' '}
-                      {isSelfDelivery ? 'Merchant Self-Delivery' : '3PL WYNKIE Rider Delivery'}
+                      Total: ₹{Number(order.totalAmount ?? order.subtotalAmount ?? 0).toFixed(2)} • WYNKIE Delivery Network
                       {order.createdAt ? ` • ${new Date(order.createdAt).toLocaleString()}` : ''}
                     </p>
                     {shipping && (
                       <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
                         Customer: <strong className="text-[var(--text-main)]">{shipping.recipientName || shipping.fullName || 'Customer'}</strong>
                         {shipping.city || shipping.postalCode ? ` — ${[shipping.addressLine1, shipping.city, shipping.postalCode].filter(Boolean).join(', ')}` : ''}
+                      </p>
+                    )}
+                    {nextStepHint && (
+                      <p className="text-[11px] font-semibold text-[#FF5722] mt-1">
+                        {nextStepHint}
                       </p>
                     )}
                   </div>
@@ -384,7 +408,7 @@ export function OrdersPage() {
 
                     {st === 'READY_FOR_PICKUP' && (
                       <>
-                        {!isSelfDelivery && !(order.deliveryTasks?.length > 0 || order.shipments?.some((s) => s.deliveryTasks?.length > 0)) && (
+                        {!activeTask ? (
                           <button
                             type="button"
                             disabled={busyId === order.id}
@@ -394,6 +418,11 @@ export function OrdersPage() {
                             <Truck className="w-3.5 h-3.5" />
                             <span>Request WYNKIE Delivery</span>
                           </button>
+                        ) : (
+                          <span className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1">
+                            <Truck className="w-3.5 h-3.5" />
+                            <span>{activeTask.taskNumber} • {activeTask.taskStatus}</span>
+                          </span>
                         )}
                         <button
                           type="button"
@@ -405,19 +434,6 @@ export function OrdersPage() {
                           <span>Handover to Rider</span>
                         </button>
                       </>
-                    )}
-
-                    {/* Digital POD: Vendor QR generation allowed ONLY for MERCHANT_SELF_DELIVERY */}
-                    {isPod && isSelfDelivery && (
-                      <button
-                        type="button"
-                        disabled={busyId === order.id}
-                        onClick={() => handleGeneratePodQr(order)}
-                        className="px-3.5 py-2 rounded-xl border border-[#FF5722] text-[#FF5722] text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <QrCode className="w-3.5 h-3.5" />
-                        <span>Digital POD QR</span>
-                      </button>
                     )}
                   </div>
                 </div>
@@ -432,14 +448,16 @@ export function OrdersPage() {
                         <div key={item.id || idx} className="py-1.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
                           <div className="min-w-0">
                             <span className="font-semibold text-[var(--text-main)]">
-                              {item.quantity ?? 1}× {item.productTitle || item.title || item.itemName || item.name || 'Item'}
+                              {Number(item.quantity ?? 1)}× {item.itemTitleSnapshot || item.productTitle || item.title || item.itemName || item.name || 'Item'}
                             </span>
-                            {item.variantName && (
-                              <span className="text-[11px] text-[var(--text-muted)] ml-1.5">({item.variantName})</span>
+                            {(item.vendorSkuSnapshot || item.variantName) && (
+                              <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
+                                ({[item.variantName, item.vendorSkuSnapshot].filter(Boolean).join(' • ')})
+                              </span>
                             )}
                           </div>
                           <span className="font-bold text-[var(--text-main)] shrink-0">
-                            ₹{Number(item.lineTotal ?? (Number(item.unitPrice ?? 0) * Number(item.quantity ?? 1))).toFixed(2)}
+                            ₹{Number(item.totalAmount ?? item.lineTotal ?? (Number(item.unitPrice ?? 0) * Number(item.quantity ?? 1))).toFixed(2)}
                           </span>
                         </div>
                       ))}
@@ -447,7 +465,7 @@ export function OrdersPage() {
                   </div>
                 )}
 
-                {isPod && !isSelfDelivery && (
+                {isPod && (
                   <p className="text-[11px] text-[var(--text-muted)] bg-[var(--bg-secondary)]/60 px-3 py-2 rounded-xl">
                     3PL Delivery Boundary: Doorstep Digital POD QR generation and delivery completion are handled by the WYNKIE Delivery Rider app.
                   </p>

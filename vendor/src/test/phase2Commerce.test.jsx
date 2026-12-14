@@ -129,10 +129,9 @@ describe('Phase 2 Retail Commerce UI', () => {
       expect(screen.getByText(/WYN-1001/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/3PL Delivery Boundary/i)).toBeInTheDocument();
-    // Only 1 Digital POD QR button (for MERCHANT_SELF_DELIVERY)
-    expect(screen.getAllByRole('button', { name: /Digital POD QR/i })).toHaveLength(1);
-    // Vendor must never have a "Mark Delivered" button on 3PL order
+    expect(screen.getAllByText(/3PL Delivery Boundary/i).length).toBeGreaterThan(0);
+    // Vendor is strictly WYNKIE 3PL delivery only: never expose self-delivery Digital POD QR or Mark Delivered
+    expect(screen.queryByRole('button', { name: /Digital POD QR/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Mark Delivered/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Returns & Disputes'));
