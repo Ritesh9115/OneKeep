@@ -368,7 +368,46 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 py-4 sm:py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
+          {/* Desktop Side Navigation Tabs */}
+          <aside
+            aria-label="Partner Navigation"
+            className="hidden lg:flex lg:flex-col w-52 shrink-0 sticky top-20 p-2 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-sm space-y-1"
+          >
+            {[
+              { id: 'tasks', label: 'Tasks', icon: ListOrdered, badge: activeTasksCount },
+              { id: 'map', label: 'Map', icon: Navigation },
+              { id: 'history', label: 'History', icon: History },
+              { id: 'profile', label: 'Profile', icon: User },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-colors ${
+                    active
+                      ? 'bg-[#FF5722]/10 text-[#FF5722]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="w-4 h-4" />
+                    <span>{item.label}</span>
+                  </span>
+                  {item.badge > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#FF5722] text-white text-[10px] font-black">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </aside>
+
+          <div className="flex-1 min-w-0 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Main Tab Content (Full width on mobile, 7 cols on desktop) */}
           <div className="lg:col-span-7 space-y-4">
             {taskActionError && (
@@ -446,6 +485,7 @@ export function App() {
               selectedTask={selectedTaskForMap}
               isOnline={isOnline}
             />
+          </div>
           </div>
         </div>
       </main>
