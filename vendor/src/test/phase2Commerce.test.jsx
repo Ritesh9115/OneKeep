@@ -449,4 +449,49 @@ describe('Phase 2 Retail Commerce UI', () => {
       expect(screen.getByText(/₹250\.00/)).toBeInTheDocument();
     });
   });
+
+  it('InventoryPage supports deleting unreserved branch inventory and shows balance context in Adjust modal', async () => {
+    vi.spyOn(inventoryService, 'getBranchInventory').mockResolvedValue([
+      {
+        id: 'bal-1',
+        branchId: 'b-1',
+        listingVariantId: 'var-1',
+        onHandQty: 100,
+        reservedQty: 0,
+        transferReservedQty: 0,
+        damagedQty: 0,
+        listingVariant: {
+          id: 'var-1',
+          variantTitle: 'chocolate (PACK)',
+          vendorSku: 'SKU-PACK-1',
+        },
+      },
+    ]);
+    const deleteSpy = vi
+      .spyOn(inventoryService, 'deleteInventoryItem')
+      .mockResolvedValue({ deleted: true, removedFromShop: true });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <InventoryPage />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText('chocolate (PACK)')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Adjust/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Adjust Stock: chocolate \(PACK\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Quantity Delta \(\+ to add stock, - to deduct\)/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Close adjust modal/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete chocolate \(PACK\)/i }));
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith('v-1', 'b-1', 'var-1');
+      expect(screen.getByText(/"chocolate \(PACK\)" deleted from branch inventory/i)).toBeInTheDocument();
+    });
+  });
 });

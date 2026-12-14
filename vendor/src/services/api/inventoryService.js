@@ -43,6 +43,14 @@ export const inventoryService = {
     return res?.data || res;
   },
 
+  async deleteInventoryItem(vendorId, branchId, listingVariantId) {
+    const res = await apiRequest(`/inventory/branches/${branchId}/items/${listingVariantId}`, {
+      method: 'DELETE',
+      headers: { 'x-vendor-id': vendorId, 'x-branch-id': branchId },
+    });
+    return res?.data || res;
+  },
+
   async listTransfers(vendorId, { status, limit = 30, offset = 0, signal } = {}) {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (status) params.set('status', status);

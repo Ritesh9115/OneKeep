@@ -20,8 +20,8 @@ const adjustStockSchema = z.object({
   ]),
   quantityDelta: z.union([z.number(), z.string()]).refine((val) => {
     const num = Number(val);
-    return !isNaN(num);
-  }, 'Quantity delta must be a valid number'),
+    return Number.isFinite(num) && num !== 0;
+  }, 'Quantity delta must be a valid non-zero number'),
   reason: z.string().min(3, 'Reason must be at least 3 characters').max(500),
   idempotencyKey: z.string().max(100).optional().nullable(),
   referenceDocumentType: z.string().max(50).optional().nullable(),

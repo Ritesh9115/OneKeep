@@ -597,6 +597,9 @@ class InventoryRepository {
     referenceDocumentId = null,
   }) {
     const qtyDecimal = new Prisma.Decimal(quantityDelta);
+    if (!qtyDecimal.isFinite() || qtyDecimal.eq(0)) {
+      throw new AppError('Quantity delta must be a valid non-zero number', 400, ErrorCodes.BAD_REQUEST);
+    }
     const validTypes = [
       'MANUAL_ADJUSTMENT',
       'DAMAGED_QUARANTINE',
@@ -606,7 +609,11 @@ class InventoryRepository {
     ];
 
     if (!validTypes.includes(adjustmentType)) {
-      throw new Error(`Invalid adjustment type: ${adjustmentType}. Expected one of: ${validTypes.join(', ')}`);
+      throw new AppError(
+        `Invalid adjustment type: ${adjustmentType}. Expected one of: ${validTypes.join(', ')}`,
+        400,
+        ErrorCodes.BAD_REQUEST
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -671,7 +678,9 @@ class InventoryRepository {
         case 'DAMAGED_QUARANTINE': {
           // Moves stock from sellable pool to damaged_qty
           // on_hand_qty remains same; damaged_qty increases by qtyDecimal
-          if (qtyDecimal.lte(0)) throw new Error('Damaged quarantine quantity must be positive');
+          if (qtyDecimal.lte(0)) {
+            throw new AppError('Damaged quarantine quantity must be greater than zero', 400, ErrorCodes.BAD_REQUEST);
+          }
           updateSql = tx.$executeRaw`
             UPDATE inventory_balances
             SET 
@@ -689,7 +698,9 @@ class InventoryRepository {
         case 'QUARANTINE_RESTORE': {
           // Restores stock from damaged_qty back to sellable pool
           // damaged_qty decreases by qtyDecimal
-          if (qtyDecimal.lte(0)) throw new Error('Quarantine restore quantity must be positive');
+          if (qtyDecimal.lte(0)) {
+            throw new AppError('Quarantine restore quantity must be greater than zero', 400, ErrorCodes.BAD_REQUEST);
+          }
           updateSql = tx.$executeRaw`
             UPDATE inventory_balances
             SET 
@@ -705,47 +716,56 @@ class InventoryRepository {
         }
 
         case 'DAMAGE_WRITE_OFF': {
-          // Permanently writes off damaged goods
+          // Permanently writes off damaged goods (accepts positive count or negative delta)
           // Decrements both damaged_qty and on_hand_qty
-          if (qtyDecimal.lte(0)) throw new Error('Damage write-off quantity must be positive');
+          const writeOffQty = qtyDecimal.abs();
           updateSql = tx.$executeRaw`
             UPDATE inventory_balances
             SET 
-              on_hand_qty = on_hand_qty - ${qtyDecimal},
-              damaged_qty = damaged_qty - ${qtyDecimal},
+              on_hand_qty = on_hand_qty - ${writeOffQty},
+              damaged_qty = damaged_qty - ${writeOffQty},
               last_movement_at = CURRENT_TIMESTAMP,
               updated_at = CURRENT_TIMESTAMP
             WHERE branch_id = ${branchId}::uuid
               AND listing_variant_id = ${listingVariantId}::uuid
-              AND damaged_qty >= ${qtyDecimal}
-              AND on_hand_qty >= ${qtyDecimal};
+              AND damaged_qty >= ${writeOffQty}
+              AND on_hand_qty >= ${writeOffQty};
           `;
-          effectiveMovementQty = qtyDecimal.negated();
+          effectiveMovementQty = writeOffQty.negated();
           break;
         }
 
         case 'EXPIRY_DISPOSAL': {
-          // Decrements on_hand_qty for expired items
-          if (qtyDecimal.lte(0)) throw new Error('Expiry disposal quantity must be positive');
+          // Decrements on_hand_qty for expired items (accepts positive count or negative delta)
+          const disposalQty = qtyDecimal.abs();
           updateSql = tx.$executeRaw`
             UPDATE inventory_balances
             SET 
-              on_hand_qty = on_hand_qty - ${qtyDecimal},
+              on_hand_qty = on_hand_qty - ${disposalQty},
               last_movement_at = CURRENT_TIMESTAMP,
               updated_at = CURRENT_TIMESTAMP
             WHERE branch_id = ${branchId}::uuid
               AND listing_variant_id = ${listingVariantId}::uuid
-              AND (on_hand_qty - (reserved_qty + transfer_reserved_qty + damaged_qty)) >= ${qtyDecimal};
+              AND (on_hand_qty - (reserved_qty + transfer_reserved_qty + damaged_qty)) >= ${disposalQty};
           `;
-          effectiveMovementQty = qtyDecimal.negated();
+          effectiveMovementQty = disposalQty.negated();
           break;
         }
       }
 
       const rowsAffected = await updateSql;
       if (rowsAffected === 0) {
-        throw new Error(
-          `Adjustment failed: Insufficient or invalid stock balance for ${adjustmentType} of ${qtyDecimal}`
+        if (adjustmentType === 'DAMAGE_WRITE_OFF') {
+          throw new AppError(
+            `Insufficient quarantined damaged stock (Damaged: ${balance.damagedQty ?? 0}). Move units to Damaged Quarantine first, or use Manual Adjustment / Expiry Disposal to reduce sellable stock.`,
+            400,
+            ErrorCodes.BAD_REQUEST
+          );
+        }
+        throw new AppError(
+          `Adjustment failed: Insufficient or invalid stock balance for ${adjustmentType} of ${qtyDecimal}`,
+          400,
+          ErrorCodes.BAD_REQUEST
         );
       }
 
@@ -1051,6 +1071,150 @@ class InventoryRepository {
       limit,
       offset,
     };
+  }
+
+  /**
+   * Delete a single inventory balance row from a branch safely.
+   * Rejects if stock is reserved for checkouts or branch transfers, writes an
+   * immutable zero-out movement ledger entry when on-hand stock > 0, and hides
+   * the parent listing from live shop/POS if no branch balances remain.
+   *
+   * @param {Object} params
+   * @param {string} params.branchId
+   * @param {string} params.listingVariantId
+   * @param {string|null} [params.vendorId]
+   * @param {string|null} [params.performedByUserId]
+   */
+  async deleteBranchInventoryItem({
+    branchId,
+    listingVariantId,
+    vendorId = null,
+    performedByUserId = null,
+  }) {
+    const balance = await this.prisma.inventoryBalance.findUnique({
+      where: { branchId_listingVariantId: { branchId, listingVariantId } },
+      include: {
+        branch: { select: { id: true, vendorId: true } },
+        listingVariant: {
+          select: {
+            id: true,
+            listingId: true,
+            listing: { select: { id: true, vendorId: true } },
+          },
+        },
+      },
+    });
+
+    if (!balance) {
+      throw new AppError('Inventory record not found for this branch', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    if (
+      vendorId &&
+      ((balance.branch?.vendorId && balance.branch.vendorId !== vendorId) ||
+        (balance.listingVariant?.listing?.vendorId && balance.listingVariant.listing.vendorId !== vendorId))
+    ) {
+      throw new AppError('Unauthorized: inventory record does not belong to vendor', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    if (
+      Number(balance.reservedQty || 0) > 0 ||
+      Number(balance.transferReservedQty || 0) > 0 ||
+      Number(balance.inTransitQty || 0) > 0
+    ) {
+      throw new AppError(
+        'Cannot delete inventory item while units are reserved for active checkouts or branch transfers.',
+        409,
+        ErrorCodes.CONFLICT
+      );
+    }
+
+    if (this.prisma.stockReservation?.count) {
+      const activeReservations = await this.prisma.stockReservation.count({
+        where: {
+          branchId,
+          listingVariantId,
+          reservationStatus: { in: ['PENDING', 'ACTIVE', 'ORDER_COMMITTED'] },
+        },
+      });
+      if (activeReservations > 0) {
+        throw new AppError(
+          'Cannot delete inventory item while active checkout reservations exist.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.inventoryBalance.findUnique({
+        where: { branchId_listingVariantId: { branchId, listingVariantId } },
+      });
+      if (!current) {
+        throw new AppError('Inventory record not found for this branch', 404, ErrorCodes.NOT_FOUND);
+      }
+      if (
+        Number(current.reservedQty || 0) > 0 ||
+        Number(current.transferReservedQty || 0) > 0 ||
+        Number(current.inTransitQty || 0) > 0
+      ) {
+        throw new AppError(
+          'Cannot delete inventory item while units are reserved for active checkouts or branch transfers.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+
+      const onHandDec = new Prisma.Decimal(current.onHandQty || 0);
+      if (onHandDec.gt(0) && tx.inventoryMovement?.create) {
+        await tx.inventoryMovement.create({
+          data: {
+            branchId,
+            listingVariantId,
+            movementType: 'MANUAL_ADJUSTMENT',
+            quantityDelta: onHandDec.negated(),
+            balanceAfterOnHand: new Prisma.Decimal(0),
+            balanceAfterReserved: new Prisma.Decimal(0),
+            balanceAfterTransferReserved: new Prisma.Decimal(0),
+            balanceAfterDamaged: new Prisma.Decimal(0),
+            referenceDocumentType: 'INVENTORY_ITEM_DELETE',
+            referenceDocumentId: branchId,
+            reason: 'Branch inventory record deleted by vendor',
+            performedByUserId,
+          },
+        });
+      }
+
+      await tx.inventoryBalance.delete({
+        where: { branchId_listingVariantId: { branchId, listingVariantId } },
+      });
+
+      let removedFromShop = false;
+      const listingId = balance.listingVariant?.listingId;
+      if (listingId && typeof tx.inventoryBalance?.count === 'function' && tx.vendorListing?.update) {
+        const remainingListingBalances = await tx.inventoryBalance.count({
+          where: { listingVariant: { listingId } },
+        });
+        if (remainingListingBalances === 0) {
+          await tx.vendorListing.update({
+            where: { id: listingId },
+            data: {
+              isAvailableOnline: false,
+              isAvailablePos: false,
+            },
+          });
+          removedFromShop = true;
+        }
+      }
+
+      return {
+        deleted: true,
+        branchId,
+        listingVariantId,
+        zeroedOnHandQty: Number(current.onHandQty || 0),
+        removedFromShop,
+      };
+    });
   }
 }
 

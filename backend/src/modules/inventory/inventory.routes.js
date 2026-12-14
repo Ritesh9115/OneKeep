@@ -82,6 +82,17 @@ router.post(
   controller.adjustStock
 );
 
+// Remove inventory balance entry for a variant in a branch
+router.delete(
+  '/branches/:branchId/items/:listingVariantId',
+  authenticate,
+  requireActiveUser,
+  requireBranchScope('branchId'),
+  requireVendorPermission('vendor:inventory:adjust'),
+  sensitiveActionRateLimiter,
+  controller.deleteBranchInventoryItem
+);
+
 // 2. STOCK RESERVATIONS
 // Atomically reserve stock for checkout (5-minute TTL)
 router.post(

@@ -13,6 +13,7 @@ import {
   Plus,
   X,
   FileSpreadsheet,
+  Trash2,
 } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
 import { inventoryService } from '../services/api/inventoryService';
@@ -179,21 +180,80 @@ export function InventoryPage() {
   const handleAdjustStock = async (e) => {
     e.preventDefault();
     if (!adjustTarget || !effectiveBranchId) return;
+    const deltaNum = Number(adjustForm.quantityDelta);
+    if (!Number.isFinite(deltaNum) || deltaNum === 0) {
+      setError('Enter a non-zero quantity delta.');
+      return;
+    }
+    if (['DAMAGED_QUARANTINE', 'QUARANTINE_RESTORE'].includes(adjustForm.adjustmentType) && deltaNum < 0) {
+      setError('Enter a positive quantity for quarantine or restore operations.');
+      return;
+    }
+    const targetName =
+      adjustTarget.listingVariant?.variantTitle ||
+      adjustTarget.listingVariant?.listing?.title ||
+      adjustTarget.listingVariant?.vendorSku ||
+      adjustTarget.variantTitle ||
+      adjustTarget.sku ||
+      'item';
     setBusy(true);
     setError('');
+    setSuccessMsg('');
     try {
       await inventoryService.adjustStock(activeVendorId, effectiveBranchId, {
         listingVariantId: adjustTarget.listingVariantId,
         adjustmentType: adjustForm.adjustmentType,
-        quantityDelta: Number(adjustForm.quantityDelta),
+        quantityDelta: deltaNum,
         reason: adjustForm.reason.trim() || 'Manual inventory adjustment',
       });
-      setSuccessMsg(`Stock adjusted for ${adjustTarget.variantTitle || adjustTarget.sku}.`);
+      setSuccessMsg(`Stock adjusted for ${targetName}.`);
       setAdjustTarget(null);
       setAdjustForm({ quantityDelta: '', adjustmentType: 'MANUAL_ADJUSTMENT', reason: '' });
       await refreshInventory();
     } catch (err) {
       setError(err?.message || 'Stock adjustment failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteInventoryItem = async (item) => {
+    if (!activeVendorId || !effectiveBranchId || !item?.listingVariantId) return;
+    const variant = item.listingVariant || {};
+    const displayTitle =
+      variant.variantTitle || variant.title || variant.listing?.title || variant.vendorSku || item.sku || 'this item';
+    const hasReserved = Number(item.reservedQty ?? 0) > 0 || Number(item.transferReservedQty ?? 0) > 0;
+    if (hasReserved) {
+      setError(`Cannot delete "${displayTitle}" while units are reserved for active checkouts or transfers.`);
+      return;
+    }
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.confirm === 'function' &&
+      !window.confirm(
+        `Remove "${displayTitle}" from this branch's inventory? Any remaining unsold stock will be recorded as a zero-out movement.`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      const result = await inventoryService.deleteInventoryItem(
+        activeVendorId,
+        effectiveBranchId,
+        item.listingVariantId
+      );
+      setSuccessMsg(
+        `"${displayTitle}" deleted from branch inventory.${
+          result?.removedFromShop ? ' Hidden from Shop because no branch stock remains.' : ''
+        }`
+      );
+      await refreshInventory();
+      queryClient.invalidateQueries({ queryKey: ['vendor-listings', activeVendorId] });
+    } catch (err) {
+      setError(err?.message || 'Failed to delete inventory item.');
     } finally {
       setBusy(false);
     }
@@ -694,14 +754,34 @@ export function InventoryPage() {
                           )}
                         </td>
                         <td className="p-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setAdjustTarget(item)}
-                            className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] font-bold inline-flex items-center gap-1"
-                          >
-                            <SlidersHorizontal className="w-3 h-3" />
-                            <span>Adjust</span>
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setError('');
+                                setAdjustTarget(item);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] font-bold inline-flex items-center gap-1 hover:bg-[#FF5722]/10 hover:text-[#FF5722]"
+                            >
+                              <SlidersHorizontal className="w-3 h-3" />
+                              <span>Adjust</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              title={
+                                Number(item.reservedQty ?? 0) > 0 || Number(item.transferReservedQty ?? 0) > 0
+                                  ? 'Release active reservations before deleting'
+                                  : 'Delete inventory item from this branch'
+                              }
+                              onClick={() => handleDeleteInventoryItem(item)}
+                              aria-label={`Delete ${displayTitle}`}
+                              className="px-2.5 py-1.5 rounded-xl border border-rose-500/20 text-rose-600 hover:bg-rose-500/10 font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1047,11 +1127,44 @@ export function InventoryPage() {
             onSubmit={handleAdjustStock}
             className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4"
           >
-            <h3 className="font-display font-bold text-lg">
-              Adjust Stock: {adjustTarget.listingVariant?.title || adjustTarget.sku}
-            </h3>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display font-bold text-lg">
+                  Adjust Stock:{' '}
+                  {adjustTarget.listingVariant?.variantTitle ||
+                    adjustTarget.listingVariant?.title ||
+                    adjustTarget.listingVariant?.listing?.title ||
+                    adjustTarget.listingVariant?.vendorSku ||
+                    adjustTarget.sku}
+                </h3>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  On-Hand: <strong>{Number(adjustTarget.onHandQty ?? 0)}</strong> • Reserved:{' '}
+                  <strong>{Number(adjustTarget.reservedQty ?? 0)}</strong> • Damaged:{' '}
+                  <strong>{Number(adjustTarget.damagedQty ?? 0)}</strong> • Sellable:{' '}
+                  <strong>{computeSellableQty(adjustTarget)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdjustTarget(null)}
+                aria-label="Close adjust modal"
+                className="p-1.5 rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-secondary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <div>
-              <label className="block text-xs font-bold mb-1">Quantity Delta (use negative for write-off)</label>
+              <label className="block text-xs font-bold mb-1">
+                {adjustForm.adjustmentType === 'MANUAL_ADJUSTMENT'
+                  ? 'Quantity Delta (+ to add stock, - to deduct)'
+                  : adjustForm.adjustmentType === 'DAMAGED_QUARANTINE'
+                  ? 'Quantity to Move to Damaged (positive number)'
+                  : adjustForm.adjustmentType === 'QUARANTINE_RESTORE'
+                  ? 'Quantity to Restore from Damaged (positive number)'
+                  : adjustForm.adjustmentType === 'DAMAGE_WRITE_OFF'
+                  ? 'Quantity to Write Off from Damaged'
+                  : 'Quantity to Dispose from Sellable Stock'}
+              </label>
               <input
                 type="number"
                 step="0.001"
@@ -1060,6 +1173,11 @@ export function InventoryPage() {
                 onChange={(e) => setAdjustForm((p) => ({ ...p, quantityDelta: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
               />
+              {adjustForm.adjustmentType === 'DAMAGE_WRITE_OFF' && Number(adjustTarget.damagedQty ?? 0) === 0 && (
+                <p className="text-[11px] text-amber-600 mt-1">
+                  Damaged count is currently 0. Use &ldquo;Damaged Quarantine&rdquo; first, or select &ldquo;Manual Adjustment&rdquo; / &ldquo;Expiry Disposal&rdquo; to reduce sellable stock directly.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-bold mb-1">Adjustment Type</label>

@@ -77,10 +77,24 @@ function createPart5MockPrisma() {
       },
     },
     inventoryBalance: {
-      findUnique: async ({ where }) => {
+      findUnique: async ({ where, include }) => {
         const key = `${where.branchId_listingVariantId.branchId}:${where.branchId_listingVariantId.listingVariantId}`;
         const b = state.balances.get(key);
-        return b ? { ...b } : null;
+        if (!b) return null;
+        if (!include) return { ...b };
+        const branch = state.branches.get(b.branchId) || { id: b.branchId, vendorId: vendorA };
+        const v = state.variants.get(b.listingVariantId) || { id: b.listingVariantId, vendorId: branch.vendorId };
+        return {
+          ...b,
+          branch,
+          listingVariant: { id: v.id, listingId: v.listingId || null, listing: { id: v.listingId || null, vendorId: v.vendorId } },
+        };
+      },
+      delete: async ({ where }) => {
+        const key = `${where.branchId_listingVariantId.branchId}:${where.branchId_listingVariantId.listingVariantId}`;
+        const existing = state.balances.get(key);
+        state.balances.delete(key);
+        return existing || null;
       },
       findMany: async ({ where }) => {
         const results = [];
@@ -1070,6 +1084,98 @@ describe('ONE KEEP — Part 5: Inventory, Stock Reservations, Transfers & POS', 
       assert.strictEqual(res2.isDuplicate, true);
       // Balance must NOT have been incremented again
       assert.strictEqual(res2.balance.onHandQty.toString(), '60');
+    });
+
+    it('accepts negative delta for DAMAGE_WRITE_OFF and rejects invalid adjustments with HTTP 400 AppError instead of 500', async () => {
+      await mockPrisma.inventoryBalance.create({
+        data: {
+          branchId: branchA1,
+          listingVariantId: variant1,
+          onHandQty: new Prisma.Decimal('20.000'),
+          reservedQty: new Prisma.Decimal('1.000'),
+          damagedQty: new Prisma.Decimal('4.000'),
+        },
+      });
+
+      const writeOff = await service.adjustStock({
+        branchId: branchA1,
+        listingVariantId: variant1,
+        adjustmentType: 'DAMAGE_WRITE_OFF',
+        quantityDelta: -2,
+        reason: 'Broken unit write-off',
+      });
+      assert.strictEqual(writeOff.balance.damagedQty.toString(), '2');
+      assert.strictEqual(writeOff.balance.onHandQty.toString(), '18');
+
+      await assert.rejects(
+        () =>
+          service.adjustStock({
+            branchId: branchA1,
+            listingVariantId: variant1,
+            adjustmentType: 'MANUAL_ADJUSTMENT',
+            quantityDelta: 0,
+            reason: 'Zero change test',
+          }),
+        (err) => err.statusCode === 400
+      );
+
+      await assert.rejects(
+        () =>
+          service.adjustStock({
+            branchId: branchA1,
+            listingVariantId: variant1,
+            adjustmentType: 'DAMAGED_QUARANTINE',
+            quantityDelta: -2,
+            reason: 'Invalid negative quarantine',
+          }),
+        (err) => err.statusCode === 400
+      );
+    });
+
+    it('deletes branch inventory item cleanly when unreserved and blocks deletion with 409 when reserved stock exists', async () => {
+      await mockPrisma.inventoryBalance.create({
+        data: {
+          branchId: branchA1,
+          listingVariantId: variant1,
+          onHandQty: new Prisma.Decimal('15.000'),
+          reservedQty: new Prisma.Decimal('1.000'),
+          damagedQty: new Prisma.Decimal('0.000'),
+        },
+      });
+
+      await assert.rejects(
+        () =>
+          service.deleteBranchInventoryItem({
+            branchId: branchA1,
+            listingVariantId: variant1,
+            vendorId: vendorA,
+            performedByUserId: user1,
+          }),
+        (err) => err.statusCode === 409
+      );
+
+      await mockPrisma.inventoryBalance.create({
+        data: {
+          branchId: branchA1,
+          listingVariantId: variant1,
+          onHandQty: new Prisma.Decimal('15.000'),
+          reservedQty: new Prisma.Decimal('0.000'),
+          damagedQty: new Prisma.Decimal('0.000'),
+        },
+      });
+
+      const deleted = await service.deleteBranchInventoryItem({
+        branchId: branchA1,
+        listingVariantId: variant1,
+        vendorId: vendorA,
+        performedByUserId: user1,
+      });
+      assert.strictEqual(deleted.deleted, true);
+      assert.strictEqual(deleted.zeroedOnHandQty, 15);
+      const after = await mockPrisma.inventoryBalance.findUnique({
+        where: { branchId_listingVariantId: { branchId: branchA1, listingVariantId: variant1 } },
+      });
+      assert.strictEqual(after, null);
     });
   });
 

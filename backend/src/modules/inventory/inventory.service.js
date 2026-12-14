@@ -107,11 +107,30 @@ class InventoryService {
         referenceDocumentId,
       });
     } catch (err) {
-      if (err.message.includes('Insufficient or invalid stock balance')) {
+      if (err instanceof AppError) {
+        throw err;
+      }
+      if (
+        err?.message &&
+        (err.message.includes('Insufficient') ||
+          err.message.includes('Invalid adjustment') ||
+          err.message.includes('must be') ||
+          err.message.includes('positive') ||
+          err.message.includes('non-zero'))
+      ) {
         throw new AppError(err.message, 400, ErrorCodes.BAD_REQUEST);
       }
       throw err;
     }
+  }
+
+  async deleteBranchInventoryItem({ branchId, listingVariantId, vendorId, performedByUserId }) {
+    return this.inventoryRepo.deleteBranchInventoryItem({
+      branchId,
+      listingVariantId,
+      vendorId,
+      performedByUserId,
+    });
   }
 
   // ==========================================
