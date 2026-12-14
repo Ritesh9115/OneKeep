@@ -600,6 +600,32 @@ export const deliveryApi = {
     return data;
   },
 
+  async signupWithPassword({ fullName, phoneNumber, email, password }) {
+    const res = await fetch('/api/v1/auth/signup', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        displayName: fullName,
+        fullName,
+        phoneNumber: phoneNumber || null,
+        email,
+        password,
+        portal: 'DELIVERY',
+        deviceType: 'WEB',
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(json?.message || json?.error?.message || 'Partner registration failed');
+      err.status = res.status;
+      throw err;
+    }
+    const data = json?.data || json;
+    if (data?.token) setDeliveryAccessToken(data.token);
+    return data;
+  },
+
   async listSessions() {
     if (isDeliveryDemoMode() || !inMemoryDeliveryToken) return [];
     const json = await deliveryFetch('/api/v1/auth/sessions', {
