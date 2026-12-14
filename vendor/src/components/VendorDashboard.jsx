@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Package,
   TrendingUp,
@@ -105,7 +106,31 @@ export const VendorDashboard = ({ vendor, activeBranch }) => {
   const [orderFilter, setOrderFilter] = useState('ALL');
   const [selectedOrderForPod, setSelectedOrderForPod] = useState(null);
   const [isPodModalOpen, setIsPodModalOpen] = useState(false);
+  const [podQrDataUrl, setPodQrDataUrl] = useState('');
   const [feedbackMsg, setFeedbackMsg] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!isPodModalOpen || !selectedOrderForPod) {
+      setPodQrDataUrl('');
+      return () => {
+        active = false;
+      };
+    }
+    const payload =
+      selectedOrderForPod.qrPayload ||
+      `upi://pay?pa=wynkie@icici&pn=WYNKIE&am=${encodeURIComponent(String(selectedOrderForPod.total || 0))}&cu=INR&tn=${encodeURIComponent(`Order ${selectedOrderForPod.orderNumber || selectedOrderForPod.id}`)}`;
+    QRCode.toDataURL(payload, { width: 220, margin: 1 })
+      .then((url) => {
+        if (active) setPodQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setPodQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [isPodModalOpen, selectedOrderForPod]);
 
   const showToast = (msg) => {
     setFeedbackMsg(msg);
@@ -590,7 +615,15 @@ export const VendorDashboard = ({ vendor, activeBranch }) => {
             </div>
 
             <div className="p-3 bg-white rounded-2xl w-44 h-44 mx-auto flex items-center justify-center border shadow-sm">
-              <QrCode className="w-36 h-36 text-gray-900" />
+              {podQrDataUrl ? (
+                <img
+                  src={podQrDataUrl}
+                  alt={`UPI QR for Order ${selectedOrderForPod.orderNumber}`}
+                  className="w-40 h-40 object-contain"
+                />
+              ) : (
+                <QrCode className="w-36 h-36 text-gray-900 animate-pulse" />
+              )}
             </div>
 
             <div className="space-y-1">
