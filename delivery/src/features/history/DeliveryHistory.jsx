@@ -11,14 +11,24 @@ import {
   User
 } from 'lucide-react';
 
-export function DeliveryHistory({ tasks, rider }) {
+export function DeliveryHistory({ tasks, rider, earnings = null }) {
   const completedTasks = tasks.filter((t) => t.taskStatus === 'DELIVERED');
   const completedPayoutTotal = completedTasks.reduce(
     (sum, t) => sum + (Number(t.payoutAmount ?? t.deliveryFeeCharged ?? 0) || 0),
     0
   );
-  const totalCycleEarnings = completedTasks.length > 0 ? completedPayoutTotal : Number(rider?.todayEarnings || 0);
-  const tripsCompleted = completedTasks.length > 0 ? completedTasks.length : Number(rider?.todayTrips || 0);
+  const totalCycleEarnings =
+    earnings?.monthlyEarnings != null
+      ? Number(earnings.monthlyEarnings)
+      : completedTasks.length > 0
+        ? completedPayoutTotal
+        : Number(rider?.todayEarnings || 0);
+  const tripsCompleted =
+    earnings?.completedDeliveryCount != null
+      ? Number(earnings.completedDeliveryCount)
+      : completedTasks.length > 0
+        ? completedTasks.length
+        : Number(rider?.todayTrips || 0);
   const avgPayoutPerTrip = tripsCompleted > 0 ? Math.round(totalCycleEarnings / tripsCompleted) : 0;
 
   return (

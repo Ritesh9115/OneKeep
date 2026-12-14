@@ -17,6 +17,7 @@ import { ExceptionModal } from '../tasks/ExceptionModal';
 export function DeliveryDashboard({
   rider,
   tasks,
+  earnings = null,
   onUpdateTaskStatus,
   onVerifyOtp,
   onVerifyPodPayment,
@@ -36,11 +37,14 @@ export function DeliveryDashboard({
     ['ASSIGNED', 'ACCEPTED', 'AT_PICKUP'].includes(t.taskStatus)
   ).length;
 
-  const completedCount = tasks.filter((t) => t.taskStatus === 'DELIVERED').length;
+  const completedCount =
+    earnings?.completedDeliveryCount ?? tasks.filter((t) => t.taskStatus === 'DELIVERED').length;
 
-  const totalEarnings = tasks
+  const taskDerivedEarnings = tasks
     .filter((t) => t.taskStatus === 'DELIVERED')
     .reduce((acc, t) => acc + (Number(t.payoutAmount ?? t.deliveryFeeCharged ?? 0) || 0), rider?.todayEarnings || 0);
+  const totalEarnings =
+    earnings?.todayEarnings != null ? Number(earnings.todayEarnings) : taskDerivedEarnings;
 
   // Filter tasks according to selected tab
   const filteredTasks = tasks.filter((t) => {

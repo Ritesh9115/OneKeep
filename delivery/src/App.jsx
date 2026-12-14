@@ -45,6 +45,7 @@ export function App() {
   });
 
   const [tasks, setTasks] = useState(() => (demoMode ? INITIAL_DELIVERY_TASKS : []));
+  const [earningsSummary, setEarningsSummary] = useState(null);
   const [activeBatch, setActiveBatch] = useState(null);
   const [onboardingState, setOnboardingState] = useState(null);
   const [activeTab, setActiveTab] = useState('tasks'); // 'tasks' | 'map' | 'history' | 'profile'
@@ -137,7 +138,7 @@ export function App() {
 
       setAuthStatus('authenticated');
       try {
-        const [liveTasks, batch, liveNotifs] = await Promise.all([
+        const [liveTasks, batch, liveNotifs, liveEarnings] = await Promise.all([
           deliveryApi.getTasks(),
           typeof deliveryApi.getActiveBatch === 'function'
             ? deliveryApi.getActiveBatch().catch(() => null)
@@ -145,12 +146,16 @@ export function App() {
           typeof deliveryApi.getNotifications === 'function'
             ? deliveryApi.getNotifications().catch(() => [])
             : Promise.resolve([]),
+          typeof deliveryApi.getPartnerEarnings === 'function'
+            ? deliveryApi.getPartnerEarnings().catch(() => null)
+            : Promise.resolve(null),
         ]);
         const safeTasks = Array.isArray(liveTasks) ? liveTasks : [];
         seenTaskIdsRef.current = new Set(safeTasks.map((t) => t.id));
         setTasks(safeTasks);
         setActiveBatch(batch);
         setNotifications(Array.isArray(liveNotifs) ? liveNotifs : []);
+        setEarningsSummary(liveEarnings || null);
       } catch (taskErr) {
         if (taskErr?.status === 401 || taskErr?.status === 403) {
           setTasks([]);
@@ -534,6 +539,7 @@ export function App() {
                 <DeliveryDashboard
                   rider={rider}
                   tasks={tasks}
+                  earnings={earningsSummary}
                   onUpdateTaskStatus={handleUpdateTaskStatus}
                   onVerifyOtp={handleVerifyOtp}
                   onVerifyPodPayment={handleVerifyPodPayment}
@@ -555,7 +561,7 @@ export function App() {
             {activeTab === 'history' && (
               <div className="space-y-4">
                 <PartnerEarningsPanel />
-                <DeliveryHistory tasks={tasks} rider={rider} />
+                <DeliveryHistory tasks={tasks} rider={rider} earnings={earningsSummary} />
               </div>
             )}
             {activeTab === 'profile' && (
