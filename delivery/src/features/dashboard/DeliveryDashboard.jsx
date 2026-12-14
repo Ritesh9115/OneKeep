@@ -40,7 +40,7 @@ export function DeliveryDashboard({
 
   const totalEarnings = tasks
     .filter((t) => t.taskStatus === 'DELIVERED')
-    .reduce((acc, t) => acc + (Number(t.payoutAmount) || 0), rider?.todayEarnings || 0);
+    .reduce((acc, t) => acc + (Number(t.payoutAmount ?? t.deliveryFeeCharged ?? 0) || 0), rider?.todayEarnings || 0);
 
   // Filter tasks according to selected tab
   const filteredTasks = tasks.filter((t) => {
@@ -107,7 +107,7 @@ export function DeliveryDashboard({
             </div>
           </div>
           <p className="text-xl font-black text-[var(--text-main)]">
-            {(rider.todayTrips || 0) + completedCount}
+            {(rider?.todayTrips || 0) + completedCount}
           </p>
           <p className="text-[10px] text-purple-600 font-semibold mt-0.5">100% on-time rating</p>
         </div>

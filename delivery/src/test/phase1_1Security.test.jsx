@@ -4,6 +4,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { OtpModal } from '../features/tasks/OtpModal';
 import { DigitalPodQrModal } from '../features/tasks/DigitalPodQrModal';
 import { TaskCard } from '../features/tasks/TaskCard';
+import { DeliveryDashboard } from '../features/dashboard/DeliveryDashboard';
+import { RiderProfile } from '../features/profile/RiderProfile';
 import { deliveryApi, setDeliveryAccessToken, clearDeliveryAccessToken } from '../services/api/deliveryApi';
 
 describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
@@ -260,5 +262,22 @@ describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
     );
 
     expect(screen.getByText(/Block B, Bank Colony/i)).toBeInTheDocument();
+  });
+
+  it('DeliveryDashboard and RiderProfile render safely when rider is null or lacks optional fields', () => {
+    render(
+      <DeliveryDashboard
+        rider={null}
+        tasks={[]}
+        onUpdateTaskStatus={vi.fn()}
+        onVerifyOtp={vi.fn()}
+        onVerifyPodPayment={vi.fn()}
+        onSelectForMap={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/Completed Trips/i)).toBeInTheDocument();
+
+    render(<RiderProfile rider={null} onSwitchRider={vi.fn()} onLogout={vi.fn()} />);
+    expect(screen.getByText('Delivery Partner')).toBeInTheDocument();
   });
 });

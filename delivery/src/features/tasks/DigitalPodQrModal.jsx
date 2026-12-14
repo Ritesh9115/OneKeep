@@ -116,7 +116,9 @@ export function DigitalPodQrModal({
             </div>
             <div>
               <h3 className="font-extrabold text-sm leading-tight">Digital POD — UPI QR</h3>
-              <p className="text-[11px] text-[var(--text-muted)]">Order: {task.vendorOrderNumber}</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Order: {task.vendorOrderNumber || task.shipment?.vendorOrder?.orderNumber || task.taskNumber}
+              </p>
             </div>
           </div>
           <button
@@ -132,7 +134,7 @@ export function DigitalPodQrModal({
         <div className="my-4 text-center">
           <p className="text-xs text-[var(--text-muted)] font-medium">Collect Doorstep Payment</p>
           <p className="text-3xl font-black text-[var(--text-main)] tracking-tight">
-            ₹{Number(qrData?.amount ?? task.orderTotal).toFixed(2)}
+            ₹{Number(qrData?.amount ?? task.orderTotal ?? task.shipment?.vendorOrder?.totalAmount ?? 0).toFixed(2)}
           </p>
           <span className="inline-block mt-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-500/15 px-2.5 py-0.5 rounded-full">
             {qrData?.gatewayProvider || 'Cashfree'} Dynamic UPI QR

@@ -62,8 +62,12 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
           </div>
         </div>
 
-        <h3 className="font-extrabold text-base text-[var(--text-main)]">{rider.fullName}</h3>
-        <p className="text-xs text-[var(--text-muted)] font-mono">{rider.phoneNumber}</p>
+        <h3 className="font-extrabold text-base text-[var(--text-main)]">
+          {rider?.fullName || rider?.displayName || 'Delivery Partner'}
+        </h3>
+        <p className="text-xs text-[var(--text-muted)] font-mono">
+          {rider?.phoneNumber || rider?.phone || 'On file'}
+        </p>
 
         <div className="inline-flex items-center gap-1 mt-2 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold border border-emerald-500/20">
           <ShieldCheck className="w-3.5 h-3.5" />
@@ -82,28 +86,30 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
             <span className="text-[var(--text-muted)] flex items-center gap-1.5">
               <Bike className="w-4 h-4 text-[#FF5722]" /> Assigned Vehicle
             </span>
-            <span className="font-bold text-[var(--text-main)]">{rider.vehicle}</span>
+            <span className="font-bold text-[var(--text-main)]">{rider?.vehicle || 'Verified Vehicle'}</span>
           </div>
 
           <div className="flex items-center justify-between py-1 border-b border-[var(--border-line)]">
             <span className="text-[var(--text-muted)] flex items-center gap-1.5">
               <MapPin className="w-4 h-4 text-[#FF5722]" /> Assigned Hub
             </span>
-            <span className="font-bold text-[var(--text-main)]">{rider.serviceArea}</span>
+            <span className="font-bold text-[var(--text-main)]">{rider?.serviceArea || 'WYNKIE Hyperlocal'}</span>
           </div>
 
           <div className="flex items-center justify-between py-1 border-b border-[var(--border-line)]">
             <span className="text-[var(--text-muted)] flex items-center gap-1.5">
               <Award className="w-4 h-4 text-amber-500" /> Partner Rating
             </span>
-            <span className="font-bold text-[var(--text-main)]">★ {rider.rating} (Top 5% Courier)</span>
+            <span className="font-bold text-[var(--text-main)]">
+              ★ {rider?.rating ?? 'New'} {rider?.rating ? '(Top 5% Courier)' : ''}
+            </span>
           </div>
 
           <div className="flex items-center justify-between py-1">
             <span className="text-[var(--text-muted)] flex items-center gap-1.5">
               <Mail className="w-4 h-4 text-blue-500" /> Dispatch Email
             </span>
-            <span className="font-mono text-[var(--text-main)]">{rider.email}</span>
+            <span className="font-mono text-[var(--text-main)]">{rider?.email || '—'}</span>
           </div>
         </div>
       </div>
@@ -140,7 +146,7 @@ export function RiderProfile({ rider, onSwitchRider, onLogout }) {
               key={dr.id}
               onClick={() => onSwitchRider(dr)}
               className={`p-2.5 rounded-xl border text-left transition-all ${
-                rider.id === dr.id
+                rider?.id === dr.id
                   ? 'border-[#FF5722] bg-[#FF5722]/10 font-bold'
                   : 'border-[var(--border-line)] bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:border-zinc-400'
               }`}
