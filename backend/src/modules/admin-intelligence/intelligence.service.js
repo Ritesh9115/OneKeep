@@ -223,9 +223,14 @@ class AdminIntelligenceService {
     return this.controlRepo.upsertPlatformConfig({ actorContext, ...data });
   }
 
-  async listCouponsAndCampaigns(auth) {
+  async listCouponsAndCampaigns(auth, query = {}) {
     const actorContext = await this._actor(auth);
-    return this.controlRepo.listCouponsAndCampaigns({ actorContext });
+    return this.controlRepo.listCouponsAndCampaigns({
+      actorContext,
+      includeDisabled: query.includeDisabled === true || query.includeDisabled === 'true',
+      search: query.search || '',
+      verticalType: query.verticalType || '',
+    });
   }
 }
 

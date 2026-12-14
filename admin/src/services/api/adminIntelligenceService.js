@@ -137,9 +137,25 @@ export const adminIntelligenceService = {
     const res = await apiRequest('/admin/intelligence/control/configs', { method: 'POST', body: payload });
     return res?.data || res;
   },
-  async listCouponsAndCampaigns({ signal } = {}) {
-    const res = await apiRequest('/admin/intelligence/control/catalog-promotions', { signal });
+  async listCouponsAndCampaigns(paramsOrOpts = {}, maybeOpts = {}) {
+    const isSignalOnly =
+      paramsOrOpts && typeof paramsOrOpts === 'object' && 'signal' in paramsOrOpts && Object.keys(paramsOrOpts).length === 1;
+    const params = isSignalOnly ? {} : (paramsOrOpts || {});
+    const signal = isSignalOnly ? paramsOrOpts.signal : maybeOpts?.signal;
+    const res = await apiRequest(`/admin/intelligence/control/catalog-promotions${qs(params)}`, { signal });
     return res?.data || { coupons: [], campaigns: [], categories: [], brands: [] };
+  },
+  async updateCategory(categoryId, payload) {
+    const res = await apiRequest(`/categories/${categoryId}`, { method: 'PATCH', body: payload });
+    return res?.data || res;
+  },
+  async disableCategory(categoryId) {
+    const res = await apiRequest(`/categories/${categoryId}/disable`, { method: 'PATCH', body: {} });
+    return res?.data || res;
+  },
+  async deleteCategory(categoryId) {
+    const res = await apiRequest(`/categories/${categoryId}`, { method: 'DELETE' });
+    return res?.data || res;
   },
 
   // Phase 3 Smart Dispatch & Route Optimization

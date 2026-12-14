@@ -310,3 +310,44 @@ test('Phase 2 audit fixes & Auth 503 handling behave fail-closed', async () => {
     { statusCode: 503 }
   );
 });
+
+test('Phase 3 Control Center filters enabled categories, supports search/vertical filters, and prioritizes real categories over Cat-* placeholders', async () => {
+  const capturedQueries = [];
+  const prisma = {
+    couponCampaign: { findMany: async () => [] },
+    adCampaign: { findMany: async () => [] },
+    brand: { findMany: async () => [] },
+    category: {
+      findMany: async (args) => {
+        capturedQueries.push(args);
+        return [
+          { id: 'c-test', name: 'Cat-1793642863695', slug: 'cat-1793642863695', verticalType: 'PRODUCT', depth: 0, isEnabled: true },
+          { id: 'c-real-2', name: 'Snacks & Chocolates', slug: 'snacks-chocolates', verticalType: 'GROCERY', depth: 0, isEnabled: true },
+          { id: 'c-real-1', name: 'Electronics', slug: 'electronics', verticalType: 'PRODUCT', depth: 0, isEnabled: true },
+        ];
+      },
+    },
+  };
+
+  const repo = new AdminDeliveryControlRepository(prisma);
+  const res = await repo.listCouponsAndCampaigns({
+    actorContext: { activeRole: 'CORE_ADMIN', userId: 'u-core' },
+  });
+
+  assert.equal(capturedQueries[0].where.isEnabled, true);
+  assert.equal(capturedQueries[0].take, 500);
+  assert.deepEqual(
+    res.categories.map((c) => c.slug),
+    ['electronics', 'snacks-chocolates', 'cat-1793642863695']
+  );
+
+  await repo.listCouponsAndCampaigns({
+    actorContext: { activeRole: 'CORE_ADMIN', userId: 'u-core' },
+    includeDisabled: true,
+    verticalType: 'grocery',
+    search: 'snack',
+  });
+  assert.equal(capturedQueries[1].where.isEnabled, undefined);
+  assert.equal(capturedQueries[1].where.verticalType, 'GROCERY');
+  assert.equal(capturedQueries[1].where.OR.length, 2);
+});

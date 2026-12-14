@@ -1090,14 +1090,59 @@ class AdminDeliveryControlRepository {
     });
   }
 
-  async listCouponsAndCampaigns({ actorContext }) {
+  async listCouponsAndCampaigns({
+    actorContext,
+    includeDisabled = false,
+    search = '',
+    verticalType = '',
+  } = {}) {
     this._assertAdminHierarchy(actorContext);
-    const [coupons, campaigns, categories, brands] = await Promise.all([
+
+    const categoryWhere = {};
+    if (!includeDisabled) {
+      categoryWhere.isEnabled = true;
+    }
+    const cleanVertical = typeof verticalType === 'string' ? verticalType.trim().toUpperCase() : '';
+    if (cleanVertical && cleanVertical !== 'ALL') {
+      categoryWhere.verticalType = cleanVertical;
+    }
+    const cleanSearch = typeof search === 'string' ? search.trim() : '';
+    if (cleanSearch) {
+      categoryWhere.OR = [
+        { name: { contains: cleanSearch, mode: 'insensitive' } },
+        { slug: { contains: cleanSearch, mode: 'insensitive' } },
+      ];
+    }
+
+    const [coupons, campaigns, rawCategories, brands] = await Promise.all([
       this.prisma.couponCampaign.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }).catch(() => []),
       this.prisma.adCampaign.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }).catch(() => []),
-      this.prisma.category.findMany({ orderBy: [{ depth: 'asc' }, { displayOrder: 'asc' }], take: 100 }).catch(() => []),
+      this.prisma.category
+        .findMany({
+          where: categoryWhere,
+          orderBy: [{ isEnabled: 'desc' }, { depth: 'asc' }, { displayOrder: 'asc' }, { name: 'asc' }],
+          take: 500,
+        })
+        .catch(() => []),
       this.prisma.brand.findMany({ orderBy: { name: 'asc' }, take: 100 }).catch(() => []),
     ]);
+
+    const isTestPlaceholder = (cat) =>
+      /^cat-\d{10,}$/i.test(String(cat?.slug || '').trim()) ||
+      /^Cat-\d{10,}$/i.test(String(cat?.name || '').trim());
+
+    const categories = [...(Array.isArray(rawCategories) ? rawCategories : [])].sort((a, b) => {
+      const aTest = isTestPlaceholder(a) ? 1 : 0;
+      const bTest = isTestPlaceholder(b) ? 1 : 0;
+      if (aTest !== bTest) return aTest - bTest;
+      if (Boolean(b?.isEnabled) !== Boolean(a?.isEnabled)) {
+        return b?.isEnabled ? 1 : -1;
+      }
+      const depthDiff = Number(a?.depth || 0) - Number(b?.depth || 0);
+      if (depthDiff !== 0) return depthDiff;
+      return String(a?.name || '').localeCompare(String(b?.name || ''));
+    });
+
     return { coupons, campaigns, categories, brands };
   }
 

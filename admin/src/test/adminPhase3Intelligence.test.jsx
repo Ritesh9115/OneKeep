@@ -35,6 +35,9 @@ vi.mock('../services/api/adminIntelligenceService', () => ({
     listCategoryProposals: vi.fn(),
     listCouponsAndCampaigns: vi.fn(),
     listPlatformConfigs: vi.fn(),
+    updateCategory: vi.fn(),
+    disableCategory: vi.fn(),
+    deleteCategory: vi.fn(),
   },
 }));
 
@@ -114,5 +117,40 @@ describe('Admin Phase 3 Intelligence, Finance, Delivery, Performance & Control C
     fireEvent.click(toggleBtn);
     expect(pwInput.type).toBe('text');
     expect(pwInput.value).toBe('SecretPass@123');
+  });
+
+  it('filters categories by search/vertical, hides Cat-* test rows by default, and allows disabling/deleting categories', async () => {
+    adminIntelligenceService.listCouponsAndCampaigns.mockResolvedValue({
+      coupons: [],
+      campaigns: [],
+      brands: [],
+      categories: [
+        { id: 'cat-1', name: 'Snacks & Chocolates', slug: 'snacks-chocolates', verticalType: 'GROCERY', isEnabled: true },
+        { id: 'cat-2', name: 'Electronics', slug: 'electronics', verticalType: 'PRODUCT', isEnabled: true },
+        { id: 'cat-junk', name: 'Cat-1793642863695', slug: 'cat-1793642863695', verticalType: 'PRODUCT', isEnabled: true },
+      ],
+    });
+    adminIntelligenceService.disableCategory.mockResolvedValue({ id: 'cat-junk', isEnabled: false });
+
+    renderWithQuery(<PlatformControlCenterPage />);
+
+    await waitFor(() => expect(screen.getByText('Snacks & Chocolates')).toBeInTheDocument());
+    expect(screen.getByText('Electronics')).toBeInTheDocument();
+    expect(screen.queryByText('Cat-1793642863695')).toBeNull();
+
+    // Filter by search
+    fireEvent.change(screen.getByLabelText('Filter categories by name or slug'), { target: { value: 'snack' } });
+    expect(screen.getByText('Snacks & Chocolates')).toBeInTheDocument();
+    expect(screen.queryByText('Electronics')).toBeNull();
+
+    // Clear search and reveal test rows, then disable one
+    fireEvent.change(screen.getByLabelText('Filter categories by name or slug'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Show 1 auto-test rows/i }));
+    await waitFor(() => expect(screen.getByText('Cat-1793642863695')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Cat-1793642863695' }));
+    await waitFor(() => {
+      expect(adminIntelligenceService.disableCategory).toHaveBeenCalledWith('cat-junk');
+    });
   });
 });

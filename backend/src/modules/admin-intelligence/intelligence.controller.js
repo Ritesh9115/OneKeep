@@ -340,7 +340,7 @@ class AdminIntelligenceController {
 
   async listCouponsAndCampaigns(req, res, next) {
     try {
-      const data = await this.service.listCouponsAndCampaigns(req.auth);
+      const data = await this.service.listCouponsAndCampaigns(req.auth, req.query || {});
       return res.status(200).json({ status: 'success', data });
     } catch (err) {
       return next(err);
