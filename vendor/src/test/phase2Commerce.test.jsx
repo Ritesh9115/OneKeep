@@ -10,6 +10,7 @@ import { catalogService } from '../services/api/catalogService';
 import { inventoryService } from '../services/api/inventoryService';
 import { orderService } from '../services/api/orderService';
 import { financeService } from '../services/api/financeService';
+import { mediaService } from '../services/api/mediaService';
 
 vi.mock('../context/VendorContext', () => ({
   useVendor: () => ({
@@ -237,6 +238,56 @@ describe('Phase 2 Retail Commerce UI', () => {
           quantityDelta: 6,
         })
       );
+    });
+  });
+
+  it('InventoryPage Add Single Item uploads public photo, links listing media, publishes live, and flattens category tree', async () => {
+    vi.spyOn(inventoryService, 'getBranchInventory').mockResolvedValue([]);
+    vi.spyOn(catalogService, 'getCategories').mockResolvedValue([
+      {
+        id: 'cat-root',
+        name: 'Snacks',
+        children: [{ id: 'cat-child', name: 'Chocolates', children: [] }],
+      },
+    ]);
+    vi.spyOn(catalogService, 'saveDraft').mockResolvedValue({ id: 'lst-pub' });
+    vi.spyOn(catalogService, 'associateBranches').mockResolvedValue({});
+    vi.spyOn(catalogService, 'createVariant').mockResolvedValue({ id: 'var-pub' });
+    vi.spyOn(inventoryService, 'adjustStock').mockResolvedValue({ success: true });
+    const uploadSpy = vi.spyOn(mediaService, 'uploadPublicProductImage').mockResolvedValue({ id: 'asset-pub-1' });
+    const linkSpy = vi.spyOn(mediaService, 'linkListingMedia').mockResolvedValue({ id: 'link-1' });
+    const publishSpy = vi.spyOn(catalogService, 'publishListing').mockResolvedValue({ id: 'lst-pub', listingStatus: 'PUBLISHED' });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <InventoryPage />
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Add Single Item/i }));
+    await waitFor(() => expect(screen.getByText('Snacks → Chocolates')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText(/Category \*/i), { target: { value: 'cat-child' } });
+    fireEvent.change(screen.getByLabelText(/Product Name \*/i), { target: { value: 'Dark Chocolate' } });
+    fireEvent.change(screen.getByLabelText(/Selling Price/i), { target: { value: '250' } });
+    fireEvent.change(screen.getByLabelText(/Opening Stock Qty/i), { target: { value: '100' } });
+    const photoInput = screen.getByLabelText(/Product Photo/i);
+    fireEvent.change(photoInput, {
+      target: { files: [new File(['img'], 'chocolate.jpg', { type: 'image/jpeg' })] },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Item & Stock/i }));
+
+    await waitFor(() => {
+      expect(uploadSpy).toHaveBeenCalledWith(expect.objectContaining({ vendorId: 'v-1' }));
+      expect(linkSpy).toHaveBeenCalledWith({
+        vendorId: 'v-1',
+        listingId: 'lst-pub',
+        mediaAssetId: 'asset-pub-1',
+        isPrimary: true,
+      });
+      expect(publishSpy).toHaveBeenCalledWith('v-1', 'lst-pub');
     });
   });
 });

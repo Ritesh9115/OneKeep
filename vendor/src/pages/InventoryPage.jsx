@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
 import { inventoryService } from '../services/api/inventoryService';
-import { catalogService } from '../services/api/catalogService';
+import { catalogService, flattenCategoryTree } from '../services/api/catalogService';
+import { mediaService } from '../services/api/mediaService';
 import { StatusBadge } from '../components/ui/StatusBadge';
 
 function computeSellableQty(item) {
@@ -88,6 +89,8 @@ export function InventoryPage() {
     sellingPrice: '',
     mrp: '',
     openingStockQty: '1',
+    imageFile: null,
+    publishNow: true,
     existingVariantId: '',
     existingAddQty: '1',
     reason: 'Initial opening stock',
@@ -149,7 +152,7 @@ export function InventoryPage() {
     enabled: Boolean(activeVendorId && showSingleAddModal && singleAddMode === 'EXISTING'),
   });
 
-  const categories = Array.isArray(categoriesQuery.data) ? categoriesQuery.data : [];
+  const categories = useMemo(() => flattenCategoryTree(categoriesQuery.data), [categoriesQuery.data]);
   const existingVariants = useMemo(() => {
     const listings = existingListingsQuery.data?.listings || [];
     const out = [];
@@ -366,8 +369,43 @@ export function InventoryPage() {
               reason: 'Initial stock on single item creation',
             });
           }
+
+          let publishedLive = false;
+          let publishNotice = '';
+          if (singleItemForm.imageFile) {
+            const uploaded = await mediaService.uploadPublicProductImage({
+              vendorId: activeVendorId,
+              file: singleItemForm.imageFile,
+            });
+            const mediaAssetId = uploaded?.assetId || uploaded?.id;
+            if (mediaAssetId) {
+              await mediaService.linkListingMedia({
+                vendorId: activeVendorId,
+                listingId: listing.id,
+                mediaAssetId,
+                isPrimary: true,
+              });
+              if (singleItemForm.publishNow) {
+                try {
+                  await catalogService.publishListing(activeVendorId, listing.id);
+                  publishedLive = true;
+                } catch (pubErr) {
+                  publishNotice = pubErr?.message || 'Publication requirements incomplete.';
+                }
+              }
+            }
+          } else if (singleItemForm.publishNow) {
+            publishNotice = 'Upload a Product Photo in Catalog to publish live on Shop.';
+          }
+
+          setSuccessMsg(
+            publishedLive
+              ? `Added "${title}" with ${openingQty} unit(s) and published live to Shop.`
+              : publishNotice
+                ? `Added "${title}" with ${openingQty} unit(s) into branch inventory as Draft. ${publishNotice}`
+                : `Added "${title}" with ${openingQty} unit(s) into branch inventory.`
+          );
         }
-        setSuccessMsg(`Added "${title}" with ${openingQty} unit(s) into branch inventory.`);
       }
 
       setSingleItemForm({
@@ -382,6 +420,8 @@ export function InventoryPage() {
         sellingPrice: '',
         mrp: '',
         openingStockQty: '1',
+        imageFile: null,
+        publishNow: true,
         existingVariantId: '',
         existingAddQty: '1',
         reason: 'Initial opening stock',
@@ -1286,6 +1326,30 @@ export function InventoryPage() {
                     onChange={(e) => setSingleItemForm((p) => ({ ...p, barcode: e.target.value }))}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
                   />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="si-photo" className="block font-bold mb-1">
+                    Product Photo (Required to appear on Shop)
+                  </label>
+                  <input
+                    id="si-photo"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) =>
+                      setSingleItemForm((p) => ({ ...p, imageFile: e.target.files?.[0] || null }))
+                    }
+                    className="w-full text-xs"
+                  />
+                  <label className="mt-2 inline-flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={singleItemForm.publishNow}
+                      onChange={(e) =>
+                        setSingleItemForm((p) => ({ ...p, publishNow: e.target.checked }))
+                      }
+                    />
+                    <span>Publish live on shop.wynkie.in immediately (requires photo above)</span>
+                  </label>
                 </div>
               </div>
             )}

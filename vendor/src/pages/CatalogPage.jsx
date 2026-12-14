@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
-import { catalogService } from '../services/api/catalogService';
+import { catalogService, flattenCategoryTree } from '../services/api/catalogService';
 import { inventoryService } from '../services/api/inventoryService';
 import { mediaService } from '../services/api/mediaService';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -111,10 +111,7 @@ export function CatalogPage() {
     enabled: tab === 'MASTER',
   });
 
-  const categories = useMemo(() => {
-    const raw = categoriesQuery.data;
-    return Array.isArray(raw) ? raw : [];
-  }, [categoriesQuery.data]);
+  const categories = useMemo(() => flattenCategoryTree(categoriesQuery.data), [categoriesQuery.data]);
 
   const brands = useMemo(() => {
     const raw = brandsQuery.data;
@@ -323,18 +320,41 @@ export function CatalogPage() {
             .catch(() => null);
         }
 
+        let publishedLive = false;
+        let publishNotice = '';
         if (customForm.imageFile) {
-          await mediaService
-            .uploadPrivateComplianceDocument({
+          const uploaded = await mediaService.uploadPublicProductImage({
+            vendorId: activeVendorId,
+            file: customForm.imageFile,
+          });
+          const mediaAssetId = uploaded?.assetId || uploaded?.id;
+          if (mediaAssetId) {
+            await mediaService.linkListingMedia({
               vendorId: activeVendorId,
-              file: customForm.imageFile,
-              documentType: 'PRODUCT_IMAGE',
-            })
-            .catch(() => null);
+              listingId,
+              mediaAssetId,
+              isPrimary: true,
+            });
+            try {
+              await catalogService.publishListing(activeVendorId, listingId);
+              publishedLive = true;
+            } catch (pubErr) {
+              publishNotice = pubErr?.message || '';
+            }
+          }
         }
+
+        setSuccessMsg(
+          publishedLive
+            ? `Created "${customForm.title}" and published live to Shop.`
+            : publishNotice
+              ? `Created "${customForm.title}" as Draft (${publishNotice}).`
+              : `Created "${customForm.title}" in your store catalog. Upload a photo and click Publish to list on Shop.`
+        );
+      } else {
+        setSuccessMsg(`Created "${customForm.title}" in your store catalog.`);
       }
 
-      setSuccessMsg(`Created "${customForm.title}" in your store catalog.`);
       setCustomForm({
         title: '',
         categoryId: '',
@@ -355,6 +375,32 @@ export function CatalogPage() {
       await refreshListings();
     } catch (err) {
       setError(err?.message || 'Failed to create custom product.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadListingPhoto = async (listingId, file) => {
+    if (!activeVendorId || !file) return;
+    setError('');
+    setSuccessMsg('');
+    setBusy(true);
+    try {
+      const uploaded = await mediaService.uploadPublicProductImage({ vendorId: activeVendorId, file });
+      const mediaAssetId = uploaded?.assetId || uploaded?.id;
+      if (!mediaAssetId) {
+        throw new Error('Image upload did not return a media asset.');
+      }
+      await mediaService.linkListingMedia({
+        vendorId: activeVendorId,
+        listingId,
+        mediaAssetId,
+        isPrimary: true,
+      });
+      setSuccessMsg('Product photo uploaded. Click Publish to show this product on Shop.');
+      await refreshListings();
+    } catch (err) {
+      setError(err?.message || 'Unable to upload product photo.');
     } finally {
       setBusy(false);
     }
@@ -534,20 +580,40 @@ export function CatalogPage() {
                       </div>
                       <p className="text-xs text-[var(--text-muted)] mt-0.5">
                         {item.catalogProductId ? 'Linked to Master Catalog' : 'Custom Store Listing'}
+                        {item.listingStatus === 'DRAFT' && !(item.media && item.media.length > 0)
+                          ? ' • Photo required before publishing to Shop'
+                          : ''}
                       </p>
                     </div>
 
                     <div className="flex flex-wrap gap-2">
                       {item.listingStatus === 'DRAFT' && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleLifecycleAction(item.id, 'publish')}
-                          className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1"
-                        >
-                          <PlayCircle className="w-3.5 h-3.5" />
-                          <span>Publish</span>
-                        </button>
+                        <>
+                          <label className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold inline-flex items-center gap-1 cursor-pointer">
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>{item.media && item.media.length > 0 ? 'Add Photo' : 'Upload Photo'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              disabled={busy}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) handleUploadListingPhoto(item.id, file);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleLifecycleAction(item.id, 'publish')}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <PlayCircle className="w-3.5 h-3.5" />
+                            <span>Publish</span>
+                          </button>
+                        </>
                       )}
                       {item.listingStatus === 'PUBLISHED' && (
                         <button

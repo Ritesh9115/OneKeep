@@ -1,5 +1,19 @@
 import { apiRequest } from './apiClient';
 
+export function flattenCategoryTree(nodes, prefix = '') {
+  if (!Array.isArray(nodes)) return [];
+  const out = [];
+  for (const node of nodes) {
+    if (!node || !node.id || !node.name) continue;
+    const label = prefix ? `${prefix} → ${node.name}` : node.name;
+    out.push({ ...node, name: label, rawName: node.name });
+    if (Array.isArray(node.children) && node.children.length > 0) {
+      out.push(...flattenCategoryTree(node.children, label));
+    }
+  }
+  return out;
+}
+
 export const catalogService = {
   async getCategories({ signal } = {}) {
     const res = await apiRequest('/categories', { method: 'GET', signal });
