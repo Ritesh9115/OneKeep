@@ -79,6 +79,8 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
   });
 
   const [docForm, setDocForm] = useState({ documentType: 'PROFILE_PHOTO', mediaAssetId: '', expiresAt: '' });
+  const [docExpiryByType, setDocExpiryByType] = useState({});
+  const [uploadingDocType, setUploadingDocType] = useState(null);
   const [answers, setAnswers] = useState({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -159,6 +161,31 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
       setError(err?.message || 'Unable to save draft.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleFileUploadDoc = async (documentType, file) => {
+    if (!file) return;
+    setUploadingDocType(documentType);
+    setError('');
+    setMessage('');
+    try {
+      const uploaded = await deliveryApi.uploadPrivateKycDocument({ file, documentType });
+      const mediaAssetId = uploaded?.assetId || uploaded?.id;
+      if (!mediaAssetId) {
+        throw new Error('Upload succeeded but no Media Asset ID was returned.');
+      }
+      await deliveryApi.attachOnboardingDocument({
+        documentType,
+        mediaAssetId,
+        expiresAt: docExpiryByType[documentType] || null,
+      });
+      setMessage(`${DOC_LABELS[documentType] || documentType} uploaded and attached for private KYC review.`);
+      await onReload?.();
+    } catch (err) {
+      setError(err?.message || `Unable to upload ${DOC_LABELS[documentType] || documentType}.`);
+    } finally {
+      setUploadingDocType(null);
     }
   };
 
@@ -399,34 +426,120 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
               </button>
             </form>
 
-            <form onSubmit={handleAttachDoc} className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
-              <div className="flex items-center gap-2 font-extrabold text-sm">
-                <FileText className="w-4 h-4 text-[#FF5722]" />
-                <span>2. Private KYC Documents ({VEHICLE_LABELS[form.vehicleCategory]})</span>
+            <div className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-extrabold text-sm">
+                  <FileText className="w-4 h-4 text-[#FF5722]" />
+                  <span>2. Private KYC Documents ({VEHICLE_LABELS[form.vehicleCategory]})</span>
+                </div>
+                <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                  {requiredDocs.filter((dt) => docsByType.has(dt)).length}/{requiredDocs.length} Mandatory Uploaded
+                </span>
               </div>
-              <div className="flex flex-wrap gap-2 text-[11px]">
-                {requiredDocs.map((dt) => {
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Upload clear photos or PDFs (JPEG, PNG, WebP, or PDF, max 10 MB) directly from your phone or computer.
+              </p>
+
+              <div className="space-y-2">
+                {[...requiredDocs, 'RENTAL_AUTHORIZATION'].map((dt) => {
                   const d = docsByType.get(dt);
+                  const isMandatory = requiredDocs.includes(dt);
+                  const isUploading = uploadingDocType === dt;
+                  const needsExpiry = ['DRIVING_LICENSE', 'VEHICLE_INSURANCE', 'VEHICLE_PUC', 'IDENTITY_PROOF'].includes(dt);
                   return (
-                    <span key={dt} className={`px-2 py-1 rounded-lg border font-semibold ${d ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-[var(--border-line)] bg-[var(--bg-secondary)] text-[var(--text-muted)]'}`}>
-                      {DOC_LABELS[dt] || dt}: {d ? d.reviewStatus : 'MISSING'}
-                    </span>
+                    <div
+                      key={dt}
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                        d
+                          ? 'border-emerald-500/30 bg-emerald-500/5'
+                          : 'border-[var(--border-line)] bg-[var(--bg-secondary)]'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-[var(--text-main)]">{DOC_LABELS[dt] || dt}</span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              isMandatory
+                                ? 'bg-[#FF5722]/10 text-[#FF5722]'
+                                : 'bg-zinc-500/10 text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {isMandatory ? 'Mandatory' : 'Optional'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              d
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {d ? d.reviewStatus : 'MISSING'}
+                          </span>
+                        </div>
+                        {d?.rejectionReason && (
+                          <p className="text-[11px] text-rose-600 font-semibold">Reason: {d.rejectionReason}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {needsExpiry && (
+                          <input
+                            type="date"
+                            aria-label={`${DOC_LABELS[dt] || dt} Expiry Date`}
+                            value={docExpiryByType[dt] || ''}
+                            onChange={(e) => setDocExpiryByType((p) => ({ ...p, [dt]: e.target.value }))}
+                            className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-line)] text-[11px]"
+                          />
+                        )}
+                        <label
+                          className={`cursor-pointer px-3 py-1.5 rounded-lg font-bold text-[11px] transition-opacity ${
+                            isUploading || busy
+                              ? 'opacity-50 pointer-events-none bg-zinc-400 text-white'
+                              : d
+                                ? 'bg-[var(--bg-card)] border border-[var(--border-line)] text-[var(--text-main)] hover:border-[#FF5722]'
+                                : 'bg-[#FF5722] text-white hover:opacity-95'
+                          }`}
+                        >
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,application/pdf"
+                            className="hidden"
+                            disabled={isUploading || busy}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (file) handleFileUploadDoc(dt, file);
+                            }}
+                          />
+                          {isUploading ? 'Uploading...' : d ? 'Re-upload File' : 'Upload Photo / PDF'}
+                        </label>
+                      </div>
+                    </div>
                   );
                 })}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <select className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={docForm.documentType} onChange={(e) => setDocForm({ ...docForm, documentType: e.target.value })}>
-                  {[...requiredDocs, 'RENTAL_AUTHORIZATION'].map((dt) => (
-                    <option key={dt} value={dt}>{DOC_LABELS[dt] || dt}</option>
-                  ))}
-                </select>
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Uploaded Media Asset UUID" value={docForm.mediaAssetId} onChange={(e) => setDocForm({ ...docForm, mediaAssetId: e.target.value })} />
-                <input type="date" className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={docForm.expiresAt} onChange={(e) => setDocForm({ ...docForm, expiresAt: e.target.value })} />
-              </div>
-              <button type="submit" disabled={busy || !docForm.mediaAssetId.trim()} className="px-4 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold disabled:opacity-50">
-                Attach Private Document
-              </button>
-            </form>
+
+              <details className="pt-2 border-t border-[var(--border-line)] text-xs">
+                <summary className="cursor-pointer font-semibold text-[var(--text-muted)]">
+                  Advanced: Attach existing Media Asset UUID
+                </summary>
+                <form onSubmit={handleAttachDoc} className="mt-2 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <select className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={docForm.documentType} onChange={(e) => setDocForm({ ...docForm, documentType: e.target.value })}>
+                      {[...requiredDocs, 'RENTAL_AUTHORIZATION'].map((dt) => (
+                        <option key={dt} value={dt}>{DOC_LABELS[dt] || dt}</option>
+                      ))}
+                    </select>
+                    <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Uploaded Media Asset UUID" value={docForm.mediaAssetId} onChange={(e) => setDocForm({ ...docForm, mediaAssetId: e.target.value })} />
+                    <input type="date" className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={docForm.expiresAt} onChange={(e) => setDocForm({ ...docForm, expiresAt: e.target.value })} />
+                  </div>
+                  <button type="submit" disabled={busy || !docForm.mediaAssetId.trim()} className="px-4 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold disabled:opacity-50">
+                    Attach Private Document
+                  </button>
+                </form>
+              </details>
+            </div>
 
             {trainingQuestions.length > 0 && (
               <form onSubmit={handleTrainingSubmit} className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">

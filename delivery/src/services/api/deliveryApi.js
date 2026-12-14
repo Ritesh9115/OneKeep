@@ -485,6 +485,83 @@ export const deliveryApi = {
     return json?.data;
   },
 
+  async uploadPrivateKycDocument({ file, documentType }) {
+    const mimeType = file.type || 'image/jpeg';
+    let checksumSha256 = `fallback-${file.name}-${file.size}-${Date.now()}`;
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof file.arrayBuffer === 'function') {
+      const buffer = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buffer);
+      checksumSha256 = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+
+    const intentRes = await deliveryFetch('/api/v1/media/upload-intent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entityType: 'DELIVERY_PARTNER_KYC',
+        visibility: 'PRIVATE',
+        mimeType,
+        fileSizeBytes: file.size,
+        checksumSha256,
+        originalFilename: file.name,
+        metadata: { documentType },
+      }),
+    });
+    const intent = intentRes?.data || intentRes;
+    const assetId = intent?.assetId || intent?.id;
+
+    if (intent?.isDeduplicated && assetId) {
+      return intent;
+    }
+
+    if (intent?.uploadUrl && !intent.uploadUrl.includes('/media/direct-upload')) {
+      const uploadRes = await fetch(intent.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': mimeType },
+        body: file,
+      });
+      if (!uploadRes.ok) {
+        throw new Error(`Upload to storage failed (${uploadRes.status})`);
+      }
+      const confirmRes = await deliveryFetch(`/api/v1/media/${encodeURIComponent(assetId)}/confirm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileSizeBytes: file.size,
+          checksumSha256,
+        }),
+      });
+      return confirmRes?.data || confirmRes;
+    }
+
+    const base64Data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        resolve(result.includes(',') ? result.split(',')[1] : result);
+      };
+      reader.onerror = () => reject(new Error('Failed to read selected file'));
+      reader.readAsDataURL(file);
+    });
+
+    const directRes = await deliveryFetch('/api/v1/media/direct-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        entityType: 'DELIVERY_PARTNER_KYC',
+        visibility: 'PRIVATE',
+        mimeType,
+        fileSizeBytes: file.size,
+        checksumSha256,
+        originalFilename: file.name,
+        contentBase64: base64Data,
+      }),
+    });
+    return directRes?.data || directRes;
+  },
+
   async completeTraining(answers) {
     const json = await deliveryFetch('/api/v1/partner-applications/delivery/training/complete', {
       method: 'POST',
