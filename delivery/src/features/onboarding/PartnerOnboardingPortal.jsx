@@ -13,9 +13,6 @@ import {
 import { deliveryApi } from '../../services/api/deliveryApi';
 
 const VEHICLE_LABELS = {
-  BICYCLE: 'Bicycle (Non-motorized)',
-  NONE: 'On Foot / Walking',
-  EV_TWO_WHEELER: 'Low-Speed EV Two-Wheeler',
   SCOOTER: 'Scooter (Motorized)',
   MOTORCYCLE: 'Motorcycle (Motorized)',
   VAN: 'Delivery Van (Motorized)',
