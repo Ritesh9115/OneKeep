@@ -95,10 +95,20 @@ export const adminKycService = {
     return res?.data || res;
   },
 
-  async reviewDocument(documentId, { decision, reason, notes }) {
+  async reviewDocument(documentId, { decision, status, reason, rejectionReason, notes, correctionNotes } = {}) {
+    const resolvedStatus = status || decision;
+    const resolvedRejectionReason = rejectionReason ?? reason;
+    const resolvedCorrectionNotes = correctionNotes ?? notes;
     const res = await apiRequest(`/compliance/documents/${documentId}/review`, {
       method: 'POST',
-      body: { decision, reason, notes },
+      body: {
+        status: resolvedStatus,
+        decision: resolvedStatus,
+        rejectionReason: resolvedRejectionReason,
+        correctionNotes: resolvedCorrectionNotes,
+        reason: resolvedRejectionReason,
+        notes: resolvedCorrectionNotes,
+      },
     });
     return res?.data || res;
   },

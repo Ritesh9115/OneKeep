@@ -3167,7 +3167,7 @@ class VendorRepository {
       await this._enqueueVendorLifecycleOutbox(tx, {
         vendor: updated,
         eventType: 'VENDOR_APPLICATION_CHANGES_REQUESTED',
-        idempotencyKey: `vendor_app_changes:${vendorId}:${new Date().toISOString().slice(0, 16)}`,
+        idempotencyKey: `vendor_app_changes:${vendorId}:${Date.now()}`,
         actorUserId,
         subject: `Action Required: Updates Requested for ${updated.tradeName || updated.legalName}`,
         heading: 'Changes Requested on Your Application',
@@ -3233,7 +3233,7 @@ class VendorRepository {
       await this._enqueueVendorLifecycleOutbox(tx, {
         vendor: updated,
         eventType: 'VENDOR_APPLICATION_REJECTED',
-        idempotencyKey: `vendor_app_rejected:${vendorId}`,
+        idempotencyKey: `vendor_app_rejected:${vendorId}:${Date.now()}`,
         actorUserId,
         subject: `Update on Your WYNKIE Application (${this._formatApplicationReference(vendorId)})`,
         heading: 'Application Not Approved',

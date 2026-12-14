@@ -7,6 +7,7 @@ import { HierarchicalKycPage } from '../pages/HierarchicalKycPage';
 import { VendorManagementPage } from '../pages/VendorManagementPage';
 import { CustomerCarePage } from '../pages/CustomerCarePage';
 import { adminOperationsService } from '../services/api/adminOperationsService';
+import { adminKycService } from '../services/api/adminKycService';
 
 let mockAdminState = {
   user: { id: 'u-core', aal: 'aal2' },
@@ -169,5 +170,70 @@ describe('WYNKIE Admin Phase 2 UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Reply/i }));
 
     await waitFor(() => expect(replySpy).toHaveBeenCalledWith('t-1', { body: 'Rider is en route' }));
+  });
+
+  it('HierarchicalKycPage verifies SUBMITTED documents, requests changes, and rejects unassigned applications', async () => {
+    vi.spyOn(adminOperationsService, 'getKycHierarchy').mockResolvedValue({
+      role: 'CORE_ADMIN',
+      totalPending: 1,
+      unassignedCount: 1,
+      regions: [],
+    });
+    vi.spyOn(adminOperationsService, 'listVendors').mockResolvedValue({
+      total: 1,
+      vendors: [
+        {
+          id: 'v-demo-unassigned',
+          applicationReference: 'APP-E50DD0F6',
+          tradeName: 'Demo',
+          businessType: 'RETAIL',
+          status: 'PENDING_VERIFICATION',
+          verificationStatus: 'UNDER_REVIEW',
+          documentsCount: 1,
+        },
+      ],
+    });
+    vi.spyOn(adminOperationsService, 'getVendorDetail').mockResolvedValue({
+      id: 'v-demo-unassigned',
+      applicationReference: 'APP-E50DD0F6',
+      tradeName: 'Demo',
+      legalName: 'demo',
+      status: 'PENDING_VERIFICATION',
+      verificationStatus: 'UNDER_REVIEW',
+      geography: { districtName: null },
+      complianceDocuments: [{ id: 'doc-gstin-1', documentType: 'GSTIN_CERTIFICATE', status: 'SUBMITTED', mediaAssetId: 'asset-1' }],
+    });
+    const reviewDocSpy = vi.spyOn(adminKycService, 'reviewDocument').mockResolvedValue({ id: 'doc-gstin-1', status: 'VERIFIED' });
+    const reqChangesSpy = vi.spyOn(adminOperationsService, 'requestKycChanges').mockResolvedValue({ id: 'v-demo-unassigned', status: 'CHANGES_REQUESTED' });
+    const rejectSpy = vi.spyOn(adminOperationsService, 'rejectKycApplication').mockResolvedValue({ id: 'v-demo-unassigned', status: 'REJECTED' });
+
+    renderWithProviders(<HierarchicalKycPage />);
+
+    await waitFor(() => expect(screen.getByText(/Escalation \/ Unassigned Geo/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByText(/Escalation \/ Unassigned Geo/i));
+
+    await waitFor(() => expect(screen.getByText('Demo')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('Demo'));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Verify$/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /^Verify$/i }));
+    await waitFor(() => expect(reviewDocSpy).toHaveBeenCalledWith('doc-gstin-1', { status: 'VERIFIED', decision: 'VERIFIED' }));
+
+    fireEvent.change(screen.getByPlaceholderText(/Correction reason/i), { target: { value: 'Update GSTIN certificate' } });
+    fireEvent.click(screen.getByRole('button', { name: /Request Changes/i }));
+    await waitFor(() =>
+      expect(reqChangesSpy).toHaveBeenCalledWith('v-demo-unassigned', {
+        reason: 'Update GSTIN certificate',
+        requestedFields: ['tradeName'],
+      })
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/Rejection reason/i), { target: { value: 'Invalid tax registration' } });
+    fireEvent.click(screen.getByRole('button', { name: /Reject Application/i }));
+    await waitFor(() =>
+      expect(rejectSpy).toHaveBeenCalledWith('v-demo-unassigned', {
+        reason: 'Invalid tax registration',
+      })
+    );
   });
 });

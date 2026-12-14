@@ -492,3 +492,41 @@ test('23. submitComplianceDocument verifies MediaAsset without selecting non-exi
   assert.equal('visibility' in capturedSelect, false);
   assert.equal(capturedSelect.s3Key, true);
 });
+
+test('24. ComplianceService.reviewDocument accepts both { status } and { decision } payloads', async () => {
+  const ComplianceService = require('../src/modules/compliance/compliance.service');
+  const fs = require('fs');
+  const path = require('path');
+
+  const ctx = makeInMemoryPrisma({
+    vendorStatus: 'PENDING_VERIFICATION',
+    verificationStatus: 'UNDER_REVIEW',
+    docs: [
+      { id: 'doc-gst-1', documentType: 'GSTIN_CERTIFICATE', status: 'SUBMITTED' },
+      { id: 'doc-gst-2', documentType: 'GSTIN_CERTIFICATE', status: 'SUBMITTED' },
+    ],
+  });
+  const repo = new VendorRepository(ctx.prisma);
+  const service = new ComplianceService({ vendorRepository: repo });
+
+  const reviewedFromDecision = await service.reviewDocument(
+    'doc-gst-1',
+    { decision: 'VERIFIED', reason: null, notes: 'Looks valid' },
+    ctx.adminUserId
+  );
+  assert.equal(reviewedFromDecision.status, 'VERIFIED');
+
+  const reviewedFromStatus = await service.reviewDocument(
+    'doc-gst-2',
+    { status: 'ACTION_REQUIRED', correctionNotes: 'Upload clearer GSTIN scan' },
+    ctx.adminUserId
+  );
+  assert.equal(reviewedFromStatus.status, 'ACTION_REQUIRED');
+
+  const migrationSql = fs.readFileSync(
+    path.join(__dirname, '../prisma/migrations/20261214050000_vendor_status_constraint_sync/migration.sql'),
+    'utf8'
+  );
+  assert.match(migrationSql, /'CHANGES_REQUESTED'/);
+  assert.match(migrationSql, /'REJECTED'/);
+});

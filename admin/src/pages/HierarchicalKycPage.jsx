@@ -345,7 +345,12 @@ export function HierarchicalKycPage() {
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-line)]">
                   <div>
-                    <h3 className="font-display font-bold text-lg">{detail.tradeName}</h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-display font-bold text-lg">{detail.tradeName}</h3>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bg-secondary)] border border-[var(--border-line)]">
+                        {detail.status} • {detail.verificationStatus}
+                      </span>
+                    </div>
                     <p className="text-xs text-[var(--text-muted)]">
                       {detail.applicationReference} • {detail.legalName} • {detail.geography?.districtName || 'Unassigned'}
                     </p>
@@ -353,27 +358,27 @@ export function HierarchicalKycPage() {
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || Boolean(detail.status && detail.status !== 'PENDING_VERIFICATION')}
                       onClick={() =>
                         handleAction(async () => {
                           await adminOperationsService.startKycReview(detail.id);
                           setSuccess('Application marked Under Review.');
                         })
                       }
-                      className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] text-xs font-bold disabled:opacity-50"
                     >
                       Start Review
                     </button>
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || Boolean(detail.status && detail.status !== 'PENDING_VERIFICATION')}
                       onClick={() =>
                         handleAction(async () => {
                           await adminOperationsService.approveKycApplication(detail.id, { notes: 'Approved by Admin' });
                           setSuccess('Vendor approved and activated.');
                         })
                       }
-                      className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Approve</span>
@@ -403,16 +408,16 @@ export function HierarchicalKycPage() {
                         )}
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || doc.status === 'VERIFIED'}
                           onClick={() =>
                             handleAction(async () => {
-                              await adminKycService.reviewDocument(doc.id, { decision: 'VERIFIED' });
+                              await adminKycService.reviewDocument(doc.id, { status: 'VERIFIED', decision: 'VERIFIED' });
                               setSuccess('Document verified.');
                             })
                           }
-                          className="px-2.5 py-1 rounded-xl bg-emerald-600 text-white font-bold"
+                          className="px-2.5 py-1 rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-50"
                         >
-                          Verify
+                          {doc.status === 'VERIFIED' ? 'Verified' : 'Verify'}
                         </button>
                       </div>
                     </div>
@@ -431,7 +436,7 @@ export function HierarchicalKycPage() {
                     />
                     <button
                       type="button"
-                      disabled={busy || !changesReason.trim()}
+                      disabled={busy || Boolean(detail.status && detail.status !== 'PENDING_VERIFICATION') || !changesReason.trim()}
                       onClick={() =>
                         handleAction(async () => {
                           await adminOperationsService.requestKycChanges(detail.id, {
@@ -458,7 +463,7 @@ export function HierarchicalKycPage() {
                     />
                     <button
                       type="button"
-                      disabled={busy || !rejectReason.trim()}
+                      disabled={busy || detail.status === 'ACTIVE' || detail.status === 'REJECTED' || !rejectReason.trim()}
                       onClick={() =>
                         handleAction(async () => {
                           await adminOperationsService.rejectKycApplication(detail.id, { reason: rejectReason });

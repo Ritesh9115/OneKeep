@@ -52,12 +52,17 @@ class ComplianceService {
   /**
    * Core Admin: Review and adjudicate compliance document
    */
-  async reviewDocument(documentId, data, verifiedByUserId) {
+  async reviewDocument(documentId, data = {}, verifiedByUserId) {
+    const rawStatus = data?.status || data?.decision;
+    const normalizedStatus = typeof rawStatus === 'string'
+      ? (rawStatus.toUpperCase() === 'APPROVED' ? 'VERIFIED' : rawStatus.toUpperCase())
+      : rawStatus;
+
     return this.vendorRepo.reviewComplianceDocument({
       documentId,
-      status: data.status,
-      rejectionReason: data.rejectionReason,
-      correctionNotes: data.correctionNotes,
+      status: normalizedStatus,
+      rejectionReason: data?.rejectionReason ?? data?.reason ?? null,
+      correctionNotes: data?.correctionNotes ?? data?.notes ?? null,
       verifiedByUserId,
     });
   }
