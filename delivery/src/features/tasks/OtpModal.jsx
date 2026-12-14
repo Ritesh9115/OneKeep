@@ -68,11 +68,26 @@ export function OtpModal({ task, onClose, onVerifyOtp, onVerifySuccess }) {
         <div className="my-3 p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs">
           <div className="flex justify-between items-center mb-1">
             <span className="text-[var(--text-muted)] font-medium">Customer:</span>
-            <span className="font-bold">{task.customer?.name || 'Customer'}</span>
+            <span className="font-bold">
+              {task.customer?.name ||
+                task.dropAddressSnapshot?.recipientName ||
+                task.dropAddressSnapshot?.name ||
+                'Customer'}
+            </span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-[var(--text-muted)] font-medium">Recipient Address:</span>
-            <span className="font-medium text-right max-w-[180px] truncate">{task.customer?.address || 'On file'}</span>
+            <span className="font-medium text-right max-w-[180px] truncate">
+              {task.customer?.address ||
+                [
+                  task.dropAddressSnapshot?.addressLine1,
+                  task.dropAddressSnapshot?.addressLine2,
+                  task.dropAddressSnapshot?.city,
+                ]
+                  .filter(Boolean)
+                  .join(', ') ||
+                'On file'}
+            </span>
           </div>
         </div>
 

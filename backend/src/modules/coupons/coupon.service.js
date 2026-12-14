@@ -157,6 +157,13 @@ function evaluateCampaignForLines({
       message: 'This offer is only valid on your first order.',
     };
   }
+  if (cohort === 'NEW_TO_STORE' && Number(priorOrderCount || 0) > 0) {
+    return {
+      eligible: false,
+      reasonCode: 'COUPON_COHORT_INELIGIBLE',
+      message: 'This offer is only valid on your first order at this store.',
+    };
+  }
 
   // Scope constraints: explicit vendor / category / listing targeting (Appendix D §2.4)
   const scopedVendorId = terms.vendorId || null;
@@ -548,8 +555,15 @@ class CouponService {
             tx,
           })
         : Promise.resolve(0),
-      userId && String(campaign.customerCohort || 'ALL').toUpperCase() === 'NEW_CUSTOMERS'
-        ? this.couponRepo.countUserPriorOrders({ userId, tx })
+      ['NEW_CUSTOMERS', 'NEW_TO_STORE'].includes(String(campaign.customerCohort || 'ALL').toUpperCase()) && userId
+        ? this.couponRepo.countUserPriorOrders({
+            userId,
+            vendorId:
+              String(campaign.customerCohort || '').toUpperCase() === 'NEW_TO_STORE'
+                ? campaign.vendorId || null
+                : null,
+            tx,
+          })
         : Promise.resolve(0),
     ]);
 
@@ -601,8 +615,14 @@ class CouponService {
           userId
             ? this.couponRepo.countUserRedemptions({ campaignId: campaign.id, userId })
             : Promise.resolve(0),
-          userId && campaign.customerCohort === 'NEW_CUSTOMERS'
-            ? this.couponRepo.countUserPriorOrders({ userId })
+          userId && ['NEW_CUSTOMERS', 'NEW_TO_STORE'].includes(String(campaign.customerCohort || 'ALL').toUpperCase())
+            ? this.couponRepo.countUserPriorOrders({
+                userId,
+                vendorId:
+                  String(campaign.customerCohort || '').toUpperCase() === 'NEW_TO_STORE'
+                    ? campaign.vendorId || null
+                    : null,
+              })
             : Promise.resolve(0),
         ]);
         evaluation = evaluateCampaignForLines({
@@ -813,6 +833,7 @@ class CouponService {
         minEligibleSubtotalPaise: data.minEligibleSubtotalPaise ?? 0,
         maxRedemptions: data.maxRedemptions ?? null,
         perCustomerLimit: data.perCustomerLimit ?? 1,
+        customerCohort: data.customerCohort || 'ALL',
         stackWithVendorDiscount: false,
         eligibilityScopeType: 'EXPLICIT',
         vendorId,
@@ -945,6 +966,7 @@ class CouponService {
         totalBudgetPaise: data.totalBudgetPaise ?? null,
         maxRedemptions: data.maxRedemptions ?? null,
         perCustomerLimit: data.perCustomerLimit ?? 1,
+        customerCohort: data.customerCohort || 'ALL',
         stackWithVendorDiscount: false,
         eligibilityScopeType: 'EXPLICIT',
         vendorId: null,

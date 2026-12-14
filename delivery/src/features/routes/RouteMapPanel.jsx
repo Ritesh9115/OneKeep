@@ -319,7 +319,11 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#FF5722]">DISPATCH ROUTE</span>
             <h4 className="text-xs font-extrabold">{currentTask.taskNumber} · Road Route</h4>
             <p className="text-[11px] text-[var(--text-muted)]">
-              {currentTask.vendor?.name || 'Pickup Branch'} → {currentTask.customer?.name || 'Customer'}
+              {currentTask.vendor?.name || currentTask.pickupAddressSnapshot?.vendorName || 'Pickup Branch'} →{' '}
+              {currentTask.customer?.name ||
+                currentTask.dropAddressSnapshot?.recipientName ||
+                currentTask.dropAddressSnapshot?.name ||
+                'Customer'}
             </p>
           </div>
           <button
@@ -355,7 +359,14 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
         <div className="pt-2 border-t border-[var(--border-color)] space-y-1 text-xs">
           <p className="flex items-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-[#FF5722]" />
-            <span><strong>Pickup:</strong> {currentTask.vendor?.branch || currentTask.vendor?.name || 'Pickup Hub'}</span>
+            <span>
+              <strong>Pickup:</strong>{' '}
+              {currentTask.vendor?.branch ||
+                currentTask.vendor?.name ||
+                currentTask.pickupAddressSnapshot?.branchName ||
+                currentTask.pickupAddressSnapshot?.name ||
+                'Pickup Hub'}
+            </span>
           </p>
           <p className="flex items-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-emerald-500" />

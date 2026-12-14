@@ -159,9 +159,23 @@ class CouponRepository {
   /**
    * Count prior non-cancelled customer orders for NEW_CUSTOMERS cohort eligibility.
    */
-  async countUserPriorOrders({ userId, tx = null }) {
+  async countUserPriorOrders({ userId, vendorId = null, tx = null }) {
     const client = tx || this.prisma;
-    if (!userId || !client?.customerOrder?.count) {
+    if (!userId) {
+      return 0;
+    }
+    if (vendorId && client?.vendorOrder?.count) {
+      return client.vendorOrder.count({
+        where: {
+          vendorId,
+          customerOrder: {
+            userId,
+            orderStatus: { notIn: ['CANCELLED'] },
+          },
+        },
+      });
+    }
+    if (!client?.customerOrder?.count) {
       return 0;
     }
     return client.customerOrder.count({

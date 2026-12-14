@@ -1170,4 +1170,60 @@ describe('WYNKIE Phase 6 — Priority 7: Coupon Engine & Appendix D Pricing Brea
     );
     assert.equal(harness.state.grants.get(checkoutUnpaid.session.appliedCouponGrantId).status, 'ACTIVE');
   });
+
+  it('persists vendor customerCohort (NEW_TO_STORE / NEW_CUSTOMERS) and rejects repeat store orders for NEW_TO_STORE', async () => {
+    const harness = createCouponFullHarness();
+    const vendorOrders = [];
+    harness.prisma.vendorOrder = {
+      ...(harness.prisma.vendorOrder || {}),
+      count: async ({ where }) =>
+        vendorOrders.filter(
+          (vo) =>
+            (!where?.vendorId || vo.vendorId === where.vendorId) &&
+            (!where?.customerOrder?.userId || vo.userId === where.customerOrder.userId)
+        ).length,
+    };
+    harness.prisma.couponCampaign.create = async ({ data }) => {
+      const created = { id: 'camp-store-first', ...data, createdAt: new Date(), updatedAt: new Date() };
+      harness.state.campaigns.set('camp-store-first', created);
+      return created;
+    };
+
+    const couponService = new CouponService({ prisma: harness.prisma });
+    const created = await couponService.createVendorCoupon(
+      harness.ids.vendorAId,
+      {
+        code: 'STOREFIRST',
+        name: 'First Store Order',
+        discountType: 'PERCENTAGE',
+        percentageBasisPoints: 1000,
+        maxDiscountPaise: 15000,
+        minEligibleSubtotalPaise: 10000,
+        customerCohort: 'NEW_TO_STORE',
+        startsAt: new Date(Date.now() - 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+      harness.ids.userId
+    );
+    assert.equal(created.customerCohort, 'NEW_TO_STORE');
+
+    // User has an order at a DIFFERENT store (vendorBId), 0 at vendorAId -> eligible!
+    vendorOrders.push({ vendorId: harness.ids.vendorBId, userId: harness.ids.userId });
+    const eligibleRes = await couponService.validateCouponForUser({
+      userId: harness.ids.userId,
+      couponCode: 'STOREFIRST',
+      cartId: harness.ids.cartId,
+    });
+    assert.equal(eligibleRes.eligible, true);
+
+    // Once user has a prior order at vendorAId -> rejected!
+    vendorOrders.push({ vendorId: harness.ids.vendorAId, userId: harness.ids.userId });
+    const repeatRes = await couponService.validateCouponForUser({
+      userId: harness.ids.userId,
+      couponCode: 'STOREFIRST',
+      cartId: harness.ids.cartId,
+    });
+    assert.equal(repeatRes.eligible, false);
+    assert.equal(repeatRes.reasonCode, 'COUPON_COHORT_INELIGIBLE');
+  });
 });
