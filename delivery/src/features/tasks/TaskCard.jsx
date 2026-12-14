@@ -108,16 +108,18 @@ export function TaskCard({
           <div className="flex items-center justify-between">
             <p className="font-extrabold text-[var(--text-main)] flex items-center gap-1">
               <Building2 className="w-3.5 h-3.5 text-blue-500" />
-              {task.vendor.name}
+              {task.vendor?.name || 'Merchant'}
             </p>
-            <a
-              href={`tel:${task.vendor.phone}`}
-              className="text-[10px] font-semibold text-blue-600 hover:underline flex items-center gap-0.5"
-            >
-              <Phone className="w-3 h-3" /> Call
-            </a>
+            {task.vendor?.phone && (
+              <a
+                href={`tel:${task.vendor.phone}`}
+                className="text-[10px] font-semibold text-blue-600 hover:underline flex items-center gap-0.5"
+              >
+                <Phone className="w-3 h-3" /> Call
+              </a>
+            )}
           </div>
-          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{task.vendor.branch}</p>
+          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{task.vendor?.branch || ''}</p>
         </div>
 
         {/* Customer Section */}

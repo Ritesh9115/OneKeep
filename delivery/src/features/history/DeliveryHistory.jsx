@@ -26,11 +26,11 @@ export function DeliveryHistory({ tasks, rider }) {
             Bi-Weekly Payout
           </span>
         </div>
-        <p className="text-3xl font-black mt-1 tracking-tight">₹{(rider.todayEarnings * 7.5).toFixed(0)}</p>
+        <p className="text-3xl font-black mt-1 tracking-tight">₹{((rider?.todayEarnings || 0) * 7.5).toFixed(0)}</p>
         <div className="mt-3 pt-3 border-t border-white/20 grid grid-cols-3 gap-2 text-center text-xs">
           <div>
             <p className="text-[10px] text-white/70">Trips Completed</p>
-            <p className="font-extrabold text-sm">{rider.todayTrips * 8}</p>
+            <p className="font-extrabold text-sm">{(rider?.todayTrips || 0) * 8}</p>
           </div>
           <div>
             <p className="text-[10px] text-white/70">Avg Payout/Trip</p>
@@ -38,7 +38,7 @@ export function DeliveryHistory({ tasks, rider }) {
           </div>
           <div>
             <p className="text-[10px] text-white/70">Customer Rating</p>
-            <p className="font-extrabold text-sm">★ {rider.rating}</p>
+            <p className="font-extrabold text-sm">★ {rider?.rating ?? '—'}</p>
           </div>
         </div>
       </div>
@@ -75,7 +75,7 @@ export function DeliveryHistory({ tasks, rider }) {
               <div className="text-xs text-[var(--text-muted)] space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1">
-                    <Building2 className="w-3 h-3 text-blue-500" /> {t.vendor.name}
+                    <Building2 className="w-3 h-3 text-blue-500" /> {t.vendor?.name || 'Merchant'}
                   </span>
                   <span className="text-[11px] font-semibold text-emerald-600 bg-emerald-500/10 px-2 py-0.2 rounded">
                     Handover Confirmed
@@ -83,7 +83,7 @@ export function DeliveryHistory({ tasks, rider }) {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1">
-                    <User className="w-3 h-3 text-[#FF5722]" /> {t.customer.name}
+                    <User className="w-3 h-3 text-[#FF5722]" /> {t.customer?.name || 'Customer'}
                   </span>
                   <span className="text-[10px] text-[var(--text-muted)]">
                     {t.distanceKm} km • {t.deliveryType}

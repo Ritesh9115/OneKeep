@@ -14,7 +14,9 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
       ? 'FORGOT'
       : 'LOGIN';
 
-  const [view, setView] = useState(initialView); // LOGIN | FORGOT | RESET
+  const [view, setView] = useState(initialView); // LOGIN | SIGNUP | FORGOT | RESET
+  const [fullName, setFullName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -50,6 +52,47 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
       await onAuthenticated();
     } catch (err) {
       setError(err?.message || 'Invalid rider credentials.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSignup = async (e) => {
+    e.preventDefault();
+    setError('');
+    setMessage('');
+    if (!fullName.trim() || fullName.trim().length < 2) {
+      setError('Please enter your full name.');
+      return;
+    }
+    if (!email.trim() || !email.includes('@')) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!password || password.length < 8 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
+      setError('Password must be at least 8 characters with uppercase, lowercase, and a number.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const data = await deliveryApi.signupWithPassword({
+        fullName: fullName.trim(),
+        phoneNumber: phoneNumber.trim(),
+        email: email.trim(),
+        password,
+      });
+      if (data?.token) {
+        await onAuthenticated();
+        return;
+      }
+      setMessage(
+        data?.message ||
+          'Account registration submitted. Please check your email to verify your account, then sign in to complete Delivery Partner KYC.'
+      );
+      setView('LOGIN');
+      setPassword('');
+    } catch (err) {
+      setError(err?.message || 'Unable to register delivery partner account.');
     } finally {
       setSubmitting(false);
     }
@@ -139,7 +182,9 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
             <User className="w-5 h-5" />
           </div>
           <h1 className="text-base font-extrabold">
-            {view === 'FORGOT'
+            {view === 'SIGNUP'
+              ? 'Create Delivery Partner Account'
+              : view === 'FORGOT'
               ? 'Reset Rider Password'
               : view === 'RESET'
               ? 'Set New Rider Password'
@@ -147,7 +192,9 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
           </h1>
           <p className="text-xs text-[var(--text-muted)]">
             {view === 'LOGIN'
-              ? 'Sign in with your authorized WYNKIE Rider credentials.'
+              ? 'Sign in with your WYNKIE credentials to access Rider Ops or complete Partner KYC.'
+              : view === 'SIGNUP'
+              ? 'Register your WYNKIE Partner account, then complete KYC & vehicle verification.'
               : 'Password recovery does not grant rider assignment.'}
           </p>
         </div>
@@ -236,6 +283,100 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
               className="w-full py-2 px-4 rounded-xl border border-[var(--border-color)] text-xs font-bold"
             >
               Retry Session Verification
+            </button>
+            <div className="pt-2 border-t border-[var(--border-color)] text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setMessage('');
+                  setView('SIGNUP');
+                }}
+                className="text-xs font-bold text-[#FF5722] hover:underline"
+              >
+                New Delivery Partner? Create Account
+              </button>
+            </div>
+          </form>
+        )}
+
+        {view === 'SIGNUP' && (
+          <form onSubmit={handleSignup} className="space-y-3">
+            <div>
+              <label htmlFor="delivery-signup-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+                Full Name
+              </label>
+              <input
+                id="delivery-signup-name"
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Ravi Kumar"
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="delivery-signup-phone" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+                Mobile Number
+              </label>
+              <input
+                id="delivery-signup-phone"
+                type="tel"
+                required
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="delivery-signup-email" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+                Email
+              </label>
+              <input
+                id="delivery-signup-email"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="partner@example.com"
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              />
+            </div>
+            <div>
+              <label htmlFor="delivery-signup-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="delivery-signup-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((p) => !p)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                >
+                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Min 8 chars with uppercase, lowercase, and a number.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
+            >
+              {submitting ? 'Creating Account...' : 'Create Partner Account'}
             </button>
           </form>
         )}

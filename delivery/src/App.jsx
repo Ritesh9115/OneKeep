@@ -108,13 +108,24 @@ export function App() {
       if (typeof deliveryApi.getOnboardingState === 'function') {
         try {
           partnerOnboarding = await deliveryApi.getOnboardingState();
-        } catch {
-          partnerOnboarding = null;
+        } catch (onboardingErr) {
+          if (onboardingErr?.status === 401 || onboardingErr?.status === 403) {
+            clearDeliveryAccessToken();
+            setRider(null);
+            setTasks([]);
+            setAuthStatus('unauthenticated');
+            return;
+          }
+          setTasks([]);
+          setIsOnline(false);
+          setAuthError(onboardingErr?.message || 'Unable to verify delivery partner onboarding status.');
+          setAuthStatus('error');
+          return;
         }
       }
       setOnboardingState(partnerOnboarding);
 
-      if (partnerOnboarding && partnerOnboarding.profile?.activationStatus !== 'ACTIVE') {
+      if (!partnerOnboarding || partnerOnboarding.profile?.activationStatus !== 'ACTIVE') {
         setTasks([]);
         setIsOnline(false);
         setAuthStatus('onboarding');

@@ -97,7 +97,7 @@ export function Navbar({
             title="Switch Demo Rider"
           >
             <div className="w-7 h-7 rounded-lg bg-[#FF5722]/15 text-[#FF5722] font-extrabold text-xs flex items-center justify-center">
-              {rider.fullName.charAt(0)}
+              {(rider?.fullName || rider?.displayName || rider?.email || 'R').charAt(0).toUpperCase()}
             </div>
             <div className="text-left">
               <p className="text-xs font-bold leading-none text-[var(--text-main)]">{rider.fullName}</p>
