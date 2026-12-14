@@ -467,3 +467,28 @@ test('22. createBranch generates globally unique slugs across different vendors 
   assert.notEqual(b1.slug, b2.slug);
   assert.equal(createdSlugs.size, 2);
 });
+
+test('23. submitComplianceDocument verifies MediaAsset without selecting non-existent visibility column', async () => {
+  const ctx = makeInMemoryPrisma({ vendorStatus: 'DRAFT', docs: [] });
+  let capturedSelect = null;
+  ctx.prisma.mediaAsset = {
+    findUnique: async ({ select }) => {
+      capturedSelect = select;
+      return { id: 'asset-1', vendorId: ctx.vendor.id, s3Key: 'private/doc.pdf' };
+    },
+  };
+  const repo = new VendorRepository(ctx.prisma);
+
+  const doc = await repo.submitComplianceDocument({
+    vendorId: ctx.vendor.id,
+    documentType: 'GSTIN_CERTIFICATE',
+    documentIdentifier: '03ABCDE1234F1Z5',
+    mediaAssetId: 'asset-1',
+    actorUserId: ctx.ownerUserId,
+  });
+
+  assert.equal(doc.mediaAssetId, 'asset-1');
+  assert.ok(capturedSelect);
+  assert.equal('visibility' in capturedSelect, false);
+  assert.equal(capturedSelect.s3Key, true);
+});

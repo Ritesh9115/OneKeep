@@ -2388,7 +2388,7 @@ class VendorRepository {
       if (mediaAssetId && tx.mediaAsset?.findUnique) {
         const asset = await tx.mediaAsset.findUnique({
           where: { id: mediaAssetId },
-          select: { id: true, vendorId: true, visibility: true },
+          select: { id: true, vendorId: true, s3Key: true },
         });
         if (!asset || (asset.vendorId && asset.vendorId !== vendorId)) {
           throw new AppError(

@@ -88,7 +88,12 @@ export function KycCompliancePage() {
         queryClient.invalidateQueries({ queryKey: ['my-vendor-applications'] }),
       ]);
     } catch (err) {
-      setError(err?.message || 'Failed to upload compliance document.');
+      const raw = String(err?.message || '');
+      const friendly =
+        !raw || /upload intent|internal error|contentSha256/i.test(raw)
+          ? 'Could not upload this file. Please select a valid JPG, PNG, WebP, or PDF (under 10 MB) and try again.'
+          : raw;
+      setError(friendly);
     } finally {
       setUploadingType(null);
     }
