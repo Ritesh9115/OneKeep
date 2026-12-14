@@ -350,6 +350,21 @@ class ListingController {
     }
   }
 
+  async remove(req, res, next) {
+    try {
+      const { listingId } = req.params;
+      const actorUserId = req.user?.id || req.auth?.userId || null;
+      const actorVendorId = this._resolveActorVendorId(req);
+      const result = await this.listingService.deleteListing(listingId, actorUserId, actorVendorId);
+      return res.status(200).json({
+        status: 'success',
+        data: result,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async registerVariantIdentifier(req, res, next) {
     try {
       const { variantId } = req.params;

@@ -81,6 +81,10 @@ class ListingService {
     return this.listingRepo.reactivateListing(listingId, actorUserId, actorVendorId);
   }
 
+  async deleteListing(listingId, actorUserId, actorVendorId = null) {
+    return this.listingRepo.deleteListing(listingId, actorUserId, actorVendorId);
+  }
+
   async registerVariantIdentifier(variantId, data, actorVendorId = null, actorUserId = null) {
     return this.listingRepo.registerVariantIdentifier(variantId, data, actorVendorId, actorUserId);
   }

@@ -182,4 +182,12 @@ export const catalogService = {
     });
     return res?.data || res;
   },
+
+  async deleteListing(vendorId, listingId) {
+    const res = await apiRequest(`/listings/${listingId}`, {
+      method: 'DELETE',
+      headers: { 'x-vendor-id': vendorId },
+    });
+    return res?.data || res;
+  },
 };

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   ClipboardCheck,
@@ -27,40 +27,26 @@ import {
   KeyRound,
   Monitor,
   Bell,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { useAuth } from '../context/AuthContext';
 import { useVendor } from '../context/VendorContext';
 import { orderService } from '../services/api/orderService';
 import { StatusBadge, VerifiedBadge } from './ui/StatusBadge';
-
-function playNewOrderChime() {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const notes = [880, 1174.66];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.14 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.14);
-      osc.stop(now + idx * 0.14 + 0.3);
-    });
-  } catch {
-    // Ignore autoplay/WebAudio restrictions
-  }
-}
+import {
+  isOrderSoundEnabled,
+  playOrderRingtone,
+  requestOrderNotificationPermission,
+  setOrderSoundEnabled,
+  showBrowserOrderNotification,
+  unlockOrderAudio,
+} from '../utils/orderAlertAudio';
 
 export function VendorPortalLayout({ children, theme, toggleTheme }) {
   const location = useLocation();
+  const queryClient = useQueryClient();
   const { user, logout } = useAuth();
   const {
     verifiedVendorScopes,
@@ -81,19 +67,34 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [newOrderAlert, setNewOrderAlert] = useState(null);
+  const [soundEnabled, setSoundEnabled] = useState(() => isOrderSoundEnabled());
   const seenOrderIdsRef = useRef(null);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleUnlock = () => unlockOrderAudio();
+    document.addEventListener('pointerdown', handleUnlock, { passive: true });
+    document.addEventListener('keydown', handleUnlock, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', handleUnlock);
+      document.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
+
+  const normalizedPollBranchId = activeBranchId && activeBranchId !== 'ALL' ? activeBranchId : undefined;
+
   const ordersPollQuery = useQuery({
-    queryKey: ['vendor-orders-poll', activeVendorId, activeBranchId],
+    queryKey: ['vendor-orders-poll', activeVendorId, normalizedPollBranchId || 'ALL'],
     queryFn: ({ signal }) =>
       orderService.listVendorOrders(activeVendorId, {
-        branchId: activeBranchId,
+        branchId: normalizedPollBranchId,
         limit: 30,
         signal,
       }),
     enabled: Boolean(activeVendorId),
-    refetchInterval: 60000,
-    refetchIntervalInBackground: false,
+    refetchInterval: 10000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
   });
 
   const polledOrders = Array.isArray(ordersPollQuery.data?.suborders)
@@ -108,33 +109,81 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
   useEffect(() => {
     seenOrderIdsRef.current = null;
     setNewOrderAlert(null);
-  }, [activeVendorId, activeBranchId]);
+  }, [activeVendorId, normalizedPollBranchId]);
 
   useEffect(() => {
     if (!activeVendorId || !ordersPollQuery.data) return;
-    const currentIds = new Set(polledOrders.map((o) => o.id));
-    if (seenOrderIdsRef.current === null) {
-      seenOrderIdsRef.current = currentIds;
-      return;
+    const storageKey = `wynkie_vendor_alerted_orders_${activeVendorId}`;
+    let storedIds = [];
+    try {
+      storedIds = JSON.parse(window.sessionStorage?.getItem(storageKey) || '[]');
+      if (!Array.isArray(storedIds)) storedIds = [];
+    } catch {
+      storedIds = [];
     }
-    const brandNew = polledOrders.filter(
-      (o) =>
-        !seenOrderIdsRef.current.has(o.id) &&
-        ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED', 'ACCEPTED'].includes(
-          String(o.fulfillmentStatus || o.status || '').toUpperCase()
-        )
-    );
-    seenOrderIdsRef.current = currentIds;
+    const alertedSet = seenOrderIdsRef.current || new Set(storedIds);
+
+    const awaitingActionStatuses = new Set(['PLACED', 'PENDING_ACCEPTANCE']);
+    const brandNew = polledOrders.filter((o) => {
+      const st = String(o.fulfillmentStatus || o.status || '').toUpperCase();
+      if (alertedSet.has(o.id)) return false;
+      if (seenOrderIdsRef.current === null) {
+        return awaitingActionStatuses.has(st);
+      }
+      return awaitingActionStatuses.has(st) || ['CONFIRMED', 'ACCEPTED'].includes(st);
+    });
+
+    const nextSeen = new Set(alertedSet);
+    polledOrders.forEach((o) => nextSeen.add(o.id));
+    seenOrderIdsRef.current = nextSeen;
+    try {
+      window.sessionStorage?.setItem(storageKey, JSON.stringify(Array.from(nextSeen).slice(-100)));
+    } catch {
+      // Ignore storage quota errors
+    }
+
     if (brandNew.length > 0) {
       const latest = brandNew[0];
+      const orderNumber =
+        latest.vendorOrderNumber || latest.suborderNumber || latest.orderNumber || latest.id.slice(0, 8);
+      const totalAmount = Number(latest.totalAmount ?? latest.subtotalAmount ?? 0).toFixed(2);
       setNewOrderAlert({
         count: brandNew.length,
-        orderNumber: latest.vendorOrderNumber || latest.orderNumber || latest.id.slice(0, 8),
-        totalAmount: Number(latest.totalAmount ?? latest.subtotalAmount ?? 0).toFixed(2),
+        orderNumber,
+        totalAmount,
       });
-      playNewOrderChime();
+      playOrderRingtone();
+      showBrowserOrderNotification({ orderNumber, totalAmount, count: brandNew.length });
+      queryClient.invalidateQueries({ queryKey: ['vendor-orders', activeVendorId] });
+      queryClient.invalidateQueries({ queryKey: ['vendor-dashboard-orders', activeVendorId] });
     }
-  }, [activeVendorId, ordersPollQuery.data, polledOrders]);
+  }, [activeVendorId, ordersPollQuery.data, polledOrders, queryClient]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const defaultTitle = 'WYNKIE Vendor Hub';
+    if (newOrderAlert) {
+      document.title = `(${newOrderAlert.count}) New Order! — ${defaultTitle}`;
+    } else if (newOrdersBadgeCount > 0) {
+      document.title = `(${newOrdersBadgeCount}) Pending Orders — ${defaultTitle}`;
+    } else {
+      document.title = defaultTitle;
+    }
+    return () => {
+      document.title = defaultTitle;
+    };
+  }, [newOrderAlert, newOrdersBadgeCount]);
+
+  const handleToggleOrderSound = async () => {
+    unlockOrderAudio();
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setOrderSoundEnabled(next);
+    if (next) {
+      playOrderRingtone({ force: true });
+      await requestOrderNotificationPermission();
+    }
+  };
 
   const primaryOnboardingId = activeVendorId || pendingApplications[0]?.id || null;
 
@@ -307,6 +356,23 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
               <span>Customer View</span>
               <ExternalLink className="w-3 h-3" />
             </a>
+
+            {activeVendorId && (
+              <button
+                type="button"
+                onClick={handleToggleOrderSound}
+                aria-label={soundEnabled ? 'Order alert sound enabled' : 'Order alert sound muted'}
+                title={soundEnabled ? 'Order ringtone ON (click to mute)' : 'Order ringtone MUTED (click to unmute & test)'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-bold transition-colors ${
+                  soundEnabled
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600'
+                    : 'bg-[var(--bg-secondary)] border-[var(--border-line)] text-[var(--text-muted)]'
+                }`}
+              >
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{soundEnabled ? 'Ring On' : 'Muted'}</span>
+              </button>
+            )}
 
             <button
               type="button"

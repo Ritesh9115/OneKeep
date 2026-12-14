@@ -7,6 +7,7 @@ import { InventoryPage } from '../pages/InventoryPage';
 import { OrdersPage } from '../pages/OrdersPage';
 import { FinancePage } from '../pages/FinancePage';
 import { DashboardHomePage } from '../pages/DashboardHomePage';
+import { VendorPortalLayout } from '../components/VendorPortalLayout';
 import { catalogService } from '../services/api/catalogService';
 import { inventoryService } from '../services/api/inventoryService';
 import { orderService } from '../services/api/orderService';
@@ -15,15 +16,32 @@ import { mediaService } from '../services/api/mediaService';
 import { vendorService } from '../services/api/vendorService';
 import { MemoryRouter } from 'react-router-dom';
 
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    user: { id: 'u-1', displayName: 'Ritesh', email: 'ritesh@wynkie.in' },
+    logout: vi.fn(),
+  }),
+}));
+
 vi.mock('../context/VendorContext', () => ({
   useVendor: () => ({
     activeVendorId: 'v-1',
     activeBranchId: 'b-1',
+    verifiedVendorScopes: [
+      {
+        vendorId: 'v-1',
+        vendorName: 'Demo',
+        vendorStatus: 'ACTIVE',
+        isVerified: true,
+        vendorRole: 'VENDOR_OWNER',
+      },
+    ],
     activeVendorScope: {
       vendorId: 'v-1',
       vendorName: 'Demo',
       vendorStatus: 'ACTIVE',
       isVerified: true,
+      vendorRole: 'VENDOR_OWNER',
     },
     activeBranch: { id: 'b-1', name: 'Sector 62 Main', city: 'Noida' },
     availableBranches: [
@@ -34,6 +52,13 @@ vi.mock('../context/VendorContext', () => ({
     underReviewApplication: null,
     changesRequestedApplication: null,
     isApplicationsLoading: false,
+    requiresStoreSelection: false,
+    selectVendor: vi.fn(),
+    selectBranch: vi.fn(),
+    hasCommerceVertical: true,
+    hasFoodVertical: false,
+    hasServiceVertical: false,
+    hasRentalVertical: false,
   }),
 }));
 
@@ -345,5 +370,83 @@ describe('Phase 2 Retail Commerce UI', () => {
     expect(screen.queryByText(/Pooja Verma/i)).toBeNull();
     expect(screen.queryByText(/₹42,850/)).toBeNull();
     expect(screen.queryByText(/182 SKUs/)).toBeNull();
+  });
+
+  it('CatalogPage lets vendor delete a listing and calls catalogService.deleteListing', async () => {
+    vi.spyOn(catalogService, 'getCategories').mockResolvedValue([]);
+    vi.spyOn(catalogService, 'getBrands').mockResolvedValue([]);
+    vi.spyOn(catalogService, 'getVendorListings').mockResolvedValue({
+      listings: [
+        {
+          id: 'lst-del-1',
+          title: 'chocolate',
+          listingStatus: 'DRAFT',
+          variants: [],
+          media: [],
+        },
+      ],
+      total: 1,
+    });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const deleteSpy = vi
+      .spyOn(catalogService, 'deleteListing')
+      .mockResolvedValue({ deleted: true, mode: 'HARD_DELETE' });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <CatalogPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByText('chocolate')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Delete/i }));
+
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalled();
+      expect(deleteSpy).toHaveBeenCalledWith('v-1', 'lst-del-1');
+    });
+  });
+
+  it('VendorPortalLayout triggers new order alert banner & ringtone button when new order arrives on poll', async () => {
+    const listOrdersSpy = vi
+      .spyOn(orderService, 'listVendorOrders')
+      .mockResolvedValueOnce({ suborders: [], total: 0 })
+      .mockResolvedValueOnce({
+        suborders: [
+          {
+            id: 'ord-new-1',
+            suborderNumber: 'ORD-NEW-101',
+            fulfillmentStatus: 'PENDING_ACCEPTANCE',
+            totalAmount: 250,
+          },
+        ],
+        total: 1,
+      });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <VendorPortalLayout theme="light" toggleTheme={vi.fn()}>
+            <div>Portal Content</div>
+          </VendorPortalLayout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(listOrdersSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: /Order alert sound enabled/i })).toBeInTheDocument();
+
+    // Trigger refetch simulating the 10s poll
+    await qc.refetchQueries({ queryKey: ['vendor-orders-poll'] });
+
+    await waitFor(() => {
+      expect(listOrdersSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/New Order Received: #ORD-NEW-101/i)).toBeInTheDocument();
+      expect(screen.getByText(/₹250\.00/)).toBeInTheDocument();
+    });
   });
 });

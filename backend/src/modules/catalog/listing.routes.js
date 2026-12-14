@@ -142,6 +142,13 @@ function createListingRouter(listingController) {
     (req, res, next) => listingController.reactivate(req, res, next)
   );
 
+  router.delete(
+    '/:listingId',
+    ...requireListingVendor,
+    requireVendorPermission('vendor:listing:create'),
+    (req, res, next) => listingController.remove(req, res, next)
+  );
+
   return router;
 }
 

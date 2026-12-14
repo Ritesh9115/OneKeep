@@ -2832,4 +2832,84 @@ describe('ONE KEEP — Part 4: Categories, Catalogue, Listings, Media, Geospatia
       assert.ok(redactedOpenAi.includes('sk-***REDACTED***'));
     });
   });
+
+  // =========================================================================
+  // 16. LISTING DELETION & LEDGER SAFETY
+  // =========================================================================
+  describe('16. Listing Deletion & Ledger Safety', () => {
+    test('16.1 Hard-deletes unsold listing with zero inventory movements, soft-archives listing with stock ledger, and blocks listings with orders', async () => {
+      const makeListingPrisma = ({ orderCount = 0, movementCount = 0 } = {}) => {
+        const calls = { deletedListing: false, deletedBalances: false, archivedListing: false, deletedMovements: false };
+        const tx = {
+          cartItem: { deleteMany: async () => ({ count: 0 }) },
+          stockReservation: { deleteMany: async () => ({ count: 0 }) },
+          inventoryBalance: {
+            deleteMany: async () => {
+              calls.deletedBalances = true;
+              return { count: 1 };
+            },
+          },
+          inventoryMovement: {
+            deleteMany: async () => {
+              calls.deletedMovements = true;
+              return { count: 0 };
+            },
+          },
+          productIdentifier: { deleteMany: async () => ({ count: 0 }) },
+          listingVariant: {
+            deleteMany: async () => ({ count: 1 }),
+            updateMany: async () => ({ count: 1 }),
+          },
+          listingMedia: { deleteMany: async () => ({ count: 0 }) },
+          listingAttributeValue: { deleteMany: async () => ({ count: 0 }) },
+          vendorListing: {
+            delete: async () => {
+              calls.deletedListing = true;
+              return { id: 'lst-1' };
+            },
+            update: async () => {
+              calls.archivedListing = true;
+              return { id: 'lst-1', listingStatus: 'ARCHIVED' };
+            },
+          },
+        };
+        const prisma = {
+          vendorListing: {
+            findUnique: async () => ({ id: 'lst-1', vendorId: 'ven-1', variants: [], media: [], attributeValues: [] }),
+          },
+          listingVariant: { findMany: async () => [{ id: 'var-1' }] },
+          orderItem: { count: async () => orderCount },
+          checkoutItem: { count: async () => 0 },
+          stockTransferItem: { count: async () => 0 },
+          inventoryReconciliationRecord: { count: async () => 0 },
+          grocerySubstitution: { count: async () => 0 },
+          inventoryMovement: { count: async () => movementCount },
+          $transaction: async (fn) => fn(tx),
+        };
+        return { prisma, calls };
+      };
+
+      // Case A: zero movements, zero orders -> hard delete
+      const clean = makeListingPrisma({ orderCount: 0, movementCount: 0 });
+      const resA = await new ListingRepository(clean.prisma).deleteListing('lst-1', 'u-1', 'ven-1');
+      assert.equal(resA.mode, 'HARD_DELETE');
+      assert.equal(clean.calls.deletedListing, true);
+      assert.equal(clean.calls.deletedBalances, true);
+
+      // Case B: has stock ledger movement -> removes balance & archives without deleting immutable movement
+      const withLedger = makeListingPrisma({ orderCount: 0, movementCount: 2 });
+      const resB = await new ListingRepository(withLedger.prisma).deleteListing('lst-1', 'u-1', 'ven-1');
+      assert.equal(resB.mode, 'ARCHIVED_WITH_LEDGER');
+      assert.equal(withLedger.calls.deletedBalances, true);
+      assert.equal(withLedger.calls.archivedListing, true);
+      assert.equal(withLedger.calls.deletedMovements, false);
+
+      // Case C: has past orders -> blocks delete with 409
+      const withOrders = makeListingPrisma({ orderCount: 1, movementCount: 1 });
+      await assert.rejects(
+        () => new ListingRepository(withOrders.prisma).deleteListing('lst-1', 'u-1', 'ven-1'),
+        (err) => err.statusCode === 409
+      );
+    });
+  });
 });

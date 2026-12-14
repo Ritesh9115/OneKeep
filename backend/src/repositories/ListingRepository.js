@@ -1018,6 +1018,116 @@ class ListingRepository {
   }
 
   /**
+   * Deletes an unsold listing (hard-deletes if no stock/order ledger exists;
+   * removes mutable balances & archives variants if immutable inventory ledger exists).
+   */
+  async deleteListing(listingId, actorUserId = null, actorVendorId = null) {
+    await this._assertListingOwnership(listingId, actorVendorId);
+
+    const variants = await this.prisma.listingVariant.findMany({
+      where: { listingId },
+      select: { id: true },
+    });
+    const variantIds = variants.map((v) => v.id);
+
+    if (variantIds.length > 0) {
+      const [orderCount, checkoutCount, transferCount, reconCount, subCount] = await Promise.all([
+        this.prisma.orderItem?.count ? this.prisma.orderItem.count({ where: { listingVariantId: { in: variantIds } } }) : 0,
+        this.prisma.checkoutItem?.count ? this.prisma.checkoutItem.count({ where: { listingVariantId: { in: variantIds } } }) : 0,
+        this.prisma.stockTransferItem?.count ? this.prisma.stockTransferItem.count({ where: { listingVariantId: { in: variantIds } } }) : 0,
+        this.prisma.inventoryReconciliationRecord?.count
+          ? this.prisma.inventoryReconciliationRecord.count({ where: { listingVariantId: { in: variantIds } } })
+          : 0,
+        this.prisma.grocerySubstitution?.count
+          ? this.prisma.grocerySubstitution.count({
+              where: {
+                OR: [
+                  { originalVariantId: { in: variantIds } },
+                  { proposedVariantId: { in: variantIds } },
+                ],
+              },
+            })
+          : 0,
+      ]);
+
+      if (orderCount > 0 || checkoutCount > 0 || transferCount > 0 || reconCount > 0 || subCount > 0) {
+        throw new AppError(
+          'This listing has past order, checkout, or transfer history and cannot be permanently deleted. Use Archive instead.',
+          409,
+          ErrorCodes.CONFLICT
+        );
+      }
+    }
+
+    const movementCount =
+      variantIds.length > 0 && this.prisma.inventoryMovement?.count
+        ? await this.prisma.inventoryMovement.count({ where: { listingVariantId: { in: variantIds } } })
+        : 0;
+
+    return this.prisma.$transaction(async (tx) => {
+      if (variantIds.length > 0) {
+        if (tx.cartItem?.deleteMany) {
+          await tx.cartItem.deleteMany({ where: { listingVariantId: { in: variantIds } } });
+        }
+        if (tx.stockReservation?.deleteMany) {
+          await tx.stockReservation.deleteMany({ where: { listingVariantId: { in: variantIds } } });
+        }
+        if (tx.inventoryBalance?.deleteMany) {
+          await tx.inventoryBalance.deleteMany({ where: { listingVariantId: { in: variantIds } } });
+        }
+      }
+
+      if (movementCount === 0) {
+        if (variantIds.length > 0 && tx.productIdentifier?.deleteMany) {
+          await tx.productIdentifier.deleteMany({ where: { listingVariantId: { in: variantIds } } });
+        }
+        if (tx.listingVariant?.deleteMany) {
+          await tx.listingVariant.deleteMany({ where: { listingId } });
+        }
+        if (tx.listingMedia?.deleteMany) {
+          await tx.listingMedia.deleteMany({ where: { listingId } });
+        }
+        if (tx.listingAttributeValue?.deleteMany) {
+          await tx.listingAttributeValue.deleteMany({ where: { listingId } });
+        }
+        await tx.vendorListing.delete({ where: { id: listingId } });
+        return { deleted: true, mode: 'HARD_DELETE', listingId };
+      }
+
+      if (tx.listingVariant?.updateMany) {
+        await tx.listingVariant.updateMany({
+          where: { listingId },
+          data: { isActive: false },
+        });
+      }
+      await tx.vendorListing.update({
+        where: { id: listingId },
+        data: {
+          listingStatus: 'ARCHIVED',
+          isAvailableOnline: false,
+          isAvailablePos: false,
+        },
+      });
+
+      if (actorUserId && tx.securityAuditLog?.create) {
+        try {
+          await tx.securityAuditLog.create({
+            data: {
+              actorUserId,
+              action: 'LISTING_DELETED_SOFT',
+              resourceType: 'VENDOR_LISTING',
+              resourceId: listingId,
+              detailsJson: { listingStatus: 'ARCHIVED', movementCount },
+            },
+          });
+        } catch (_) {}
+      }
+
+      return { deleted: true, mode: 'ARCHIVED_WITH_LEDGER', listingId };
+    });
+  }
+
+  /**
    * Vendor-authorized barcode / ProductIdentifier registration on an owned ListingVariant.
    * Enforces ownership, format validation, duplicate protection, and audit logging.
    */

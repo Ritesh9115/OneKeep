@@ -47,8 +47,9 @@ export function OrdersPage() {
         signal,
       }),
     enabled: Boolean(activeVendorId && tab !== 'RETURNS'),
-    refetchInterval: 60000,
-    refetchIntervalInBackground: false,
+    refetchInterval: 10000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
   });
 
   const returnsQuery = useQuery({

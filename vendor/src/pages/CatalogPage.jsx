@@ -13,6 +13,7 @@ import {
   Barcode,
   Scale,
   Camera,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
@@ -119,7 +120,12 @@ export function CatalogPage() {
   }, [brandsQuery.data]);
 
   const refreshListings = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['vendor-listings', activeVendorId] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['vendor-listings', activeVendorId] }),
+      queryClient.invalidateQueries({ queryKey: ['branch-inventory', activeVendorId] }),
+      queryClient.invalidateQueries({ queryKey: ['vendor-dashboard-listings', activeVendorId] }),
+      queryClient.invalidateQueries({ queryKey: ['vendor-dashboard-inventory', activeVendorId] }),
+    ]);
   };
 
   // Barcode camera scanner (graceful fallback when BarcodeDetector unavailable)
@@ -425,6 +431,33 @@ export function CatalogPage() {
     }
   };
 
+  const handleDeleteListing = async (item) => {
+    if (!activeVendorId || !item?.id) return;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.confirm === 'function' &&
+      !window.confirm(`Delete "${item.title}"? Unsold stock balances for this item will also be removed.`)
+    ) {
+      return;
+    }
+    setError('');
+    setSuccessMsg('');
+    setBusy(true);
+    try {
+      const result = await catalogService.deleteListing(activeVendorId, item.id);
+      setSuccessMsg(
+        result?.mode === 'ARCHIVED_WITH_LEDGER'
+          ? `"${item.title}" removed from active catalog, inventory, and Shop (stock movement history retained).`
+          : `"${item.title}" deleted permanently.`
+      );
+      await refreshListings();
+    } catch (err) {
+      setError(err?.message || 'Unable to delete listing.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSavePrice = async (e) => {
     e.preventDefault();
     if (!priceModal || !activeVendorId) return;
@@ -478,7 +511,11 @@ export function CatalogPage() {
     );
   }
 
-  const listings = listingsQuery.data?.listings || [];
+  const rawListings = listingsQuery.data?.listings || [];
+  const listings =
+    statusFilter === 'ALL'
+      ? rawListings.filter((l) => l.listingStatus !== 'ARCHIVED')
+      : rawListings;
   const masterProducts = masterQuery.data?.products || [];
   const masterTotal = masterQuery.data?.total || 0;
 
@@ -657,6 +694,15 @@ export function CatalogPage() {
                           Reactivate
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleDeleteListing(item)}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-500/25 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
                     </div>
                   </div>
 
