@@ -221,4 +221,44 @@ describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
     await expect(deliveryApi.updateStatus('task-1', 'PAYMENT_CONFIRMED')).rejects.toThrow(/prohibited/i);
     await expect(deliveryApi.updateStatus('task-1', 'OTP_VERIFIED')).rejects.toThrow(/prohibited/i);
   });
+
+  it('TaskCard safely renders backend DeliveryTask snapshots without customer or vendor objects', () => {
+    const backendTask = {
+      id: 'task-snap-1',
+      taskStatus: 'ASSIGNED',
+      paymentMode: 'DIGITAL_POD',
+      pickupAddressSnapshot: {
+        vendorName: 'Demo Store',
+        branchName: 'Main Branch (Jalandhar)',
+        addressLine1: 'Model Town Road',
+        city: 'Jalandhar',
+      },
+      dropAddressSnapshot: {
+        recipientName: 'Ritesh Sharma',
+        addressLine1: 'Block B, Bank Colony',
+        city: 'Bhiwani',
+        postalCode: '127021',
+        instructions: 'Call on arrival',
+      },
+      shipment: {
+        shipmentNumber: 'SHP-1001',
+        vendorOrder: {
+          orderNumber: 'ORD-1001-V1',
+          totalAmount: '295.00',
+        },
+      },
+    };
+
+    render(
+      <TaskCard
+        task={backendTask}
+        onStatusAdvance={vi.fn()}
+        onOpenOtpModal={vi.fn()}
+        onOpenExceptionModal={vi.fn()}
+        onSelectForMap={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/Block B, Bank Colony/i)).toBeInTheDocument();
+  });
 });

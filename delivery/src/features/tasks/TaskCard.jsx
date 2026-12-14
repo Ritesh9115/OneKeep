@@ -52,6 +52,37 @@ export function TaskCard({
     }
   };
 
+  const vendorName =
+    task.vendor?.name ||
+    task.pickupAddressSnapshot?.name ||
+    task.pickupAddressSnapshot?.branchName ||
+    'Merchant';
+  const vendorBranch =
+    task.vendor?.branch ||
+    [task.pickupAddressSnapshot?.addressLine1, task.pickupAddressSnapshot?.city].filter(Boolean).join(', ') ||
+    '';
+  const customerName =
+    task.customer?.name ||
+    task.dropAddressSnapshot?.recipientName ||
+    task.dropAddressSnapshot?.fullName ||
+    'Customer';
+  const customerAddress =
+    task.customer?.address ||
+    [
+      task.dropAddressSnapshot?.addressLine1,
+      task.dropAddressSnapshot?.addressLine2,
+      task.dropAddressSnapshot?.city,
+      task.dropAddressSnapshot?.state,
+      task.dropAddressSnapshot?.postalCode,
+    ]
+      .filter(Boolean)
+      .join(', ') ||
+    'Address on file';
+  const customerInstructions =
+    task.customer?.instructions || task.dropAddressSnapshot?.deliveryInstructions || '';
+  const payoutAmount = Number(task.payoutAmount ?? task.deliveryFeeCharged ?? 0);
+  const orderTotal = task.orderTotal ?? task.shipment?.vendorOrder?.totalAmount ?? 0;
+
   return (
     <div className="bg-[var(--bg-card)] rounded-2xl border border-[var(--border-line)] p-4 shadow-sm hover:shadow-md transition-shadow">
       {/* Top Meta Bar */}
@@ -73,7 +104,7 @@ export function TaskCard({
         <div className="flex items-center gap-2">
           {getStatusBadge()}
           <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
-            +₹{Number(task.payoutAmount).toFixed(0)}
+            +₹{payoutAmount.toFixed(0)}
           </span>
         </div>
       </div>
@@ -82,20 +113,20 @@ export function TaskCard({
       <div className="flex items-center justify-between py-2 text-xs text-[var(--text-muted)]">
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1 font-semibold text-[var(--text-main)]">
-            <Navigation className="w-3.5 h-3.5 text-[#FF5722]" /> {task.distanceKm} km
+            <Navigation className="w-3.5 h-3.5 text-[#FF5722]" /> {task.distanceKm ?? '—'} km
           </span>
           <span className="flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5" /> ~{task.estimatedMinutes} mins
+            <Clock className="w-3.5 h-3.5" /> ~{task.estimatedMinutes ?? '—'} mins
           </span>
         </div>
         <div>
           {task.paymentMethod === 'DIGITAL_POD' ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF5722] bg-[#FF5722]/10 px-2 py-0.5 rounded-md">
-              <QrCode className="w-3 h-3" /> Digital POD (₹{task.orderTotal})
+              <QrCode className="w-3 h-3" /> Digital POD (₹{orderTotal})
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md">
-              <CheckCircle2 className="w-3 h-3" /> Prepaid (₹{task.orderTotal})
+              <CheckCircle2 className="w-3 h-3" /> Prepaid (₹{orderTotal})
             </span>
           )}
         </div>
@@ -108,7 +139,7 @@ export function TaskCard({
           <div className="flex items-center justify-between">
             <p className="font-extrabold text-[var(--text-main)] flex items-center gap-1">
               <Building2 className="w-3.5 h-3.5 text-blue-500" />
-              {task.vendor?.name || 'Merchant'}
+              {vendorName}
             </p>
             {task.vendor?.phone && (
               <a
@@ -119,7 +150,7 @@ export function TaskCard({
               </a>
             )}
           </div>
-          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{task.vendor?.branch || ''}</p>
+          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{vendorBranch}</p>
         </div>
 
         {/* Customer Section */}
@@ -127,7 +158,7 @@ export function TaskCard({
           <div className="flex items-center justify-between">
             <p className="font-extrabold text-[var(--text-main)] flex items-center gap-1">
               <User className="w-3.5 h-3.5 text-[#FF5722]" />
-              {task.customer?.name || 'Customer'}
+              {customerName}
             </p>
             {['DELIVERED', 'CANCELLED'].includes(task.taskStatus) ? (
               <span className="text-[10px] font-medium text-[var(--text-muted)]">
@@ -143,10 +174,10 @@ export function TaskCard({
               </span>
             )}
           </div>
-          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{task.customer.address}</p>
-          {task.customer.instructions && (
+          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{customerAddress}</p>
+          {customerInstructions && (
             <p className="text-[10px] italic text-[var(--text-muted)] mt-0.5">
-              Note: "{task.customer.instructions}"
+              Note: "{customerInstructions}"
             </p>
           )}
         </div>

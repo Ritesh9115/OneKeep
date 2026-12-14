@@ -201,7 +201,16 @@ export function RouteMapPanel({ tasks, selectedTask: initialSelectedTask, isOnli
 
   const originLat = gpsCoords?.lat ?? (demoMode ? DEMO_FALLBACK_HUBS[0].lat : currentTask.vendor?.latitude ?? currentTask.pickupLatitude);
   const originLng = gpsCoords?.lng ?? (demoMode ? DEMO_FALLBACK_HUBS[0].lng : currentTask.vendor?.longitude ?? currentTask.pickupLongitude);
-  const destinationAddr = currentTask.customer?.address || `${currentTask.customer?.city || ''}`;
+  const destinationAddr =
+    currentTask.customer?.address ||
+    [
+      currentTask.dropAddressSnapshot?.addressLine1,
+      currentTask.dropAddressSnapshot?.city,
+      currentTask.dropAddressSnapshot?.postalCode,
+    ]
+      .filter(Boolean)
+      .join(', ') ||
+    `${currentTask.customer?.city || ''}`;
   const googleMapsUrl =
     originLat != null && originLng != null
       ? `https://www.google.com/maps/dir/?api=1&origin=${originLat},${originLng}&destination=${encodeURIComponent(destinationAddr)}`
