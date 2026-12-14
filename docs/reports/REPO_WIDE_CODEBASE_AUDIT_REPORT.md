@@ -52,3 +52,29 @@
 ## 5. Final Decision (Section F)
 - **Code & CI Gate:** **GO** for staging promotion / PR review once GitHub Actions CI passes on `feat/repo-wide-bugfix-hardening`.
 - **Production Launch:** **NO-GO until external infrastructure prerequisites** (`OSRM_BASE_URL`, TLS Redis, secrets, approved earning policy, and active responders) are provisioned.
+
+---
+
+## 6. Final Dependency Remediation and Release Verification
+
+1. **Original Four Advisories (`npm audit --omit=dev`):**
+   - `cross-spawn` (`7.0.6`, **CRITICAL** — `GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, `GHSA-w3gc-668g-rf8f`): transitive via `prisma@7.10.1 -> @prisma/dev@0.24.17 -> foreground-child@3.3.1 -> cross-spawn@^7.0.6`.
+   - `effect` (`3.20.0`, **HIGH** — `GHSA-7589-6fvf-x4pw`, ReDoS in `Schema.TemplateLiteral`), `@prisma/config` (`7.10.1`, **HIGH**), `prisma` (`7.10.1`, **HIGH**): all three stem from the single `effect@3.20.0` pin inside `@prisma/config@7.10.1` (`prisma` CLI `devDependency` pulled into `--omit=dev` via `@prisma/client`'s `peerOptional prisma`).
+2. **Fixes Applied & Updated Versions:**
+   - Updated `cross-spawn` from `7.0.6` to **`7.1.2`** in `package-lock.json` via `npm update cross-spawn`.
+   - Re-ran `npm audit --omit=dev`: **0 critical** vulnerabilities remaining (`critical: 0`, `high: 3`).
+3. **Remaining Advisories & Non-Reachability Evidence:**
+   - The 3 remaining `high` entries (`effect`, `@prisma/config`, `prisma`) have no non-breaking patch in Prisma 7 (`@prisma/config@latest` still pins `effect@3.20.0`; `npm audit` only suggests a breaking downgrade to `prisma@6.12.0`).
+   - Verified via codebase scan that neither `effect`, `@prisma/config`, nor `prisma` CLI is imported in `backend/src/` runtime (`@prisma/config` is only used by `backend/prisma.config.js` during CLI build/migration), and `Schema.TemplateLiteral` is not used. Residual runtime risk: **None / CLI-only**.
+4. **Security & Portal Regression Results:**
+   - `npm --prefix backend run test:platform`: **893/893 PASS** (0 failed, 0 skipped)
+   - `npm --prefix backend run test:mod12`: **PASS**
+   - `npm --prefix backend run test:db-hardening`: **PASS**
+   - `npm --prefix backend run test:search-eval`: **3/3 PASS**
+   - `npx prisma format && npx prisma validate && npx prisma generate`: **PASS**
+   - Portals: `shop` **135/135**, `vendor` **46/46**, `admin` **23/23**, `delivery` **26/26**, `marketing` **6/6** (Vitest) + **32/32** (Node) — all 5 production builds PASS.
+5. **External Staging Verification Status:**
+   - Real signed Cashfree sandbox webhook delivery, live `rediss://` TLS connectivity, live self-hosted OSRM routing latency, and real-device foreground/background GPS behavior: **NOT VERIFIED — EXTERNAL STAGING REQUIRED**.
+6. **Final Recommendations:**
+   - **Code Merge into `main`:** **GO** (0 critical vulnerabilities, remaining CLI-only high advisory documented as unreachable in runtime, all unit/integration/build/CI gates verified).
+   - **Production Deployment:** **NO-GO** until external staging & production prerequisites (self-hosted `OSRM_BASE_URL`, TLS Redis, secrets, approved `DeliveryEarningPolicy`, active responder `EmployeeAssignment` rows) are provisioned and verified.
