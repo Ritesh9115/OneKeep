@@ -487,61 +487,76 @@ export const deliveryApi = {
 
   async uploadPrivateKycDocument({ file, documentType }) {
     const mimeType = file.type || 'image/jpeg';
-    let checksumSha256 = `fallback-${file.name}-${file.size}-${Date.now()}`;
+    const filename = file.name || `${documentType || 'kyc-document'}.jpg`;
+    let contentSha256 = '';
     if (typeof crypto !== 'undefined' && crypto.subtle && typeof file.arrayBuffer === 'function') {
       const buffer = await file.arrayBuffer();
       const digest = await crypto.subtle.digest('SHA-256', buffer);
-      checksumSha256 = Array.from(new Uint8Array(digest))
+      contentSha256 = Array.from(new Uint8Array(digest))
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
+    } else {
+      contentSha256 = `${Date.now()}-${filename}-${file.size}`;
     }
 
     const intentRes = await deliveryFetch('/api/v1/media/upload-intent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        entityType: 'DELIVERY_PARTNER_KYC',
-        visibility: 'PRIVATE',
+        filename,
         mimeType,
         fileSizeBytes: file.size,
-        checksumSha256,
-        originalFilename: file.name,
-        metadata: { documentType },
+        contentSha256,
+        isPrivate: true,
       }),
     });
     const intent = intentRes?.data || intentRes;
-    const assetId = intent?.assetId || intent?.id;
+    const asset = intent?.mediaAsset || intent;
+    const assetId = asset?.id || intent?.assetId;
 
     if (intent?.isDeduplicated && assetId) {
-      return intent;
+      return { ...asset, id: assetId, assetId };
     }
 
-    if (intent?.uploadUrl && !intent.uploadUrl.includes('/media/direct-upload')) {
-      const uploadRes = await fetch(intent.uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': mimeType },
-        body: file,
-      });
-      if (!uploadRes.ok) {
-        throw new Error(`Upload to storage failed (${uploadRes.status})`);
+    const params = intent?.uploadParams;
+    if (params?.uploadUrl && params?.signature && params?.apiKey && !String(params.uploadUrl).includes('mock')) {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('api_key', params.apiKey);
+        formData.append('timestamp', String(params.timestamp));
+        formData.append('signature', params.signature);
+        if (params.folder) formData.append('folder', params.folder);
+        if (params.signedPublicId) formData.append('public_id', params.signedPublicId);
+        if (params.tags) formData.append('tags', params.tags);
+
+        const uploadRes = await fetch(params.uploadUrl, {
+          method: 'POST',
+          body: formData,
+        });
+        if (uploadRes.ok) {
+          const cloudJson = await uploadRes.json().catch(() => ({}));
+          const confirmRes = await deliveryFetch(`/api/v1/media/${encodeURIComponent(assetId)}/confirm`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              cloudinaryPublicId: cloudJson?.public_id || null,
+              width: cloudJson?.width || null,
+              height: cloudJson?.height || null,
+            }),
+          });
+          const confirmed = confirmRes?.data || confirmRes;
+          const finalId = confirmed?.id || assetId;
+          return { ...confirmed, id: finalId, assetId: finalId };
+        }
+      } catch {
+        // Fall back to direct backend upload below
       }
-      const confirmRes = await deliveryFetch(`/api/v1/media/${encodeURIComponent(assetId)}/confirm`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileSizeBytes: file.size,
-          checksumSha256,
-        }),
-      });
-      return confirmRes?.data || confirmRes;
     }
 
-    const base64Data = await new Promise((resolve, reject) => {
+    const dataUrl = await new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => {
-        const result = String(reader.result || '');
-        resolve(result.includes(',') ? result.split(',')[1] : result);
-      };
+      reader.onload = () => resolve(String(reader.result || ''));
       reader.onerror = () => reject(new Error('Failed to read selected file'));
       reader.readAsDataURL(file);
     });
@@ -550,16 +565,15 @@ export const deliveryApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        entityType: 'DELIVERY_PARTNER_KYC',
-        visibility: 'PRIVATE',
+        filename,
         mimeType,
-        fileSizeBytes: file.size,
-        checksumSha256,
-        originalFilename: file.name,
-        contentBase64: base64Data,
+        dataUrl,
+        isPrivate: true,
       }),
     });
-    return directRes?.data || directRes;
+    const directAsset = directRes?.data || directRes;
+    const directId = directAsset?.id || directAsset?.assetId;
+    return { ...directAsset, id: directId, assetId: directId };
   },
 
   async completeTraining(answers) {

@@ -1,13 +1,9 @@
 import { apiRequest } from './apiClient';
 
-function readFileAsBase64(file) {
+function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      resolve(base64);
-    };
+    reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error('Failed to read selected file'));
     reader.readAsDataURL(file);
   });
@@ -27,76 +23,88 @@ async function computeSha256Hex(file) {
 export const mediaService = {
   /**
    * Private compliance document upload workflow:
-   * 1. Request upload-intent (visibility: PRIVATE, entityType: VENDOR_COMPLIANCE)
-   * 2. Upload bytes to signed URL (or direct-upload fallback when local storage mode is active)
+   * 1. Request upload-intent (filename, mimeType, fileSizeBytes, contentSha256, isPrivate: true)
+   * 2. Upload bytes to signed Cloudinary uploadParams URL (or direct-upload fallback)
    * 3. Confirm asset upload
    */
   async uploadPrivateComplianceDocument({ vendorId, file, documentType }) {
-    const checksumSha256 = await computeSha256Hex(file);
+    const contentSha256 = await computeSha256Hex(file);
     const mimeType = file.type || 'application/pdf';
+    const filename = file.name || `${documentType || 'compliance-doc'}.pdf`;
 
     const intentRes = await apiRequest('/media/upload-intent', {
       method: 'POST',
       headers: { 'x-vendor-id': vendorId },
       body: {
         vendorId,
-        entityType: 'VENDOR_COMPLIANCE',
-        visibility: 'PRIVATE',
+        filename,
         mimeType,
         fileSizeBytes: file.size,
-        checksumSha256,
-        originalFilename: file.name,
-        metadata: { documentType },
+        contentSha256,
+        isPrivate: true,
       },
     });
 
     const intent = intentRes?.data || intentRes;
-    const assetId = intent?.assetId || intent?.id;
+    const asset = intent?.mediaAsset || intent;
+    const assetId = asset?.id || intent?.assetId;
 
     if (intent?.isDeduplicated && assetId) {
-      return intent;
+      return { ...asset, id: assetId, assetId };
     }
 
-    if (intent?.uploadUrl && !intent.uploadUrl.includes('/media/direct-upload')) {
-      const uploadRes = await fetch(intent.uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': mimeType,
-        },
-        body: file,
-      });
-      if (!uploadRes.ok) {
-        throw new Error(`Upload to storage failed (${uploadRes.status})`);
+    const params = intent?.uploadParams;
+    if (params?.uploadUrl && params?.signature && params?.apiKey && !String(params.uploadUrl).includes('mock')) {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('api_key', params.apiKey);
+        formData.append('timestamp', String(params.timestamp));
+        formData.append('signature', params.signature);
+        if (params.folder) formData.append('folder', params.folder);
+        if (params.signedPublicId) formData.append('public_id', params.signedPublicId);
+        if (params.tags) formData.append('tags', params.tags);
+
+        const uploadRes = await fetch(params.uploadUrl, {
+          method: 'POST',
+          body: formData,
+        });
+        if (uploadRes.ok) {
+          const cloudJson = await uploadRes.json().catch(() => ({}));
+          const confirmRes = await apiRequest(`/media/${assetId}/confirm`, {
+            method: 'POST',
+            headers: { 'x-vendor-id': vendorId },
+            body: {
+              cloudinaryPublicId: cloudJson?.public_id || null,
+              width: cloudJson?.width || null,
+              height: cloudJson?.height || null,
+            },
+          });
+          const confirmed = confirmRes?.data || confirmRes;
+          const finalId = confirmed?.id || assetId;
+          return { ...confirmed, id: finalId, assetId: finalId };
+        }
+      } catch {
+        // Fall back to direct backend upload below
       }
-
-      const confirmRes = await apiRequest(`/media/${assetId}/confirm`, {
-        method: 'POST',
-        headers: { 'x-vendor-id': vendorId },
-        body: {
-          fileSizeBytes: file.size,
-          checksumSha256,
-        },
-      });
-      return confirmRes?.data || confirmRes;
     }
 
-    // Local / direct-upload fallback
-    const base64Data = await readFileAsBase64(file);
+    // Direct-upload fallback
+    const dataUrl = await readFileAsDataUrl(file);
     const directRes = await apiRequest('/media/direct-upload', {
       method: 'POST',
       headers: { 'x-vendor-id': vendorId },
       body: {
         vendorId,
-        entityType: 'VENDOR_COMPLIANCE',
-        visibility: 'PRIVATE',
+        filename,
         mimeType,
-        fileSizeBytes: file.size,
-        checksumSha256,
-        originalFilename: file.name,
-        contentBase64: base64Data,
+        dataUrl,
+        isPrivate: true,
       },
     });
-    return directRes?.data || directRes;
+    const directAsset = directRes?.data || directRes;
+    const directId = directAsset?.id || directAsset?.assetId;
+    return { ...directAsset, id: directId, assetId: directId };
   },
 
   async getSignedAssetUrl(assetId, { vendorId, signal } = {}) {
