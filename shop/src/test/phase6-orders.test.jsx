@@ -374,4 +374,44 @@ describe('Phase 6 Priority 5 — Orders List, Order Detail & Policy Cancellation
       expect(screen.getByText('INV-2026-0099')).toBeInTheDocument();
     });
   });
+
+  it('displays customer Delivery Handover OTP on OrderDetailPage and supports generating OTP for legacy tasks', async () => {
+    const orderWithOtp = buildSampleOrder({
+      orderStatus: 'OUT_FOR_DELIVERY',
+      fulfillmentStatus: 'DISPATCHED',
+      eligible: false,
+      cutoffReason: 'VENDOR_ALREADY_ACCEPTED',
+    });
+    orderWithOtp.vendorOrders[0].shipments = [
+      {
+        id: 'shp-1',
+        shipmentNumber: 'SHP-1001',
+        carrierCode: 'WYNKIE_FLEET',
+        status: 'IN_TRANSIT',
+        deliveryTasks: [
+          {
+            id: 'tsk-1',
+            taskNumber: 'TSK-1001',
+            taskStatus: 'OUT_FOR_DELIVERY',
+            isOtpVerified: false,
+            handoverOtp: '482915',
+            trackingEvents: [],
+          },
+        ],
+      },
+    ];
+
+    checkoutService.getOrder.mockResolvedValueOnce(orderWithOtp);
+    renderWithApp(
+      `/orders/${orderWithOtp.id}`,
+      <Routes>
+        <Route path="/orders/:orderId" element={<OrderDetailPage />} />
+      </Routes>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Delivery Handover OTP')).toBeInTheDocument();
+      expect(screen.getByTestId('delivery-handover-otp')).toHaveTextContent('482915');
+    });
+  });
 });

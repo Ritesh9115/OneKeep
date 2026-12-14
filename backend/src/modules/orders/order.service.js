@@ -536,6 +536,21 @@ class OrderService {
                     ? '****'
                     : `${'*'.repeat(Math.max(4, cleanedPhone.length - 4))}${cleanedPhone.slice(-4)}`
                   : null;
+              let handoverOtp = null;
+              if (
+                !isTerminal &&
+                !dt.isOtpVerified &&
+                (!dt.otpExpiresAt || new Date(dt.otpExpiresAt) > new Date())
+              ) {
+                const { resolveConfiguredOtpSecret, deriveHandoverOtp, hashHandoverOtp } = require('../delivery/deliveryOtp');
+                const otpSecret = resolveConfiguredOtpSecret();
+                if (otpSecret && dt.taskNumber) {
+                  const candidate = deriveHandoverOtp(otpSecret, dt.taskNumber);
+                  if (dt.otpHash && hashHandoverOtp(otpSecret, candidate) === dt.otpHash) {
+                    handoverOtp = candidate;
+                  }
+                }
+              }
               return {
                 id: dt.id,
                 taskNumber: dt.taskNumber,
@@ -548,6 +563,8 @@ class OrderService {
                 estimatedDeliveryAt: dt.estimatedDeliveryAt,
                 pickedUpAt: dt.pickedUpAt,
                 deliveredAt: dt.deliveredAt,
+                isOtpVerified: Boolean(dt.isOtpVerified),
+                handoverOtp,
                 trackingEvents: dt.trackingEvents || [],
               };
             });
@@ -762,6 +779,66 @@ class OrderService {
       timeline,
       cancellationEligibility,
       fulfilmentMode: hydrated.shippingAddressSnapshot?.addressLine1 ? 'DELIVERY' : 'PICKUP_OR_DELIVERY',
+    };
+  }
+
+  /**
+   * Generate or refresh the customer's 6-digit delivery handover OTP for an active task.
+   * Strictly scoped to the authenticated customer who owns the order.
+   */
+  async regenerateDeliveryHandoverOtp({ userId, orderId, taskId }) {
+    const order = await this.prisma.customerOrder.findUnique({
+      where: { id: orderId },
+      select: { id: true, userId: true },
+    });
+    if (!order) {
+      throw new AppError('Order not found', 404, ErrorCodes.NOT_FOUND);
+    }
+    if (order.userId !== userId) {
+      throw new AppError('Access denied to order', 403, ErrorCodes.FORBIDDEN);
+    }
+
+    const task = await this.prisma.deliveryTask.findUnique({
+      where: { id: taskId },
+      include: {
+        shipment: {
+          include: {
+            vendorOrder: { select: { customerOrderId: true } },
+          },
+        },
+      },
+    });
+    if (!task || task.shipment?.vendorOrder?.customerOrderId !== orderId) {
+      throw new AppError('Delivery task not found for this order', 404, ErrorCodes.NOT_FOUND);
+    }
+
+    if (task.isOtpVerified || ['DELIVERED', 'CANCELLED', 'FAILED', 'RETURNED_TO_BRANCH'].includes(task.taskStatus)) {
+      throw new AppError('Delivery handover OTP is no longer active for this task', 409, ErrorCodes.CONFLICT);
+    }
+
+    const { resolveConfiguredOtpSecret, deriveHandoverOtp, hashHandoverOtp } = require('../delivery/deliveryOtp');
+    const otpSecret = resolveConfiguredOtpSecret();
+    if (!otpSecret) {
+      throw new AppError('DELIVERY_OTP_SECRET is not configured on the server', 500, ErrorCodes.INTERNAL_ERROR);
+    }
+
+    const rawOtp = deriveHandoverOtp(otpSecret, task.taskNumber);
+    const otpHash = hashHandoverOtp(otpSecret, rawOtp);
+    const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000);
+
+    await this.prisma.deliveryTask.update({
+      where: { id: taskId },
+      data: {
+        otpHash,
+        otpExpiresAt,
+        otpAttemptCount: 0,
+      },
+    });
+
+    return {
+      taskId,
+      handoverOtp: rawOtp,
+      otpExpiresAt,
     };
   }
 

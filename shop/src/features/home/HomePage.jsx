@@ -18,12 +18,15 @@ import {
   X,
   Compass,
   AlertCircle,
+  Truck,
+  ArrowRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useProfileModal } from '../../context/ProfileModalContext';
 import { socialService } from '../../services/api/socialService';
 import { notificationService } from '../../services/api/notificationService';
+import { checkoutService } from '../../services/api/checkoutService';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { OverlayPortal } from '../../components/ui/OverlayPortal';
 import { useSafeQuery } from '../../lib/queryClient';
@@ -82,6 +85,25 @@ export const HomePage = () => {
   const [overrideHasMore, setOverrideHasMore] = useState(undefined);
   const seenPostIdsRef = useRef(new Set());
   const loadMoreTriggerRef = useRef(null);
+
+  const { data: liveOrdersData } = useSafeQuery({
+    queryKey: ['homeLiveOrders', user?.id || 'guest'],
+    enabled: Boolean(!isAuthLoading && isAuthenticated),
+    refetchInterval: 20000,
+    queryFn: async ({ signal }) => {
+      try {
+        return await checkoutService.listOrders({ limit: 5 }, signal);
+      } catch {
+        return { orders: [] };
+      }
+    },
+  });
+
+  const liveOrders = (liveOrdersData?.orders || []).filter((ord) => {
+    const status = String(ord?.status || ord?.orderStatus || '').toUpperCase();
+    return status && !['DELIVERED', 'CANCELLED', 'REFUNDED', 'COMPLETED'].includes(status);
+  });
+  const primaryLiveOrder = liveOrders[0] || null;
 
   const {
     data: initialFeedData,
@@ -383,6 +405,44 @@ export const HomePage = () => {
         {/* 2. UNIFIED AI DISCOVERY & SEARCH BOX (Non-sticky, scrolls with page)      */}
         {/* ========================================================================= */}
         <UnifiedSearchBox onSearch={handleSearch} />
+
+        {/* Live Active Order Banner (Blinkit / Zomato style) */}
+        {primaryLiveOrder && (
+          <div
+            data-testid="home-live-order-banner"
+            className="p-3.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--brand-primary)]/35 shadow-sm flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[var(--brand-glow)] text-[var(--brand-primary)] flex items-center justify-center shrink-0 relative">
+                <Truck className="w-5 h-5" />
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse border-2 border-[var(--bg-card)]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-[var(--text-main)] truncate">
+                  Live Order #{primaryLiveOrder.orderNumber || primaryLiveOrder.id}
+                  {liveOrders.length > 1 ? ` (+${liveOrders.length - 1} more)` : ''}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] truncate">
+                  Status:{' '}
+                  <span className="font-semibold text-[var(--brand-primary)]">
+                    {String(primaryLiveOrder.status || primaryLiveOrder.orderStatus || 'ACTIVE').replace(/_/g, ' ')}
+                  </span>
+                  {primaryLiveOrder.vendorOrders?.[0]?.vendor?.tradeName
+                    ? ` · ${primaryLiveOrder.vendorOrders[0].vendor.tradeName}`
+                    : ''}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate(`/orders/${primaryLiveOrder.id}`)}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold hover:opacity-90 transition-opacity"
+            >
+              <span>View Live Order</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* ========================================================================= */}
         {/* 3. FOUR LARGE DISCOVERY CARDS (2x2 Rectangular Grid matching sketch)       */}

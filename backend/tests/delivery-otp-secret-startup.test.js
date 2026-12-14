@@ -121,4 +121,15 @@ describe('Delivery OTP Secret Production Startup & Render Configuration', () => 
       'wynkie-api must declare DELIVERY_OTP_SECRET with sync: false'
     );
   });
+
+  it('derives deterministic customer handover OTP matching DeliveryTaskRepository hash verification', () => {
+    const { deriveHandoverOtp, hashHandoverOtp } = require('../src/modules/delivery/deliveryOtp');
+    const secret = 'wynkie-prod-otp-secret-key-9f8e7d6c5b4a3210';
+    const otp1 = deriveHandoverOtp(secret, 'TSK-1000-ABC');
+    const otp2 = deriveHandoverOtp(secret, 'TSK-1000-ABC');
+    assert.equal(otp1, otp2);
+    assert.match(otp1, /^\d{6}$/);
+    const expectedHash = crypto.createHmac('sha256', secret).update(otp1).digest('hex');
+    assert.equal(hashHandoverOtp(secret, otp1), expectedHash);
+  });
 });

@@ -25,7 +25,11 @@ const {
 const { getSmartDispatchConfig } = require('../modules/delivery/smartDispatchConfig');
 const { createRoutingProvider } = require('../infrastructure/routing');
 const { isValidLatLng, haversineDistanceKm } = require('../infrastructure/routing/routing-provider.interface');
-const INSECURE_FALLBACK_OTP_SECRET = 'wynkie_delivery_otp_handover_secret_key';
+const {
+  INSECURE_FALLBACK_OTP_SECRET,
+  deriveHandoverOtp,
+  hashHandoverOtp,
+} = require('../modules/delivery/deliveryOtp');
 
 class DeliveryService {
   /**
@@ -456,13 +460,12 @@ class DeliveryService {
       );
     }
 
-    // Generate 6-digit cryptographic delivery OTP
+    // Generate 6-digit cryptographic delivery OTP (derivable only by server holding DELIVERY_OTP_SECRET)
     const otpSecret = this._requireOtpSecret();
-    const rawOtp = crypto.randomInt(100000, 1000000).toString();
-    const otpHash = crypto.createHmac('sha256', otpSecret).update(rawOtp).digest('hex');
-    const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000); // 24-hour validity
-
     const taskNumber = `TSK-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const rawOtp = deriveHandoverOtp(otpSecret, taskNumber);
+    const otpHash = hashHandoverOtp(otpSecret, rawOtp);
+    const otpExpiresAt = new Date(Date.now() + 24 * 3600 * 1000); // 24-hour validity
     const pickupAddressSnapshot = vendorOrder.branch
       ? {
           name: vendorOrder.branch.name,

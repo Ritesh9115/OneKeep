@@ -30,6 +30,7 @@ import {
   X,
   Info,
   ExternalLink,
+  KeyRound,
 } from 'lucide-react';
 import { checkoutService } from '../../services/api/checkoutService';
 import { LiveTrackingPanel } from './LiveTrackingPanel';
@@ -141,6 +142,9 @@ export const OrderDetailPage = () => {
   const [customReason, setCustomReason] = useState('');
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState(null);
+  const [otpOverrides, setOtpOverrides] = useState({});
+  const [otpLoadingTaskId, setOtpLoadingTaskId] = useState(null);
+  const [otpError, setOtpError] = useState('');
   const [cancelSuccessResult, setCancelSuccessResult] = useState(null);
 
   // Receipt / Tax Invoice modal state
@@ -645,6 +649,60 @@ export const OrderDetailPage = () => {
                                       ETA: {formatDateTime(task.estimatedDeliveryAt)}
                                     </p>
                                   )}
+                                  {!['DELIVERED', 'CANCELLED', 'FAILED', 'RETURNED_TO_BRANCH'].includes(
+                                    String(task.taskStatus || '').toUpperCase()
+                                  ) &&
+                                    !task.isOtpVerified && (() => {
+                                      const activeOtp = otpOverrides[task.id] || task.handoverOtp;
+                                      return (
+                                        <div className="mt-2 p-2.5 rounded-xl bg-[var(--brand-glow)] border border-[var(--brand-primary)]/30 flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2">
+                                            <KeyRound className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                                            <div>
+                                              <p className="text-[11px] font-bold text-[var(--text-main)]">
+                                                Delivery Handover OTP
+                                              </p>
+                                              <p className="text-[10px] text-[var(--text-muted)]">
+                                                Share this 6-digit code with your delivery partner at doorstep
+                                              </p>
+                                            </div>
+                                          </div>
+                                          {activeOtp ? (
+                                            <span
+                                              data-testid="delivery-handover-otp"
+                                              className="px-3 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--brand-primary)]/40 font-mono text-sm font-black tracking-[0.25em] text-[var(--brand-primary)]"
+                                            >
+                                              {activeOtp}
+                                            </span>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              disabled={otpLoadingTaskId === task.id}
+                                              onClick={async () => {
+                                                setOtpError('');
+                                                setOtpLoadingTaskId(task.id);
+                                                try {
+                                                  const res = await checkoutService.regenerateHandoverOtp(order.id, task.id);
+                                                  if (res?.handoverOtp) {
+                                                    setOtpOverrides((prev) => ({ ...prev, [task.id]: res.handoverOtp }));
+                                                  }
+                                                } catch (err) {
+                                                  setOtpError(err?.message || 'Unable to load handover OTP.');
+                                                } finally {
+                                                  setOtpLoadingTaskId(null);
+                                                }
+                                              }}
+                                              className="px-3 py-1 rounded-lg bg-[var(--brand-primary)] text-white text-[11px] font-bold disabled:opacity-60"
+                                            >
+                                              {otpLoadingTaskId === task.id ? 'Generating...' : 'Show Handover OTP'}
+                                            </button>
+                                          )}
+                                          {otpError && (
+                                            <p className="w-full text-[10px] text-rose-600">{otpError}</p>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
                                 </div>
                               );
                             })}

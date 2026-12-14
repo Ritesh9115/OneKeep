@@ -46,6 +46,13 @@ router.post('/suborders/:id/invalidate-pod-qr', authenticate, requireActiveUser,
 // 4. Customer Single Order, Receipt, Invoice & Cancellation Endpoints
 router.get('/:id/receipt', authenticate, requireActiveUser, controller.getCustomerOrderReceipt);
 router.get('/:id/invoice', authenticate, requireActiveUser, invoiceController.getOrderInvoice);
+router.post(
+  '/:id/delivery-tasks/:taskId/handover-otp',
+  authenticate,
+  requireActiveUser,
+  sensitiveActionRateLimiter,
+  controller.regenerateDeliveryHandoverOtp
+);
 router.post('/:id/cancel', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.cancelCustomerOrder);
 router.get('/:id', authenticate, requireActiveUser, controller.getCustomerOrder);
 

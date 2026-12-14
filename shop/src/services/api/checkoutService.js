@@ -291,6 +291,20 @@ export const checkoutService = {
   },
 
   /**
+   * Generate or refresh the 6-digit delivery handover OTP for an active customer order task
+   */
+  async regenerateHandoverOtp(orderId, taskId) {
+    const res = await apiRequest(
+      `/orders/${encodeURIComponent(orderId)}/delivery-tasks/${encodeURIComponent(taskId)}/handover-otp`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }
+    );
+    return res?.data || res;
+  },
+
+  /**
    * Privacy-safe live shipment tracking (coarse neighborhood GPS + milestone timeline + ETA)
    */
   async getPublicTracking(trackingNumber, signal) {

@@ -35,6 +35,7 @@ class OrderController {
     this.listCustomerOrders = this.listCustomerOrders.bind(this);
     this.getCustomerOrder = this.getCustomerOrder.bind(this);
     this.getCustomerOrderReceipt = this.getCustomerOrderReceipt.bind(this);
+    this.regenerateDeliveryHandoverOtp = this.regenerateDeliveryHandoverOtp.bind(this);
     this.cancelCustomerOrder = this.cancelCustomerOrder.bind(this);
 
     this.listVendorOrders = this.listVendorOrders.bind(this);
@@ -129,6 +130,35 @@ class OrderController {
       return res.status(200).json({
         success: true,
         data: receipt,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/orders/:id/delivery-tasks/:taskId/handover-otp
+   * Generates/refreshes the customer's 6-digit handover OTP for an active delivery task.
+   */
+  async regenerateDeliveryHandoverOtp(req, res, next) {
+    try {
+      const userId = req.auth?.userId;
+      if (!userId) {
+        throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
+      }
+
+      assertValidUuid(req.params.id, 'order ID');
+      assertValidUuid(req.params.taskId, 'delivery task ID');
+
+      const data = await this.service.regenerateDeliveryHandoverOtp({
+        userId,
+        orderId: req.params.id,
+        taskId: req.params.taskId,
+      });
+
+      return res.status(200).json({
+        success: true,
+        data,
       });
     } catch (err) {
       next(err);

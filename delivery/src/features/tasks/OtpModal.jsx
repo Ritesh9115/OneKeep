@@ -52,7 +52,9 @@ export function OtpModal({ task, onClose, onVerifyOtp, onVerifySuccess }) {
             </div>
             <div>
               <h3 className="font-extrabold text-sm leading-tight">Verify Handover OTP</h3>
-              <p className="text-[11px] text-[var(--text-muted)]">Order: {task.vendorOrderNumber}</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Order: {task.vendorOrderNumber || task.shipment?.vendorOrder?.orderNumber || task.taskNumber}
+              </p>
             </div>
           </div>
           <button
