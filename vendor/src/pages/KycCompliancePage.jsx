@@ -80,7 +80,7 @@ export function KycCompliancePage() {
         mediaAssetId,
       });
 
-      setSuccessMsg(`${documentType.replace(/_/g, ' ')} uploaded. Click "Submit Application for Verification" once all documents are ready.`);
+      setSuccessMsg(`${documentType.replace(/_/g, ' ')} uploaded. Tap "Send for checking" when all your papers are ready.`);
       setSubmissionDetails(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['vendor-compliance-docs', vendorId] }),
@@ -108,10 +108,10 @@ export function KycCompliancePage() {
       if (url) {
         setPreviewUrl(url);
       } else {
-        setError('Signed preview URL is unavailable for this asset.');
+        setError('This file cannot be opened right now.');
       }
     } catch (err) {
-      setError(err?.message || 'Unable to generate private document preview.');
+      setError(err?.message || 'This file cannot be opened right now.');
     }
   };
 
@@ -130,7 +130,7 @@ export function KycCompliancePage() {
       ]);
       navigate('/', { replace: true });
     } catch (err) {
-      setError(err?.message || 'Unable to submit application for verification.');
+      setError(err?.message || 'Could not send your application. Please try again.');
       if (err?.details) {
         setSubmissionDetails(err.details);
       }
@@ -151,7 +151,7 @@ export function KycCompliancePage() {
   if (vendorQuery.isError) {
     return (
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-3">
-        <p className="text-sm font-bold text-rose-600">Unable to load vendor KYC workspace.</p>
+        <p className="text-sm font-bold text-rose-600">Could not load your papers.</p>
         <button
           type="button"
           onClick={() => vendorQuery.refetch()}
@@ -191,32 +191,32 @@ export function KycCompliancePage() {
               className="inline-flex items-center gap-1 text-xs font-bold text-[var(--text-muted)] hover:text-[#FF5722] mb-2"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Onboarding Wizard</span>
+              <span>Back to shop details</span>
             </Link>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="font-display font-bold text-xl sm:text-2xl">
-                KYC & Compliance: {vendor?.tradeName || vendor?.legalName}
+                Shop papers: {vendor?.tradeName || vendor?.legalName}
               </h1>
               <StatusBadge status={vendor?.verificationStatus || vendor?.status} />
             </div>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Documents are stored in private encrypted storage and reviewed by WYNKIE Compliance Admin.
+              Your papers are kept private. Only the WYNKIE checking team can see them.
             </p>
           </div>
 
           {evaluation && (
             <div className="px-4 py-3 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs">
-              <p className="text-[var(--text-muted)]">Compliance Status</p>
+              <p className="text-[var(--text-muted)]">Status</p>
               <p className="font-bold mt-0.5 flex items-center gap-1.5">
                 {evaluation.isCompliant ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                    <span className="text-emerald-600">Ready for Activation</span>
+                    <span className="text-emerald-600">All papers are in</span>
                   </>
                 ) : (
                   <>
                     <AlertTriangle className="w-4 h-4 text-amber-500" />
-                    <span>{evaluation.missingRequired?.length || 0} Pending Requirement(s)</span>
+                    <span>{evaluation.missingRequired?.length || 0} still needed</span>
                   </>
                 )}
               </p>
@@ -230,13 +230,13 @@ export function KycCompliancePage() {
         <div className="flex items-center gap-2 text-[var(--text-muted)]">
           <Lock className="w-4 h-4 text-[#FF5722]" />
           <span>
-            Registered Legal Entity: <strong className="text-[var(--text-main)]">{vendor?.legalName}</strong> (
+            Business name: <strong className="text-[var(--text-main)]">{vendor?.legalName}</strong> (
             {vendor?.businessType})
           </span>
         </div>
         {vendor?.taxIdentifier && (
           <span className="font-mono font-bold px-2.5 py-1 rounded-lg bg-[var(--bg-secondary)]">
-            TAX ID: {vendor.taxIdentifier}
+            GST number: {vendor.taxIdentifier}
           </span>
         )}
       </div>
@@ -271,7 +271,7 @@ export function KycCompliancePage() {
                     <h2 className="font-display font-bold text-base">{docType.replace(/_/g, ' ')}</h2>
                     {rule?.isMandatory && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600">
-                        MANDATORY
+                        NEEDED
                       </span>
                     )}
                   </div>
@@ -285,14 +285,14 @@ export function KycCompliancePage() {
 
               {(latestDoc?.rejectionReason || latestDoc?.correctionNotes) && (
                 <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-600">
-                  <strong>Reviewer Note:</strong> {latestDoc.rejectionReason || latestDoc.correctionNotes}
+                  <strong>What to fix:</strong> {latestDoc.rejectionReason || latestDoc.correctionNotes}
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                 <div>
                   <label className="block text-[11px] font-bold text-[var(--text-muted)] mb-1">
-                    Document Number / Reference
+                    Number on the paper
                   </label>
                   <input
                     type="text"
@@ -351,19 +351,19 @@ export function KycCompliancePage() {
           <div className="space-y-1">
             <h2 className="font-display font-bold text-base">
               {vendor?.status === 'CHANGES_REQUESTED'
-                ? 'Resubmit Application for Verification'
-                : 'Final Submission & Merchant Declaration'}
+                ? 'Send again'
+                : 'Send for checking'}
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Your application enters the WYNKIE Compliance review queue only after you explicitly submit it below.
+              We start checking after you send it below.
             </p>
           </div>
 
           {vendor?.status === 'CHANGES_REQUESTED' && (
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-1">
-              <p className="font-bold text-amber-800 dark:text-amber-300">Admin Requested Changes</p>
+              <p className="font-bold text-amber-800 dark:text-amber-300">Changes needed</p>
               <p className="text-[var(--text-main)]">
-                {matchedApp?.requestedChanges?.reason || vendor?.verificationNotes || 'Please review the requested documents above and resubmit.'}
+                {matchedApp?.requestedChanges?.reason || vendor?.verificationNotes || 'Please fix the papers above and send again.'}
               </p>
             </div>
           )}
@@ -371,13 +371,13 @@ export function KycCompliancePage() {
           {submissionDetails && (
             <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 space-y-1">
               {submissionDetails.missingFields?.length > 0 && (
-                <p>Missing business/branch fields: <strong>{submissionDetails.missingFields.join(', ')}</strong></p>
+                <p>Missing shop details: <strong>{submissionDetails.missingFields.join(', ')}</strong></p>
               )}
               {submissionDetails.missingDocuments?.length > 0 && (
-                <p>Missing mandatory KYC documents: <strong>{submissionDetails.missingDocuments.join(', ')}</strong></p>
+                <p>Missing papers: <strong>{submissionDetails.missingDocuments.join(', ')}</strong></p>
               )}
               {submissionDetails.actionRequiredDocuments?.length > 0 && (
-                <p>Documents needing re-upload: <strong>{submissionDetails.actionRequiredDocuments.join(', ')}</strong></p>
+                <p>Upload these again: <strong>{submissionDetails.actionRequiredDocuments.join(', ')}</strong></p>
               )}
             </div>
           )}
@@ -390,8 +390,8 @@ export function KycCompliancePage() {
               className="mt-0.5 accent-[#FF5722]"
             />
             <span>
-              I declare that all business details, branch locations, and KYC compliance documents submitted for{' '}
-              <strong>{vendor?.tradeName || vendor?.legalName}</strong> are true, accurate, and authentic.
+              I confirm that all the details and papers I have sent for{' '}
+              <strong>{vendor?.tradeName || vendor?.legalName}</strong> are true.
             </span>
           </label>
 
@@ -407,8 +407,8 @@ export function KycCompliancePage() {
                 {submittingApplication
                   ? 'Submitting Application...'
                   : vendor?.status === 'CHANGES_REQUESTED'
-                    ? 'Resubmit Application for Verification'
-                    : 'Submit Application for Verification'}
+                    ? 'Send again'
+                    : 'Send for checking'}
               </span>
             </button>
           </div>
@@ -423,7 +423,7 @@ export function KycCompliancePage() {
         >
           <div className="w-full max-w-2xl rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-base">Private Document Preview</h3>
+              <h3 className="font-display font-bold text-base">Your paper</h3>
               <button
                 type="button"
                 onClick={() => setPreviewUrl(null)}
@@ -432,7 +432,7 @@ export function KycCompliancePage() {
                 Close
               </button>
             </div>
-            <iframe title="Compliance Document Preview" src={previewUrl} className="w-full h-96 rounded-2xl border border-[var(--border-line)]" />
+            <iframe title="Your paper" src={previewUrl} className="w-full h-96 rounded-2xl border border-[var(--border-line)]" />
           </div>
         </div>
       )}

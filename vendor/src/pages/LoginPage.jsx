@@ -118,11 +118,11 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
       if (fromRegistration) {
         setExistingVendorNotice({
           message: underReview
-            ? 'Your KYC application has already been submitted and is waiting for verification.'
+            ? 'You have already sent your shop papers. We are checking them.'
             : 'A Vendor account already exists for this WYNKIE account. Please sign in to continue.',
           targetPath,
           actionLabel: underReview
-            ? 'View KYC Status'
+            ? 'See status'
             : targetPath.startsWith('/onboarding')
               ? 'Resume Vendor Application'
               : 'Go to Vendor Dashboard',
@@ -185,7 +185,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
         );
       } else {
         setTransientRetryable(Boolean(err?.isTransient || err?.status === 503 || err?.code === 'SERVICE_UNAVAILABLE'));
-        setError(err?.message || 'Authentication failed. Please check your credentials.');
+        setError(err?.message || 'Could not sign you in. Please check your email and password.');
       }
     } finally {
       setSubmitting(false);
@@ -284,11 +284,11 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
           <div className="flex items-center gap-3">
             <Logo size="md" />
             <div>
-              <h1 className="font-display font-bold text-xl text-[var(--text-main)]">WYNKIE Vendor Hub</h1>
-              <p className="text-xs text-[var(--text-muted)]">Shared WYNKIE merchant account</p>
+              <h1 className="font-display font-bold text-lg sm:text-xl leading-tight text-[var(--text-main)]">WYNKIE Vendor Hub</h1>
+              <p className="text-xs text-[var(--text-muted)]">For shop owners</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-[#FF5722]/10 text-[#FF5722] border border-[#FF5722]/20">
+          <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-[#FF5722]/10 text-[#FF5722] border border-[#FF5722]/20">
             <Store className="w-3 h-3" />
             PARTNER
           </span>
@@ -333,7 +333,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
         <div className="mt-6 grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
           {[
             { id: 'PASSWORD', label: 'Sign In' },
-            { id: 'OTP', label: 'Email OTP' },
+            { id: 'OTP', label: 'Email code' },
             { id: 'SIGNUP', label: 'Register as Vendor' },
           ].map((tab) => (
             <button
@@ -491,7 +491,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
                 </div>
                 <div>
                   <label htmlFor="reg-business-type" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                    Business Vertical
+                    Type of business
                   </label>
                   <select
                     id="reg-business-type"
@@ -509,7 +509,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="reg-legal-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                      Legal Business Name
+                      Registered business name
                     </label>
                     <input
                       id="reg-legal-name"
@@ -522,7 +522,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
                   </div>
                   <div>
                     <label htmlFor="reg-trade-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                      Store Trade Name
+                      Shop name
                     </label>
                     <input
                       id="reg-trade-name"
@@ -537,7 +537,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="reg-address" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                      Store Street Address
+                      Shop address
                     </label>
                     <input
                       id="reg-address"
@@ -619,7 +619,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
               </div>
               {transientRetryable && (
                 <p className="mt-1.5 text-[11px] font-medium text-amber-500">
-                  Temporary service interruption detected. Your credentials were not rejected — click Sign In to retry.
+                  We had a short problem. Your password is fine. Please try again.
                 </p>
               )}
             </div>
@@ -682,7 +682,7 @@ export function LoginPage({ initialMode = 'PASSWORD' }) {
         )}
 
         <p className="mt-5 text-[11px] text-center text-[var(--text-muted)] leading-relaxed">
-          Use your existing WYNKIE Shop account. Phone SMS OTP is currently unavailable; use Google, Email & Password, or Email OTP.
+          You can use your WYNKIE shop account. Sign in with Google, a password, or an email code.
         </p>
       </div>
     </div>

@@ -37,6 +37,9 @@ export function PosTerminalPage() {
   const [customerForm, setCustomerForm] = useState({ name: 'Walk-in Customer', phone: '', gstin: '' });
   const [discountForm, setDiscountForm] = useState({ type: 'FIXED_AMOUNT', value: '0', reason: '' });
   const [tenders, setTenders] = useState([{ paymentMethod: 'CASH', amount: '', cashReceived: '', externalTerminalRef: '' }]);
+  const [receiptNumber, setReceiptNumber] = useState('');
+  const [returnSale, setReturnSale] = useState(null);
+  const [findingSale, setFindingSale] = useState(false);
   const [returnForm, setReturnForm] = useState({
     posSaleId: '',
     posSaleItemId: '',
@@ -77,7 +80,7 @@ export function PosTerminalPage() {
     queryFn: () => posService.getReports(activeVendorId, effectiveBranchId),
   });
 
-  const registers = regData?.registers || [];
+  const registers = React.useMemo(() => regData?.registers || [], [regData]);
   const products = prodData?.items || [];
 
   const effectiveSelectedRegisterId = selectedRegisterId || registers[0]?.id || '';
@@ -157,9 +160,9 @@ export function PosTerminalPage() {
         openingFloat,
       });
       setActiveShift(shift);
-      setSuccessMsg('POS shift opened.');
+      setSuccessMsg('Shift started.');
     } catch (err) {
-      setError(err?.message || 'Unable to open shift.');
+      setError(err?.message || 'Could not start the shift.');
     }
   };
 
@@ -173,7 +176,7 @@ export function PosTerminalPage() {
       const shiftId = activeShift?.id;
       const registerId = activeShift?.registerId || selectedRegisterId || registers[0]?.id;
       if (!shiftId || !registerId) {
-        setError('Open a register shift before completing a POS sale.');
+        setError('Start a shift before you make a sale.');
         return;
       }
       const normalizedTenders = tenders.map((t) => ({
@@ -207,7 +210,7 @@ export function PosTerminalPage() {
       setCart([]);
       setTenders([{ paymentMethod: 'CASH', amount: '', cashReceived: '', externalTerminalRef: '' }]);
       setDiscountForm({ type: 'FIXED_AMOUNT', value: '0', reason: '' });
-      setSuccessMsg('POS sale recorded.');
+      setSuccessMsg('Sale saved.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['pos-products'] }),
         queryClient.invalidateQueries({ queryKey: ['pos-registers'] }),
@@ -215,7 +218,7 @@ export function PosTerminalPage() {
         queryClient.invalidateQueries({ queryKey: ['pos-reports'] }),
       ]);
     } catch (err) {
-      setError(err?.message || 'Unable to complete POS sale.');
+      setError(err?.message || 'Could not save this sale.');
     } finally {
       setCompletingSale(false);
     }
@@ -235,15 +238,15 @@ export function PosTerminalPage() {
       });
       setRegisterForm({ registerCode: '', registerName: '' });
       if (created?.id) setSelectedRegisterId(created.id);
-      setSuccessMsg(`POS register ${created?.registerCode || ''} created successfully.`.trim());
+      setSuccessMsg(`Counter ${created?.registerCode || ''} created successfully.`.trim());
       await queryClient.invalidateQueries({ queryKey: ['pos-registers'] });
     } catch (err) {
       const msg = String(err?.message || '');
       if (err?.status === 409 || /already exists/i.test(msg)) {
         await queryClient.invalidateQueries({ queryKey: ['pos-registers'] });
-        setError(msg || 'This register code already exists in this branch.');
+        setError(msg || 'This branch already has a counter with that code.');
       } else {
-        setError(msg || 'Unable to create register.');
+        setError(msg || 'Could not add this counter.');
       }
     } finally {
       setCreatingRegister(false);
@@ -265,7 +268,7 @@ export function PosTerminalPage() {
       );
       await queryClient.invalidateQueries({ queryKey: ['pos-registers'] });
     } catch (err) {
-      setError(err?.message || 'Unable to update register status.');
+      setError(err?.message || 'Could not update this counter.');
     } finally {
       setUpdatingRegisterId('');
     }
@@ -283,7 +286,7 @@ export function PosTerminalPage() {
       setDrawerForm({ movementType: 'CASH_DROP', amount: '', reason: '' });
       await queryClient.invalidateQueries({ queryKey: ['pos-shift-summary'] });
     } catch (err) {
-      setError(err?.message || 'Unable to record drawer movement.');
+      setError(err?.message || 'Could not save this cash change.');
     }
   };
 
@@ -303,8 +306,29 @@ export function PosTerminalPage() {
     }
   };
 
+  const handleFindSale = async () => {
+    setError('');
+    setSuccessMsg('');
+    setFindingSale(true);
+    try {
+      const sale = await posService.findSale(activeVendorId, receiptNumber, effectiveBranchId);
+      setReturnSale(sale);
+      setReturnForm((prev) => ({ ...prev, posSaleId: sale.id, posSaleItemId: '' }));
+    } catch (err) {
+      setReturnSale(null);
+      setReturnForm((prev) => ({ ...prev, posSaleId: '', posSaleItemId: '' }));
+      setError(err?.message || 'Could not find this sale.');
+    } finally {
+      setFindingSale(false);
+    }
+  };
+
   const handleProcessReturn = async (e) => {
     e.preventDefault();
+    if (!returnForm.posSaleId) {
+      setError('Find the sale with its receipt number first.');
+      return;
+    }
     setError('');
     setSuccessMsg('');
     try {
@@ -326,14 +350,17 @@ export function PosTerminalPage() {
         ],
         idempotencyKey: `posret_ui_${Date.now()}`,
       });
-      setSuccessMsg(`Return processed: ${res?.posReturn?.returnNumber || 'Completed'}`);
+      setSuccessMsg(`Return done: ${res?.posReturn?.returnNumber || 'Completed'}`);
+      setReturnSale(null);
+      setReceiptNumber('');
+      setReturnForm((prev) => ({ ...prev, posSaleId: '', posSaleItemId: '', quantity: '1' }));
     } catch (err) {
-      setError(err?.message || 'Unable to process POS return.');
+      setError(err?.message || 'Could not save this return.');
     }
   };
 
   if (!activeVendorId || !effectiveBranchId) {
-    return <div className="p-6 text-sm text-[var(--text-muted)]">Select an active store & branch to launch POS.</div>;
+    return <div className="p-6 text-sm text-[var(--text-muted)]">Choose a shop and branch first.</div>;
   }
 
   return (
@@ -341,16 +368,16 @@ export function PosTerminalPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-black flex items-center gap-2">
-            <Monitor className="w-5 h-5 text-[#FF5722]" /> WYNKIE Store POS & Operations
+            <Monitor className="w-5 h-5 text-[#FF5722]" /> Counter billing
           </h1>
           <p className="text-xs text-[var(--text-muted)]">
-            Walk-in billing, Cash/UPI/Card split tenders, shift drawer reconciliation, returns, and branch reports.
+            Bill customers in your shop, take cash, UPI or card, and take returns.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'terminal', label: 'POS Terminal', icon: Monitor },
-            { id: 'shifts', label: 'Shifts & Drawer', icon: Clock },
+            { id: 'terminal', label: 'New bill', icon: Monitor },
+            { id: 'shifts', label: 'Shifts and cash', icon: Clock },
             { id: 'returns', label: 'Returns', icon: RotateCcw },
             { id: 'reports', label: 'Reports', icon: BarChart3 },
           ].map((t) => {
@@ -361,7 +388,7 @@ export function PosTerminalPage() {
                 type="button"
                 onClick={() => setTab(t.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-                  tab === t.id ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-color)]'
+                  tab === t.id ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-line)]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" /> {t.label}
@@ -382,9 +409,9 @@ export function PosTerminalPage() {
                 <select
                   value={effectiveSelectedRegisterId}
                   onChange={(e) => setSelectedRegisterId(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
                 >
-                  <option value="">Select Register...</option>
+                  <option value="">Choose a counter...</option>
                   {registers.map((r) => (
                     <option key={r.id} value={r.id} disabled={!r.isActive}>
                       {r.registerCode} — {r.registerName}{!r.isActive ? ' (Paused)' : ''}
@@ -396,11 +423,11 @@ export function PosTerminalPage() {
                   step="0.01"
                   value={openingFloat}
                   onChange={(e) => setOpeningFloat(e.target.value)}
-                  placeholder="Opening Float"
-                  className="w-32 px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  placeholder="Cash at start"
+                  className="w-32 px-3 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
                 />
                 <button type="submit" className="px-3 py-1.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-                  Open Shift
+                  Start shift
                 </button>
               </form>
             ) : (
@@ -408,18 +435,18 @@ export function PosTerminalPage() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <StatusBadge status={activeShift.status} />
                   <span className="font-bold">
-                    {selectedRegister ? `${selectedRegister.registerCode} — ${selectedRegister.registerName}` : 'Active Register'}
+                    {selectedRegister ? `${selectedRegister.registerCode} — ${selectedRegister.registerName}` : 'Counter'}
                   </span>
                   <span className="text-[var(--text-muted)]">
-                    Opening Float: ₹{activeShift.openingFloat}
+                    Cash at start: ₹{activeShift.openingFloat}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setTab('shifts')}
-                  className="px-3 py-1 rounded-xl border border-[var(--border-color)] font-bold hover:bg-[var(--bg-card)]"
+                  className="px-3 py-1 rounded-xl border border-[var(--border-line)] font-bold hover:bg-[var(--bg-card)]"
                 >
-                  Close Shift / Manage Register
+                  End shift
                 </button>
               </div>
             )}
@@ -428,19 +455,19 @@ export function PosTerminalPage() {
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3 top-2.5 text-[var(--text-muted)]" />
                 <input
-                  placeholder="Search product name or SKU..."
+                  placeholder="Search by name or code..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-xs"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-card)] text-xs"
                 />
               </div>
               <div className="relative">
                 <Barcode className="w-4 h-4 absolute left-3 top-2.5 text-[var(--text-muted)]" />
                 <input
-                  placeholder="Scan or enter barcode (EAN/UPC)..."
+                  placeholder="Scan or type a barcode..."
                   value={barcodeInput}
                   onChange={(e) => setBarcodeInput(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] text-xs"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-card)] text-xs"
                 />
               </div>
             </div>
@@ -448,26 +475,26 @@ export function PosTerminalPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {prodError ? (
                 <div className="sm:col-span-2 p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs text-red-600">
-                  Unable to load POS products: {prodError.message || 'Search failed.'}
+                  Could not load products: {prodError.message || 'Search failed.'}
                 </div>
               ) : isLoadingProducts ? (
-                <div className="sm:col-span-2 p-6 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] text-xs text-[var(--text-muted)] text-center">
-                  Loading POS products...
+                <div className="sm:col-span-2 p-6 rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] text-xs text-[var(--text-muted)] text-center">
+                  Loading products...
                 </div>
               ) : products.length === 0 ? (
-                <div className="sm:col-span-2 p-6 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] text-xs text-[var(--text-muted)] text-center">
-                  No POS products found{searchQuery ? ` matching "${searchQuery}"` : ''}. Add products in Catalog or Inventory (+ Add Single Item) to sell here.
+                <div className="sm:col-span-2 p-6 rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] text-xs text-[var(--text-muted)] text-center">
+                  No products found{searchQuery ? ` matching "${searchQuery}"` : ''}. Add products in Products or Stock to sell here.
                 </div>
               ) : (
                 products.map((item) => (
-                  <div key={item.listingVariantId} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-3 flex flex-col justify-between gap-2">
+                  <div key={item.listingVariantId} className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-3 flex flex-col justify-between gap-2">
                     <div>
                       <div className="flex justify-between items-start gap-2">
                         <span className="text-xs font-bold">{item.title}</span>
                         <span className="text-xs font-black text-[#FF5722]">₹{item.sellingPrice}</span>
                       </div>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        {item.variantTitle} • SKU {item.sku} • Stock: {item.sellableQty}
+                        {item.variantTitle} • Code {item.sku} • Stock: {item.sellableQty}
                       </p>
                     </div>
                     <button
@@ -484,20 +511,20 @@ export function PosTerminalPage() {
             </div>
           </div>
 
-          <form onSubmit={handleCompleteSale} className="lg:col-span-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-4">
-            <h2 className="text-sm font-bold">Current POS Bill ({cart.length} items)</h2>
+          <form onSubmit={handleCompleteSale} className="lg:col-span-5 rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-4 space-y-4">
+            <h2 className="text-sm font-bold">Bill ({cart.length} items)</h2>
             <div className="space-y-2 max-h-56 overflow-y-auto">
               {cart.map((c) => (
-                <div key={c.listingVariantId} className="flex items-center justify-between text-xs py-1.5 border-b border-[var(--border-color)]">
+                <div key={c.listingVariantId} className="flex items-center justify-between text-xs py-1.5 border-b border-[var(--border-line)]">
                   <div>
                     <p className="font-semibold">{c.title}</p>
                     <p className="text-[11px] text-[var(--text-muted)]">₹{c.sellingPrice} × {c.quantity}</p>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button type="button" onClick={() => updateCartQty(c.listingVariantId, -1)} className="p-1 rounded border border-[var(--border-color)]">
+                    <button type="button" onClick={() => updateCartQty(c.listingVariantId, -1)} className="p-1 rounded border border-[var(--border-line)]">
                       <Minus className="w-3 h-3" />
                     </button>
-                    <button type="button" onClick={() => updateCartQty(c.listingVariantId, 1)} className="p-1 rounded border border-[var(--border-color)]">
+                    <button type="button" onClick={() => updateCartQty(c.listingVariantId, 1)} className="p-1 rounded border border-[var(--border-line)]">
                       <Plus className="w-3 h-3" />
                     </button>
                     <button type="button" onClick={() => updateCartQty(c.listingVariantId, -c.quantity)} className="p-1 rounded text-red-500">
@@ -513,26 +540,26 @@ export function PosTerminalPage() {
                 placeholder="Walk-in Customer"
                 value={customerForm.name}
                 onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
-                className="px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                className="px-2.5 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
               />
               <input
-                placeholder="Customer GSTIN (opt.)"
+                placeholder="Customer GST number (optional)"
                 value={customerForm.gstin}
                 onChange={(e) => setCustomerForm({ ...customerForm, gstin: e.target.value })}
-                className="px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                className="px-2.5 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
               />
             </div>
 
-            <div className="space-y-1 text-xs border-t border-[var(--border-color)] pt-2">
+            <div className="space-y-1 text-xs border-t border-[var(--border-line)] pt-2">
               <div className="flex justify-between"><span>Subtotal</span><span>₹{subtotalEstimate.toFixed(2)}</span></div>
               <div className="flex justify-between"><span>Discount</span><span>-₹{discountEstimate.toFixed(2)}</span></div>
-              <div className="flex justify-between"><span>Est. Tax</span><span>₹{taxEstimate.toFixed(2)}</span></div>
-              <div className="flex justify-between text-sm font-black"><span>Payable</span><span>₹{totalEstimate.toFixed(2)}</span></div>
+              <div className="flex justify-between"><span>Tax</span><span>₹{taxEstimate.toFixed(2)}</span></div>
+              <div className="flex justify-between text-sm font-black"><span>To pay</span><span>₹{totalEstimate.toFixed(2)}</span></div>
             </div>
 
-            <div className="space-y-2 border-t border-[var(--border-color)] pt-2">
+            <div className="space-y-2 border-t border-[var(--border-line)] pt-2">
               <div className="flex justify-between items-center gap-2">
-                <span className="text-xs font-bold">Payment Tenders</span>
+                <span className="text-xs font-bold">Payment</span>
                 <div className="flex items-center gap-2">
                   {tenders.length > 1 && (
                     <button
@@ -540,7 +567,7 @@ export function PosTerminalPage() {
                       onClick={() => setTenders((p) => [p[0] || { paymentMethod: 'CASH', amount: '', cashReceived: '', externalTerminalRef: '' }])}
                       className="text-[11px] font-semibold text-[var(--text-muted)] hover:text-rose-500"
                     >
-                      Close Split
+                      One payment only
                     </button>
                   )}
                   <button
@@ -548,13 +575,13 @@ export function PosTerminalPage() {
                     onClick={() => setTenders((p) => [...p, { paymentMethod: 'UPI', amount: '', cashReceived: '', externalTerminalRef: '' }])}
                     className="text-[11px] font-bold text-[#FF5722]"
                   >
-                    + Split Tender
+                    + Split payment
                   </button>
                 </div>
               </div>
               <div className="grid grid-cols-12 gap-1.5 text-[10px] font-semibold text-[var(--text-muted)] px-0.5">
                 <span className="col-span-3">Method</span>
-                <span className="col-span-4">Bill Split (₹)</span>
+                <span className="col-span-4">Amount (₹)</span>
                 <span className="col-span-4">Cash Given / Ref</span>
                 <span className="col-span-1" />
               </div>
@@ -577,7 +604,7 @@ export function PosTerminalPage() {
                             )
                           )
                         }
-                        className="col-span-3 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                        className="col-span-3 px-2 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                       >
                         <option value="CASH">CASH</option>
                         <option value="UPI">UPI</option>
@@ -591,7 +618,7 @@ export function PosTerminalPage() {
                         placeholder={totalEstimate.toFixed(2)}
                         value={t.amount}
                         onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))}
-                        className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                        className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                       />
                       {t.paymentMethod === 'CASH' ? (
                         <input
@@ -603,15 +630,15 @@ export function PosTerminalPage() {
                           title="Cash handed by customer (optional if exact change)"
                           value={t.cashReceived}
                           onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, cashReceived: e.target.value } : x)))}
-                          className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                          className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                         />
                       ) : t.paymentMethod === 'CARD' ? (
                         <input
-                          aria-label={`Card terminal reference ${idx + 1}`}
-                          placeholder="Terminal Ref"
+                          aria-label={`Card slip number ${idx + 1}`}
+                          placeholder="Card slip number"
                           value={t.externalTerminalRef}
                           onChange={(e) => setTenders((p) => p.map((x, i) => (i === idx ? { ...x, externalTerminalRef: e.target.value } : x)))}
-                          className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                          className="col-span-4 px-2 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                         />
                       ) : (
                         <span className="col-span-4 text-[10px] text-[var(--text-muted)] self-center px-1">QR on submit</span>
@@ -620,7 +647,7 @@ export function PosTerminalPage() {
                         {tenders.length > 1 && (
                           <button
                             type="button"
-                            aria-label={`Remove tender ${idx + 1}`}
+                            aria-label={`Remove payment ${idx + 1}`}
                             title="Remove payment line"
                             onClick={() => setTenders((p) => p.filter((_, i) => i !== idx))}
                             className="p-1 rounded-lg text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10"
@@ -645,7 +672,7 @@ export function PosTerminalPage() {
               disabled={cart.length === 0 || completingSale}
               className="w-full py-2.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-40"
             >
-              {completingSale ? 'Completing Sale...' : 'Complete POS Sale'}
+              {completingSale ? 'Completing Sale...' : 'Finish sale'}
             </button>
 
             {completedReceipt && (
@@ -667,35 +694,35 @@ export function PosTerminalPage() {
       {tab === 'shifts' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="space-y-4">
-            <form onSubmit={handleCreateRegister} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3">
-              <h2 className="text-sm font-bold">Configure POS Register</h2>
+            <form onSubmit={handleCreateRegister} className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-4 space-y-3">
+              <h2 className="text-sm font-bold">Add a counter</h2>
               <input
                 required
-                placeholder="Register Code (e.g. REG-01)"
+                placeholder="Counter code (e.g. REG-01)"
                 value={registerForm.registerCode}
                 onChange={(e) => setRegisterForm({ ...registerForm, registerCode: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
               />
               <input
                 required
-                placeholder="Register Name (e.g. Front Counter 1)"
+                placeholder="Counter name (e.g. Front counter)"
                 value={registerForm.registerName}
                 onChange={(e) => setRegisterForm({ ...registerForm, registerName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
               />
               <button
                 type="submit"
                 disabled={creatingRegister}
                 className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
               >
-                {creatingRegister ? 'Creating Register...' : 'Create Register'}
+                {creatingRegister ? 'Adding...' : 'Add counter'}
               </button>
             </form>
 
-            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3 text-xs">
-              <h2 className="text-sm font-bold">Branch Registers ({registers.length})</h2>
+            <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-4 space-y-3 text-xs">
+              <h2 className="text-sm font-bold">Counters ({registers.length})</h2>
               {registers.length === 0 ? (
-                <p className="text-[var(--text-muted)]">No POS registers configured for this branch yet.</p>
+                <p className="text-[var(--text-muted)]">No counters here yet.</p>
               ) : (
                 <div className="space-y-2">
                   {registers.map((reg) => {
@@ -704,7 +731,7 @@ export function PosTerminalPage() {
                     return (
                       <div
                         key={reg.id}
-                        className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] flex flex-wrap items-center justify-between gap-2"
+                        className="p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] flex flex-wrap items-center justify-between gap-2"
                       >
                         <div>
                           <div className="flex items-center gap-2">
@@ -724,7 +751,7 @@ export function PosTerminalPage() {
                               if (reg.openShift) setActiveShift(reg.openShift);
                               setTab('terminal');
                             }}
-                            className="px-2.5 py-1.5 rounded-xl border border-[var(--border-color)] font-bold hover:bg-[var(--bg-card)]"
+                            className="px-2.5 py-1.5 rounded-xl border border-[var(--border-line)] font-bold hover:bg-[var(--bg-card)]"
                           >
                             Use
                           </button>
@@ -760,15 +787,15 @@ export function PosTerminalPage() {
           </div>
 
           {activeShift && (
-            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3 text-xs">
+            <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-4 space-y-3 text-xs">
               <div className="flex justify-between items-center">
-                <h2 className="text-sm font-bold">Active Shift Reconciliation</h2>
+                <h2 className="text-sm font-bold">This shift</h2>
                 <StatusBadge status={activeShift.status} />
               </div>
               {shiftSummaryData?.reconciliation && (
                 <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-[var(--bg-main)]">
-                  <span>Opening Float: ₹{shiftSummaryData.reconciliation.openingFloat}</span>
-                  <span>Expected Cash: ₹{shiftSummaryData.reconciliation.expectedClosingCash}</span>
+                  <span>Cash at start: ₹{shiftSummaryData.reconciliation.openingFloat}</span>
+                  <span>Cash there should be: ₹{shiftSummaryData.reconciliation.expectedClosingCash}</span>
                   <span>UPI Total: ₹{shiftSummaryData.reconciliation.upiTotal}</span>
                   <span>Card Total: ₹{shiftSummaryData.reconciliation.cardTotal}</span>
                 </div>
@@ -777,10 +804,10 @@ export function PosTerminalPage() {
                 <select
                   value={drawerForm.movementType}
                   onChange={(e) => setDrawerForm({ ...drawerForm, movementType: e.target.value })}
-                  className="px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                  className="px-2 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                 >
-                  <option value="CASH_DROP">CASH_DROP</option>
-                  <option value="ADJUSTMENT">ADJUSTMENT</option>
+                  <option value="CASH_DROP">Cash taken out</option>
+                  <option value="ADJUSTMENT">Correction</option>
                 </select>
                 <input
                   required
@@ -788,28 +815,28 @@ export function PosTerminalPage() {
                   placeholder="Amount"
                   value={drawerForm.amount}
                   onChange={(e) => setDrawerForm({ ...drawerForm, amount: e.target.value })}
-                  className="w-24 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                  className="w-24 px-2 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                 />
                 <input
                   required
                   placeholder="Reason"
                   value={drawerForm.reason}
                   onChange={(e) => setDrawerForm({ ...drawerForm, reason: e.target.value })}
-                  className="flex-1 px-2 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                  className="flex-1 px-2 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                 />
-                <button type="submit" className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] font-bold">
+                <button type="submit" className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] font-bold">
                   Record
                 </button>
               </form>
-              <form onSubmit={handleCloseShift} className="flex gap-2 pt-2 border-t border-[var(--border-color)]">
+              <form onSubmit={handleCloseShift} className="flex gap-2 pt-2 border-t border-[var(--border-line)]">
                 <input
                   required
                   type="number"
                   step="0.01"
-                  placeholder="Actual Counted Cash"
+                  placeholder="Cash you counted"
                   value={actualCountedCash}
                   onChange={(e) => setActualCountedCash(e.target.value)}
-                  className="flex-1 px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                  className="flex-1 px-3 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
                 />
                 <button type="submit" className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white font-bold">
                   Close Shift
@@ -821,44 +848,71 @@ export function PosTerminalPage() {
       )}
 
       {tab === 'returns' && (
-        <form onSubmit={handleProcessReturn} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3 max-w-xl">
-          <h2 className="text-sm font-bold">Process POS Return & Inspection</h2>
-          <input
-            required
-            placeholder="POS Sale UUID"
-            value={returnForm.posSaleId}
-            onChange={(e) => setReturnForm({ ...returnForm, posSaleId: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
-          />
-          <input
-            required
-            placeholder="POS Sale Item UUID"
-            value={returnForm.posSaleItemId}
-            onChange={(e) => setReturnForm({ ...returnForm, posSaleItemId: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
-          />
+        <form onSubmit={handleProcessReturn} className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-3 max-w-xl">
+          <h2 className="text-sm font-bold">Take a return</h2>
+          <div className="flex gap-2">
+            <input
+              aria-label="Receipt number"
+              placeholder="Receipt number"
+              value={receiptNumber}
+              onChange={(e) => setReceiptNumber(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleFindSale();
+                }
+              }}
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
+            />
+            <button
+              type="button"
+              disabled={!receiptNumber.trim() || findingSale}
+              onClick={handleFindSale}
+              className="px-4 py-2 rounded-xl border border-[var(--border-line)] text-xs font-bold disabled:opacity-40"
+            >
+              {findingSale ? 'Finding…' : 'Find sale'}
+            </button>
+          </div>
+          {returnSale && (
+            <select
+              required
+              aria-label="Item to return"
+              value={returnForm.posSaleItemId}
+              onChange={(e) => setReturnForm({ ...returnForm, posSaleItemId: e.target.value, quantity: '1' })}
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
+            >
+              <option value="">Which item is coming back?</option>
+              {returnSale.items.map((item) => (
+                <option key={item.id} value={item.id} disabled={item.returnableQuantity <= 0}>
+                  {item.title} • ₹{item.unitPrice} • {item.returnableQuantity > 0 ? `${item.returnableQuantity} can be returned` : 'already returned'}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="grid grid-cols-3 gap-2">
             <input
               required
               type="number"
               min="1"
+              max={returnSale?.items.find((item) => item.id === returnForm.posSaleItemId)?.returnableQuantity}
+              aria-label="How many"
               value={returnForm.quantity}
               onChange={(e) => setReturnForm({ ...returnForm, quantity: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
             <select
               value={returnForm.disposition}
               onChange={(e) => setReturnForm({ ...returnForm, disposition: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             >
-              <option value="RESTOCKABLE">RESTOCKABLE</option>
-              <option value="DAMAGED">DAMAGED</option>
-              <option value="QUARANTINED">QUARANTINED</option>
+              <option value="RESTOCKABLE">Good – put back in stock</option>
+              <option value="DAMAGED">Damaged</option>
+              <option value="QUARANTINED">Keep aside to check</option>
             </select>
             <select
               value={returnForm.refundMethod}
               onChange={(e) => setReturnForm({ ...returnForm, refundMethod: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             >
               <option value="CASH">CASH</option>
               <option value="UPI">UPI</option>
@@ -868,32 +922,32 @@ export function PosTerminalPage() {
           {returnForm.refundMethod === 'CARD' && (
             <input
               required
-              placeholder="External Card Terminal Refund Ref"
+              placeholder="Refund number on the card slip"
               value={returnForm.externalRefundRef}
               onChange={(e) => setReturnForm({ ...returnForm, externalRefundRef: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           )}
           <input
             required
-            placeholder="Return reason"
+            placeholder="Why is it coming back?"
             value={returnForm.reason}
             onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
           />
           <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-            Process Return
+            Save return
           </button>
         </form>
       )}
 
       {tab === 'reports' && (
-        <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-4 text-xs">
-          <h2 className="text-sm font-bold">Branch POS & Store Operations Reports</h2>
+        <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-4 text-xs">
+          <h2 className="text-sm font-bold">Counter sales report</h2>
           {reportData?.totals ? (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="p-3 rounded-xl bg-[var(--bg-main)]">
-                <p className="text-[var(--text-muted)]">Gross POS Sales</p>
+                <p className="text-[var(--text-muted)]">Total sales</p>
                 <p className="text-base font-black">₹{reportData.totals.grossSales}</p>
               </div>
               <div className="p-3 rounded-xl bg-[var(--bg-main)]">
@@ -912,7 +966,7 @@ export function PosTerminalPage() {
               </div>
             </div>
           ) : (
-            <p className="text-[var(--text-muted)]">Loading operational report...</p>
+            <p className="text-[var(--text-muted)]">Loading report...</p>
           )}
         </div>
       )}

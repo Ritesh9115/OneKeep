@@ -300,6 +300,8 @@ export function VendorProvider({ children }) {
       selectBranch,
     }),
     [
+      isAuthenticated,
+      applicationsQuery.isPending,
       vendorScopes,
       verifiedVendorScopes,
       activeVendorScope,

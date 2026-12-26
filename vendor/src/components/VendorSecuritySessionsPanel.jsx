@@ -20,7 +20,7 @@ export function VendorSecuritySessionsPanel() {
       setSessions(Array.isArray(sessList) ? sessList : []);
       setOverview(secOverview);
     } catch (err) {
-      setError(err?.message || 'Unable to load active vendor sessions.');
+      setError(err?.message || 'Could not load your signed-in devices.');
     } finally {
       setLoading(false);
     }
@@ -36,7 +36,7 @@ export function VendorSecuritySessionsPanel() {
       await authService.revokeSession(sessionId);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     } catch (err) {
-      setError(err?.message || 'Unable to revoke session.');
+      setError(err?.message || 'Could not sign out that device.');
     } finally {
       setBusyId(null);
     }
@@ -48,7 +48,7 @@ export function VendorSecuritySessionsPanel() {
       await authService.revokeOtherSessions();
       setSessions((prev) => prev.filter((s) => s.isCurrent));
     } catch (err) {
-      setError(err?.message || 'Unable to sign out other devices.');
+      setError(err?.message || 'Could not sign out the other devices.');
     } finally {
       setBusyId(null);
     }
@@ -65,7 +65,7 @@ export function VendorSecuritySessionsPanel() {
             <span>Account Security &amp; Active Sessions</span>
           </h2>
           <p className="text-xs text-[var(--text-muted)]">
-            Assurance Level: {overview?.currentAal ? overview.currentAal.toUpperCase() : 'AAL1'} • Manage active sessions across portals
+            Assurance Level: {overview?.currentAal ? overview.currentAal.toUpperCase() : 'AAL1'} • Sign out devices you do not use
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -107,7 +107,7 @@ export function VendorSecuritySessionsPanel() {
 
       <div className="divide-y divide-[var(--border-line)] text-xs">
         {sessions.length === 0 && !loading ? (
-          <p className="text-[var(--text-muted)] py-2">No active sessions found.</p>
+          <p className="text-[var(--text-muted)] py-2">No other devices are signed in.</p>
         ) : (
           sessions.map((sess) => (
             <div key={sess.id} className="py-3 flex items-center justify-between gap-3">
@@ -138,7 +138,7 @@ export function VendorSecuritySessionsPanel() {
                   disabled={busyId === sess.id}
                   className="px-3 py-1 rounded-xl bg-rose-500/10 text-rose-500 font-bold"
                 >
-                  {busyId === sess.id ? 'Revoking...' : 'Revoke'}
+                  {busyId === sess.id ? 'Revoking...' : 'Sign out'}
                 </button>
               )}
             </div>

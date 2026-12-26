@@ -85,8 +85,8 @@ export function DashboardHomePage() {
   if (isApplicationsLoading) {
     return (
       <VendorCenteredLoader
-        title="Loading your store workspace..."
-        subtitle="Checking your onboarding and merchant verification status."
+        title="Opening your shop..."
+        subtitle="This takes a moment."
         fullscreen={false}
       />
     );
@@ -132,7 +132,7 @@ export function DashboardHomePage() {
             <p className="mt-1 text-xs text-[var(--text-muted)]">
               {activeBranch
                 ? `Active Branch: ${activeBranch.name}${activeBranch.city ? ` • ${activeBranch.city}` : ''}`
-                : `Viewing All Branches (${availableBranches.length})`}
+                : `All branches (${availableBranches.length})`}
               {vendorDetail?.taxIdentifier ? ` • Tax ID: ${vendorDetail.taxIdentifier}` : ''}
             </p>
           </div>
@@ -143,7 +143,7 @@ export function DashboardHomePage() {
               className="px-3.5 py-2 rounded-2xl border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)] inline-flex items-center gap-1.5"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-              <span>Compliance Vault</span>
+              <span>Shop papers</span>
             </Link>
             <Link
               to="/settings/branches"
@@ -162,13 +162,13 @@ export function DashboardHomePage() {
             className="p-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-sm space-y-1.5 hover:border-[#FF5722]/40 transition-colors"
           >
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>Live Net Revenue</span>
+              <span>Your sales</span>
               <IndianRupee className="w-4 h-4 text-emerald-600" />
             </div>
             <div className="font-display font-bold text-2xl text-[var(--text-main)]">
               ₹{netRevenue.toFixed(2)}
             </div>
-            <div className="text-[11px] text-[var(--text-muted)]">{totalOrders} total order(s)</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{totalOrders} in total</div>
           </Link>
 
           <Link
@@ -183,7 +183,7 @@ export function DashboardHomePage() {
               {pendingOrders.length} Orders
             </div>
             <div className="text-[11px] font-semibold text-amber-600">
-              {actionRequiredCount} awaiting acceptance
+              {actionRequiredCount} waiting for you to accept
             </div>
           </Link>
 
@@ -192,14 +192,14 @@ export function DashboardHomePage() {
             className="p-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-sm space-y-1.5 hover:border-[#FF5722]/40 transition-colors"
           >
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>Store Catalog</span>
+              <span>Products</span>
               <Package className="w-4 h-4 text-blue-600" />
             </div>
             <div className="font-display font-bold text-2xl text-[var(--text-main)]">
-              {publishedCount} Published
+              {publishedCount} in shop
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
-              {draftCount} Draft • {listings.length} total listing(s)
+              {draftCount} not in shop yet • {listings.length} in total
             </div>
           </Link>
 
@@ -208,11 +208,11 @@ export function DashboardHomePage() {
             className="p-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-sm space-y-1.5 hover:border-[#FF5722]/40 transition-colors"
           >
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span>Branch Inventory</span>
+              <span>Stock at this branch</span>
               <Boxes className="w-4 h-4 text-[#FF5722]" />
             </div>
             <div className="font-display font-bold text-2xl text-[var(--text-main)]">
-              {inventoryItems.length} SKUs
+              {inventoryItems.length} items
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
               {inStockCount} in stock
@@ -225,16 +225,16 @@ export function DashboardHomePage() {
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>
-                You have <strong>{draftCount} Draft listing(s)</strong> that are not yet visible on{' '}
-                <strong>shop.wynkie.in</strong>. Upload a product photo and click{' '}
-                <strong>Publish</strong> in Catalog to make them live for customers.
+                You have <strong>{draftCount} product(s)</strong> that customers cannot see yet on{' '}
+                <strong>shop.wynkie.in</strong>. Add a photo and tap{' '}
+                <strong>Put in shop</strong> in Products.
               </span>
             </div>
             <Link
               to="/catalog"
               className="px-4 py-2 rounded-xl bg-[#FF5722] text-white font-bold inline-flex items-center gap-1.5 shrink-0"
             >
-              <span>Publish in Catalog</span>
+              <span>Go to Products</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -246,7 +246,7 @@ export function DashboardHomePage() {
             <div className="flex items-center justify-between">
               <h2 className="font-display font-bold text-base">Recent Orders</h2>
               <Link to="/orders" className="text-xs font-bold text-[#FF5722] hover:underline">
-                Open Orders &amp; POD →
+                See all orders →
               </Link>
             </div>
             {ordersQuery.isLoading ? (
@@ -279,9 +279,9 @@ export function DashboardHomePage() {
           {/* Live Branch Stock */}
           <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-base">Branch Inventory Snapshot</h2>
+              <h2 className="font-display font-bold text-base">Stock at this branch</h2>
               <Link to="/inventory" className="text-xs font-bold text-[#FF5722] hover:underline">
-                Manage Inventory →
+                See all stock →
               </Link>
             </div>
             {inventoryQuery.isLoading ? (
@@ -289,12 +289,12 @@ export function DashboardHomePage() {
             ) : inventoryItems.length === 0 ? (
               <div className="py-8 text-center text-xs text-[var(--text-muted)] space-y-2">
                 <Boxes className="w-6 h-6 mx-auto opacity-40" />
-                <p>No inventory items yet in this branch.</p>
+                <p>No stock added at this branch yet.</p>
                 <Link
                   to="/inventory"
                   className="inline-flex px-3.5 py-1.5 rounded-xl bg-[#FF5722] text-white font-bold"
                 >
-                  + Add Single Item
+                  + Add a product
                 </Link>
               </div>
             ) : (
@@ -312,7 +312,7 @@ export function DashboardHomePage() {
                           'Product'}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        SKU: {item.listingVariant?.vendorSku || item.vendorSku || '—'}
+                        Code: {item.listingVariant?.vendorSku || item.vendorSku || '—'}
                       </p>
                     </div>
                     <span className="font-bold text-emerald-600">
@@ -344,12 +344,12 @@ export function DashboardHomePage() {
             </div>
             <div>
               <h1 className="font-display font-bold text-2xl">
-                {pendingApplications.length > 0 ? 'Complete Store Onboarding & KYC' : 'Launch Your Store on WYNKIE'}
+                {pendingApplications.length > 0 ? 'Finish setting up your shop' : 'Open your shop on WYNKIE'}
               </h1>
               <p className="mt-1 text-sm text-[var(--text-muted)] max-w-2xl">
                 {pendingApplications.length > 0
-                  ? 'Your store application is currently in onboarding. Live order processing unlocks once WYNKIE Admin verifies your KYC documents and activates your store.'
-                  : 'Register your business, configure your first branch, and upload KYC compliance documents to start selling locally on WYNKIE.'}
+                  ? 'You can take orders once WYNKIE has checked your papers and opened your shop.'
+                  : 'Tell us about your shop, add your address and upload your papers to start selling.'}
               </p>
             </div>
           </div>
@@ -367,7 +367,7 @@ export function DashboardHomePage() {
                 className="px-5 py-3 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0"
               >
                 <PlusCircle className="w-4 h-4" />
-                <span>{firstPending ? 'Resume Application' : 'Start Onboarding'}</span>
+                <span>{firstPending ? 'Continue' : 'Start'}</span>
               </Link>
             );
           })()}
@@ -386,7 +386,7 @@ export function DashboardHomePage() {
                 <StatusBadge status="CHANGES_REQUESTED" label="CHANGES REQUESTED" />
               </div>
               <p className="text-xs text-[var(--text-main)]">
-                <strong>Admin Feedback:</strong>{' '}
+                <strong>What to fix:</strong>{' '}
                 {changesRequestedApplication.requestedChanges?.reason ||
                   changesRequestedApplication.verificationNotes ||
                   'Please update the requested items and resubmit.'}
@@ -426,7 +426,7 @@ export function DashboardHomePage() {
                   to={`/onboarding/${changesRequestedApplication.id}/kyc`}
                   className="px-4 py-2 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-1.5"
                 >
-                  <span>Update KYC & Resubmit</span>
+                  <span>Fix papers and send again</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </div>
@@ -466,11 +466,11 @@ export function DashboardHomePage() {
                   <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-line)]">
                     <span className="inline-flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5" />
-                      {app.complianceDocumentsCount || 0} KYC document(s) submitted
+                      {app.complianceDocumentsCount || 0} paper(s) sent
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                      Admin MFA verification required
+                      Waiting for WYNKIE approval
                     </span>
                   </div>
 
@@ -479,13 +479,13 @@ export function DashboardHomePage() {
                       to={`/onboarding/${app.id}`}
                       className="flex-1 text-center px-3.5 py-2 rounded-xl border border-[var(--border-line)] text-xs font-bold hover:bg-[var(--bg-secondary)]"
                     >
-                      Resume Wizard
+                      Continue
                     </Link>
                     <Link
                       to={`/onboarding/${app.id}/kyc`}
                       className="flex-1 text-center px-3.5 py-2 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
                     >
-                      <span>Upload KYC</span>
+                      <span>Upload papers</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                     <Link

@@ -158,6 +158,6 @@ describe('Vendor KYC Under Review & Changes Requested UI', () => {
     expect(screen.getByText(/Please upload a clearer GSTIN certificate/)).toBeTruthy();
     expect(screen.getByText('Field: tradeName')).toBeTruthy();
     expect(screen.getByText('Document: GSTIN')).toBeTruthy();
-    expect(screen.getByText('Update KYC & Resubmit')).toBeTruthy();
+    expect(screen.getByText('Fix papers and send again')).toBeTruthy();
   });
 });

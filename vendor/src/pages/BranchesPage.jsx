@@ -162,7 +162,7 @@ export function BranchesPage() {
         {
           startAt: new Date(closureForm.startAt).toISOString(),
           endAt: new Date(closureForm.endAt).toISOString(),
-          reason: closureForm.reason.trim() || 'Scheduled branch closure',
+          reason: closureForm.reason.trim() || 'Shop closed for some days',
         },
         { vendorId: targetVendorId }
       );
@@ -194,7 +194,7 @@ export function BranchesPage() {
             <span>Store Branches</span>
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Manage physical locations, pickup/delivery toggles, hours, and temporary closures.
+            Add your shop addresses, opening hours, delivery and pickup.
           </p>
         </div>
 
@@ -245,7 +245,7 @@ export function BranchesPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">Branch Code</label>
+              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">Short code (optional)</label>
               <input
                 type="text"
                 value={branchForm.code}
@@ -274,7 +274,7 @@ export function BranchesPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">Postal Code *</label>
+              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">PIN code *</label>
               <input
                 type="text"
                 required
@@ -307,12 +307,12 @@ export function BranchesPage() {
               <button
                 type="button"
                 onClick={async () => {
-                  setFeedback('');
+                  setError('');
                   try {
                     const coords = await requestBrowserLocation();
                     setBranchForm((p) => ({ ...p, latitude: coords.latitude, longitude: coords.longitude }));
                   } catch (geoErr) {
-                    setFeedback(geoErr?.message || 'Unable to detect location.');
+                    setError(geoErr?.message || 'Unable to detect location.');
                   }
                 }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] hover:border-[#FF5722]/50 text-xs font-bold transition-colors"
@@ -321,7 +321,7 @@ export function BranchesPage() {
                 <span>Use Current Location</span>
               </button>
               <span className="text-[11px] text-[var(--text-muted)]">
-                Optional GPS helper; manual latitude/longitude entry is always supported.
+                Stand in your shop and tap this, so riders can find you.
               </span>
             </div>
           </div>
@@ -334,7 +334,7 @@ export function BranchesPage() {
                 onChange={(e) => setBranchForm((p) => ({ ...p, isDeliveryEnabled: e.target.checked }))}
                 className="accent-[#FF5722]"
               />
-              <span>Delivery Enabled</span>
+              <span>Offer home delivery</span>
             </label>
             <label className="inline-flex items-center gap-2 text-xs font-bold">
               <input
@@ -343,7 +343,7 @@ export function BranchesPage() {
                 onChange={(e) => setBranchForm((p) => ({ ...p, isPickupEnabled: e.target.checked }))}
                 className="accent-[#FF5722]"
               />
-              <span>Self-Pickup Enabled</span>
+              <span>Customers can pick up</span>
             </label>
           </div>
 
@@ -373,7 +373,7 @@ export function BranchesPage() {
         <div className="h-48 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] animate-pulse" />
       ) : filteredBranches.length === 0 ? (
         <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 text-center text-sm text-[var(--text-muted)]">
-          No branches configured yet. Click "Add Branch" to add your first store location.
+          No branches yet. Tap "Add Branch" to add your shop address.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -388,7 +388,7 @@ export function BranchesPage() {
                     <h3 className="font-display font-bold text-base">{branch.name}</h3>
                     {branch.isPrimary && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FF5722]/10 text-[#FF5722]">
-                        PRIMARY
+                        MAIN
                       </span>
                     )}
                   </div>
@@ -448,7 +448,7 @@ export function BranchesPage() {
                   className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] text-xs font-bold inline-flex items-center gap-1 hover:bg-[var(--bg-secondary)]"
                 >
                   <CalendarOff className="w-3.5 h-3.5" />
-                  <span>Closure</span>
+                  <span>Close for some days</span>
                 </button>
 
                 <button
@@ -514,7 +514,7 @@ export function BranchesPage() {
             onSubmit={handleAddClosure}
             className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4"
           >
-            <h3 className="font-display font-bold text-lg">Schedule Closure: {closureTarget.name}</h3>
+            <h3 className="font-display font-bold text-lg">Close this branch: {closureTarget.name}</h3>
             <div>
               <label className="block text-xs font-bold mb-1">Start</label>
               <input
@@ -554,7 +554,7 @@ export function BranchesPage() {
                 Cancel
               </button>
               <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-                Schedule Closure
+                Save
               </button>
             </div>
           </form>
@@ -563,9 +563,9 @@ export function BranchesPage() {
 
       <ConfirmDialog
         open={Boolean(toggleConfirmBranch)}
-        title={toggleConfirmBranch?.isActive !== false ? 'Pause Branch Orders?' : 'Resume Branch Orders?'}
-        description={`Confirm changing operational state for "${toggleConfirmBranch?.name}".`}
-        confirmLabel={toggleConfirmBranch?.isActive !== false ? 'Pause Branch' : 'Resume Branch'}
+        title={toggleConfirmBranch?.isActive !== false ? 'Stop taking orders here?' : 'Start taking orders here?'}
+        description={`This changes whether customers can order from "${toggleConfirmBranch?.name}".`}
+        confirmLabel={toggleConfirmBranch?.isActive !== false ? 'Stop orders' : 'Start orders'}
         isBusy={busy}
         onConfirm={handleToggleBranchActive}
         onCancel={() => setToggleConfirmBranch(null)}

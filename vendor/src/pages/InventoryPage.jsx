@@ -19,7 +19,9 @@ import { useVendor } from '../context/VendorContext';
 import { inventoryService } from '../services/api/inventoryService';
 import { catalogService, flattenCategoryTree } from '../services/api/catalogService';
 import { mediaService } from '../services/api/mediaService';
+import { ProductSelect } from '../components/ui/ProductSelect';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { NoStoreState } from '../components/ui/NoStoreState';
 
 function computeSellableQty(item) {
   const onHand = Number(item.onHandQty ?? 0);
@@ -161,7 +163,7 @@ export function InventoryPage() {
       for (const v of l.variants || []) {
         out.push({
           id: v.id,
-          label: `${l.title} — ${v.variantTitle || v.title || 'Default'} (${v.vendorSku || v.sku || 'No SKU'})`,
+          label: `${l.title} — ${v.variantTitle || v.title || 'Default'} (${v.vendorSku || v.sku || 'no code'})`,
         });
       }
     }
@@ -182,11 +184,11 @@ export function InventoryPage() {
     if (!adjustTarget || !effectiveBranchId) return;
     const deltaNum = Number(adjustForm.quantityDelta);
     if (!Number.isFinite(deltaNum) || deltaNum === 0) {
-      setError('Enter a non-zero quantity delta.');
+      setError('Enter how many to add or remove.');
       return;
     }
     if (['DAMAGED_QUARANTINE', 'QUARANTINE_RESTORE'].includes(adjustForm.adjustmentType) && deltaNum < 0) {
-      setError('Enter a positive quantity for quarantine or restore operations.');
+      setError('Enter a number more than 0.');
       return;
     }
     const targetName =
@@ -204,14 +206,14 @@ export function InventoryPage() {
         listingVariantId: adjustTarget.listingVariantId,
         adjustmentType: adjustForm.adjustmentType,
         quantityDelta: deltaNum,
-        reason: adjustForm.reason.trim() || 'Manual inventory adjustment',
+        reason: adjustForm.reason.trim() || 'Stock changed by hand',
       });
       setSuccessMsg(`Stock adjusted for ${targetName}.`);
       setAdjustTarget(null);
       setAdjustForm({ quantityDelta: '', adjustmentType: 'MANUAL_ADJUSTMENT', reason: '' });
       await refreshInventory();
     } catch (err) {
-      setError(err?.message || 'Stock adjustment failed.');
+      setError(err?.message || 'Could not change the stock.');
     } finally {
       setBusy(false);
     }
@@ -224,14 +226,14 @@ export function InventoryPage() {
       variant.variantTitle || variant.title || variant.listing?.title || variant.vendorSku || item.sku || 'this item';
     const hasReserved = Number(item.reservedQty ?? 0) > 0 || Number(item.transferReservedQty ?? 0) > 0;
     if (hasReserved) {
-      setError(`Cannot delete "${displayTitle}" while units are reserved for active checkouts or transfers.`);
+      setError(`Cannot delete "${displayTitle}" while some are held for an order or a move to another branch.`);
       return;
     }
     if (
       typeof window !== 'undefined' &&
       typeof window.confirm === 'function' &&
       !window.confirm(
-        `Remove "${displayTitle}" from this branch's inventory? Any remaining unsold stock will be recorded as a zero-out movement.`
+        `Remove "${displayTitle}" from this branch's stock? The remaining count will be set to 0.`
       )
     ) {
       return;
@@ -247,13 +249,13 @@ export function InventoryPage() {
       );
       setSuccessMsg(
         `"${displayTitle}" deleted from branch inventory.${
-          result?.removedFromShop ? ' Hidden from Shop because no branch stock remains.' : ''
+          result?.removedFromShop ? ' It is hidden from the shop because no branch has it.' : ''
         }`
       );
       await refreshInventory();
       queryClient.invalidateQueries({ queryKey: ['vendor-listings', activeVendorId] });
     } catch (err) {
-      setError(err?.message || 'Failed to delete inventory item.');
+      setError(err?.message || 'Could not delete this item.');
     } finally {
       setBusy(false);
     }
@@ -275,11 +277,11 @@ export function InventoryPage() {
         ],
         notes: transferForm.notes.trim() || undefined,
       });
-      setSuccessMsg('Branch stock transfer request created.');
+      setSuccessMsg('Request sent to move stock.');
       setTransferForm({ sourceBranchId: '', targetBranchId: '', listingVariantId: '', requestedQty: '1', notes: '' });
       await refreshInventory();
     } catch (err) {
-      setError(err?.message || 'Failed to create branch transfer.');
+      setError(err?.message || 'Could not create this request.');
     } finally {
       setBusy(false);
     }
@@ -339,13 +341,13 @@ export function InventoryPage() {
     try {
       if (singleAddMode === 'EXISTING') {
         if (!singleItemForm.existingVariantId) {
-          setError('Select an existing product variant to stock.');
+          setError('Choose a product.');
           setBusy(false);
           return;
         }
         const qtyDelta = Number(singleItemForm.existingAddQty);
         if (!Number.isFinite(qtyDelta) || qtyDelta === 0) {
-          setError('Enter a valid non-zero stock quantity.');
+          setError('Enter how many you have.');
           setBusy(false);
           return;
         }
@@ -450,20 +452,20 @@ export function InventoryPage() {
                   await catalogService.publishListing(activeVendorId, listing.id);
                   publishedLive = true;
                 } catch (pubErr) {
-                  publishNotice = pubErr?.message || 'Publication requirements incomplete.';
+                  publishNotice = pubErr?.message || 'Some details are missing.';
                 }
               }
             }
           } else if (singleItemForm.publishNow) {
-            publishNotice = 'Upload a Product Photo in Catalog to publish live on Shop.';
+            publishNotice = 'Add a photo in Products to show it in the shop.';
           }
 
           setSuccessMsg(
             publishedLive
-              ? `Added "${title}" with ${openingQty} unit(s) and published live to Shop.`
+              ? `Added "${title}" with ${openingQty} in stock. It is live in the shop.`
               : publishNotice
-                ? `Added "${title}" with ${openingQty} unit(s) into branch inventory as Draft. ${publishNotice}`
-                : `Added "${title}" with ${openingQty} unit(s) into branch inventory.`
+                ? `Added "${title}" with ${openingQty} in stock. Customers cannot see it yet. ${publishNotice}`
+                : `Added "${title}" with ${openingQty} in stock.`
           );
         }
       }
@@ -490,7 +492,7 @@ export function InventoryPage() {
       await refreshInventory();
       await queryClient.invalidateQueries({ queryKey: ['vendor-listings', activeVendorId] });
     } catch (err) {
-      setError(err?.message || 'Unable to add item to inventory.');
+      setError(err?.message || 'Could not add this item.');
     } finally {
       setBusy(false);
     }
@@ -518,7 +520,7 @@ export function InventoryPage() {
       });
       setCsvPreview(preview);
     } catch (err) {
-      setError(err?.message || 'CSV preview failed.');
+      setError(err?.message || 'Could not read this file.');
     } finally {
       setBusy(false);
     }
@@ -531,11 +533,11 @@ export function InventoryPage() {
     setError('');
     try {
       await inventoryService.confirmImport(activeVendorId, jobId);
-      setSuccessMsg(`Inventory import "${csvFileName}" committed atomically.`);
+      setSuccessMsg(`Inventory import "${csvFileName}" done. Your stock is updated.`);
       setCsvPreview(null);
       await refreshInventory();
     } catch (err) {
-      setError(err?.message || 'Import confirmation failed.');
+      setError(err?.message || 'Could not update the stock from this file.');
     } finally {
       setBusy(false);
     }
@@ -557,22 +559,18 @@ export function InventoryPage() {
           },
         ],
       });
-      setSuccessMsg('Cycle count submitted for reconciliation.');
+      setSuccessMsg('Stock check saved.');
       setCycleForm({ listingVariantId: '', countedQty: '', notes: '' });
       await refreshInventory();
     } catch (err) {
-      setError(err?.message || 'Cycle count audit failed.');
+      setError(err?.message || 'Could not save the stock check.');
     } finally {
       setBusy(false);
     }
   };
 
   if (!activeVendorId) {
-    return (
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 text-sm text-[var(--text-muted)]">
-        Select an active verified store to access the Inventory Workbench.
-      </div>
-    );
+    return <NoStoreState purpose="see your stock" />;
   }
 
   const stockItems = Array.isArray(stockQuery.data) ? stockQuery.data : [];
@@ -589,10 +587,10 @@ export function InventoryPage() {
         <div className="min-w-0">
           <h1 className="font-display font-bold text-lg sm:text-2xl flex items-center gap-2">
             <Boxes className="w-5 h-5 text-[#FF5722] shrink-0" />
-            <span className="truncate">Multi-Branch Inventory Workbench</span>
+            <span className="truncate">Stock</span>
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Sellable stock = On-Hand − Reserved (5-min checkout TTL) − Transfer-Reserved − Damaged.
+            "Can sell" is what you have, minus items held for orders, moving to another branch, or damaged.
           </p>
         </div>
 
@@ -600,7 +598,7 @@ export function InventoryPage() {
           <select
             value={effectiveBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
-            aria-label="Select inventory branch"
+            aria-label="Choose a branch"
             className="flex-1 lg:flex-none lg:max-w-xs min-w-0 px-3.5 py-2 pr-8 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold truncate"
           >
             {availableBranches.map((b) => (
@@ -615,7 +613,7 @@ export function InventoryPage() {
             className="px-4 py-2 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Single Item</span>
+            <span>Add item</span>
           </button>
         </div>
       </div>
@@ -623,11 +621,11 @@ export function InventoryPage() {
       {/* Sub-navigation tabs */}
       <div className="flex flex-wrap gap-1.5 p-1 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] w-full sm:w-fit overflow-x-auto">
         {[
-          { id: 'STOCK', label: `Branch Stock (${stockItems.length})`, icon: Boxes },
-          { id: 'MOVEMENTS', label: 'Movement Ledger', icon: History },
-          { id: 'TRANSFERS', label: 'Transfers', icon: ArrowLeftRight },
-          { id: 'CSV', label: 'CSV Import', icon: Upload },
-          { id: 'RECONCILE', label: 'Cycle Count', icon: ClipboardList },
+          { id: 'STOCK', label: `Stock (${stockItems.length})`, icon: Boxes },
+          { id: 'MOVEMENTS', label: 'Stock history', icon: History },
+          { id: 'TRANSFERS', label: 'Move stock', icon: ArrowLeftRight },
+          { id: 'CSV', label: 'Upload a sheet', icon: Upload },
+          { id: 'RECONCILE', label: 'Stock check', icon: ClipboardList },
         ].map((t) => {
           const Icon = t.icon;
           return (
@@ -669,7 +667,7 @@ export function InventoryPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter by SKU or product name..."
+                placeholder="Search by name or code..."
                 className="w-full max-w-sm px-4 py-2 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-xs"
               />
               <label className="inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer">
@@ -679,7 +677,7 @@ export function InventoryPage() {
                   onChange={(e) => setLowStockOnly(e.target.checked)}
                   className="accent-[#FF5722]"
                 />
-                <span>Low Stock ({lowStockCount})</span>
+                <span>Running low ({lowStockCount})</span>
               </label>
             </div>
           </div>
@@ -688,12 +686,12 @@ export function InventoryPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[var(--border-line)] text-[var(--text-muted)]">
                 <tr>
-                  <th className="p-4">Product / Variant</th>
-                  <th className="p-4">On-Hand</th>
-                  <th className="p-4">Reserved (5m TTL)</th>
-                  <th className="p-4">Transfer Res.</th>
+                  <th className="p-4">Product</th>
+                  <th className="p-4">In shop</th>
+                  <th className="p-4">Held for orders</th>
+                  <th className="p-4">Moving</th>
                   <th className="p-4">Damaged</th>
-                  <th className="p-4">Sellable Available</th>
+                  <th className="p-4">Can sell</th>
                   <th className="p-4 text-right">Action</th>
                 </tr>
               </thead>
@@ -701,14 +699,14 @@ export function InventoryPage() {
                 {stockItems.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-[var(--text-muted)] space-y-3">
-                      <p>No inventory records found for this branch.</p>
+                      <p>No stock added at this branch yet.</p>
                       <button
                         type="button"
                         onClick={() => setShowSingleAddModal(true)}
                         className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold inline-flex items-center gap-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>Add Your First Product / Item</span>
+                        <span>Add your first product</span>
                       </button>
                     </td>
                   </tr>
@@ -764,15 +762,15 @@ export function InventoryPage() {
                               className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] font-bold inline-flex items-center gap-1 hover:bg-[#FF5722]/10 hover:text-[#FF5722]"
                             >
                               <SlidersHorizontal className="w-3 h-3" />
-                              <span>Adjust</span>
+                              <span>Change</span>
                             </button>
                             <button
                               type="button"
                               disabled={busy}
                               title={
                                 Number(item.reservedQty ?? 0) > 0 || Number(item.transferReservedQty ?? 0) > 0
-                                  ? 'Release active reservations before deleting'
-                                  : 'Delete inventory item from this branch'
+                                  ? 'Some are held for orders, so this cannot be deleted yet'
+                                  : 'Delete from this branch'
                               }
                               onClick={() => handleDeleteInventoryItem(item)}
                               aria-label={`Delete ${displayTitle}`}
@@ -796,9 +794,9 @@ export function InventoryPage() {
       {/* MOVEMENTS LEDGER TAB */}
       {tab === 'MOVEMENTS' && (
         <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
-          <h2 className="font-display font-bold text-base">Immutable Stock Movement Ledger</h2>
+          <h2 className="font-display font-bold text-base">Stock history</h2>
           {movements.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)] py-6">No stock movements recorded for this branch yet.</p>
+            <p className="text-xs text-[var(--text-muted)] py-6">No changes yet.</p>
           ) : (
             <div className="space-y-2">
               {movements.map((m) => {
@@ -811,7 +809,7 @@ export function InventoryPage() {
                         {m.listingVariant?.variantTitle ? ` • ${m.listingVariant.variantTitle}` : ''}
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">
-                        {m.reason || m.notes || m.referenceDocumentType || 'Ledger entry'}
+                        {m.reason || m.notes || m.referenceDocumentType || 'Change'}
                       </p>
                     </div>
                     <span className={`font-mono font-bold ${delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
@@ -832,9 +830,9 @@ export function InventoryPage() {
             onSubmit={handleCreateTransfer}
             className="lg:col-span-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3"
           >
-            <h2 className="font-display font-bold text-base">Request Branch Transfer</h2>
+            <h2 className="font-display font-bold text-base">Move stock to another branch</h2>
             <div>
-              <label className="block text-xs font-bold mb-1">Source Branch</label>
+              <label className="block text-xs font-bold mb-1">From</label>
               <select
                 value={transferForm.sourceBranchId || effectiveBranchId}
                 onChange={(e) => setTransferForm((p) => ({ ...p, sourceBranchId: e.target.value }))}
@@ -846,26 +844,27 @@ export function InventoryPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1">Destination Branch *</label>
+              <label className="block text-xs font-bold mb-1">To *</label>
               <select
                 required
                 value={transferForm.targetBranchId}
                 onChange={(e) => setTransferForm((p) => ({ ...p, targetBranchId: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
               >
-                <option value="">Select destination...</option>
-                {availableBranches.map((b) => (
+                <option value="">Choose a branch...</option>
+                {availableBranches.filter((b) => b.id !== (transferForm.sourceBranchId || effectiveBranchId)).map((b) => (
                   <option key={b.id} value={b.id}>{b.name}</option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1">Listing Variant ID *</label>
-              <input
-                type="text"
-                required
+              <label htmlFor="transferForm-product" className="block text-xs font-bold mb-1">Product *</label>
+              <ProductSelect
+                id="transferForm-product"
+                pick="variant"
+                vendorId={activeVendorId}
                 value={transferForm.listingVariantId}
-                onChange={(e) => setTransferForm((p) => ({ ...p, listingVariantId: e.target.value }))}
+                onChange={(listingVariantId) => setTransferForm((p) => ({ ...p, listingVariantId }))}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
               />
             </div>
@@ -881,19 +880,19 @@ export function InventoryPage() {
               />
             </div>
             <button type="submit" disabled={busy} className="w-full py-2.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-              Create Transfer Request
+              Send request
             </button>
           </form>
 
           <div className="lg:col-span-7 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
-            <h2 className="font-display font-bold text-base">Active & Past Transfers ({transfers.length})</h2>
+            <h2 className="font-display font-bold text-base">Stock moves ({transfers.length})</h2>
             {transfers.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">No branch transfers yet.</p>
+              <p className="text-xs text-[var(--text-muted)]">No stock moves yet.</p>
             ) : (
               transfers.map((tr) => (
                 <div key={tr.id} className="p-4 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)] space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold">Transfer #{tr.id.slice(0, 8)}</span>
+                    <span className="font-bold">Move #{tr.id.slice(0, 8)}</span>
                     <StatusBadge status={tr.status} />
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -904,10 +903,10 @@ export function InventoryPage() {
                       </>
                     )}
                     {tr.status === 'APPROVED' && (
-                      <button type="button" onClick={() => handleTransferTransition(tr.id, 'dispatch')} className="px-3 py-1 rounded-lg bg-[#FF5722] text-white font-bold">Dispatch</button>
+                      <button type="button" onClick={() => handleTransferTransition(tr.id, 'dispatch')} className="px-3 py-1 rounded-lg bg-[#FF5722] text-white font-bold">Send</button>
                     )}
                     {tr.status === 'IN_TRANSIT' && (
-                      <button type="button" onClick={() => handleTransferTransition(tr.id, 'receive')} className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold">Receive at Destination</button>
+                      <button type="button" onClick={() => handleTransferTransition(tr.id, 'receive')} className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold">Mark as received</button>
                     )}
                   </div>
                 </div>
@@ -924,10 +923,10 @@ export function InventoryPage() {
             <div>
               <h2 className="font-display font-bold text-base flex items-center gap-2">
                 <FileSpreadsheet className="w-4 h-4 text-[#FF5722]" />
-                <span>Bulk CSV Inventory Import</span>
+                <span>Update stock from a sheet</span>
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Preview validates rows without mutating stock. Inventory updates only on explicit confirmation.
+                We show you the changes first. Nothing changes until you confirm.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -937,7 +936,7 @@ export function InventoryPage() {
                 className="px-3.5 py-2 rounded-xl bg-[#FF5722]/10 text-[#FF5722] border border-[#FF5722]/30 text-xs font-bold inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Download Sample CSV Format</span>
+                <span>Download a sample sheet</span>
               </button>
               {stockItems.length > 0 && (
                 <button
@@ -946,14 +945,14 @@ export function InventoryPage() {
                   className="px-3.5 py-2 rounded-xl border border-[var(--border-line)] text-xs font-bold inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Export Branch SKUs CSV</span>
+                  <span>Download my stock sheet</span>
                 </button>
               )}
             </div>
           </div>
 
           <div className="rounded-2xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)] p-4 space-y-2.5 text-xs">
-            <p className="font-bold">Required CSV Column Format (UTF-8 `.csv`):</p>
+            <p className="font-bold">Your sheet needs these columns (saved as .csv):</p>
             <div className="overflow-x-auto">
               <table className="w-full text-left font-mono text-[11px] border border-[var(--border-line)] rounded-xl overflow-hidden">
                 <thead className="bg-[var(--bg-card)] text-[var(--text-muted)]">
@@ -981,13 +980,13 @@ export function InventoryPage() {
               </table>
             </div>
             <p className="text-[11px] text-[var(--text-muted)]">
-              • <strong>sku</strong> must match an existing Product Variant SKU in your Catalog (or use <strong>+ Add Single Item</strong> to add 1–2 new products directly without CSV).
+              • <strong>sku</strong> must match a product code you already have (or use <strong>+ Add item</strong> to add a product without a sheet).
             </p>
           </div>
 
           <label className="block p-6 rounded-2xl border-2 border-dashed border-[var(--border-line)] text-center cursor-pointer hover:border-[#FF5722]">
             <Upload className="w-6 h-6 text-[#FF5722] mx-auto mb-2" />
-            <span className="text-xs font-bold block">Select CSV File to Preview</span>
+            <span className="text-xs font-bold block">Choose your sheet</span>
             <input
               type="file"
               accept=".csv,text/csv"
@@ -1013,7 +1012,7 @@ export function InventoryPage() {
                     <thead className="bg-[var(--bg-card)] text-[var(--text-muted)]">
                       <tr>
                         <th className="p-2">#</th>
-                        <th className="p-2">SKU</th>
+                        <th className="p-2">Code</th>
                         <th className="p-2">Product</th>
                         <th className="p-2">New Stock</th>
                         <th className="p-2">Status</th>
@@ -1045,7 +1044,7 @@ export function InventoryPage() {
                 onClick={handleConfirmCsvImport}
                 className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold"
               >
-                Confirm & Commit Stock Import
+                Yes, update my stock
               </button>
             </div>
           )}
@@ -1059,19 +1058,20 @@ export function InventoryPage() {
             onSubmit={handleCycleCountSubmit}
             className="lg:col-span-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3"
           >
-            <h2 className="font-display font-bold text-base">Submit Physical Cycle Count</h2>
+            <h2 className="font-display font-bold text-base">Check your stock</h2>
             <div>
-              <label className="block text-xs font-bold mb-1">Listing Variant ID *</label>
-              <input
-                type="text"
-                required
+              <label htmlFor="cycleForm-product" className="block text-xs font-bold mb-1">Product *</label>
+              <ProductSelect
+                id="cycleForm-product"
+                pick="variant"
+                vendorId={activeVendorId}
                 value={cycleForm.listingVariantId}
-                onChange={(e) => setCycleForm((p) => ({ ...p, listingVariantId: e.target.value }))}
+                onChange={(listingVariantId) => setCycleForm((p) => ({ ...p, listingVariantId }))}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1">Counted Quantity *</label>
+              <label className="block text-xs font-bold mb-1">How many did you count? *</label>
               <input
                 type="number"
                 step="0.001"
@@ -1082,19 +1082,19 @@ export function InventoryPage() {
               />
             </div>
             <button type="submit" disabled={busy} className="w-full py-2.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-              Record Cycle Count
+              Save count
             </button>
           </form>
 
           <div className="lg:col-span-7 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
-            <h2 className="font-display font-bold text-base">Reconciliation Exceptions ({reconciliations.length})</h2>
+            <h2 className="font-display font-bold text-base">Counts that do not match ({reconciliations.length})</h2>
             {reconciliations.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">No open stock discrepancies.</p>
+              <p className="text-xs text-[var(--text-muted)]">All counts match.</p>
             ) : (
               reconciliations.map((rec) => (
                 <div key={rec.id} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">
                   <div>
-                    <p className="font-bold">Variance: {rec.varianceQty}</p>
+                    <p className="font-bold">Difference: {rec.varianceQty}</p>
                     <p className="text-[11px] text-[var(--text-muted)]">{rec.status}</p>
                   </div>
                   {rec.status !== 'RESOLVED' && (
@@ -1104,13 +1104,13 @@ export function InventoryPage() {
                         inventoryService
                           .resolveDiscrepancy(activeVendorId, rec.id, {
                             resolutionAction: 'ACCEPT_PHYSICAL_COUNT',
-                            resolutionNotes: 'Accepted physical count via Vendor Hub',
+                            resolutionNotes: 'Shop accepted the counted number',
                           })
                           .then(refreshInventory)
                       }
                       className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold"
                     >
-                      Resolve
+                      Use my count
                     </button>
                   )}
                 </div>
@@ -1130,7 +1130,7 @@ export function InventoryPage() {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="font-display font-bold text-lg">
-                  Adjust Stock:{' '}
+                  Change stock:{' '}
                   {adjustTarget.listingVariant?.variantTitle ||
                     adjustTarget.listingVariant?.title ||
                     adjustTarget.listingVariant?.listing?.title ||
@@ -1138,16 +1138,16 @@ export function InventoryPage() {
                     adjustTarget.sku}
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  On-Hand: <strong>{Number(adjustTarget.onHandQty ?? 0)}</strong> • Reserved:{' '}
+                  In shop: <strong>{Number(adjustTarget.onHandQty ?? 0)}</strong> • Held:{' '}
                   <strong>{Number(adjustTarget.reservedQty ?? 0)}</strong> • Damaged:{' '}
-                  <strong>{Number(adjustTarget.damagedQty ?? 0)}</strong> • Sellable:{' '}
+                  <strong>{Number(adjustTarget.damagedQty ?? 0)}</strong> • Can sell:{' '}
                   <strong>{computeSellableQty(adjustTarget)}</strong>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAdjustTarget(null)}
-                aria-label="Close adjust modal"
+                aria-label="Close"
                 className="p-1.5 rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-secondary)]"
               >
                 <X className="w-4 h-4" />
@@ -1156,14 +1156,14 @@ export function InventoryPage() {
             <div>
               <label className="block text-xs font-bold mb-1">
                 {adjustForm.adjustmentType === 'MANUAL_ADJUSTMENT'
-                  ? 'Quantity Delta (+ to add stock, - to deduct)'
+                  ? 'How many? (use - to remove)'
                   : adjustForm.adjustmentType === 'DAMAGED_QUARANTINE'
-                  ? 'Quantity to Move to Damaged (positive number)'
+                  ? 'How many are damaged?'
                   : adjustForm.adjustmentType === 'QUARANTINE_RESTORE'
-                  ? 'Quantity to Restore from Damaged (positive number)'
+                  ? 'How many are fine again?'
                   : adjustForm.adjustmentType === 'DAMAGE_WRITE_OFF'
-                  ? 'Quantity to Write Off from Damaged'
-                  : 'Quantity to Dispose from Sellable Stock'}
+                  ? 'How many damaged ones to throw away?'
+                  : 'How many expired ones to remove?'}
               </label>
               <input
                 type="number"
@@ -1180,17 +1180,17 @@ export function InventoryPage() {
               )}
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1">Adjustment Type</label>
+              <label className="block text-xs font-bold mb-1">What happened?</label>
               <select
                 value={adjustForm.adjustmentType}
                 onChange={(e) => setAdjustForm((p) => ({ ...p, adjustmentType: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
               >
-                <option value="MANUAL_ADJUSTMENT">Manual Adjustment</option>
-                <option value="DAMAGED_QUARANTINE">Damaged Quarantine</option>
-                <option value="QUARANTINE_RESTORE">Quarantine Restore</option>
-                <option value="DAMAGE_WRITE_OFF">Damage Write-Off</option>
-                <option value="EXPIRY_DISPOSAL">Expiry Disposal</option>
+                <option value="MANUAL_ADJUSTMENT">Add or remove</option>
+                <option value="DAMAGED_QUARANTINE">Mark as damaged</option>
+                <option value="QUARANTINE_RESTORE">Damaged item is fine again</option>
+                <option value="DAMAGE_WRITE_OFF">Throw away damaged items</option>
+                <option value="EXPIRY_DISPOSAL">Remove expired items</option>
               </select>
             </div>
             <div>
@@ -1201,7 +1201,7 @@ export function InventoryPage() {
                 minLength={3}
                 value={adjustForm.reason}
                 onChange={(e) => setAdjustForm((p) => ({ ...p, reason: e.target.value }))}
-                placeholder="Cycle count / damaged stock reason..."
+                placeholder="Why? (new stock, broken, expired...)"
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
               />
             </div>
@@ -1210,7 +1210,7 @@ export function InventoryPage() {
                 Cancel
               </button>
               <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-                Apply Adjustment
+                Save
               </button>
             </div>
           </form>
@@ -1225,7 +1225,7 @@ export function InventoryPage() {
             className="w-full max-w-lg rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display font-bold text-lg">Add Single Item to Inventory</h3>
+              <h3 className="font-display font-bold text-lg">Add an item</h3>
               <button
                 type="button"
                 onClick={() => setShowSingleAddModal(false)}
@@ -1244,7 +1244,7 @@ export function InventoryPage() {
                   singleAddMode === 'NEW' ? 'bg-[#FF5722] text-white' : 'text-[var(--text-muted)]'
                 }`}
               >
-                Create New Product (1-by-1)
+                New product
               </button>
               <button
                 type="button"
@@ -1253,7 +1253,7 @@ export function InventoryPage() {
                   singleAddMode === 'EXISTING' ? 'bg-[#FF5722] text-white' : 'text-[var(--text-muted)]'
                 }`}
               >
-                Stock Existing Catalog Item
+                Product I already have
               </button>
             </div>
 
@@ -1261,7 +1261,7 @@ export function InventoryPage() {
               <div className="space-y-3 text-xs">
                 <div>
                   <label htmlFor="si-existing-variant" className="block font-bold mb-1">
-                    Select Catalog Product Variant *
+                    Product *
                   </label>
                   <select
                     id="si-existing-variant"
@@ -1270,7 +1270,7 @@ export function InventoryPage() {
                     onChange={(e) => setSingleItemForm((p) => ({ ...p, existingVariantId: e.target.value }))}
                     className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
                   >
-                    <option value="">Choose a product from your Catalog...</option>
+                    <option value="">Choose a product...</option>
                     {existingVariants.map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.label}
@@ -1331,7 +1331,7 @@ export function InventoryPage() {
                     onChange={(e) => setSingleItemForm((p) => ({ ...p, categoryId: e.target.value }))}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
                   >
-                    <option value="">Default Category</option>
+                    <option value="">Choose a category</option>
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -1341,7 +1341,7 @@ export function InventoryPage() {
                 </div>
                 <div>
                   <label htmlFor="si-subcategory" className="block font-bold mb-1">
-                    Custom Subcategory (Optional)
+                    Smaller group (optional)
                   </label>
                   <input
                     id="si-subcategory"
@@ -1383,7 +1383,7 @@ export function InventoryPage() {
                 </div>
                 <div>
                   <label htmlFor="si-qty" className="block font-bold mb-1">
-                    Opening Stock Qty *
+                    How many do you have? *
                   </label>
                   <input
                     id="si-qty"
@@ -1422,7 +1422,7 @@ export function InventoryPage() {
                 </div>
                 <div>
                   <label htmlFor="si-sku" className="block font-bold mb-1">
-                    SKU (Auto if blank)
+                    Item code (we make one if empty)
                   </label>
                   <input
                     id="si-sku"
@@ -1447,7 +1447,7 @@ export function InventoryPage() {
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="si-photo" className="block font-bold mb-1">
-                    Product Photo (Required to appear on Shop)
+                    Photo (needed to show it in the shop)
                   </label>
                   <input
                     id="si-photo"
@@ -1466,7 +1466,7 @@ export function InventoryPage() {
                         setSingleItemForm((p) => ({ ...p, publishNow: e.target.checked }))
                       }
                     />
-                    <span>Publish live on shop.wynkie.in immediately (requires photo above)</span>
+                    <span>Show it in the shop now (needs a photo)</span>
                   </label>
                 </div>
               </div>
@@ -1485,7 +1485,7 @@ export function InventoryPage() {
                 disabled={busy}
                 className="px-5 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
               >
-                {busy ? 'Saving...' : singleAddMode === 'EXISTING' ? 'Add Stock' : 'Save Item & Stock'}
+                {busy ? 'Saving...' : singleAddMode === 'EXISTING' ? 'Add Stock' : 'Save item'}
               </button>
             </div>
           </form>

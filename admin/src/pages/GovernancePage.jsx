@@ -97,7 +97,7 @@ export function GovernancePage() {
   return (
     <div className="space-y-6">
       <div className="space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-color)] pb-4">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--border-line)] pb-4">
           <div>
             <h1 className="text-xl font-black flex items-center gap-2">
               <ShieldAlert className="w-5 h-5 text-[#FF5722]" /> WYNKIE Admin — Vertical & Coupon Governance
@@ -115,14 +115,14 @@ export function GovernancePage() {
             </Link>
             <Link
               to="/kyc"
-              className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] text-xs font-semibold"
+              className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] text-xs font-semibold"
             >
               KYC Queue
             </Link>
             <button
               type="button"
               onClick={logout}
-              className="px-3 py-1.5 rounded-xl border border-[var(--border-color)] text-xs font-semibold"
+              className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] text-xs font-semibold"
             >
               Sign Out
             </button>
@@ -136,7 +136,7 @@ export function GovernancePage() {
             type="button"
             onClick={() => setTab('capabilities')}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-              tab === 'capabilities' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-color)]'
+              tab === 'capabilities' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-line)]'
             }`}
           >
             <Layers className="w-4 h-4" /> Vertical Capabilities ({capabilities.length})
@@ -145,7 +145,7 @@ export function GovernancePage() {
             type="button"
             onClick={() => setTab('coupons')}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-              tab === 'coupons' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-color)]'
+              tab === 'coupons' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-line)]'
             }`}
           >
             <Ticket className="w-4 h-4" /> Platform & Vendor Coupons ({coupons.length})
@@ -154,7 +154,7 @@ export function GovernancePage() {
             type="button"
             onClick={() => setTab('group-commerce')}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-              tab === 'group-commerce' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-color)]'
+              tab === 'group-commerce' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-line)]'
             }`}
           >
             <ShieldAlert className="w-4 h-4" /> Group Commerce Ops
@@ -163,7 +163,7 @@ export function GovernancePage() {
             type="button"
             onClick={() => setTab('security')}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-              tab === 'security' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-color)]'
+              tab === 'security' ? 'bg-[#FF5722] text-white' : 'border border-[var(--border-line)]'
             }`}
           >
             <CheckCircle2 className="w-4 h-4" /> Sessions &amp; MFA
@@ -171,14 +171,14 @@ export function GovernancePage() {
         </div>
 
         {tab === 'capabilities' && (
-          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+          <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-3">
             {capabilities.length === 0 ? (
               <p className="text-xs text-[var(--text-muted)]">No vertical capability requests pending review.</p>
             ) : (
               capabilities.map((c) => (
-                <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs">
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs">
                   <div>
-                    <span className="font-bold">{c.vendor?.businessName || c.vendorId}</span>
+                    <span className="font-bold">{c.vendor?.tradeName || c.vendorId}</span>
                     <span className="ml-2 px-2 py-0.5 rounded bg-orange-500/10 text-orange-600 font-bold">{c.vertical}</span>
                     <span className="ml-2 text-[var(--text-muted)]">Status: {c.status}</span>
                   </div>
@@ -200,7 +200,7 @@ export function GovernancePage() {
                     <button
                       type="button"
                       onClick={() => handleCapabilityDecision(c.id, 'SUSPENDED')}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-color)] font-semibold flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border-line)] font-semibold flex items-center gap-1"
                     >
                       <Ban className="w-3 h-3" /> Suspend
                     </button>
@@ -213,7 +213,7 @@ export function GovernancePage() {
 
         {tab === 'coupons' && (
           <div className="space-y-4">
-            <form onSubmit={handleCreatePlatformCoupon} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+            <form onSubmit={handleCreatePlatformCoupon} className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-3">
               <h2 className="text-sm font-bold">Create Platform-Funded Coupon (`ONE_KEEP`)</h2>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <input
@@ -221,14 +221,14 @@ export function GovernancePage() {
                   placeholder="Code (e.g. WYNKIE100)"
                   value={couponForm.code}
                   onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })}
-                  className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
                 />
                 <input
                   required
                   placeholder="Campaign Name"
                   value={couponForm.name}
                   onChange={(e) => setCouponForm({ ...couponForm, name: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
                 />
                 <input
                   required
@@ -236,7 +236,7 @@ export function GovernancePage() {
                   placeholder="Amount (INR)"
                   value={couponForm.value}
                   onChange={(e) => setCouponForm({ ...couponForm, value: e.target.value, maxDiscountInr: e.target.value })}
-                  className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
                 />
                 <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
                   Launch Platform Coupon
@@ -244,10 +244,10 @@ export function GovernancePage() {
               </div>
             </form>
 
-            <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-2">
+            <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-2">
               <h2 className="text-sm font-bold">Coupon Abuse Monitoring & Governance</h2>
               {coupons.map((c) => (
-                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs">
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs">
                   <div>
                     <span className="font-mono font-bold">{c.code}</span>
                     <span className="ml-2 text-[var(--text-muted)]">{c.fundingSource} • {c.status}</span>
@@ -272,7 +272,7 @@ export function GovernancePage() {
                       <button
                         type="button"
                         onClick={() => handleCouponStatus(c.id, 'ACTIVE')}
-                        className="px-2.5 py-1 rounded-lg border border-[var(--border-color)] font-semibold"
+                        className="px-2.5 py-1 rounded-lg border border-[var(--border-line)] font-semibold"
                       >
                         Activate
                       </button>
@@ -285,24 +285,24 @@ export function GovernancePage() {
         )}
 
         {tab === 'group-commerce' && (
-          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-4">
+          <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-4">
             <h2 className="text-sm font-bold">Group Commerce Operations, Escalations &amp; Moderation</h2>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]">
+              <div className="p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]">
                 <div className="text-[var(--text-muted)]">Active Group Carts</div>
                 <div className="text-lg font-black">{(groupOverviewData?.activeCarts || []).length}</div>
               </div>
-              <div className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]">
+              <div className="p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]">
                 <div className="text-[var(--text-muted)]">Escalations (&gt;30m)</div>
                 <div className="text-lg font-black text-amber-600">{(groupOverviewData?.escalationsOver30Min || []).length}</div>
               </div>
-              <div className="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]">
+              <div className="p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]">
                 <div className="text-[var(--text-muted)]">Open DM Reports</div>
                 <div className="text-lg font-black text-red-600">{(groupOverviewData?.moderationReports || []).length}</div>
               </div>
             </div>
             {(groupOverviewData?.moderationReports || []).map((rep) => (
-              <div key={rep.id} className="flex items-center justify-between p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs">
+              <div key={rep.id} className="flex items-center justify-between p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs">
                 <div>
                   <div className="font-bold">{rep.reason}</div>
                   <div className="text-[var(--text-muted)]">Group {rep.groupCartId?.slice(0, 8)} • Status: {rep.status}</div>
@@ -320,7 +320,7 @@ export function GovernancePage() {
         )}
 
         {tab === 'security' && (
-          <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-4">
+          <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-bold">Admin Sessions &amp; AAL2 Assurance</h2>
@@ -339,7 +339,7 @@ export function GovernancePage() {
                 Revoke Other Admin Sessions
               </button>
             </div>
-            <div className="divide-y divide-[var(--border-color)] text-xs">
+            <div className="divide-y divide-[var(--border-line)] text-xs">
               {(securityData?.sessions || []).map((s) => (
                 <div key={s.id} className="py-2.5 flex items-center justify-between gap-2">
                   <div>

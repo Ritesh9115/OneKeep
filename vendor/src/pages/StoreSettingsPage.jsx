@@ -73,7 +73,7 @@ export function StoreSettingsPage() {
   if (!activeVendorId) {
     return (
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 text-sm text-[var(--text-muted)]">
-        Select a verified store to manage Store Settings.
+        Choose a shop first.
       </div>
     );
   }
@@ -89,9 +89,9 @@ export function StoreSettingsPage() {
     <div className="space-y-6">
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 flex items-center justify-between gap-4">
         <div>
-          <h1 className="font-display font-bold text-xl sm:text-2xl">Store Settings</h1>
+          <h1 className="font-display font-bold text-xl sm:text-2xl">Shop settings</h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Update public storefront details and contact information.
+            Change what customers see about your shop.
           </p>
         </div>
         <StatusBadge status={vendor?.verificationStatus || vendor?.status} />
@@ -101,11 +101,11 @@ export function StoreSettingsPage() {
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4">
         <div className="flex items-center gap-2 text-xs font-bold text-amber-600">
           <Lock className="w-4 h-4" />
-          <span>Verified Legal Identity (Locked Post-KYC)</span>
+          <span>Checked business details (cannot be changed)</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/60">
-            <p className="text-[var(--text-muted)]">Legal Name</p>
+            <p className="text-[var(--text-muted)]">Registered name</p>
             <p className="font-bold mt-1">{vendor?.legalName}</p>
           </div>
           <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/60">
@@ -113,7 +113,7 @@ export function StoreSettingsPage() {
             <p className="font-bold mt-1">{businessMeta.label}</p>
           </div>
           <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/60">
-            <p className="text-[var(--text-muted)]">Tax Identifier</p>
+            <p className="text-[var(--text-muted)]">GST number</p>
             <p className="font-bold mt-1">{vendor?.taxIdentifier || 'Not provided'}</p>
           </div>
         </div>
@@ -136,7 +136,7 @@ export function StoreSettingsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="ss-trade-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-              Trade / Display Name
+              Shop name
             </label>
             <input
               id="ss-trade-name"
@@ -190,7 +190,7 @@ export function StoreSettingsPage() {
 
         <div>
           <label htmlFor="ss-desc" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-            Store Description
+            About your shop
           </label>
           <textarea
             id="ss-desc"
@@ -208,16 +208,16 @@ export function StoreSettingsPage() {
             className="px-5 py-2.5 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            <span>{saving ? 'Saving...' : 'Save Store Profile'}</span>
+            <span>{saving ? 'Saving...' : 'Save'}</span>
           </button>
         </div>
       </form>
 
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4">
         <div>
-          <h2 className="text-base font-bold">Multi-Vertical Capabilities</h2>
+          <h2 className="text-base font-bold">Sell more kinds of things</h2>
           <p className="text-xs text-[var(--text-muted)]">
-            Request additional verticals (Food & Beverage, Services, Rentals). New verticals require Admin approval before activation.
+            Ask to add food, services or rentals. WYNKIE checks each request first.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

@@ -1,6 +1,6 @@
 import {
   apiRequest,
-  refreshAccessToken,
+  restoreAccessToken,
   setAccessToken,
   clearAccessToken,
   setVendorScopeHeaders,
@@ -97,7 +97,7 @@ export const authService = {
   },
 
   async refreshSession() {
-    return refreshAccessToken();
+    return restoreAccessToken();
   },
 
   async getMe({ signal } = {}) {
@@ -127,7 +127,7 @@ export const authService = {
     if (!isSupabaseConfigured()) {
       throw new Error('Google Sign-In is not configured in this environment. Use Email & Password.');
     }
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     savePendingOAuthIntent({ returnTo, flow });
     const redirectTo = resolveVendorOAuthRedirectTo();
     const { data, error } = await supabase.auth.signInWithOAuth({
@@ -151,7 +151,7 @@ export const authService = {
   },
 
   async exchangeOAuthCode(code) {
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (!supabase) {
       throw new Error('Supabase client is not configured');
     }
@@ -169,7 +169,7 @@ export const authService = {
   },
 
   async verifyEmailConfirmationToken({ tokenHash, type = 'signup' }) {
-    const supabase = getSupabaseClient();
+    const supabase = await getSupabaseClient();
     if (!supabase) {
       throw new Error('Supabase client is not configured');
     }

@@ -111,7 +111,8 @@ export function AuthProvider({ children }) {
         const refreshed = await authService.refreshSession().catch(() => null);
         if (!active) return;
         if (refreshed?.token) {
-          const me = await authService.getMe().catch(() => null);
+          // The refresh response already carries the full profile; only ask again if it is missing
+          const me = refreshed.user?.id ? refreshed.user : await authService.getMe().catch(() => null);
           if (!active) return;
           if (me) {
             setUser(me);

@@ -97,9 +97,10 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
     refetchOnWindowFocus: true,
   });
 
-  const polledOrders = Array.isArray(ordersPollQuery.data?.suborders)
-    ? ordersPollQuery.data.suborders
-    : [];
+  const polledOrders = React.useMemo(
+    () => (Array.isArray(ordersPollQuery.data?.suborders) ? ordersPollQuery.data.suborders : []),
+    [ordersPollQuery.data]
+  );
   const newOrdersBadgeCount = polledOrders.filter((o) =>
     ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED', 'ACCEPTED'].includes(
       String(o.fulfillmentStatus || o.status || '').toUpperCase()
@@ -191,20 +192,20 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
     { to: '/', label: isUnderReviewOnly ? 'Application Status' : 'Dashboard', icon: LayoutDashboard, end: true },
     ...(activeVendorId && hasCommerceVertical
       ? [
-          { to: '/pos', label: 'POS Terminal', icon: Monitor },
-          { to: '/catalog', label: 'Catalog', icon: Package },
-          { to: '/inventory', label: 'Inventory', icon: Boxes },
+          { to: '/pos', label: 'Counter billing', icon: Monitor },
+          { to: '/catalog', label: 'Products', icon: Package },
+          { to: '/inventory', label: 'Stock', icon: Boxes },
         ]
       : []),
     ...(activeVendorId
       ? [
-          { to: '/orders', label: 'Orders & POD', icon: ShoppingBag, badge: newOrdersBadgeCount },
-          { to: '/finance', label: 'Finance', icon: IndianRupee },
+          { to: '/orders', label: 'Orders', icon: ShoppingBag, badge: newOrdersBadgeCount },
+          { to: '/finance', label: 'Money', icon: IndianRupee },
           { to: '/coupons', label: 'Coupons', icon: Ticket },
         ]
       : []),
     ...(activeVendorId && hasFoodVertical
-      ? [{ to: '/food-menu', label: 'Food & Menus', icon: UtensilsCrossed }]
+      ? [{ to: '/food-menu', label: 'Food menu', icon: UtensilsCrossed }]
       : []),
     ...(activeVendorId && hasServiceVertical
       ? [{ to: '/services', label: 'Services', icon: CalendarClock }]
@@ -216,12 +217,12 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
       ? [
           {
             to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}` : '/onboarding',
-            label: 'Onboarding',
+            label: 'Set up shop',
             icon: ClipboardCheck,
           },
           {
             to: primaryOnboardingId ? `/onboarding/${primaryOnboardingId}/kyc` : '/onboarding',
-            label: 'KYC & Compliance',
+            label: 'Shop papers',
             icon: ShieldCheck,
           },
           {
@@ -236,7 +237,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
         ]
       : []),
     ...(activeVendorId
-      ? [{ to: '/settings/store', label: 'Store Settings', icon: Settings }]
+      ? [{ to: '/settings/store', label: 'Shop settings', icon: Settings }]
       : []),
   ];
 
@@ -321,11 +322,11 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
                 <div className="flex items-center gap-1.5">
                   <span className="font-display font-bold text-base">Vendor Hub</span>
                   <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-[#FF5722]/10 text-[#FF5722] border border-[#FF5722]/20">
-                    MERCHANT
+                    FOR SHOPS
                   </span>
                 </div>
                 <p className="text-[11px] text-[var(--text-muted)] truncate max-w-[200px]">
-                  {activeVendorScope?.vendorName || 'Partner Onboarding'}
+                  {activeVendorScope?.vendorName || 'Set up your shop'}
                 </p>
               </div>
             </Link>
@@ -353,7 +354,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
               rel="noreferrer"
               className="hidden md:flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[#FF5722] px-2.5 py-1.5 rounded-xl hover:bg-[var(--bg-secondary)] transition-colors"
             >
-              <span>Customer View</span>
+              <span>See shop as a customer</span>
               <ExternalLink className="w-3 h-3" />
             </a>
 
@@ -385,7 +386,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
 
             <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-[var(--border-line)]">
               <div className="text-right max-w-[140px]">
-                <p className="text-xs font-bold truncate">{user?.displayName || user?.email || 'Merchant'}</p>
+                <p className="text-xs font-bold truncate">{user?.displayName || user?.email || 'Shop'}</p>
                 <p className="text-[10px] text-[var(--text-muted)] truncate">
                   {activeVendorScope?.vendorRole?.replace(/_/g, ' ') || 'Applicant'}
                 </p>
@@ -593,7 +594,7 @@ export function VendorPortalLayout({ children, theme, toggleTheme }) {
                 <div>
                   <h1 className="font-display font-bold text-xl">Select a Store to Manage</h1>
                   <p className="text-sm text-[var(--text-muted)]">
-                    Your account has access to multiple verified stores. Choose one to continue.
+                    You have more than one shop. Choose one to continue.
                   </p>
                 </div>
               </div>

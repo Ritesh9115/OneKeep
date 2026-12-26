@@ -64,18 +64,18 @@ export function AdminLoginPage() {
       <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-[#FF5722]/15 blur-3xl pointer-events-none" />
       <div className="absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-[#FF8A65]/15 blur-3xl pointer-events-none" />
 
-      <div className="relative w-full max-w-md rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 shadow-xl space-y-6">
+      <div className="relative w-full max-w-md rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 sm:p-8 shadow-xl space-y-6">
         <div className="flex items-center gap-3.5">
           <Logo size="lg" />
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-display font-bold text-xl">WYNKIE Admin</h1>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h1 className="font-display font-bold text-xl whitespace-nowrap">WYNKIE Admin</h1>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#FF5722]/15 text-[#FF5722]">
                 WORKFORCE
               </span>
             </div>
             <p className="text-xs text-[var(--text-muted)]">
-              admin.wynkie.in • Unified Employee Sign-In
+              admin.wynkie.in • Employee Sign-In
             </p>
           </div>
         </div>
@@ -182,8 +182,8 @@ export function AdminLoginPage() {
         )}
 
         <div className="pt-2 border-t border-[var(--border-line)] flex items-center justify-between text-xs">
-          <span className="text-[var(--text-muted)]">Role & scope resolved server-side</span>
-          <Link to="/forgot-password" className="font-semibold text-[#FF5722] hover:underline">
+          <span className="text-[var(--text-muted)]">Your role is set automatically</span>
+          <Link to="/forgot-password" className="shrink-0 font-semibold text-[#FF5722] hover:underline">
             Forgot Password?
           </Link>
         </div>
