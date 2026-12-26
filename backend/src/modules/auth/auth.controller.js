@@ -90,6 +90,11 @@ class AuthController {
       if (profile && !profile.aal) {
         profile.aal = req.auth?.aal || 'aal1';
       }
+      if (typeof this.authService.attachEmployeeWorkspace === 'function') {
+        await this.authService.attachEmployeeWorkspace(profile, req.auth.userId, {
+          isEmployeeSession: req.auth?.rawTokenPayload?.rawPayload?.iss === 'wynkie-first-party',
+        });
+      }
       return sendSuccess(res, profile, 200, { message: 'User profile retrieved successfully' });
     } catch (err) {
       return next(err);

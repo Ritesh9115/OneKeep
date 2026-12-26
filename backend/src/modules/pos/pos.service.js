@@ -525,6 +525,35 @@ class PosService {
   // 3. POS SALE, SPLIT TENDER, RESERVATIONS, ATOMIC INVENTORY, GST & LEDGER
   // =========================================================================
 
+  // Look a sale up by the number printed on the receipt, to start a return.
+  async findSaleByNumber({ vendorId, branchId = null, saleNumber }) {
+    const number = String(saleNumber || '').trim().toUpperCase();
+    const sale = number && number.length <= 50
+      ? await this.prisma.posSale.findUnique({
+          where: { saleNumber: number },
+          include: { items: true },
+        })
+      : null;
+    // The same answer for "missing" and "another shop's sale", so numbers cannot be probed.
+    if (!sale || !vendorId || sale.vendorId !== vendorId || (branchId && sale.branchId !== branchId)) {
+      throw new AppError('No sale found with this receipt number at this branch', 404, ErrorCodes.NOT_FOUND);
+    }
+    return {
+      id: sale.id,
+      saleNumber: sale.saleNumber,
+      status: sale.status,
+      totalAmount: sale.totalAmount.toString(),
+      completedAt: sale.completedAt,
+      items: sale.items.map((item) => ({
+        id: item.id,
+        title: item.itemTitleSnapshot,
+        unitPrice: item.unitPrice.toString(),
+        quantity: Number(item.quantity),
+        returnableQuantity: Math.max(0, Number(item.quantity) - Number(item.returnedQuantity)),
+      })),
+    };
+  }
+
   async createSale(payload, { vendorId, userId, role }, externalTx = null) {
     await assertNotDemoVendor(this.prisma, vendorId, 'POS sale');
     const existing = await this.prisma.posSale.findUnique({
@@ -1820,7 +1849,7 @@ class PosService {
         vendorId: posReturn.vendorId,
         customerNameSnapshot: sale.walkInCustomerName || 'Walk-in Customer',
         vendorGstinSnapshot: isGstRegistered
-          ? (vendorRec?.taxIdentifier || sale.invoice?.vendorGstinSnapshot).trim().toUpperCase()
+          ? String(vendorRec?.taxIdentifier || sale.invoice?.vendorGstinSnapshot || '').trim().toUpperCase()
           : 'UNREGISTERED',
         subtotalAmount: posReturn.subtotalAmount,
         taxAmount: posReturn.taxAmount,

@@ -666,11 +666,12 @@ class ListingRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'VENDOR',
             actorUserId,
             action: 'LISTING_PUBLISHED',
-            resourceType: 'VENDOR_LISTING',
-            resourceId: listingId,
-            detailsJson: { listingStatus: 'PUBLISHED', publishedAt: updated.publishedAt },
+            targetEntityType: 'VENDOR_LISTING',
+            targetEntityId: listingId,
+            metadata: { listingStatus: 'PUBLISHED', publishedAt: updated.publishedAt },
           },
         });
       } catch (_) {}
@@ -860,11 +861,12 @@ class ListingRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'VENDOR',
             actorUserId,
             action: 'LISTING_MATERIAL_EDIT',
-            resourceType: 'VENDOR_LISTING',
-            resourceId: listingId,
-            detailsJson: {
+            targetEntityType: 'VENDOR_LISTING',
+            targetEntityId: listingId,
+            metadata: {
               materialChanges,
               previousStatus: existing.listingStatus,
               newStatus: nextStatus,
@@ -902,11 +904,12 @@ class ListingRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'VENDOR',
             actorUserId,
             action: 'LISTING_PAUSED',
-            resourceType: 'VENDOR_LISTING',
-            resourceId: listingId,
-            detailsJson: { reason, preservedCommitments: true },
+            targetEntityType: 'VENDOR_LISTING',
+            targetEntityId: listingId,
+            metadata: { reason, preservedCommitments: true },
           },
         });
       } catch (_) {}
@@ -944,11 +947,12 @@ class ListingRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'VENDOR',
             actorUserId,
             action: 'LISTING_RESUMED',
-            resourceType: 'VENDOR_LISTING',
-            resourceId: listingId,
-            detailsJson: { listingStatus: 'PUBLISHED' },
+            targetEntityType: 'VENDOR_LISTING',
+            targetEntityId: listingId,
+            metadata: { listingStatus: 'PUBLISHED' },
           },
         });
       } catch (_) {}
@@ -973,11 +977,12 @@ class ListingRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'VENDOR',
             actorUserId,
             action: 'LISTING_ARCHIVED',
-            resourceType: 'VENDOR_LISTING',
-            resourceId: listingId,
-            detailsJson: { listingStatus: 'ARCHIVED' },
+            targetEntityType: 'VENDOR_LISTING',
+            targetEntityId: listingId,
+            metadata: { listingStatus: 'ARCHIVED' },
           },
         });
       } catch (_) {}
@@ -1004,11 +1009,12 @@ class ListingRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'VENDOR',
             actorUserId,
             action: 'LISTING_REACTIVATED',
-            resourceType: 'VENDOR_LISTING',
-            resourceId: listingId,
-            detailsJson: { listingStatus: targetStatus, wasEligible: gate.isEligible },
+            targetEntityType: 'VENDOR_LISTING',
+            targetEntityId: listingId,
+            metadata: { listingStatus: targetStatus, wasEligible: gate.isEligible },
           },
         });
       } catch (_) {}
@@ -1113,11 +1119,12 @@ class ListingRepository {
         try {
           await tx.securityAuditLog.create({
             data: {
+              actorRole: 'VENDOR',
               actorUserId,
               action: 'LISTING_DELETED_SOFT',
-              resourceType: 'VENDOR_LISTING',
-              resourceId: listingId,
-              detailsJson: { listingStatus: 'ARCHIVED', movementCount },
+              targetEntityType: 'VENDOR_LISTING',
+              targetEntityId: listingId,
+              metadata: { listingStatus: 'ARCHIVED', movementCount },
             },
           });
         } catch (_) {}
@@ -1213,11 +1220,12 @@ class ListingRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'VENDOR',
             actorUserId,
             action: 'LISTING_VARIANT_IDENTIFIER_ADDED',
-            resourceType: 'LISTING_VARIANT',
-            resourceId: variant.id,
-            detailsJson: {
+            targetEntityType: 'LISTING_VARIANT',
+            targetEntityId: variant.id,
+            metadata: {
               vendorId: variant.listing.vendorId,
               listingId: variant.listingId,
               idType: validation.idType,

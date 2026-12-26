@@ -492,40 +492,40 @@ class SocialService {
 
     let followingUserId = null;
     let followingVendorId = null;
+    let targetUser = null;
 
     if (entityType === 'VENDOR') {
       followingVendorId = entityId;
-      const vendor = await this.prisma.vendor.findUnique({ where: { id: entityId } });
+      const [vendor, blocked] = await Promise.all([
+        this.prisma.vendor.findUnique({ where: { id: entityId } }),
+        typeof this.socialRepo.isBlocked === 'function'
+          ? this.socialRepo.isBlocked({ userIdA: followerUserId, vendorId: entityId })
+          : false,
+      ]);
       if (!vendor) {
         throw new AppError(`Vendor ${entityId} not found`, 404, ErrorCodes.NOT_FOUND);
       }
-      if (typeof this.socialRepo.isBlocked === 'function') {
-        const blocked = await this.socialRepo.isBlocked({
-          userIdA: followerUserId,
-          vendorId: entityId,
-        });
-        if (blocked) {
-          throw new AppError('Cannot follow a blocked store', 403, ErrorCodes.FORBIDDEN);
-        }
+      if (blocked) {
+        throw new AppError('Cannot follow a blocked store', 403, ErrorCodes.FORBIDDEN);
       }
     } else {
       followingUserId = entityId;
       if (followerUserId === followingUserId) {
         throw new AppError('Self-following is strictly prohibited', 400, ErrorCodes.VALIDATION_ERROR);
       }
-      const user = await this.prisma.user.findUnique({ where: { id: entityId } });
+      const [user, blocked] = await Promise.all([
+        this.prisma.user.findUnique({ where: { id: entityId }, include: { userProfile: true } }),
+        typeof this.socialRepo.isBlocked === 'function'
+          ? this.socialRepo.isBlocked({ userIdA: followerUserId, userIdB: entityId })
+          : false,
+      ]);
       if (!user) {
         throw new AppError(`User ${entityId} not found`, 404, ErrorCodes.NOT_FOUND);
       }
-      if (typeof this.socialRepo.isBlocked === 'function') {
-        const blocked = await this.socialRepo.isBlocked({
-          userIdA: followerUserId,
-          userIdB: entityId,
-        });
-        if (blocked) {
-          throw new AppError('Cannot follow a blocked account', 403, ErrorCodes.FORBIDDEN);
-        }
+      if (blocked) {
+        throw new AppError('Cannot follow a blocked account', 403, ErrorCodes.FORBIDDEN);
       }
+      targetUser = user;
     }
 
     const existingFollow = await this.prisma.userFollow.findFirst({
@@ -548,10 +548,6 @@ class SocialService {
     // Check if target is a private user
     let desiredStatus = 'ACCEPTED';
     if (followingUserId) {
-      const targetUser = await this.prisma.user.findUnique({
-        where: { id: followingUserId },
-        include: { userProfile: true },
-      });
       const isPrivate = Boolean(targetUser?.userProfile?.isPrivate || targetUser?.userProfile?.metadata?.isPrivate);
       if (isPrivate) {
         desiredStatus = 'PENDING';

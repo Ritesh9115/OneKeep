@@ -286,7 +286,7 @@ class SubscriptionRepository {
 
     if (this.prisma.vendorListing?.count) {
       listingCount = await this.prisma.vendorListing.count({
-        where: { vendorId, isArchived: false },
+        where: { vendorId, listingStatus: { not: 'ARCHIVED' } },
       });
     }
     if (this.prisma.vendorBranch?.count) {

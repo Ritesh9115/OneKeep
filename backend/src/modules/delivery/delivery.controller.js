@@ -378,28 +378,6 @@ class DeliveryController {
     }
   }
 
-  _assertAssignedPartnerActor(req) {
-    const userId = req.auth?.userId || req.user?.id || null;
-    if (!userId) {
-      throw new AppError('Authentication required', 401, ErrorCodes.AUTH_REQUIRED);
-    }
-    if (this._isPlatformDispatcher(req) || req.vendorScopeId || req.vendorScope?.vendorId) {
-      throw new AppError(
-        'Forbidden: Vendors and dispatchers cannot perform partner OTP, POD, or delivery completion',
-        403,
-        ErrorCodes.FORBIDDEN
-      );
-    }
-    if (!this._isRiderActor(req)) {
-      throw new AppError(
-        'Forbidden: assigned delivery partner role required',
-        403,
-        ErrorCodes.FORBIDDEN
-      );
-    }
-    return userId;
-  }
-
   /**
    * GET /api/v1/delivery/tasks/:id
    * Get delivery task details with events and rider info

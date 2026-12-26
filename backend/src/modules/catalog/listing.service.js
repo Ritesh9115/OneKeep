@@ -2,6 +2,28 @@
 // ONE KEEP — Vendor Listing Service
 // =========================================================================
 
+const AppError = require('../../shared/errors/AppError');
+const { ErrorCodes } = require('../../shared/errors/constants');
+
+// Status, approval and ownership fields are changed only by their own actions
+// (publish, pause, archive), which run the shop checks. Never accept them here.
+const EDITABLE_FIELDS = ['title', 'description', 'categoryId', 'isAvailableOnline', 'isAvailablePos'];
+
+function pickEditable(data) {
+  const picked = {};
+  for (const field of EDITABLE_FIELDS) {
+    if (data?.[field] !== undefined) picked[field] = data[field];
+  }
+  if (typeof picked.title === 'string') picked.title = picked.title.trim();
+  if ('title' in picked && (typeof picked.title !== 'string' || !picked.title || picked.title.length > 255)) {
+    throw new AppError('Product name must be between 1 and 255 characters', 400, ErrorCodes.VALIDATION_ERROR);
+  }
+  if (Object.keys(picked).length === 0) {
+    throw new AppError('Nothing to update', 400, ErrorCodes.VALIDATION_ERROR);
+  }
+  return picked;
+}
+
 class ListingService {
   /**
    * @param {import('../../repositories/ListingRepository')} listingRepo
@@ -11,7 +33,8 @@ class ListingService {
   }
 
   async createListing(data) {
-    return this.listingRepo.createListing(data);
+    // New products always start as drafts; publishing runs the shop checks.
+    return this.listingRepo.createListing({ ...data, listingStatus: 'DRAFT' });
   }
 
   async getListings(options = {}) {
@@ -23,7 +46,7 @@ class ListingService {
   }
 
   async updateListing(id, data, actorVendorId = null) {
-    return this.listingRepo.updateListing(id, data, actorVendorId);
+    return this.listingRepo.updateListing(id, pickEditable(data), actorVendorId);
   }
 
   async createVariant(listingId, data, actorVendorId = null) {
@@ -62,7 +85,7 @@ class ListingService {
   }
 
   async updateWithVersioning(listingId, updates, actorUserId, actorVendorId = null) {
-    return this.listingRepo.updateListingWithVersioning(listingId, updates, actorUserId, actorVendorId);
+    return this.listingRepo.updateListingWithVersioning(listingId, pickEditable(updates), actorUserId, actorVendorId);
   }
 
   async pauseListing(listingId, actorUserId, reason, actorVendorId = null) {

@@ -14,6 +14,28 @@ const crypto = require('crypto');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 const { redisManager } = require('../../infrastructure/cache/redis.client');
+const { resolveClientAddress } = require('./clientIdentity');
+
+// Anonymous callers behind a shared proxy get their own bucket, but all of them together may not
+// exceed this multiple of the limit, so forging the forwarded address cannot bypass the limiter.
+const SHARED_PEER_MULTIPLIER = 10;
+// How long a caller stays blocked locally after Redis reports the shared limit was exceeded.
+const DEFERRED_BLOCK_MS = 30 * 1000;
+// Grace period for Redis to finish (re)connecting before a fail-closed limiter answers 503.
+const REDIS_READY_WAIT_MS = 2000;
+
+async function countHit(client, key, now, windowMs) {
+  const member = `${now}:${crypto.randomBytes(4).toString('hex')}`;
+  const results = await client
+    .multi()
+    .zremrangebyscore(key, 0, now - windowMs)
+    .zadd(key, now, member)
+    .zcard(key)
+    .pexpire(key, windowMs)
+    .exec();
+  // results: [[null, removedCount], [null, addedCount], [null, currentCount], [null, 1]]
+  return results[2] ? results[2][1] : 1;
+}
 
 /**
  * Creates a distributed rate-limiting middleware powered by Redis
@@ -25,21 +47,32 @@ const { redisManager } = require('../../infrastructure/cache/redis.client');
  * @param {string} [options.message='Too many requests, please try again later']
  * @param {Function} [options.keyGenerator] - Custom key generator function
  * @param {boolean} [options.failClosed=false] - If true, refuses requests when Redis is unavailable
+ * @param {number} [options.identifiedMaxRequests] - Higher limit for callers with a verified identity
+ * @param {boolean} [options.deferRedis=false] - Decide from local memory and sync Redis in the background,
+ *   removing a network round trip from every request. Only for non-sensitive limits.
+ * @param {number} [options.sharedPeerMultiplier=10] - How far all anonymous callers behind one proxy may exceed the limit together
+ * @param {Function} [options.skip] - Return true to leave a request uncounted
  * @param {boolean} [options.enforceFailClosedInTest=false] - For test suites verifying fail-closed behavior
  * @param {import('../../infrastructure/cache/redis.client').RedisClientManager} [options.redis]
  */
 function createDistributedRateLimiter({
   name = 'default',
   windowMs = 60000,
-  maxRequests = 10,
+  maxRequests: baseMaxRequests = 10,
+  identifiedMaxRequests = null,
   message = 'Too many requests, please try again later',
   keyGenerator = null,
   failClosed = false,
+  deferRedis = false,
   enforceFailClosedInTest = false,
+  sharedPeerMultiplier = SHARED_PEER_MULTIPLIER,
+  skip = null,
   redis = redisManager,
 } = {}) {
   // Local in-memory sliding-window fallback (development/test and non-sensitive endpoints ONLY)
   const localHits = new Map();
+  // identifier -> timestamp until which Redis told us this caller is over the shared limit
+  const deferredBlocks = new Map();
 
   const cleanupInterval = setInterval(() => {
     const now = Date.now();
@@ -51,6 +84,9 @@ function createDistributedRateLimiter({
         localHits.set(key, valid);
       }
     }
+    for (const [key, until] of deferredBlocks.entries()) {
+      if (until <= now) deferredBlocks.delete(key);
+    }
   }, windowMs);
 
   if (cleanupInterval.unref) {
@@ -58,37 +94,54 @@ function createDistributedRateLimiter({
   }
 
   return async function distributedRateLimiter(req, res, next) {
+    if (skip?.(req)) return next();
     const now = Date.now();
     const resolvedUserId = req.user?.id || req.auth?.userId || null;
+    const verifiedIdentity = resolvedUserId ? `user:${resolvedUserId}` : (req.rateLimitIdentity || null);
+    const address = keyGenerator || verifiedIdentity ? null : resolveClientAddress(req);
     const identifier = keyGenerator
       ? keyGenerator(req)
-      : (resolvedUserId ? `user:${resolvedUserId}` : (req.ip || req.socket.remoteAddress || 'unknown'));
+      : (verifiedIdentity || (address.isClaimed ? `${address.peerIp}|${address.clientIp}` : address.clientIp));
+    const maxRequests = verifiedIdentity && identifiedMaxRequests ? identifiedMaxRequests : baseMaxRequests;
 
     const redisKey = `ratelimit:${name}:${identifier}`;
     const shouldFailClosed = failClosed && (process.env.NODE_ENV === 'production' || enforceFailClosedInTest);
 
+    // A cold start or brief reconnect should not turn into a failed login or a lost session
+    if (shouldFailClosed && !redis.isAvailable() && typeof redis.waitUntilReady === 'function') {
+      await redis.waitUntilReady(REDIS_READY_WAIT_MS);
+    }
+
+    // Path 0: Non-sensitive limits sync to Redis in the background and are enforced from memory below
+    if (deferRedis) {
+      if (redis.isAvailable()) {
+        countHit(redis.getClient(), redisKey, now, windowMs)
+          .then((count) => {
+            if (count > maxRequests) deferredBlocks.set(identifier, Date.now() + DEFERRED_BLOCK_MS);
+          })
+          .catch(() => {});
+      }
+      if ((deferredBlocks.get(identifier) || 0) > now) {
+        res.setHeader('Retry-After', Math.ceil(DEFERRED_BLOCK_MS / 1000));
+        return next(new AppError(message, 429, ErrorCodes.RATE_LIMIT_EXCEEDED));
+      }
+    }
+
     // Path 1: Redis is available — execute atomic sliding-window transaction
-    if (redis.isAvailable()) {
+    if (!deferRedis && redis.isAvailable()) {
       try {
         const client = redis.getClient();
-        const member = `${now}:${crypto.randomBytes(4).toString('hex')}`;
-        const clearBefore = now - windowMs;
-
-        const results = await client
-          .multi()
-          .zremrangebyscore(redisKey, 0, clearBefore)
-          .zadd(redisKey, now, member)
-          .zcard(redisKey)
-          .pexpire(redisKey, windowMs)
-          .exec();
-
-        // results: [[null, removedCount], [null, addedCount], [null, currentCount], [null, 1]]
-        const count = results[2] ? results[2][1] : 1;
+        const [count, peerCount] = await Promise.all([
+          countHit(client, redisKey, now, windowMs),
+          address?.isClaimed
+            ? countHit(client, `ratelimit:${name}:peer:${address.peerIp}`, now, windowMs)
+            : Promise.resolve(0),
+        ]);
 
         res.setHeader('X-RateLimit-Limit', maxRequests);
         res.setHeader('X-RateLimit-Remaining', Math.max(0, maxRequests - count));
 
-        if (count > maxRequests) {
+        if (count > maxRequests || peerCount > maxRequests * sharedPeerMultiplier) {
           res.setHeader('Retry-After', Math.ceil(windowMs / 1000));
           return next(new AppError(message, 429, ErrorCodes.RATE_LIMIT_EXCEEDED));
         }
@@ -115,7 +168,18 @@ function createDistributedRateLimiter({
       ));
     }
 
-    // Path 3: Bounded In-Memory Sliding-Window Fallback (non-sensitive / local dev only)
+    // Path 3: In-memory sliding window (deferred limits, Redis outage on non-sensitive paths, local dev)
+    if (address?.isClaimed) {
+      const peerKey = `peer:${address.peerIp}`;
+      const peerHits = (localHits.get(peerKey) || []).filter((t) => now - t < windowMs);
+      if (peerHits.length >= maxRequests * sharedPeerMultiplier) {
+        res.setHeader('Retry-After', Math.ceil(windowMs / 1000));
+        return next(new AppError(message, 429, ErrorCodes.RATE_LIMIT_EXCEEDED));
+      }
+      peerHits.push(now);
+      localHits.set(peerKey, peerHits);
+    }
+
     let timestamps = localHits.get(identifier) || [];
     timestamps = timestamps.filter((t) => now - t < windowMs);
 
@@ -138,7 +202,7 @@ function sensitiveActionKeyGenerator(req) {
   const resolvedUserId = req.user?.id || req.auth?.userId || null;
   const actor = resolvedUserId
     ? `user:${resolvedUserId}`
-    : (req.ip || req.socket?.remoteAddress || 'unknown');
+    : resolveClientAddress(req).clientIp;
   const routePath = req.route?.path ? `${req.baseUrl || ''}${req.route.path}` : (req.baseUrl || req.path || '');
   return `${actor}:${req.method}:${routePath}`;
 }

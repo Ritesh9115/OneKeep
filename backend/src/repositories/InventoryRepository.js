@@ -958,11 +958,11 @@ class InventoryRepository {
             isActive: true,
           },
         },
-        variant: {
+        listingVariant: {
           select: {
             id: true,
-            sku: true,
-            title: true,
+            vendorSku: true,
+            variantTitle: true,
           },
         },
       },

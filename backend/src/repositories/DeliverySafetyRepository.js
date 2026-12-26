@@ -130,7 +130,7 @@ class DeliverySafetyRepository {
         where: { id: batchId },
         include: {
           district: { select: { id: true, regionId: true } },
-          tasks: {
+          batchTasks: {
             select: {
               deliveryTaskId: true,
               deliveryTask: {
@@ -146,15 +146,15 @@ class DeliverySafetyRepository {
       if (!batch) {
         throw new AppError('Forbidden: delivery batch reference is not authorized', 403, ErrorCodes.FORBIDDEN);
       }
-      if (deliveryTaskId && !batch.tasks.some((bt) => bt.deliveryTaskId === deliveryTaskId)) {
+      if (deliveryTaskId && !batch.batchTasks.some((bt) => bt.deliveryTaskId === deliveryTaskId)) {
         throw new AppError('Forbidden: delivery task does not belong to specified batch', 403, ErrorCodes.FORBIDDEN);
       }
       const isBatchAuthorized =
         cleanRole === 'DELIVERY_PARTNER'
-          ? batch.assignedPartnerId === reporterUserId || batch.tasks.some((bt) => bt.deliveryTask?.assignedRiderId === reporterUserId)
+          ? batch.assignedPartnerId === reporterUserId || batch.batchTasks.some((bt) => bt.deliveryTask?.assignedRiderId === reporterUserId)
           : cleanRole.startsWith('VENDOR')
-            ? Boolean(vendorId && batch.tasks.some((bt) => bt.deliveryTask?.vendorOrder?.vendorId === vendorId))
-            : batch.tasks.some((bt) => bt.deliveryTask?.vendorOrder?.customerOrder?.userId === reporterUserId);
+            ? Boolean(vendorId && batch.batchTasks.some((bt) => bt.deliveryTask?.vendorOrder?.vendorId === vendorId))
+            : batch.batchTasks.some((bt) => bt.deliveryTask?.vendorOrder?.customerOrder?.userId === reporterUserId);
       if (!isBatchAuthorized) {
         throw new AppError('Forbidden: delivery batch reference is not authorized', 403, ErrorCodes.FORBIDDEN);
       }

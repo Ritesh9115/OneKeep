@@ -2043,7 +2043,7 @@ describe('ONE KEEP — Part 4: Categories, Catalogue, Listings, Media, Geospatia
 
       // Verify audit trail logged
       const logs = await mockPrisma.securityAuditLog.findMany();
-      assert.ok(logs.some((l) => l.action === 'CATEGORY_SOFT_DISABLED' && l.resourceId === cat.id));
+      assert.ok(logs.some((l) => l.action === 'CATEGORY_SOFT_DISABLED' && l.targetEntityId === cat.id));
     });
 
     test('10.3 Category merge re-links products, listings, and children to target, soft-disabling source', async () => {
@@ -2235,7 +2235,7 @@ describe('ONE KEEP — Part 4: Categories, Catalogue, Listings, Media, Geospatia
 
       // Verify audit log
       const logs = await mockPrisma.securityAuditLog.findMany();
-      assert.ok(logs.some((l) => l.action === 'LISTING_MATERIAL_EDIT' && l.resourceId === listing.id));
+      assert.ok(logs.some((l) => l.action === 'LISTING_MATERIAL_EDIT' && l.targetEntityId === listing.id));
     });
 
     test('11.5 Pause listing preserves existing customer commitments and orders', async () => {
@@ -2252,9 +2252,9 @@ describe('ONE KEEP — Part 4: Categories, Catalogue, Listings, Media, Geospatia
 
       // Verify audit log verifies preserved commitments
       const logs = await mockPrisma.securityAuditLog.findMany();
-      const pauseLog = logs.find((l) => l.action === 'LISTING_PAUSED' && l.resourceId === listing.id);
+      const pauseLog = logs.find((l) => l.action === 'LISTING_PAUSED' && l.targetEntityId === listing.id);
       assert.ok(pauseLog);
-      assert.equal(pauseLog.detailsJson.preservedCommitments, true);
+      assert.equal(pauseLog.metadata.preservedCommitments, true);
     });
 
     test('11.6 Resumes paused listing to PUBLISHED status', async () => {

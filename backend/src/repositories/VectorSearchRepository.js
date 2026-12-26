@@ -5,6 +5,7 @@
 // Enforces provider & model isolation so different embedding spaces cannot be mixed.
 // =========================================================================
 
+const { logger } = require('../infrastructure/logger/logger');
 const { Prisma } = require('@prisma/client');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
 const EmbeddingProvider = require('../infrastructure/ai/embedding-provider');

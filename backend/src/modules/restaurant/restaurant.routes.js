@@ -43,6 +43,7 @@ router.post(
   sensitiveActionRateLimiter,
   controller.createMenu
 );
+router.get('/branches', generalRateLimiter, controller.listRestaurants);
 router.get('/menus', generalRateLimiter, controller.listMenus);
 router.get('/menus/:id', generalRateLimiter, controller.getMenu);
 router.patch(

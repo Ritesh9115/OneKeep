@@ -46,14 +46,13 @@ class RedisClientManager {
         connectTimeout: 5000,
         enableOfflineQueue: false, // Fail fast when disconnected so cache fallbacks activate immediately
         retryStrategy: (times) => {
-          if (times > 10) {
-            if (!this.hasLoggedOffline) {
-              console.warn('[Redis] Max connection retries reached. Operating in resilient bypass mode.');
-              this.hasLoggedOffline = true;
-            }
-            return null; // Stop reconnecting after 10 attempts
+          // Never give up: login and session refresh fail closed without Redis, so abandoning
+          // reconnection after an outage would lock every user out until the process restarts.
+          if (times > 10 && !this.hasLoggedOffline) {
+            console.warn('[Redis] Still offline after 10 attempts. Retrying every 30s in bypass mode.');
+            this.hasLoggedOffline = true;
           }
-          return Math.min(times * 300, 3000);
+          return times > 10 ? 30000 : Math.min(times * 300, 3000);
         },
         tls: tlsConfig,
       });
@@ -170,6 +169,27 @@ class RedisClientManager {
     })();
 
     return await this.connectionPromise;
+  }
+
+  /**
+   * Resolve true as soon as Redis is ready, or false once the timeout elapses.
+   * @param {number} [timeoutMs]
+   * @returns {Promise<boolean>}
+   */
+  async waitUntilReady(timeoutMs = 2000) {
+    if (!this.client) return false;
+    if (this.isAvailable()) return true;
+    const client = this.client;
+    return new Promise((resolve) => {
+      const finish = (ready) => {
+        clearTimeout(timer);
+        client.off('ready', onReady);
+        resolve(ready);
+      };
+      const onReady = () => finish(true);
+      const timer = setTimeout(() => finish(this.isAvailable()), timeoutMs);
+      client.once('ready', onReady);
+    });
   }
 
   /**

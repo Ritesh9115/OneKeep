@@ -31,6 +31,7 @@ class PosController {
     this.getShiftSummary = this.getShiftSummary.bind(this);
     this.closeShift = this.closeShift.bind(this);
     this.createSale = this.createSale.bind(this);
+    this.findSale = this.findSale.bind(this);
     this.handleUpiWebhook = this.handleUpiWebhook.bind(this);
     this.handleRefundWebhook = this.handleRefundWebhook.bind(this);
     this.processReturn = this.processReturn.bind(this);
@@ -201,6 +202,16 @@ class PosController {
       }
       const result = await this.service.createSale(parsed.data, this._actorContext(req));
       return res.status(result.isDuplicate ? 200 : 201).json(formatSuccessResponse(result, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async findSale(req, res, next) {
+    try {
+      const { vendorId, branchId } = this._actorContext(req);
+      const sale = await this.service.findSaleByNumber({ vendorId, branchId, saleNumber: req.params.saleNumber });
+      return res.status(200).json(formatSuccessResponse(sale, req.id));
     } catch (err) {
       next(err);
     }

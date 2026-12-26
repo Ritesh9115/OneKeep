@@ -39,6 +39,7 @@ async function assertNotDemoVendorIds(prismaOrTx, vendorIds = [], operation = 't
 
 module.exports = {
   DEMO_SLUG_PREFIX,
+  DEMO_SLUG_PREFIX,
   isDemoSlug,
   assertNotDemoVendor,
   assertNotDemoVendorIds,

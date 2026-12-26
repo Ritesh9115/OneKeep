@@ -500,11 +500,12 @@ class MediaRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'SYSTEM',
             actorUserId,
             action: 'EXPIRED_UPLOAD_INTENTS_CLEANED',
-            resourceType: 'MEDIA_ASSET',
-            resourceId: idsToDelete.join(','),
-            detailsJson: { cleanedCount: idsToDelete.length, ids: idsToDelete },
+            targetEntityType: 'MEDIA_ASSET',
+            targetEntityId: idsToDelete.join(',').slice(0, 100),
+            metadata: { cleanedCount: idsToDelete.length, ids: idsToDelete },
           },
         });
       } catch (_) {}

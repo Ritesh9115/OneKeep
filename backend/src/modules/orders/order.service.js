@@ -512,7 +512,8 @@ class OrderService {
     let creditNotesByVo = new Map();
 
     if (voIds.length > 0) {
-      if (typeof this.prisma.shipment?.findMany === 'function') {
+      const loadShipments = async () => {
+        if (typeof this.prisma.shipment?.findMany !== 'function') return;
         try {
           const shipments = await this.prisma.shipment.findMany({
             where: { vendorOrderId: { in: voIds } },
@@ -583,9 +584,10 @@ class OrderService {
             shipmentsByVo.set(shp.vendorOrderId, list);
           }
         } catch (_) { }
-      }
+      };
 
-      if (typeof this.prisma.refund?.findMany === 'function') {
+      const loadRefunds = async () => {
+        if (typeof this.prisma.refund?.findMany !== 'function') return;
         try {
           const refunds = await this.prisma.refund.findMany({
             where: { vendorOrderId: { in: voIds } },
@@ -607,9 +609,10 @@ class OrderService {
             refundsByVo.set(ref.vendorOrderId, list);
           }
         } catch (_) { }
-      }
+      };
 
-      if (typeof this.prisma.invoice?.findMany === 'function') {
+      const loadInvoices = async () => {
+        if (typeof this.prisma.invoice?.findMany !== 'function') return;
         try {
           const invoices = await this.prisma.invoice.findMany({
             where: { vendorOrderId: { in: voIds } },
@@ -622,9 +625,10 @@ class OrderService {
             invoicesByVo.set(inv.vendorOrderId, list);
           }
         } catch (_) { }
-      }
+      };
 
-      if (typeof this.prisma.creditNote?.findMany === 'function') {
+      const loadCreditNotes = async () => {
+        if (typeof this.prisma.creditNote?.findMany !== 'function') return;
         try {
           const creditNotes = await this.prisma.creditNote.findMany({
             where: { vendorOrderId: { in: voIds } },
@@ -637,7 +641,9 @@ class OrderService {
             creditNotesByVo.set(cn.vendorOrderId, list);
           }
         } catch (_) { }
-      }
+      };
+
+      await Promise.all([loadShipments(), loadRefunds(), loadInvoices(), loadCreditNotes()]);
     }
 
     const allRefunds = [];

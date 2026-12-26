@@ -28,6 +28,7 @@ class RestaurantController {
 
     this.createMenu = this.createMenu.bind(this);
     this.listMenus = this.listMenus.bind(this);
+    this.listRestaurants = this.listRestaurants.bind(this);
     this.updateMenuStatus = this.updateMenuStatus.bind(this);
     this.getMenu = this.getMenu.bind(this);
     this.addMenuItem = this.addMenuItem.bind(this);
@@ -175,6 +176,15 @@ class RestaurantController {
    * GET /api/v1/restaurants/menus (API-RES-02)
    * List digital menus for a specific branch
    */
+  async listRestaurants(req, res, next) {
+    try {
+      const branches = await this.restaurantService.listRestaurants();
+      return res.status(200).json(formatSuccessResponse(branches, req.id));
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async listMenus(req, res, next) {
     try {
       const parsed = listMenusQuerySchema.safeParse(req.query);

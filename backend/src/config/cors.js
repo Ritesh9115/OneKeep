@@ -59,13 +59,16 @@ const corsOptions = {
     'X-Branch-ID',
     'X-Guest-Cart-Token',
     'Idempotency-Key',
+    'X-Idempotency-Key',
+    'X-Vendor-ID',
+    'X-Wynkie-Portal',
     'X-Internal-System-Key',
     'X-Monitoring-Secret',
     'X-Internal-Monitoring',
     'Last-Event-ID',
     'Cache-Control',
   ],
-  exposedHeaders: ['X-Request-ID', 'Content-Disposition', 'Server-Timing'],
+  exposedHeaders: ['X-Request-ID', 'X-Guest-Cart-Token', 'Content-Disposition', 'Server-Timing'],
   credentials: true,
   maxAge: 86400, // 24 hours
 };

@@ -28,8 +28,6 @@ class CatalogRepository {
     name,
     slug,
     logoMediaId = null,
-    websiteUrl = null,
-    countryOfOrigin = 'IN',
     isVerified = false,
   }) {
     if (!name || !slug) {
@@ -41,8 +39,6 @@ class CatalogRepository {
         name,
         slug,
         logoMediaId,
-        websiteUrl,
-        countryOfOrigin,
         isVerified,
       },
     });
@@ -74,7 +70,7 @@ class CatalogRepository {
     const brand = await this.prisma.brand.findUnique({
       where: { id },
       include: {
-        products: {
+        catalogProducts: {
           take: 20,
           orderBy: { createdAt: 'desc' },
         },
@@ -287,7 +283,7 @@ class CatalogRepository {
       include: {
         catalogVariant: {
           include: {
-            product: {
+            catalogProduct: {
               include: {
                 brand: true,
                 category: true,

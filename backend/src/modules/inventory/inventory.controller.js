@@ -155,27 +155,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async getMovements(req, res, next) {
     try {
       const { branchId } = req.params;
@@ -189,27 +168,6 @@ class InventoryController {
         endDate,
         limit: limit ? parseInt(limit, 10) : 50,
         offset: offset ? parseInt(offset, 10) : 0,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -233,27 +191,6 @@ class InventoryController {
         idempotencyKey: validated.idempotencyKey || req.headers['idempotency-key'],
         referenceDocumentType: validated.referenceDocumentType,
         referenceDocumentId: validated.referenceDocumentId,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -299,27 +236,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async cancelReservation(req, res, next) {
     try {
       const { reservationId } = req.params;
@@ -337,52 +253,10 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async reapExpiredReservations(req, res, next) {
     try {
       const batchLimit = req.query.batchLimit ? parseInt(req.query.batchLimit, 10) : 100;
       const result = await this.service.releaseExpiredReservations(batchLimit);
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
 
       return res.status(200).json({ status: 'success', data: result });
     } catch (err) {
@@ -434,27 +308,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async rejectTransfer(req, res, next) {
     try {
       const { transferId } = req.params;
@@ -465,27 +318,6 @@ class InventoryController {
         transferId,
         vendorId,
         rejectionReason: validated.rejectionReason,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -505,27 +337,6 @@ class InventoryController {
         vendorId,
         cancelledByUserId: req.auth?.userId,
         cancellationReason: validated.cancellationReason,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -554,27 +365,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async receiveTransfer(req, res, next) {
     try {
       const { transferId } = req.params;
@@ -594,54 +384,12 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async getTransfer(req, res, next) {
     try {
       const { transferId } = req.params;
       const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.getTransferDetails({ transferId, vendorId });
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
       return res.status(200).json({ status: 'success', data: result });
     } catch (err) {
       next(err);
@@ -670,27 +418,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   // 4. POS INTEGRATION
   async configurePos(req, res, next) {
     try {
@@ -707,27 +434,6 @@ class InventoryController {
         webhookSecret: validated.webhookSecret,
         settingsJson: validated.settingsJson,
         isActive: validated.isActive,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -763,27 +469,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async listPosEvents(req, res, next) {
     try {
       const { configId, branchId, processingStatus, limit, offset } = req.query;
@@ -799,27 +484,6 @@ class InventoryController {
         processingStatus,
         limit: limit ? parseInt(limit, 10) : 50,
         offset: offset ? parseInt(offset, 10) : 0,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -850,27 +514,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async confirmImport(req, res, next) {
     try {
       const { importJobId } = req.params;
@@ -893,54 +536,12 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async getImportJob(req, res, next) {
     try {
       const { importJobId } = req.params;
       const vendorId = this._resolveVendorId(req);
 
       const result = await this.service.getImportJob({ importJobId, vendorId });
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
       return res.status(200).json({ status: 'success', data: result });
     } catch (err) {
       next(err);
@@ -964,27 +565,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   // 6. RECONCILIATIONS & EXCEPTIONS
   async auditCycleCount(req, res, next) {
     try {
@@ -997,27 +577,6 @@ class InventoryController {
         branchId: validated.branchId,
         physicalCounts: validated.physicalCounts,
         notes: validated.notes,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });
@@ -1049,27 +608,6 @@ class InventoryController {
     }
   }
 
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
   async resolveDiscrepancy(req, res, next) {
     try {
       const { reconciliationId } = req.params;
@@ -1082,27 +620,6 @@ class InventoryController {
         resolutionAction: validated.resolutionAction,
         resolutionNotes: validated.resolutionNotes,
         resolvedByUserId: req.auth?.userId,
-      });
-
-      return res.status(200).json({ status: 'success', data: result });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async deleteBranchInventoryItem(req, res, next) {
-    try {
-      const { branchId, listingVariantId } = req.params;
-      adjustStockSchema.shape.listingVariantId.parse(branchId);
-      adjustStockSchema.shape.listingVariantId.parse(listingVariantId);
-      this._assertBranchAuthorized(req, branchId);
-      const vendorId = this._resolveVendorId(req);
-
-      const result = await this.service.deleteBranchInventoryItem({
-        branchId,
-        listingVariantId,
-        vendorId,
-        performedByUserId: req.auth?.userId || null,
       });
 
       return res.status(200).json({ status: 'success', data: result });

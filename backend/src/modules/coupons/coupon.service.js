@@ -478,8 +478,8 @@ class CouponService {
     }
 
     const lineDetails = [];
-    for (const row of variantList) {
-      const variant = await this.prisma.listingVariant?.findUnique?.({
+    const variants = await Promise.all(
+      variantList.map((row) => this.prisma.listingVariant?.findUnique?.({
         where: { id: row.listingVariantId },
         include: {
           listing: {
@@ -491,7 +491,10 @@ class CouponService {
             },
           },
         },
-      });
+      }))
+    );
+    for (const [rowIndex, row] of variantList.entries()) {
+      const variant = variants[rowIndex];
       if (!variant || !variant.listing) continue;
       const subtotalPaise = Math.round(toPaise(variant.sellingPrice) * Number(row.quantity || 1));
       lineDetails.push({
@@ -881,7 +884,7 @@ class CouponService {
         where: { campaignId },
         take: Number(limit) || 50,
         skip: Number(offset) || 0,
-        orderBy: { createdAt: 'desc' },
+        orderBy: { redeemedAt: 'desc' },
       }),
       this.prisma.couponRedemption.count({ where: { campaignId } }),
     ]);
@@ -916,7 +919,7 @@ class CouponService {
         skip: Number(offset) || 0,
         orderBy: { createdAt: 'desc' },
         include: {
-          vendor: { select: { id: true, businessName: true } },
+          vendor: { select: { id: true, tradeName: true } },
         },
       }),
       this.prisma.couponCampaign.count({ where }),

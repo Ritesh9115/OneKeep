@@ -84,13 +84,12 @@ class StockTransferRepository {
           targetBranchId,
           transferNumber,
           status: 'REQUESTED',
-          requestedByUserId,
-          notes,
+          dispatchNotes: notes,
           items: {
             create: items.map((i) => ({
               listingVariantId: i.listingVariantId,
-              requestedQty: new Prisma.Decimal(i.requestedQty),
-              dispatchedQty: new Prisma.Decimal(0),
+              // The amount to move. The database keeps one figure and requires it to be above zero.
+              dispatchedQty: new Prisma.Decimal(i.requestedQty),
               receivedQty: new Prisma.Decimal(0),
               damagedQty: new Prisma.Decimal(0),
               missingQty: new Prisma.Decimal(0),
@@ -131,7 +130,7 @@ class StockTransferRepository {
 
       // For each item, atomically reserve stock at source branch
       for (const item of transfer.items) {
-        const qty = new Prisma.Decimal(item.requestedQty);
+        const qty = new Prisma.Decimal(item.requestedQty ?? item.dispatchedQty);
 
         const updatedRows = await tx.$executeRaw`
           UPDATE inventory_balances
@@ -247,7 +246,7 @@ class StockTransferRepository {
       // If approved, release transfer_reserved_qty at source
       if (transfer.status === 'APPROVED') {
         for (const item of transfer.items) {
-          const qty = new Prisma.Decimal(item.requestedQty);
+          const qty = new Prisma.Decimal(item.requestedQty ?? item.dispatchedQty);
 
           await tx.$executeRaw`
             UPDATE inventory_balances
@@ -327,7 +326,7 @@ class StockTransferRepository {
       }
 
       for (const item of transfer.items) {
-        const qty = new Prisma.Decimal(item.requestedQty);
+        const qty = new Prisma.Decimal(item.requestedQty ?? item.dispatchedQty);
 
         // 1. Decrement source branch on_hand_qty and transfer_reserved_qty
         const updatedSource = await tx.$executeRaw`
@@ -403,8 +402,9 @@ class StockTransferRepository {
           status: 'DISPATCHED',
           dispatchedByUserId,
           dispatchedAt: new Date(),
-          trackingNumber,
-          carrier,
+          ...(carrier || trackingNumber
+            ? { dispatchNotes: [transfer.dispatchNotes, carrier, trackingNumber].filter(Boolean).join(' • ') }
+            : {}),
         },
         include: { items: true },
       });
@@ -449,7 +449,7 @@ class StockTransferRepository {
           throw new Error(`Item ${receiptItem.listingVariantId} is not part of this transfer`);
         }
 
-        const requested = new Prisma.Decimal(lineItem.requestedQty);
+        const requested = new Prisma.Decimal(lineItem.requestedQty ?? lineItem.dispatchedQty);
         const received = new Prisma.Decimal(receiptItem.receivedQty || 0);
         const damaged = new Prisma.Decimal(receiptItem.damagedQty || 0);
         const missing = new Prisma.Decimal(receiptItem.missingQty || 0);
@@ -590,23 +590,13 @@ class StockTransferRepository {
       include: {
         sourceBranch: { select: { id: true, name: true, branchCode: true, city: true } },
         targetBranch: { select: { id: true, name: true, branchCode: true, city: true } },
-        requestedByUser: { select: { id: true, fullName: true, email: true } },
-        approvedByUser: { select: { id: true, fullName: true, email: true } },
-        dispatchedByUser: { select: { id: true, fullName: true, email: true } },
-        receivedByUser: { select: { id: true, fullName: true, email: true } },
+        approvedBy: { select: { id: true, displayName: true } },
+        dispatchedBy: { select: { id: true, displayName: true } },
+        receivedBy: { select: { id: true, displayName: true } },
         items: {
           include: {
-            variant: {
-              select: {
-                id: true,
-                sku: true,
-                title: true,
-                listing: {
-                  select: {
-                    catalogProduct: { select: { title: true, brand: true } },
-                  },
-                },
-              },
+            listingVariant: {
+              select: { id: true, vendorSku: true, variantTitle: true, listing: { select: { title: true } } },
             },
           },
         },
@@ -642,7 +632,15 @@ class StockTransferRepository {
         include: {
           sourceBranch: { select: { id: true, name: true, branchCode: true } },
           targetBranch: { select: { id: true, name: true, branchCode: true } },
-          items: { select: { id: true, requestedQty: true, receivedQty: true } },
+          items: {
+            select: {
+              id: true,
+              listingVariantId: true,
+              dispatchedQty: true,
+              receivedQty: true,
+              listingVariant: { select: { variantTitle: true, listing: { select: { title: true } } } },
+            },
+          },
         },
         orderBy: { createdAt: 'desc' },
         take: Math.min(limit, 100),

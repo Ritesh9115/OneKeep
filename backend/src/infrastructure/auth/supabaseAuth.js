@@ -269,6 +269,20 @@ function getKeyStore() {
 }
 
 /**
+ * Fetch signing keys ahead of the first request so it does not pay for the JWKS round trip.
+ * Best effort: verification still fetches keys on demand if this fails.
+ */
+async function prewarmJwks() {
+  try {
+    const store = getKeyStore();
+    if (typeof store?.reload === 'function') await store.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Base64 URL decoding
  */
 function base64UrlDecode(str) {
@@ -571,6 +585,7 @@ function verifyHs256Token(token, secret = SUPABASE_JWT_SECRET) {
 }
 
 module.exports = {
+  prewarmJwks,
   verifyToken,
   verifyHs256Token,
   signFirstPartyToken,

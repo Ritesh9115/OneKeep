@@ -232,62 +232,46 @@ class VendorRepository {
 
     if (!vendor) return null;
 
-    const followersCount = this.prisma.userFollow?.count
-      ? await this.prisma.userFollow.count({
-          where: { followingVendorId: vendor.id, status: 'ACCEPTED' },
-        }).catch(() => 0)
-      : 0;
-
-    const listingsCount = this.prisma.vendorListing?.count
-      ? await this.prisma.vendorListing.count({
-          where: { vendorId: vendor.id, listingStatus: 'PUBLISHED' },
-        }).catch(() => 0)
-      : 0;
-
-    let isFollowing = false;
-    let isBlockedByViewer = false;
-    if (currentUserId && this.prisma.userFollow?.findFirst) {
+    const safely = async (query, fallback) => {
       try {
-        const follow = await this.prisma.userFollow.findFirst({
-          where: {
-            followerUserId: currentUserId,
-            followingVendorId: vendor.id,
-            status: 'ACCEPTED',
-          },
-        });
-        isFollowing = Boolean(follow);
+        return await query();
       } catch {
-        // Fallback gracefully
+        return fallback;
       }
-    }
-    if (currentUserId && typeof this.prisma.userBlock?.findFirst === 'function') {
-      try {
-        const block = await this.prisma.userBlock.findFirst({
+    };
+    const prisma = this.prisma;
+
+    const [followersCount, listingsCount, follow, block, reviewAgg] = await Promise.all([
+      prisma.userFollow?.count
+        ? safely(() => prisma.userFollow.count({ where: { followingVendorId: vendor.id, status: 'ACCEPTED' } }), 0)
+        : 0,
+      prisma.vendorListing?.count
+        ? safely(() => prisma.vendorListing.count({ where: { vendorId: vendor.id, listingStatus: 'PUBLISHED' } }), 0)
+        : 0,
+      currentUserId && prisma.userFollow?.findFirst
+        ? safely(() => prisma.userFollow.findFirst({
+          where: { followerUserId: currentUserId, followingVendorId: vendor.id, status: 'ACCEPTED' },
+        }), null)
+        : null,
+      currentUserId && prisma.userBlock?.findFirst
+        ? safely(() => prisma.userBlock.findFirst({
           where: { blockerUserId: currentUserId, blockedVendorId: vendor.id },
-        });
-        isBlockedByViewer = Boolean(block);
-      } catch {
-        // Fallback gracefully
-      }
-    }
-
-    let averageRating = null;
-    let reviewCount = 0;
-    if (this.prisma.verifiedReview?.aggregate) {
-      try {
-        const reviewAgg = await this.prisma.verifiedReview.aggregate({
+        }), null)
+        : null,
+      prisma.verifiedReview?.aggregate
+        ? safely(() => prisma.verifiedReview.aggregate({
           where: { vendorId: vendor.id, status: 'PUBLISHED', deletedAt: null },
           _avg: { ratingValue: true },
           _count: { id: true },
-        });
-        if (reviewAgg._count?.id > 0 && reviewAgg._avg?.ratingValue != null) {
-          averageRating = Number(Number(reviewAgg._avg.ratingValue).toFixed(1));
-          reviewCount = reviewAgg._count.id;
-        }
-      } catch {
-        // Fallback gracefully
-      }
-    }
+        }), null)
+        : null,
+    ]);
+
+    const isFollowing = Boolean(follow);
+    const isBlockedByViewer = Boolean(block);
+    const hasRating = reviewAgg?._count?.id > 0 && reviewAgg._avg?.ratingValue != null;
+    const averageRating = hasRating ? Number(Number(reviewAgg._avg.ratingValue).toFixed(1)) : null;
+    const reviewCount = hasRating ? reviewAgg._count.id : 0;
 
     const formattedBranches = (vendor.branches || []).map(formatBranchDto).filter(Boolean);
     const deliveryRadiusKm = formattedBranches.reduce(
@@ -1175,14 +1159,13 @@ class VendorRepository {
         }
         updateData.verificationStatus = evaluation.determination;
         updateData.isVerified = (evaluation.determination === 'VERIFIED' || evaluation.determination === 'NOT_REQUIRED');
+        if (vendor.suspensionReason) updateData.suspensionReason = null;
       } else if (status === 'SUSPENDED') {
         updateData.suspensionReason = reason || 'Administrative suspension';
         updateData.isVerified = false;
         updateData.verificationStatus = 'SUSPENDED';
       } else if (status === 'PENDING_VERIFICATION') {
         updateData.verificationStatus = 'PENDING';
-      } else if (vendor.suspensionReason && status === 'ACTIVE') {
-        updateData.suspensionReason = null;
       }
 
       const updated = await tx.vendor.update({
