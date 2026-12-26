@@ -1,6 +1,6 @@
 // Builds the neighbourhood: a market palace, a row of shops, an open square and a street of homes.
 import * as THREE from 'three';
-import { Kit, drawing, glossy, painted } from './kit.js';
+import { Kit, drawing, glossy, isSimple, painted } from './kit.js';
 import { person, pose, POSES } from './people.js';
 import { quiet } from '../quiet.js';
 import { PLACES } from './timeline.js';
@@ -62,14 +62,14 @@ function arch(w, h) {
 function arcade(width, height, openings, depth = .7) {
   const wall = new THREE.Shape([[-width / 2, 0], [width / 2, 0], [width / 2, height], [-width / 2, height]].map(([x, y]) => new THREE.Vector2(x, y)));
   for (const { x, y, w, h } of openings) {
-    const points = arch(w, h).getPoints(10).map((p) => new THREE.Vector2(p.x + x, p.y + y + .001));
+    const points = arch(w, h).getPoints(isSimple() ? 4 : 10).map((p) => new THREE.Vector2(p.x + x, p.y + y + .001));
     wall.holes.push(new THREE.Path(points));
   }
-  return new THREE.ExtrudeGeometry(wall, { depth, bevelEnabled: true, bevelSize: .05, bevelThickness: .05, bevelSegments: 1, curveSegments: 10 });
+  return new THREE.ExtrudeGeometry(wall, { depth, bevelEnabled: true, bevelSize: .05, bevelThickness: .05, bevelSegments: 1, curveSegments: isSimple() ? 4 : 10 });
 }
 const DOME = [[0, 1.42], [.05, 1.3], [.12, 1.2], [.34, 1.08], [.68, .88], [.94, .58], [1.04, .3], [1, .1], [.92, 0]].map(([x, y]) => new THREE.Vector2(x, y)).reverse();
 function dome(kit, r, x, y, z, tint) {
-  kit.add(new THREE.LatheGeometry(DOME, 28), tint, x, y, z, 0, 0, 0, new THREE.Vector3(r, r, r));
+  kit.add(new THREE.LatheGeometry(DOME, isSimple() ? 14 : 28), tint, x, y, z, 0, 0, 0, new THREE.Vector3(r, r, r));
   kit.tube(.035 * r + .02, .05 * r + .02, .5 * r, x, y + 1.55 * r, z, '#d9a441', 8);
   kit.ball(.09 * r + .02, x, y + 1.6 * r, z, '#e7b84d', 1, 1, 1, 10);
 }
@@ -87,15 +87,16 @@ function crates(kit, x, z, count, step = .62) {
     kit.box(.54, .2, .44, cx, .5, z, '#a9743f', 0, .28);
     kit.box(.5, .36, .34, cx, .2, z - .06, '#8a5c31');
     const tint = PRODUCE[(i + Math.round(Math.abs(x))) % PRODUCE.length];
-    for (let k = 0; k < 11; k++) kit.ball(.068, cx - .18 + (k % 4) * .12, .63 + (k > 7 ? .07 : 0) - Math.floor((k % 8) / 4) * .05, z - .08 + Math.floor((k % 8) / 4) * .16, tint, 1, .95, 1, 8);
+    for (let k = 0; k < (isSimple() ? 8 : 11); k++) kit.ball(.068, cx - .18 + (k % 4) * .12, .63 + (k > 7 ? .07 : 0) - Math.floor((k % 8) / 4) * .05, z - .08 + Math.floor((k % 8) / 4) * .16, tint, 1, .95, 1, 8);
   }
 }
 function shelves(kit, x, z, w) {
   for (let level = 0; level < 4; level++) {
     kit.box(w, .05, .34, x, .75 + level * .55, z, '#8b6038');
-    for (let i = 0; i < Math.floor(w / .2); i++) {
+    const wide = isSimple() ? .4 : .2;
+    for (let i = 0; i < Math.floor(w / wide); i++) {
       const h = between(.2, .4);
-      if (chance() > .12) kit.box(.14, h, .2, x - w / 2 + .14 + i * .2, .78 + level * .55 + h / 2, z + .03, pick(['#d64545', '#f2b134', '#2f7fb5', '#5a9d4c', '#f3efe6', '#e0743a', '#7a4fa0']));
+      if (chance() > .12) kit.box(wide - .06, h, .2, x - w / 2 + .14 + i * wide, .78 + level * .55 + h / 2, z + .03, pick(['#d64545', '#f2b134', '#2f7fb5', '#5a9d4c', '#f3efe6', '#e0743a', '#7a4fa0']));
     }
   }
 }
@@ -194,6 +195,7 @@ function palace(kit, light, signs) {
 }
 
 function tree(kit, x, z, size = 1, far = false) {
+  far ||= isSimple();
   kit.tube(.11 * size, .19 * size, 2.3 * size, x, 1.15 * size, z, '#6f4e37', 8, between(-.05, .05), between(-.05, .05));
   for (let i = 0; i < (far ? 4 : 7); i++) {
     const a = i * 2.4;
@@ -216,13 +218,13 @@ function auto(shine, x, z, yaw) {
     k.box(1.1, .58, .03, 0, 1.4, .78, '#a9c4d4', 0, -.16);
     k.soft(1.1, .5, .16, 0, 1.2, -.75, '#26282e', .05);
     k.ball(.1, 0, .82, 1.18, '#fff6da');
-    for (const [wx, wz] of [[-.6, -.85], [.6, -.85], [0, .95]]) k.add(new THREE.TorusGeometry(.2, .075, 8, 20), '#17181b', wx, .27, wz, 0, Math.PI / 2);
+    for (const [wx, wz] of [[-.6, -.85], [.6, -.85], [0, .95]]) k.add(new THREE.TorusGeometry(.2, .075, isSimple() ? 4 : 8, isSimple() ? 10 : 20), '#17181b', wx, .27, wz, 0, Math.PI / 2);
   });
 }
 function cart(kit, x, z, yaw, tint) {
   kit.at(x, z, yaw, (k) => {
     k.box(1.9, .1, 1.05, 0, .82, 0, '#99683a');
-    for (const s of [-1, 1]) { k.box(1.9, .14, .05, 0, .93, s * .52, '#7c5029'); k.add(new THREE.TorusGeometry(.32, .04, 8, 22), '#26282c', .55 * s, .36, .56); k.add(new THREE.TorusGeometry(.32, .04, 8, 22), '#26282c', .55 * s, .36, -.56); }
+    for (const s of [-1, 1]) { k.box(1.9, .14, .05, 0, .93, s * .52, '#7c5029'); k.add(new THREE.TorusGeometry(.32, .04, isSimple() ? 3 : 8, isSimple() ? 10 : 22), '#26282c', .55 * s, .36, .56); k.add(new THREE.TorusGeometry(.32, .04, isSimple() ? 3 : 8, isSimple() ? 10 : 22), '#26282c', .55 * s, .36, -.56); }
     for (const [px, pz] of [[-.88, -.46], [.88, -.46], [-.88, .46], [.88, .46]]) k.tube(.02, .02, 1.35, px, 1.5, pz, '#6b4a2f', 6);
     for (let i = 0; i < 6; i++) k.box(.36, .05, 1.35, -.9 + i * .36, 2.18, 0, i % 2 ? '#fff4e4' : tint);
     for (let i = 0; i < 30; i++) k.ball(.085, -.75 + (i % 10) * .165, .95 + (i > 19 ? .08 : 0), -.25 + Math.floor((i % 20) / 10) * .3 + (i > 19 ? .15 : 0), i % 10 < 5 ? '#f28c28' : '#d8342b', 1, 1, 1, 8);
@@ -337,14 +339,22 @@ export async function buildWorld(scene, aerial) {
   await breathe();
   // ---------- shops ----------
   palace(kit, light, signs);
+  await breathe();
   shop(kit, light, signs, { x: PLACES.shop.x, sign: 0, wall: '#f0dcbb', stock: 'shelves' });
   shop(kit, light, signs, { x: -23.4, sign: 1, awning: ['#b3123e', '#fff0d9'], floors: 3 });
+  await breathe();
   shop(kit, light, signs, { x: -30.8, sign: 3, awning: ['#5a2a82', '#f7e4ff'], stock: 'cloth' });
+  await breathe();
   shop(kit, light, signs, { x: -38.2, sign: 2, awning: ['#0b7a55', '#effff6'], floors: 3 });
+  await breathe();
   shop(kit, light, signs, { x: -45.6, sign: 5, awning: ['#a65a1f', '#fff0d9'] });
+  await breathe();
   shop(kit, light, signs, { x: 33.4, sign: 4, awning: ['#143d72', '#e8f1ff'] });
+  await breathe();
   shop(kit, light, signs, { x: 40.8, sign: 6, awning: ['#20525c', '#e8fbff'], floors: 3 });
+  await breathe();
   shop(kit, light, signs, { x: 48.2, sign: 7, awning: ['#ff5722', '#fff3e6'] });
+  await breathe();
   await breathe();
   // The counter in our shop, crates outside every shop.
   const sx = PLACES.shop.x;
@@ -424,7 +434,7 @@ export async function buildWorld(scene, aerial) {
     { x: 20, z: 9.8, yaw: Math.PI, top: '#efe6d8', legs: '#5b4a3c', look: 'pagri', cloth: '#c0392b' }, { x: -12, z: 14, yaw: .6, top: '#2a9d8f', legs: '#30343f' },
     { x: -11.2, z: 14.6, yaw: -2.4, top: '#e76f51', legs: '#26282e', look: 'bun', kurta: true }, { x: -29.5, z: -6.8, yaw: 3, top: '#4a7c59', legs: '#2f2f36' },
     { x: 5, z: 21, yaw: 1.2, top: '#c8553d', legs: '#36454f' }, { x: 11, z: 17, yaw: 2.6, top: '#457b9d', legs: '#5b4a3c' },
-  ]) {
+  ].slice(0, isSimple() ? 5 : 10)) {
     const figure = person({ ...who, skin: pick(['#b97a56', '#a5673f', '#c68e63', '#8f5a3a']) });
     figure.root.position.set(who.x, .02, who.z);
     figure.root.rotation.y = who.yaw;
@@ -432,7 +442,7 @@ export async function buildWorld(scene, aerial) {
     kit.still(figure.root);
   }
   await breathe();
-  scene.add(...kit.blocks(painted), ...shine.blocks(glossy), ...light.blocks(glow, { cast: false, receive: false }));
+  scene.add(...await kit.blocks(painted, {}, breathe), ...await shine.blocks(glossy, {}, breathe), ...await light.blocks(glow, { cast: false, receive: false }, breathe));
   // What can be pointed at: every shop front, and the homes that may stand in the way.
   const box = (x, z, w, h, d) => new THREE.Box3(new THREE.Vector3(x - w / 2, 0, z - d / 2), new THREE.Vector3(x + w / 2, h, z + d / 2));
   const at = [[-16, 0], [-23.4, 1], [-38.2, 2], [-30.8, 3], [33.4, 4], [-45.6, 5], [40.8, 6], [48.2, 7]];

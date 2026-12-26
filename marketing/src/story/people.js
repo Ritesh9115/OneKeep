@@ -1,10 +1,10 @@
 // The people in the story, their scooter and the parcel. Figures face +z.
 import * as THREE from 'three';
-import { build, glossy, plate } from './kit.js';
+import { build, glossy, isSimple, plate } from './kit.js';
 
 const HIP = .86;
 const limb = (radius, length, tint, extra) => build((kit) => {
-  kit.add(new THREE.CapsuleGeometry(radius, length - radius, 4, 10), tint, 0, -length / 2, 0);
+  kit.add(new THREE.CapsuleGeometry(radius, length - radius, isSimple() ? 2 : 4, isSimple() ? 6 : 10), tint, 0, -length / 2, 0);
   extra?.(kit);
 });
 const joint = (parent, x, y, z) => { const group = new THREE.Group(); group.position.set(x, y, z); parent.add(group); return group; };
@@ -14,7 +14,7 @@ export function person({ skin = '#b97a56', top = '#2a9d8f', legs = '#2d3142', sh
   const hips = joint(root, 0, HIP, 0);
   const body = joint(hips, 0, 0, 0);
   body.add(build((kit) => {
-    kit.add(new THREE.CapsuleGeometry(.155, .34, 6, 16), top, 0, .27, 0, 0, 0, 0, new THREE.Vector3(1.16, 1, .82));
+    kit.add(new THREE.CapsuleGeometry(.155, .34, isSimple() ? 2 : 6, isSimple() ? 8 : 16), top, 0, .27, 0, 0, 0, 0, new THREE.Vector3(1.16, 1, .82));
     kit.ball(.17, 0, .02, 0, kurta ? top : legs, 1.06, .7, .86);
     if (kurta) kit.add(new THREE.CylinderGeometry(.17, .25, .46, 18, 1, true), top, 0, -.16, 0, 0, 0, 0, new THREE.Vector3(1.05, 1, .85));
     if (apron) { kit.soft(.3, .5, .03, 0, .12, .135, apron, .02); kit.soft(.2, .2, .03, 0, .44, .125, apron, .02); }
@@ -34,12 +34,12 @@ export function person({ skin = '#b97a56', top = '#2a9d8f', legs = '#2d3142', sh
     if (look === 'bun') { kit.ball(.16, 0, .03, -.026, hair, .99, 1.03, .98, 18); kit.ball(.07, 0, .06, -.17, hair); }
     if (look === 'pagri') {
       // A tied turban: stacked, slightly turned wraps.
-      for (let i = 0; i < 5; i++) kit.add(new THREE.TorusGeometry(.128 - i * .015, .042, 8, 22), i % 2 ? cloth : '#e58f12', 0, .06 + i * .03, -.012, Math.PI / 2 + (i % 2 ? .16 : -.16), 0, 0);
+      for (let i = 0; i < 5; i++) kit.add(new THREE.TorusGeometry(.128 - i * .015, .042, isSimple() ? 4 : 8, isSimple() ? 9 : 22), i % 2 ? cloth : '#e58f12', 0, .06 + i * .03, -.012, Math.PI / 2 + (i % 2 ? .16 : -.16), 0, 0);
       kit.ball(.11, 0, .17, -.012, cloth, 1, .62, 1);
       kit.ball(.125, 0, -.075, .03, hair, .9, .68, .95);
     }
     if (look === 'helmet') {
-      kit.add(new THREE.SphereGeometry(.185, 24, 16, 0, Math.PI * 2, 0, Math.PI * .56), '#ff5722', 0, .03, -.012);
+      kit.add(new THREE.SphereGeometry(.185, isSimple() ? 12 : 24, isSimple() ? 7 : 16, 0, Math.PI * 2, 0, Math.PI * .56), '#ff5722', 0, .03, -.012);
       kit.box(.235, .02, .09, 0, .058, .17, '#2a2d34');
       kit.box(.05, .012, .3, 0, .213, -.02, '#ffffff');
     }
@@ -128,7 +128,7 @@ export function scooter() {
   const wheels = [-.56, .72].map((z) => {
     const wheel = new THREE.Group();
     wheel.add(build((kit) => {
-      kit.add(new THREE.TorusGeometry(.2, .062, 10, 26), '#1b1c20', 0, 0, 0, 0, Math.PI / 2);
+      kit.add(new THREE.TorusGeometry(.2, .062, isSimple() ? 5 : 10, isSimple() ? 12 : 26), '#1b1c20', 0, 0, 0, 0, Math.PI / 2);
       kit.tube(.13, .13, .07, 0, 0, 0, '#aab0ba', 18, 0, Math.PI / 2);
       for (let i = 0; i < 5; i++) kit.box(.075, .03, .3, 0, 0, 0, '#6d727c', 0, i * Math.PI / 5);
     }));

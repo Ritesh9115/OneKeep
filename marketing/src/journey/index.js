@@ -1,5 +1,6 @@
 import { cameraAt, clamp, ramp } from './camera.js';
 import { createGlobe, PICTURES } from './globe.js';
+import { due, goLight, judge, light, onLight, pace } from '../device.js';
 import { quiet } from '../quiet.js';
 import { liveShops } from './shops.js';
 
@@ -29,7 +30,6 @@ let last = 0;
 let visible = true;
 let drift = 0;
 let density = 1;
-let slow = 0;
 let room;
 
 const isLight = () => root.dataset.theme === 'light';
@@ -49,7 +49,7 @@ function measure() {
   // The camera keeps falling while the 3D market fades in, so the two feel like one dive.
   distance = Math.max(1, journey.offsetHeight - height * 1.25);
   // The picture is soft by nature; more pixels than this only costs battery.
-  const sharp = Math.min(devicePixelRatio || 1, small ? 1.3 : 1.5) * density;
+  const sharp = Math.min(devicePixelRatio || 1, light() ? (small ? .8 : .9) : small ? 1.3 : 1.5) * density;
   const scale = Math.min(sharp, Math.sqrt(2_200_000 / Math.max(1, width * height)));
   globe?.resize(Math.round(width * scale), Math.round(height * scale));
   findRoom();
@@ -102,29 +102,35 @@ function paint(progress) {
     caption.style.visibility = alpha < .01 ? 'hidden' : 'visible';
   }
 
-  credit.textContent = progress > .46
+  const source = progress > .46
     ? 'Contains modified Copernicus Sentinel data (2026)' : 'Satellite pictures: NASA';
+  if (credit.textContent !== source) credit.textContent = source;
 
 }
+
+const watch = pace(() => {
+  if (!light()) goLight();
+  else if (density > .6) { density *= .8; measure(); }
+});
+onLight(() => { if (globe) measure(); });
 
 function tick(now) {
   frame = 0;
   if (!globe || !visible) { last = 0; return; }
+  if (!due(now, last)) { frame = requestAnimationFrame(tick); return; }
   const gap = last ? now - last : 16;
   const seconds = Math.min(.05, gap / 1000);
-  last = now;
   if (shown === null || calm.matches) shown = target;
   // Glide towards the scroll position so mouse wheels feel as smooth as trackpads.
   shown += (target - shown) * (1 - Math.exp(-seconds * 13));
   if (Math.abs(target - shown) < .00002) shown = target;
   const fading = globe.settle(calm.matches ? 1 : seconds);
   // Clouds drift on computers; phones rest until the page is scrolled.
-  const drifting = !calm.matches && !small && shown < .34;
+  const drifting = !calm.matches && !small && !light() && shown < .34;
   if (drifting) drift = (drift + seconds * .00045) % 1;
   paint(shown);
-  // Slower phones get a slightly softer picture instead of a jerky one.
-  slow = gap > 24 ? slow + (gap > 45 ? 2 : 1) : Math.max(0, slow - .5);
-  if (slow > 12 && density > .5) { slow = 0; density = Math.max(.5, density * .75); measure(); }
+  if (last && gap < 400) watch(gap);
+  last = now;
   if (fading || drifting || shown !== target) frame = requestAnimationFrame(tick);
   else last = 0;
 }
@@ -137,7 +143,9 @@ function wake() {
 async function picture(url) {
   const response = await fetch(url, { priority: 'low' });
   if (!response.ok) throw new Error(url);
-  return createImageBitmap(await response.blob());
+  const file = await response.blob();
+  // Smaller pictures take less memory and reach the screen without a pause.
+  return light() ? createImageBitmap(file, { resizeWidth: 1024, resizeQuality: 'medium' }) : createImageBitmap(file);
 }
 
 async function show(name, url) {
@@ -155,7 +163,7 @@ async function show(name, url) {
 }
 
 async function loadPictures() {
-  const lite = small || saving;
+  const lite = small || saving || light();
   await show('earth', '/journey/earth-small.webp');
   root.classList.add('globe-ready');
   await Promise.all([show('clouds', '/journey/clouds.webp'), show('night', '/journey/night.webp')]);
@@ -204,6 +212,7 @@ function listShops(shops) {
 liveShops().then(listShops).catch(() => { /* The rest of the page does not need the list. */ });
 if (!globe) giveUp();
 else {
+  judge(globe.gl);
   measure();
   readScroll();
   shown = target;

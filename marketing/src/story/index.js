@@ -1,4 +1,5 @@
 // Joins the page scroll to the 3D market. The 3D code is only downloaded when it is needed.
+import { due, goLight, light, onLight, pace } from '../device.js';
 import { clamp, ramp } from '../journey/camera.js';
 import { CATEGORIES, liveShops } from '../journey/shops.js';
 import { STEPS } from './timeline.js';
@@ -11,7 +12,6 @@ const captions = STEPS.map((step) => ({ ...step, element: section.querySelector(
 const finish = section.querySelector('.story-end');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const small = matchMedia('(max-width: 760px)').matches;
-const weak = (navigator.deviceMemory ?? 8) <= 3 || (navigator.hardwareConcurrency ?? 8) <= 4;
 
 let scene;
 let loading = false;
@@ -24,7 +24,17 @@ let frame = 0;
 let last = 0;
 let near = false;
 let density = 1;
-let slow = 0;
+const MIN = .5;
+const watch = pace(() => {
+  if (!light()) { goLight(); return; }
+  if (density > MIN) { density = Math.max(MIN, density * .8); measure(); }
+});
+onLight(() => {
+  if (!scene) return;
+  scene.plain();
+  density = Math.min(density, small ? .8 : .9);
+  measure();
+});
 
 const theme = () => (root.dataset.theme === 'light' ? 'light' : 'dark');
 const fallBack = () => { scene = null; cancelAnimationFrame(frame); root.classList.add('no-story'); };
@@ -51,6 +61,8 @@ function words() {
   stage.classList.toggle('is-open', enter > .5);
   for (const { element, from, to } of captions) {
     const alpha = ramp(shown, from - .018, from) * (1 - ramp(shown, to, to + .018));
+    if (element.shownAt === alpha) continue;
+    element.shownAt = alpha;
     element.style.opacity = alpha;
     element.style.transform = `translate3d(0, ${((1 - alpha) * 22).toFixed(1)}px, 0)`;
     element.style.visibility = alpha < .01 ? 'hidden' : 'visible';
@@ -62,9 +74,9 @@ function words() {
 function tick(now) {
   frame = 0;
   if (!near || !scene) { last = 0; return; }
+  if (!due(now, last)) { frame = requestAnimationFrame(tick); return; }
   const gap = last ? now - last : 16;
   const seconds = Math.min(.05, gap / 1000);
-  last = now;
   if (shown === null || calm.matches) shown = target;
   shown += (target - shown) * (1 - Math.exp(-seconds * 10));
   if (Math.abs(target - shown) < .00002) shown = target;
@@ -72,13 +84,9 @@ function tick(now) {
   if (scrollY > start - 2) {
     scene.draw(shown, calm.matches ? 0 : now / 1000);
     if (open) placeCard();
-    // Slower phones get a slightly softer picture instead of a jerky one.
-    slow = gap > 24 ? slow + (gap > 45 ? 2 : 1) : Math.max(0, slow - .5);
-    if (slow > 12) {
-      slow = 0;
-      if (density > .65) { density = Math.max(.65, density * .75); measure(); } else scene.plain();
-    }
+    if (last && gap < 400) watch(gap);
   }
+  last = now;
   // Nothing is drawn while the page rests, which keeps phones cool.
   if (shown !== target) frame = requestAnimationFrame(tick);
   else last = 0;
@@ -90,12 +98,13 @@ async function load() {
   loading = true;
   try {
     const [{ createScene }] = await Promise.all([import('./scene.js'), document.fonts?.load('800 40px "Bricolage Grotesque"').catch(() => {})]);
-    density = Math.min(devicePixelRatio || 1, weak ? 1 : small ? 1.4 : 1.5, Math.sqrt(2_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
-    const made = await createScene(canvas, { small, weak });
+    density = Math.min(devicePixelRatio || 1, light() ? (small ? .8 : .9) : small ? 1.4 : 1.5, Math.sqrt(2_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
+    const made = await createScene(canvas, { small, low: light() });
     canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); fallBack(); });
     made.setLook(theme());
     await made.ready();
     scene = made;
+    if (light()) scene.plain();
     scene.setLook(theme());
     nameShops();
     measure();
