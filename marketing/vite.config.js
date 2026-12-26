@@ -1,5 +1,4 @@
 import { defineConfig, loadEnv } from 'vite';
-import react from '@vitejs/plugin-react';
 
 const defaultShopUrl = 'https://shop.wynkie.in';
 
@@ -12,7 +11,6 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: [
-      react(),
       {
         name: 'wynkie-shop-links',
         transformIndexHtml: (html) => html.replaceAll(defaultShopUrl, shop.origin),
@@ -35,7 +33,6 @@ export default defineConfig(({ mode }) => {
       include: ['src/test/**/*.test.{js,jsx}'],
       globals: true,
       environment: 'jsdom',
-      setupFiles: './src/test/setup.js',
       css: false,
     },
   };
