@@ -311,3 +311,10 @@ h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
     @keyframes rise { from { opacity: .001; translate: 0 48px; } }
   }
 }
+
+/* Parts of the page far below are not worked out until they come near. */
+.band, .closing, .footer { content-visibility: auto; contain-intrinsic-size: auto 44rem; }
+/* Slow devices: nothing moves in as the page scrolls. */
+.easy .band *, .easy .closing * { animation: none !important; }
+/* Cutting round corners out of pictures makes a slow graphics chip stop for a quarter of a second. */
+.easy .tile, .easy .band img { border-radius: 0; }

@@ -1,6 +1,6 @@
 // Plays the story: for any moment (0-1) it puts every person, parcel and light in place.
 import * as THREE from 'three';
-import { build, drawing, glossy, setDetail } from './kit.js';
+import { build, daylight, drawing, glossy, setDetail, simplify } from './kit.js';
 import { parcel, person, pose, POSES, scooter, stride } from './people.js';
 import { ARRIVE, DELIVER, HOME_WALK, PLACES, ramp, rideAngle, rideDistance, rideWeight, SHOP_WALK, storyCamera, TIMES, walk } from './timeline.js';
 import { quiet } from '../quiet.js';
@@ -66,9 +66,10 @@ function phoneScreen(done) {
   });
 }
 
-export async function createScene(canvas, { small, weak }) {
-  setDetail(small ? .6 : .8);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !weak, failIfMajorPerformanceCaveat: true, powerPreference: 'high-performance' });
+export async function createScene(canvas, { small, low }) {
+  setDetail(low ? .42 : small ? .6 : .8, low);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, failIfMajorPerformanceCaveat: true, powerPreference: 'high-performance' });
+  renderer.debug.checkShaderErrors = import.meta.env.DEV; // Asking for errors makes the page wait.
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   // Buildings and trees stand still, so their shadows are only drawn again when the camera moves on.
@@ -93,7 +94,7 @@ export async function createScene(canvas, { small, weak }) {
   scene.add(sun, sun.target, fill);
 
   // The same satellite picture the journey ends on.
-  const aerial = await new THREE.TextureLoader().loadAsync(`/journey/city${small ? '-small' : ''}.webp`).catch(() => null);
+  const aerial = await new THREE.TextureLoader().loadAsync(`/journey/city${small || low ? '-small' : ''}.webp`).catch(() => null);
   if (aerial) aerial.colorSpace = THREE.SRGBColorSpace;
   const world = await buildWorld(scene, aerial);
 
@@ -125,7 +126,7 @@ export async function createScene(canvas, { small, weak }) {
   const beam = new THREE.SpotLight('#ffe2ac', 0, 22, .5, .7, 1.4);
   beam.position.set(0, 1.02, .6);
   beam.target.position.set(0, 0, 8);
-  bike.root.add(beam, beam.target);
+  if (!low) bike.root.add(beam, beam.target);
 
   const handset = new THREE.Group();
   handset.add(build((kit) => kit.soft(.082, .165, .012, 0, 0, 0, '#16181d', .012), glossy));
@@ -194,6 +195,10 @@ export async function createScene(canvas, { small, weak }) {
     sun.color.set(s.sun);
     sun.intensity = s.power;
     sun.userData.at = new THREE.Vector3(...s.sunAt);
+    daylight.sunAt.value.set(...s.sunAt).normalize();
+    daylight.sunTint.value.set(s.sun).multiplyScalar(s.power);
+    daylight.skyTint.value.set(s.sky).multiplyScalar(s.fill);
+    daylight.earthTint.value.set(s.ground).multiplyScalar(s.fill);
     shadowKey = '';
     fill.color.set(s.sky);
     fill.groundColor.set(s.ground);
@@ -359,18 +364,31 @@ export async function createScene(canvas, { small, weak }) {
     renderer.render(scene, camera);
   }
 
+  // Light mode: no shadow pass, no lights to work out for each pixel.
+  function plain() {
+    sun.castShadow = false;
+    renderer.shadowMap.enabled = false;
+    beam.removeFromParent();
+    beam.target.removeFromParent();
+    scene.traverse((part) => { if (part.isMesh) part.material = simplify(part.material); });
+    scene.remove(sun, sun.target, fill);
+  }
+  if (low) plain();
   setLook('light');
   return {
     draw, resize, setLook,
     // Sends everything to the graphics chip a little at a time, so nothing stutters when it first appears.
     async ready() {
-      await renderer.compileAsync(scene, camera);
+      // One kind of surface at a time; compiling them all together freezes a slow phone.
+      const kinds = new Map();
+      scene.traverse((part) => { if (part.material && !kinds.has(part.material)) kinds.set(part.material, part); });
+      for (const part of kinds.values()) { await renderer.compileAsync(part, camera, scene); await quiet(400); }
       screens.forEach((screen) => renderer.initTexture(screen));
       const parts = [];
       scene.traverse((part) => { if (part.isMesh || part.isSprite) parts.push([part, part.visible, part.frustumCulled]); });
       for (const [part] of parts) { part.visible = false; part.frustumCulled = false; }
-      for (let i = 0; i < parts.length; i += 12) {
-        const some = parts.slice(i, i + 12);
+      for (let i = 0; i < parts.length; i += 6) {
+        const some = parts.slice(i, i + 6);
         for (const [part] of some) part.visible = true;
         renderer.shadowMap.needsUpdate = sun.castShadow;
         renderer.render(scene, camera);
@@ -395,6 +413,6 @@ export async function createScene(canvas, { small, weak }) {
       ahead.copy(shop.top).project(camera);
       return { x: (ahead.x + 1) / 2, y: (1 - ahead.y) / 2, seen: ahead.z < 1 && Math.abs(ahead.x) < 1.1 && Math.abs(ahead.y) < 1.1 };
     },
-    plain() { sun.castShadow = false; },
+    plain,
   };
 }

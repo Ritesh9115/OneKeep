@@ -49,7 +49,7 @@ void main() {
   vec2 p = ground * reach;
   float r2 = dot(p, p);
 
-  vec3 sky = vec3(.0011, .0014, .0026) + (bright < .5 && space > 0. ? stars(screen * vec2(aspect, 1.)) * space : vec3(0.));
+  vec3 sky = vec3(.0011, .0014, .0026) + (bright < .5 && space > 0. && r2 > .98 ? stars(screen * vec2(aspect, 1.)) * space : vec3(0.));
   float rim = sqrt(r2);
   float halo = exp(-max(rim - 1., 0.) * 13.) * .55 + exp(-max(rim - 1., 0.) * 48.) * .5;
   vec3 sun = normalize(vec3(-.58, .42, .62));
@@ -60,11 +60,14 @@ void main() {
   vec3 morning = mix(vec3(.995, .955, .915), vec3(1., .985, .965), smoothstep(-1., 1., screen.y + screen.x * .25));
   morning -= vec3(.08, .1, .13) * exp(-max(rim - 1., 0.) * 5.5) * (1. - lit * .65);
   morning += vec3(.1) * exp(-max(rim - 1., 0.) * 30.) * lit;
-  if (bright > .5 && space > 0.) {
+  if (bright > .5 && space > 0. && r2 > .98) {
     // The same stars as the dark theme, in orange.
     vec3 star = stars(screen * vec2(aspect, 1.));
     morning = mix(morning, vec3(1., .4, .1), min(max(star.r, star.b) * 1.5, 1.) * space);
   }
+
+  // Nothing but sky here: skip all the map work.
+  if (r2 > 1.06) { colour = vec4(mix(sqrt(max(sky, 0.)), morning, bright), 1.); return; }
 
   float z = sqrt(max(1. - r2, 0.));
   float h = z * cosLat - p.y * sinLat;
@@ -169,6 +172,7 @@ export function createGlobe(canvas, { onLost } = {}) {
   canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); lost = true; onLost?.(); });
 
   return {
+    gl,
     maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE),
     has: (name) => fades[name] > 0,
     setPicture(name, image, bounds) {
