@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Kit, drawing, glossy, painted } from './kit.js';
 import { person, pose, POSES } from './people.js';
+import { quiet } from '../quiet.js';
 import { PLACES } from './timeline.js';
 
 // The same street every visit.
@@ -11,27 +12,36 @@ const between = (a, b) => a + (b - a) * chance();
 const pick = (list) => list[Math.floor(chance() * list.length)];
 
 const WALLS = ['#e5c08c', '#dd9468', '#c9a983', '#9dbdb0', '#ecd9b4', '#c97f61', '#8fb0c6', '#efdcb8', '#d8b04f'];
-const SIGNS = ['KIRANA STORE', 'SWEETS & SNACKS', 'MEDICAL STORE', 'CLOTH HOUSE', 'MOBILE REPAIR', 'BAKERY', 'BOOK SHOP', 'MARKET PALACE'];
-const SIGN_LOOK = [['#ff5722', '#fff'], ['#b3123e', '#ffe9b0'], ['#0b7a55', '#fff'], ['#5a2a82', '#ffe3f1'], ['#143d72', '#fff'], ['#7a3e12', '#ffedd0'], ['#20525c', '#fff'], ['#7c3327', '#ffe2a8']];
-
-function signAtlas() {
-  return drawing(1024, 1024, (pen, w, h) => {
-    const row = h / SIGNS.length;
-    pen.textAlign = 'center';
-    pen.textBaseline = 'middle';
-    SIGNS.forEach((words, i) => {
-      pen.fillStyle = SIGN_LOOK[i][0];
-      pen.fillRect(0, i * row, w, row);
-      pen.fillStyle = SIGN_LOOK[i][1];
-      pen.font = `800 ${row * .56}px "Bricolage Grotesque", system-ui, sans-serif`;
-      pen.fillText(words, w / 2, (i + .54) * row, w * .9);
-    });
+// Shop fronts: the words on the sign, the sign's colours and where a visit leads.
+// Fronts marked `free` take the names of real WYNKIE shops.
+export const FRONTS = [
+  { words: 'KIRANA STORE', look: ['#ff5722', '#fff'], goes: 'groceries' },
+  { words: 'SWEETS & SNACKS', look: ['#b3123e', '#ffe9b0'], goes: 'restaurants' },
+  { words: 'CAMERA ON RENT', look: ['#0b7a55', '#fff'], goes: 'rentals' },
+  { words: 'CLOTH HOUSE', look: ['#5a2a82', '#ffe3f1'], goes: 'fashion' },
+  { words: 'MOBILE REPAIR', look: ['#143d72', '#fff'], goes: 'services' },
+  { words: 'BAKERY', look: ['#7a3e12', '#ffedd0'], goes: 'restaurants', free: 3 },
+  { words: 'BOOK SHOP', look: ['#20525c', '#fff'], goes: 'all', free: 1 },
+  { words: 'MEDICAL STORE', look: ['#ff5722', '#fff'], goes: 'all', free: 2 },
+  { words: 'WYNKIE MAHAL', look: ['#7c3327', '#ffe2a8'], goes: 'all' },
+];
+const ROW = 138;
+function paintSigns(pen, names) {
+  pen.textAlign = 'center';
+  pen.textBaseline = 'middle';
+  FRONTS.forEach(({ words, look }, i) => {
+    pen.fillStyle = look[0];
+    pen.fillRect(0, i * ROW, 1024, ROW);
+    pen.fillStyle = look[1];
+    pen.font = `800 ${ROW * .56}px "Bricolage Grotesque", system-ui, sans-serif`;
+    pen.fillText(names[i] ?? words, 512, (i + .54) * ROW, 920);
   });
 }
+const signAtlas = () => drawing(1024, ROW * FRONTS.length, (pen) => paintSigns(pen, []));
 function signGeometry(row, w, h, x, y, z) {
   const geometry = new THREE.PlaneGeometry(w, h);
   const uv = geometry.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - (row + 1 - uv.getY(i)) / SIGNS.length);
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - (row + 1 - uv.getY(i)) / FRONTS.length);
   geometry.translate(x, y, z);
   return geometry;
 }
@@ -167,7 +177,7 @@ function palace(kit, light, signs) {
   kit.box(6.6, .22, 1.7, x, 6.75, z + 1.5, trim);
   for (let i = 0; i < 18; i++) kit.tube(.05, .07, .7, x - 3.1 + i * 6.2 / 17, 7.2, z + 2.25, trim, 8);
   kit.box(6.6, .12, .2, x, 7.6, z + 2.25, trim);
-  signs.push(signGeometry(7, 7.4, 1, x, 6.06, z + 1.28));
+  signs.push(signGeometry(8, 7.4, 1, x, 6.06, z + 1.28));
   // Domes and corner towers.
   kit.tube(4, 4.2, 1.6, x, 11.9, z - 5, stone, 28);
   kit.tube(4.3, 4.3, .25, x, 12.7, z - 5, trim, 28);
@@ -282,17 +292,18 @@ function floor(scene, w, d, x, y, z, material) {
 }
 
 // Lets the page answer touches between two parts of the build.
-const breathe = () => new Promise((next) => { setTimeout(next, 0); });
+const breathe = () => quiet();
 
-export async function buildWorld(scene) {
+export async function buildWorld(scene, aerial) {
   const kit = new Kit();
   const shine = new Kit();
   const light = new Kit();
   const signs = [];
 
   // ---------- ground ----------
-  const soil = new THREE.MeshLambertMaterial({ color: '#cdbd9b' });
-  floor(scene, 900, 900, 0, -.06, 0, soil);
+  // The satellite picture of the city carries on around the market, so the dive never changes worlds.
+  const soil = new THREE.MeshLambertMaterial({ color: '#cdbd9b', map: aerial });
+  floor(scene, 1500, 1500, 0, -.06, 0, soil);
   const road = new THREE.MeshLambertMaterial({ color: '#4c4f57' });
   floor(scene, 260, 8.4, 0, 0, 0, road);
   floor(scene, 7.4, 110, 36, .004, 58, road);
@@ -332,8 +343,8 @@ export async function buildWorld(scene) {
   shop(kit, light, signs, { x: -38.2, sign: 2, awning: ['#0b7a55', '#effff6'], floors: 3 });
   shop(kit, light, signs, { x: -45.6, sign: 5, awning: ['#a65a1f', '#fff0d9'] });
   shop(kit, light, signs, { x: 33.4, sign: 4, awning: ['#143d72', '#e8f1ff'] });
-  shop(kit, light, signs, { x: 40.8, sign: 6, awning: ['#20525c', '#e8fbff'], floors: 3, stock: 'cloth' });
-  shop(kit, light, signs, { x: 48.2, sign: 5, awning: ['#ff5722', '#fff3e6'] });
+  shop(kit, light, signs, { x: 40.8, sign: 6, awning: ['#20525c', '#e8fbff'], floors: 3 });
+  shop(kit, light, signs, { x: 48.2, sign: 7, awning: ['#ff5722', '#fff3e6'] });
   await breathe();
   // The counter in our shop, crates outside every shop.
   const sx = PLACES.shop.x;
@@ -422,5 +433,12 @@ export async function buildWorld(scene) {
   }
   await breathe();
   scene.add(...kit.blocks(painted), ...shine.blocks(glossy), ...light.blocks(glow, { cast: false, receive: false }));
-  return { glow, signFace, soil };
+  // What can be pointed at: every shop front, and the homes that may stand in the way.
+  const box = (x, z, w, h, d) => new THREE.Box3(new THREE.Vector3(x - w / 2, 0, z - d / 2), new THREE.Vector3(x + w / 2, h, z + d / 2));
+  const at = [[-16, 0], [-23.4, 1], [-38.2, 2], [-30.8, 3], [33.4, 4], [-45.6, 5], [40.8, 6], [48.2, 7]];
+  const fronts = at.map(([x, front]) => ({ front, box: box(x, -11.5, 7.2, 7.4, 8), top: new THREE.Vector3(x, 3.1, -7.4) }));
+  fronts.push({ front: 8, box: box(9, -17, 34, 13, 14), top: new THREE.Vector3(9, 5.4, -10.5) });
+  const walls = [box(49, 52, 9.2, 8, 90), box(25, 65, 9.2, 8, 62)];
+  const rename = (names) => { paintSigns(signFace.map.image.getContext('2d'), names); signFace.map.needsUpdate = true; };
+  return { glow, signFace, soil, fronts, walls, rename };
 }

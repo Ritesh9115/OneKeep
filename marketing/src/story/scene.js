@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { build, drawing, glossy, setDetail } from './kit.js';
 import { parcel, person, pose, POSES, scooter, stride } from './people.js';
 import { ARRIVE, DELIVER, HOME_WALK, PLACES, ramp, rideAngle, rideDistance, rideWeight, SHOP_WALK, storyCamera, TIMES, walk } from './timeline.js';
+import { quiet } from '../quiet.js';
 import { buildWorld } from './world.js';
 
 const LOOKS = {
@@ -91,7 +92,10 @@ export async function createScene(canvas, { small, weak }) {
   const fill = new THREE.HemisphereLight('#fff', '#fff', 1);
   scene.add(sun, sun.target, fill);
 
-  const world = await buildWorld(scene);
+  // The same satellite picture the journey ends on.
+  const aerial = await new THREE.TextureLoader().loadAsync(`/journey/city${small ? '-small' : ''}.webp`).catch(() => null);
+  if (aerial) aerial.colorSpace = THREE.SRGBColorSpace;
+  const world = await buildWorld(scene, aerial);
 
   // ---------- cast ----------
   const buyer = person({ skin: '#b67b58', top: '#138a86', legs: '#f0e4d2', shoes: '#7a4a2f', look: 'bun', kurta: true, sleeve: '#138a86' });
@@ -179,6 +183,8 @@ export async function createScene(canvas, { small, weak }) {
   };
   const ease = (t) => t * t * (3 - 2 * t);
   let shadowKey = '';
+  const ray = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
 
   function setLook(name) {
     const s = LOOKS[name];
@@ -195,6 +201,7 @@ export async function createScene(canvas, { small, weak }) {
     world.glow.color.set(s.glow);
     world.signFace.emissiveIntensity = s.sign;
     world.soil.color.set(name === 'light' ? '#cdbd9b' : '#a48f7c');
+    if (aerial) world.soil.color.multiplyScalar(name === 'light' ? 2 : 1.7);
     beam.intensity = s.beam * 60;
     bike.lamp.material.color.set(s.lamp);
     renderer.toneMappingExposure = s.exposure;
@@ -355,7 +362,39 @@ export async function createScene(canvas, { small, weak }) {
   setLook('light');
   return {
     draw, resize, setLook,
-    ready: () => renderer.compileAsync(scene, camera),
+    // Sends everything to the graphics chip a little at a time, so nothing stutters when it first appears.
+    async ready() {
+      await renderer.compileAsync(scene, camera);
+      screens.forEach((screen) => renderer.initTexture(screen));
+      const parts = [];
+      scene.traverse((part) => { if (part.isMesh || part.isSprite) parts.push([part, part.visible, part.frustumCulled]); });
+      for (const [part] of parts) { part.visible = false; part.frustumCulled = false; }
+      for (let i = 0; i < parts.length; i += 12) {
+        const some = parts.slice(i, i + 12);
+        for (const [part] of some) part.visible = true;
+        renderer.shadowMap.needsUpdate = sun.castShadow;
+        renderer.render(scene, camera);
+        for (const [part] of some) part.visible = false;
+        await quiet(300);
+      }
+      for (const [part, shown, culled] of parts) { part.visible = shown; part.frustumCulled = culled; }
+      shadowKey = '';
+    },
+    rename: world.rename,
+    // Which shop front is under this point of the screen (0-1)?
+    pick(x, y) {
+      ray.setFromCamera(pointer.set(x * 2 - 1, 1 - y * 2), camera);
+      const far = (box) => { const hit = ray.ray.intersectBox(box, ahead); return hit ? hit.distanceTo(camera.position) : Infinity; };
+      const wall = Math.min(...world.walls.map(far));
+      let best = null;
+      let nearest = Math.min(wall, 95);
+      for (const shop of world.fronts) { const d = far(shop.box); if (d < nearest) { nearest = d; best = shop; } }
+      return best;
+    },
+    where(shop) {
+      ahead.copy(shop.top).project(camera);
+      return { x: (ahead.x + 1) / 2, y: (1 - ahead.y) / 2, seen: ahead.z < 1 && Math.abs(ahead.x) < 1.1 && Math.abs(ahead.y) < 1.1 };
+    },
     plain() { sun.castShadow = false; },
   };
 }

@@ -12,9 +12,9 @@ const PATH = [
   { at: .26, lon: 78.4, lat: 23.5, reach: .37, tilt: 0 },
   { at: .4, lon: 75.75, lat: 31.25, reach: .04, tilt: .12 },
   { at: .53, lon: JALANDHAR.lon, lat: 31.3, reach: .0058, tilt: .3 },
-  { at: .65, lon: JALANDHAR.lon, lat: JALANDHAR.lat, reach: .00125, tilt: .5 },
-  { at: .8, lon: JALANDHAR.lon, lat: JALANDHAR.lat, reach: .00036, tilt: .42 },
-  { at: 1, lon: JALANDHAR.lon, lat: JALANDHAR.lat, reach: .00031, tilt: .36 },
+  // Upright again at the end: the 3D market is first seen from straight above too.
+  { at: .72, lon: JALANDHAR.lon, lat: JALANDHAR.lat, reach: .0017, tilt: .22 },
+  { at: 1, lon: JALANDHAR.lon, lat: JALANDHAR.lat, reach: .00036, tilt: 0 },
 ];
 
 export const clamp = (value, low = 0, high = 1) => Math.min(high, Math.max(low, value));

@@ -1,4 +1,6 @@
 // Header menu, theme switch and the "How it works" tabs.
+import Lenis from 'lenis';
+
 const root = document.documentElement;
 const header = document.querySelector('#site-header');
 const nav = header.querySelector('nav');
@@ -40,8 +42,19 @@ const under = new Set();
 const watch = new IntersectionObserver((entries) => {
   for (const { target, isIntersecting } of entries) under[isIntersecting ? 'add' : 'delete'](target);
   header.classList.toggle('solid', under.size === 0);
-}, { rootMargin: '-72px 0px 0px 0px' });
+}, { rootMargin: '-84px 0px 0px 0px' });
 scenes.forEach((scene) => watch.observe(scene));
+
+// Mouse wheels move in steps; this turns them into a glide. Phones already glide by themselves.
+const glide = matchMedia('(hover: hover)').matches ? new Lenis({ autoRaf: true, lerp: .12, anchors: { immediate: true } }) : null;
+
+header.querySelector('.skip-scene').addEventListener('click', () => {
+  const next = document.querySelector('#explore');
+  if (glide) glide.scrollTo(next, { immediate: true, force: true });
+  else next.scrollIntoView({ behavior: 'instant' });
+  next.tabIndex = -1;
+  next.focus({ preventScroll: true });
+});
 
 for (const group of document.querySelectorAll('[data-tabs]')) {
   const list = group.querySelector('[data-tab-list]');

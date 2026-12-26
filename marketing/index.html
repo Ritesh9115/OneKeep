@@ -29,6 +29,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="header" id="site-header">
     <a class="brand" href="#journey" aria-label="WYNKIE home"><img src="/assets/homepage/wynkie-symbol.webp" width="34" height="27" alt="">WYNKIE</a>
+    <button class="skip-scene" type="button" aria-label="Skip animation">Skip<span> animation</span></button>
     <button class="menu-button" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
     <nav id="site-nav" aria-label="Main navigation">
       <a href="#story">See how it works</a>
@@ -60,11 +61,7 @@
         </div>
 
         <div class="caption" data-caption data-from=".16" data-to=".38"><h2>India</h2><p>Small shops on every street, in every town.</p></div>
-        <div class="caption" data-caption data-from=".46" data-to=".72"><h2>Jalandhar</h2><p>Our first city, seen from a satellite.</p></div>
-        <div class="caption caption-shops" data-caption data-from=".82" data-to="1.2"><h2>Pick a shop</h2><p><span class="for-mouse">Point at a pin to look, click to visit.</span><span class="for-touch">Tap a pin to look and visit.</span></p><a class="button primary" href="https://shop.wynkie.in/discover">See all shops</a></div>
-
-        <div id="pins"></div>
-        <aside id="shop-card" class="shop-card" aria-live="polite" hidden></aside>
+        <div class="caption" data-caption data-from=".46" data-to=".76"><h2>Jalandhar</h2><p>Our first city, seen from a satellite.</p></div>
 
         <p id="credit" class="credit">Satellite pictures: NASA</p>
       </div>
@@ -74,12 +71,13 @@
       <div class="story-stage">
         <canvas aria-hidden="true"></canvas>
         <div class="story-shade" aria-hidden="true"></div>
-        <div class="scene-text" data-step="market"><h2>Your market, on your phone</h2><p>The shops you already know, open on WYNKIE.</p></div>
+        <div class="scene-text" data-step="market"><h2>Your market, on your phone</h2><p><span class="for-mouse">Point at a shop to visit it.</span><span class="for-touch">Tap a shop to visit it.</span></p></div>
         <div class="scene-text" data-step="order"><h2>Order from home</h2><p>Pick what you need and place the order. No queue, no parking.</p></div>
         <div class="scene-text" data-step="shop"><h2>The shop packs it</h2><p>Your order reaches the shop at once, and they get it ready.</p></div>
         <div class="scene-text" data-step="pickup"><h2>A rider picks it up</h2><p>Someone from your own city, on the way to you.</p></div>
         <div class="scene-text" data-step="ride"><h2>Watch it come to you</h2><p>See your rider on the map while they ride.</p></div>
         <div class="scene-text" data-step="home"><h2>At your door</h2><p>Give your code, take your parcel, done.</p></div>
+        <aside id="shop-card" class="shop-card" aria-live="polite" hidden><p class="card-name"></p><p class="card-text"></p><a class="button primary" href="https://shop.wynkie.in">Visit shop</a></aside>
         <div class="story-end">
           <h2>That is WYNKIE.</h2>
           <div class="actions"><a class="button primary" href="https://shop.wynkie.in">Start shopping</a><a class="button glass" href="#vendors">Sell on WYNKIE</a></div>
@@ -223,7 +221,7 @@
       <div><h2>Work with us</h2><a href="https://shop.wynkie.in/settings?section=partner">Register your shop</a><a href="https://vendor.wynkie.in">Shop owner sign in</a><a href="https://partner.wynkie.in">Deliver with us</a></div>
       <div><h2>Help</h2><a href="#faq">Questions</a><a href="mailto:support@wynkie.in">Email us</a><a href="https://shop.wynkie.in/settings?section=privacy">Privacy settings</a></div>
     </nav>
-    <p>© 2026 WYNKIE. Photos of people, shops and products on this page are AI-made samples. Satellite pictures: NASA Blue Marble and MODIS; contains modified Copernicus Sentinel data (2026). Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</p>
+    <p>© 2026 WYNKIE. Photos of people, shops and products on this page are AI-made samples. Satellite pictures: NASA Blue Marble and MODIS; contains modified Copernicus Sentinel data (2026).</p>
   </footer>
   <script type="module" src="/src/homepage.js"></script>
   <script type="module" src="/src/journey/index.js"></script>
