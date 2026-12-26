@@ -183,12 +183,12 @@ function palace(kit, light, signs) {
   for (let i = 0; i < 5; i++) kit.box(8 + i * .7, .12, .5, x, .5 - i * .1, z + 1.2 + i * .42, '#dcc6a3');
 }
 
-function tree(kit, x, z, size = 1) {
+function tree(kit, x, z, size = 1, far = false) {
   kit.tube(.11 * size, .19 * size, 2.3 * size, x, 1.15 * size, z, '#6f4e37', 8, between(-.05, .05), between(-.05, .05));
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < (far ? 4 : 7); i++) {
     const a = i * 2.4;
     const r = i ? between(.55, 1.05) * size : 0;
-    kit.add(new THREE.IcosahedronGeometry(between(.72, 1.05) * size, 1), pick(['#4f8a3c', '#5c9a45', '#3f7736', '#6aa84f']), x + Math.cos(a) * r, (2.75 + between(-.3, .65)) * size, z + Math.sin(a) * r, between(0, 3), between(0, 3));
+    kit.add(new THREE.IcosahedronGeometry(between(.72, 1.05) * size * (far ? 1.2 : 1), far ? 0 : 1), pick(['#4f8a3c', '#5c9a45', '#3f7736', '#6aa84f']), x + Math.cos(a) * r, (2.75 + between(-.3, .65)) * size, z + Math.sin(a) * r, between(0, 3), between(0, 3));
   }
 }
 function lampPost(kit, light, x, z, side) {
@@ -281,24 +281,27 @@ function floor(scene, w, d, x, y, z, material) {
   return mesh;
 }
 
-export function buildWorld(scene) {
+// Lets the page answer touches between two parts of the build.
+const breathe = () => new Promise((next) => { setTimeout(next, 0); });
+
+export async function buildWorld(scene) {
   const kit = new Kit();
   const shine = new Kit();
   const light = new Kit();
   const signs = [];
 
   // ---------- ground ----------
-  const soil = new THREE.MeshStandardMaterial({ color: '#cdbd9b', roughness: 1 });
+  const soil = new THREE.MeshLambertMaterial({ color: '#cdbd9b' });
   floor(scene, 900, 900, 0, -.06, 0, soil);
-  const road = new THREE.MeshStandardMaterial({ color: '#4c4f57', roughness: .93 });
+  const road = new THREE.MeshLambertMaterial({ color: '#4c4f57' });
   floor(scene, 260, 8.4, 0, 0, 0, road);
   floor(scene, 7.4, 110, 36, .004, 58, road);
   const tiles = paving('#dccbb0', '#c4b092');
   tiles.repeat.set(60, 2.2);
-  floor(scene, 240, 8.6, 0, .02, -8.4, new THREE.MeshStandardMaterial({ map: tiles, roughness: .9 }));
+  floor(scene, 240, 8.6, 0, .02, -8.4, new THREE.MeshLambertMaterial({ map: tiles }));
   const square = paving('#e2cfb2', '#ba9470');
   square.repeat.set(17, 7);
-  floor(scene, 68, 28, -3, .02, 19, new THREE.MeshStandardMaterial({ map: square, roughness: .9 }));
+  floor(scene, 68, 28, -3, .02, 19, new THREE.MeshLambertMaterial({ map: square }));
   for (const z of [-4.25, 4.25]) for (let i = -60; i < 60; i++) if (!(z > 0 && i * 2 > 30 && i * 2 < 41)) kit.box(1.94, .16, .22, i * 2 + 1, .06, z, i % 2 ? '#efe9dd' : '#3b3e45');
   for (const x of [32.2, 39.8]) for (let i = 0; i < 48; i++) kit.box(.2, .14, 1.94, x, .05, 5.6 + i * 2, '#d9cfbd');
   for (let i = -30; i < 30; i++) kit.box(1.9, .012, .13, i * 4 + 1, .012, 0, '#f1ede3');
@@ -306,13 +309,13 @@ export function buildWorld(scene) {
   for (let i = 0; i < 8; i++) kit.box(2.6, .012, .5, -8, .014, -3.5 + i, '#f4f0e6');
 
   // Grass verges, garden beds and a paved path to the customer's door.
-  const grass = new THREE.MeshStandardMaterial({ color: '#7fa653', roughness: 1 });
+  const grass = new THREE.MeshLambertMaterial({ color: '#7fa653' });
   floor(scene, 5, 96, 42.4, .03, 58, grass);
   floor(scene, 3.2, 74, 30.6, .03, 72, grass);
   floor(scene, 125, 7, -34, .01, 37, grass);
   const slabs = paving('#dcc6a4', '#b99c78');
   slabs.repeat.set(3, 2);
-  floor(scene, 5.6, 3.4, 42.4, .045, 40, new THREE.MeshStandardMaterial({ map: slabs, roughness: .9 }));
+  floor(scene, 5.6, 3.4, 42.4, .045, 40, new THREE.MeshLambertMaterial({ map: slabs }));
   for (let i = 0; i < 64; i++) {
     const z = 13 + i * 1.35;
     if (Math.abs(z - 40) < 2.4) continue;
@@ -320,6 +323,7 @@ export function buildWorld(scene) {
     if (i % 2) kit.ball(.07, 40.42, .52, z + between(-.2, .2), pick(['#e8386d', '#f7c948', '#ffffff', '#f2743f']), 1, 1, 1, 6);
   }
 
+  await breathe();
   // ---------- shops ----------
   palace(kit, light, signs);
   shop(kit, light, signs, { x: PLACES.shop.x, sign: 0, wall: '#f0dcbb', stock: 'shelves' });
@@ -330,6 +334,7 @@ export function buildWorld(scene) {
   shop(kit, light, signs, { x: 33.4, sign: 4, awning: ['#143d72', '#e8f1ff'] });
   shop(kit, light, signs, { x: 40.8, sign: 6, awning: ['#20525c', '#e8fbff'], floors: 3, stock: 'cloth' });
   shop(kit, light, signs, { x: 48.2, sign: 5, awning: ['#ff5722', '#fff3e6'] });
+  await breathe();
   // The counter in our shop, crates outside every shop.
   const sx = PLACES.shop.x;
   kit.soft(3, .92, .62, sx, .5, -8.15, '#8a5630', .04);
@@ -357,6 +362,7 @@ export function buildWorld(scene) {
   auto(shine, 17, 2.8, -Math.PI / 2);
   auto(shine, 33.6, 24, 0);
 
+  await breathe();
   // ---------- homes ----------
   home(kit, light, { x: 46, z: 38.6, facing: -Math.PI / 2, wall: '#f0c98f', porch: true });
   const more = ['#a9cbbd', '#e29f76', '#c3d0dd', '#e9c672', '#d99f96', '#9fbdd2'];
@@ -365,6 +371,7 @@ export function buildWorld(scene) {
   for (const z of [20, 32, 45.4, 57, 70]) tree(kit, 41.6, z, between(.85, 1.1));
   for (const z of [46, 58, 71]) tree(kit, 31, z, between(.8, 1));
 
+  await breathe();
   // ---------- the rest of the town ----------
   const town = (x, z) => {
     const h = pick([3.4, 6.6, 6.6, 9.8]);
@@ -381,7 +388,7 @@ export function buildWorld(scene) {
   for (let x = -92; x <= 16; x += 12.5) for (let z = 42; z <= 96; z += 13.5) town(x + between(-1, 1), z + between(-1, 1));
   for (let x = 62; x <= 100; x += 12.5) for (let z = 12; z <= 96; z += 13) town(x, z);
   for (let x = -92; x <= -44; x += 12.5) for (let z = 11; z <= 30; z += 13) town(x, z);
-  for (let i = 0; i < 46; i++) { const x = between(-95, 105); const z = pick([-28, 36.5, 103, -96]); tree(kit, x, z + between(-1.5, 1.5), between(1, 1.6)); }
+  for (let i = 0; i < 46; i++) { const x = between(-95, 105); const z = pick([-28, 36.5, 103, -96]); tree(kit, x, z + between(-1.5, 1.5), between(1, 1.6), true); }
   for (const x of [-50, -34, -20, 27.5, 55]) lampPost(kit, light, x, -5, 1);
   for (const x of [-42, -10, 22]) lampPost(kit, light, x, 5, -1);
   // Strings of lights over the square and the road.
@@ -392,27 +399,28 @@ export function buildWorld(scene) {
     }
   }
 
+  await breathe();
   // ---------- put it together ----------
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  const signFace = new THREE.MeshStandardMaterial({ map: signAtlas(), roughness: .55, emissive: '#ffffff', emissiveIntensity: 0 });
+  const signFace = new THREE.MeshLambertMaterial({ map: signAtlas(), emissive: '#ffffff', emissiveIntensity: 0 });
   signFace.emissiveMap = signFace.map;
-  scene.add(kit.mesh(painted), shine.mesh(glossy), light.mesh(glow, { cast: false, receive: false }));
   for (const geometry of signs) scene.add(new THREE.Mesh(geometry, signFace));
 
   // People who are just out shopping.
-  const crowd = [
+  for (const who of [
     { x: -3, z: -7.4, yaw: 2.9, top: '#d64550', legs: '#2f3a4f', look: 'bun', kurta: true }, { x: -2.2, z: -7.6, yaw: 3.4, top: '#3e7cb1', legs: '#4a3b32' },
     { x: 14.5, z: -7.2, yaw: 3.1, top: '#f2a541', legs: '#f0e6d6', look: 'pagri', cloth: '#1d6fa5', kurta: true }, { x: 21, z: -6.6, yaw: -1.4, top: '#7a4fa0', legs: '#2d3142', look: 'bun', kurta: true },
     { x: 20, z: 9.8, yaw: Math.PI, top: '#efe6d8', legs: '#5b4a3c', look: 'pagri', cloth: '#c0392b' }, { x: -12, z: 14, yaw: .6, top: '#2a9d8f', legs: '#30343f' },
     { x: -11.2, z: 14.6, yaw: -2.4, top: '#e76f51', legs: '#26282e', look: 'bun', kurta: true }, { x: -29.5, z: -6.8, yaw: 3, top: '#4a7c59', legs: '#2f2f36' },
     { x: 5, z: 21, yaw: 1.2, top: '#c8553d', legs: '#36454f' }, { x: 11, z: 17, yaw: 2.6, top: '#457b9d', legs: '#5b4a3c' },
-  ].map((who) => {
+  ]) {
     const figure = person({ ...who, skin: pick(['#b97a56', '#a5673f', '#c68e63', '#8f5a3a']) });
     figure.root.position.set(who.x, .02, who.z);
     figure.root.rotation.y = who.yaw;
     pose(figure, POSES.stand);
-    scene.add(figure.root);
-    return figure;
-  });
-  return { glow, signFace, soil, crowd };
+    kit.still(figure.root);
+  }
+  await breathe();
+  scene.add(...kit.blocks(painted), ...shine.blocks(glossy), ...light.blocks(glow, { cast: false, receive: false }));
+  return { glow, signFace, soil };
 }

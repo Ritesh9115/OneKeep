@@ -4,7 +4,7 @@ import { ramp, track } from '../journey/camera.js';
 
 export const STEPS = Object.freeze([
   { id: 'market', from: .1, to: .235 },
-  { id: 'order', from: .275, to: .37 },
+  { id: 'order', from: .275, to: .355 },
   { id: 'shop', from: .415, to: .518 },
   { id: 'pickup', from: .555, to: .642 },
   { id: 'ride', from: .682, to: .828 },

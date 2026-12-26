@@ -1,7 +1,6 @@
 import { cameraAt, clamp, ramp, toScreen } from './camera.js';
 import { createGlobe, PICTURES } from './globe.js';
 import { CATEGORIES, loadShops, onMap } from './shops.js';
-import { drawStreets } from './streets.js';
 
 const root = document.documentElement;
 const journey = document.querySelector('#journey');
@@ -33,7 +32,10 @@ let frame = 0;
 let last = 0;
 let visible = true;
 let drift = 0;
-let streets;
+let mapWanted = false;
+let density = 1;
+let slow = 0;
+let room;
 let pins = [];
 let openPin = null;
 let closeTimer;
@@ -55,9 +57,25 @@ function measure() {
   // The last screen of scroll belongs to the 3D market, which fades in over the map.
   distance = Math.max(1, journey.offsetHeight - height * 2);
   // The picture is soft by nature; more pixels than this only costs battery.
-  const density = Math.min(devicePixelRatio || 1, small ? 1.75 : 1.5);
-  const scale = Math.min(density, Math.sqrt(3_200_000 / Math.max(1, width * height)));
+  const sharp = Math.min(devicePixelRatio || 1, small ? 1.3 : 1.5) * density;
+  const scale = Math.min(sharp, Math.sqrt(2_200_000 / Math.max(1, width * height)));
   globe?.resize(Math.round(width * scale), Math.round(height * scale));
+  findRoom();
+}
+
+// Puts the globe beside the headline, or below it on phones, whatever the text size.
+function findRoom() {
+  const aspect = width / height;
+  const words = hero.querySelector('h1');
+  const stacked = getComputedStyle(hero).translate === 'none';
+  const radius = .5 / cameraAt(0, aspect).reach;
+  if (stacked) {
+    const bottom = (hero.offsetTop + hero.offsetHeight) / height;
+    room = { x: 0, y: -(Math.max(.71, bottom + .035 + radius) - .5) * 2 };
+  } else {
+    const right = (hero.offsetLeft + words.offsetWidth) / width;
+    room = { x: (Math.max(.715, right + .015 + radius / aspect) - .5) * 2 * aspect, y: 0 };
+  }
 }
 
 function readScroll() {
@@ -69,7 +87,7 @@ function readScroll() {
 
 function paint(progress) {
   const aspect = width / height;
-  const camera = cameraAt(progress, aspect);
+  const camera = cameraAt(progress, aspect, room);
   globe.draw(camera, {
     space: 1 - ramp(progress, .2, .36),
     haze: ramp(progress, .4, .6) * .5 * (1 - ramp(progress, .68, .8) * .7),
@@ -79,7 +97,7 @@ function paint(progress) {
     bright: isLight() ? 1 : 0,
   });
 
-  const leave = ramp(progress, .035, .13);
+  const leave = ramp(progress, .01, .075);
   hero.style.opacity = 1 - leave;
   hero.style.transform = `translate3d(0, ${(-leave * 48).toFixed(1)}px, 0)`;
   hero.inert = leave > .6;
@@ -118,16 +136,21 @@ function paint(progress) {
 function tick(now) {
   frame = 0;
   if (!globe || !visible) { last = 0; return; }
-  const seconds = last ? Math.min(.05, (now - last) / 1000) : 1 / 60;
+  const gap = last ? now - last : 16;
+  const seconds = Math.min(.05, gap / 1000);
   last = now;
   if (shown === null || calm.matches) shown = target;
   // Glide towards the scroll position so mouse wheels feel as smooth as trackpads.
   shown += (target - shown) * (1 - Math.exp(-seconds * 9));
   if (Math.abs(target - shown) < .00002) shown = target;
   const fading = globe.settle(calm.matches ? 1 : seconds);
-  const drifting = !calm.matches && shown < .34;
+  // Clouds drift on computers; phones rest until the page is scrolled.
+  const drifting = !calm.matches && !small && shown < .34;
   if (drifting) drift = (drift + seconds * .00045) % 1;
   paint(shown);
+  // Slower phones get a slightly softer picture instead of a jerky one.
+  slow = gap > 24 ? slow + (gap > 45 ? 2 : 1) : Math.max(0, slow - .5);
+  if (slow > 12 && density > .5) { slow = 0; density = Math.max(.5, density * .75); measure(); }
   if (fading || drifting || shown !== target) frame = requestAnimationFrame(tick);
   else last = 0;
 }
@@ -143,10 +166,10 @@ async function picture(url) {
   return createImageBitmap(await response.blob());
 }
 
-async function show(name, url) {
+async function show(name, url, bounds = PICTURES[name]) {
   try {
     const image = await picture(url);
-    globe?.setPicture(name, image, name in PICTURES ? PICTURES[name] : undefined);
+    globe?.setPicture(name, image, bounds);
     image.close?.();
     wake();
     return true;
@@ -156,16 +179,15 @@ async function show(name, url) {
   }
 }
 
-function drawMap() {
-  if (!streets || !globe) return;
-  const portrait = width < height;
-  const wide = Math.min(portrait ? 2048 : 4096, globe.maxTexture);
-  const bounds = portrait
-    ? { west: 75.555, south: streets.south, east: 75.602, north: streets.north } : undefined;
-  const map = drawStreets(streets, { width: wide, bounds, light: isLight() });
-  globe.setPicture('map', map.canvas, map.bounds);
-  map.canvas.width = 0;
-  wake();
+// The street map is drawn ahead of time, one picture for each theme and screen shape.
+const MAPS = {
+  tall: { file: '-small', west: 75.555, south: 31.293, east: 75.602, north: 31.347 },
+  wide: { file: '', west: 75.525, south: 31.293, east: 75.632, north: 31.347 },
+};
+function showMap() {
+  if (!mapWanted) return;
+  const { file, ...bounds } = MAPS[width < height ? 'tall' : 'wide'];
+  show('map', `/journey/map-${isLight() ? 'light' : 'dark'}${file}.webp`, bounds);
 }
 
 async function loadPictures() {
@@ -179,13 +201,8 @@ async function loadPictures() {
   await show('punjab', `/journey/punjab${size}.webp`);
   await show('region', `/journey/region${size}.webp`);
   await show('city', `/journey/city${size}.webp`);
-  try {
-    streets = await (await fetch('/journey/streets.json')).json();
-    await document.fonts?.load('600 40px "Instrument Sans"').catch(() => {});
-    drawMap();
-  } catch {
-    // The satellite view of the city stays in place of the map.
-  }
+  mapWanted = true;
+  showMap();
 }
 
 // ---------- shops ----------
@@ -336,8 +353,9 @@ else {
   paint(shown);
   addEventListener('scroll', () => { readScroll(); wake(); }, { passive: true });
   new ResizeObserver(() => { measure(); readScroll(); wake(); if (globe && shown !== null) paint(shown); }).observe(stage);
-  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; wake(); }).observe(stage);
+  new IntersectionObserver((entries) => { visible = entries.at(-1).isIntersecting; wake(); }).observe(stage);
   calm.addEventListener('change', () => { readScroll(); wake(); });
-  new MutationObserver(() => { drawMap(); if (shown !== null) paint(shown); }).observe(root, { attributeFilter: ['data-theme'] });
+  document.fonts?.ready.then(() => { measure(); if (globe && shown !== null) paint(shown); });
+  new MutationObserver(() => { showMap(); if (shown !== null) paint(shown); }).observe(root, { attributeFilter: ['data-theme'] });
   loadPictures();
 }

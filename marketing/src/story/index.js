@@ -10,6 +10,9 @@ const captions = STEPS.map((step) => ({ ...step, element: section.querySelector(
 const finish = section.querySelector('.story-end');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const small = matchMedia('(max-width: 760px)').matches;
+const weak = (navigator.deviceMemory ?? 8) <= 3 || (navigator.hardwareConcurrency ?? 8) <= 4;
+// The flight begins just above the roofs, not high in the clouds.
+const OPENING = .05;
 
 let scene;
 let loading = false;
@@ -34,11 +37,11 @@ function measure() {
   scene?.resize(stage.clientWidth, height, density);
 }
 function readScroll() {
-  target = clamp((scrollY - start) / distance);
+  target = OPENING + (1 - OPENING) * clamp((scrollY - start) / distance);
   // Without motion, show one still picture for each step.
-  if (calm.matches && target > 0) {
+  if (calm.matches && target > OPENING) {
     const step = captions.findLast(({ from }) => target >= from - .03);
-    target = target > .96 ? 1 : step ? (step.from + step.to) / 2 : 0;
+    target = target > .96 ? 1 : step ? (step.from + step.to) / 2 : OPENING;
   }
 }
 function words() {
@@ -70,10 +73,14 @@ function tick(now) {
   if (scrollY > start - 2) {
     scene.draw(shown, calm.matches ? 0 : now / 1000);
     // Slower phones get a slightly softer picture instead of a jerky one.
-    slow = gap > 26 && gap < 250 ? slow + 1 : Math.max(0, slow - .5);
-    if (slow > 24 && density > .8) { density = Math.max(.8, density * .8); slow = 0; measure(); }
+    slow = gap > 24 ? slow + (gap > 45 ? 2 : 1) : Math.max(0, slow - .5);
+    if (slow > 12) {
+      slow = 0;
+      if (density > .65) { density = Math.max(.65, density * .75); measure(); } else scene.plain();
+    }
   }
-  if (!calm.matches || shown !== target) frame = requestAnimationFrame(tick);
+  // Nothing is drawn while the page rests, which keeps phones cool.
+  if (shown !== target) frame = requestAnimationFrame(tick);
   else last = 0;
 }
 const wake = () => { if (!frame && near && scene) frame = requestAnimationFrame(tick); };
@@ -83,13 +90,15 @@ async function load() {
   loading = true;
   try {
     const [{ createScene }] = await Promise.all([import('./scene.js'), document.fonts?.load('800 40px "Bricolage Grotesque"').catch(() => {})]);
-    density = Math.min(devicePixelRatio || 1, small ? 1.6 : 1.75, Math.sqrt(3_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
-    scene = createScene(canvas, { small });
+    density = Math.min(devicePixelRatio || 1, weak ? 1 : small ? 1.4 : 1.5, Math.sqrt(2_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
+    scene = await createScene(canvas, { small, weak });
     canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); fallBack(); });
     scene.setLook(theme());
     measure();
     readScroll();
     shown = target;
+    await scene.ready();
+    if (!scene) return;
     scene.draw(shown, 0);
     words();
     wake();
@@ -103,11 +112,15 @@ measure();
 readScroll();
 addEventListener('scroll', () => {
   readScroll();
-  // Start fetching while the visitor is still above India, so the market is ready in time.
-  if (!loading && scrollY > innerHeight * .8) load();
   wake();
 }, { passive: true });
 new ResizeObserver(() => { measure(); readScroll(); wake(); }).observe(stage);
 new ResizeObserver(() => { measure(); readScroll(); }).observe(document.body);
-new IntersectionObserver(([entry]) => { near = entry.isIntersecting; if (near) load(); wake(); }).observe(section);
-new MutationObserver(() => { scene?.setLook(theme()); wake(); if (scene && calm.matches) scene.draw(shown, 0); }).observe(root, { attributeFilter: ['data-theme'] });
+new IntersectionObserver((entries) => { near = entries.at(-1).isIntersecting; if (near) load(); wake(); }, { rootMargin: '100% 0px' }).observe(section);
+// Get the market ready in a quiet moment, before anyone scrolls to it.
+if (!navigator.connection?.saveData) {
+  const early = () => (window.requestIdleCallback ?? setTimeout)(() => load(), { timeout: 4000 });
+  if (document.readyState === 'complete') setTimeout(early, 1200);
+  else addEventListener('load', () => setTimeout(early, 1200), { once: true });
+}
+new MutationObserver(() => { scene?.setLook(theme()); if (scene && near && shown !== null) scene.draw(shown, 0); }).observe(root, { attributeFilter: ['data-theme'] });

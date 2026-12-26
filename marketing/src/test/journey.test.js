@@ -40,6 +40,18 @@ describe('journey camera', () => {
       }
     }
   });
+
+  it('starts the globe exactly where the headline leaves room, then centres it', () => {
+    const room = { x: 0, y: -.8 };
+    expect(cameraAt(0, .46, room)).toMatchObject({ shiftX: 0, shiftY: -.8 });
+    expect(Math.abs(cameraAt(.3, .46, room).shiftY)).toBe(0);
+  });
+
+  it('has a street map for both themes and both screen shapes', () => {
+    for (const theme of ['light', 'dark']) for (const size of ['', '-small']) {
+      expect(existsSync(`public/journey/map-${theme}${size}.webp`)).toBe(true);
+    }
+  });
 });
 
 describe('shops on the map', () => {

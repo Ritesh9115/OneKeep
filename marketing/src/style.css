@@ -70,7 +70,7 @@ h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
 }
 
 /* Journey */
-.journey { position: relative; height: 860vh; height: 860lvh; background: #05060a; color: #fff; }
+.journey { position: relative; height: 560vh; height: 560lvh; background: #05060a; color: #fff; }
 .stage { position: sticky; top: 0; height: 100vh; height: 100svh; min-height: 30rem; overflow: hidden; }
 #globe { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.1s ease-out; }
 .globe-ready #globe { opacity: 1; }
@@ -108,11 +108,8 @@ h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
 .shop-card .button { width: 100%; }
 
 @media (max-width: 760px) {
-  .journey { height: 720vh; height: 720lvh; }
+  .journey { height: 480vh; height: 480lvh; }
   .stage-shade { background: linear-gradient(rgb(5 6 10 / .7), transparent 45%, transparent 70%, rgb(5 6 10 / .55)); }
-  .hero-copy { top: 6.2rem; width: auto; right: var(--gutter); translate: none; }
-  .hero-copy h1 { font-size: clamp(2.5rem, 11.4vw, 3.6rem); }
-  .hero-copy > p { margin: .9rem 0 1.2rem; }
   .caption { bottom: 4.5rem; }
   .caption-shops { bottom: 2.6rem; right: var(--gutter); max-width: none; display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 1rem; padding: 1rem 1.1rem; }
   .caption-shops p { grid-row: 2; font-size: .95rem; margin-top: .2rem; }
@@ -120,6 +117,17 @@ h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
   .shop-card { inset: auto .75rem 2.6rem; width: auto; display: flex; }
   .shop-card img { width: 38%; height: auto; }
   .shop-card > div { flex: 1; }
+}
+/* Phones and upright tablets: words on top, globe below them */
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  .hero-copy { top: 5.6rem; width: auto; right: var(--gutter); translate: none; }
+  .hero-copy h1 { font-size: clamp(2.15rem, min(10.6vw, 6.2svh), 4.4rem); }
+  .hero-copy > p { margin: .75rem 0 1.05rem; }
+}
+@media (max-width: 760px) {
+  .hero-copy > p { font-size: 1rem; line-height: 1.45; }
+  .hero-copy .actions { flex-wrap: nowrap; gap: .6rem; }
+  .hero-copy .actions .button { flex: 1; padding-inline: .6rem; }
 }
 .no-globe .journey { height: auto; }
 .no-globe .stage { position: relative; background: url("/journey/india.webp") 70% 35% / cover; }
@@ -144,7 +152,7 @@ h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
 .no-globe[data-theme="light"] .stage-shade { background: rgb(255 250 244 / .8); }
 
 /* Market story: overlaps the end of the journey so the map turns into the market */
-.story { position: relative; z-index: 3; height: 1250vh; height: 1250lvh; margin-top: -200vh; margin-top: -200svh; color: #fff; pointer-events: none; }
+.story { position: relative; z-index: 3; height: 880vh; height: 880lvh; margin-top: -200vh; margin-top: -200svh; color: #fff; pointer-events: none; }
 .story-stage { position: sticky; top: 0; height: 100vh; height: 100svh; min-height: 30rem; overflow: hidden; opacity: 0; visibility: hidden; background: #e3ecec; }
 [data-theme="dark"] .story-stage { background: #2b2440; }
 .story-stage.is-open { pointer-events: auto; }
@@ -161,7 +169,7 @@ h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
 .no-story .story { display: none; }
 .no-globe:not(.no-story) .story { margin-top: 0; }
 @media (max-width: 760px) {
-  .story { height: 1050vh; height: 1050lvh; }
+  .story { height: 720vh; height: 720lvh; }
   .scene-text { bottom: 1.4rem; right: var(--gutter); max-width: none; }
   [data-theme="light"] .scene-text { padding: 1.05rem 1.25rem 1.15rem; }
 }

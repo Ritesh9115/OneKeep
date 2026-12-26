@@ -47,7 +47,8 @@ const latAt = smoothTrack(PATH.map((p) => p.lat));
 const reachAt = smoothTrack(PATH.map((p) => Math.log(p.reach)));
 const tiltAt = smoothTrack(PATH.map((p) => p.tilt));
 
-export function cameraAt(progress, aspect = 1.6) {
+// room: where the globe has to sit at the start to stay clear of the headline.
+export function cameraAt(progress, aspect = 1.6, room) {
   const p = clamp(progress);
   const portrait = clamp((1.15 - aspect) / .6);
   // Leave room for the headline: beside the globe on wide screens, above it on phones.
@@ -57,8 +58,8 @@ export function cameraAt(progress, aspect = 1.6) {
     lat: latAt(p),
     reach: Math.exp(reachAt(p)) * (1 + portrait * .75 * (1 - ramp(p, .3, .5))),
     tilt: tiltAt(p),
-    shiftX: aspect * .43 * away * (1 - portrait),
-    shiftY: -.42 * away * portrait,
+    shiftX: (room ? room.x : aspect * .43 * (1 - portrait)) * away,
+    shiftY: (room ? room.y : -.42 * portrait) * away,
   };
 }
 
