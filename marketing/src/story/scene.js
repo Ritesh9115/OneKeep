@@ -69,6 +69,7 @@ function phoneScreen(done) {
 export async function createScene(canvas, { small, low }) {
   setDetail(low ? .42 : small ? .6 : .8, low);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, failIfMajorPerformanceCaveat: true, powerPreference: 'high-performance' });
+  renderer.debug.checkShaderErrors = import.meta.env.DEV; // Asking for errors makes the page wait.
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   // Buildings and trees stand still, so their shadows are only drawn again when the camera moves on.
@@ -378,13 +379,16 @@ export async function createScene(canvas, { small, low }) {
     draw, resize, setLook,
     // Sends everything to the graphics chip a little at a time, so nothing stutters when it first appears.
     async ready() {
-      await renderer.compileAsync(scene, camera);
+      // One kind of surface at a time; compiling them all together freezes a slow phone.
+      const kinds = new Map();
+      scene.traverse((part) => { if (part.material && !kinds.has(part.material)) kinds.set(part.material, part); });
+      for (const part of kinds.values()) { await renderer.compileAsync(part, camera, scene); await quiet(400); }
       screens.forEach((screen) => renderer.initTexture(screen));
       const parts = [];
       scene.traverse((part) => { if (part.isMesh || part.isSprite) parts.push([part, part.visible, part.frustumCulled]); });
       for (const [part] of parts) { part.visible = false; part.frustumCulled = false; }
-      for (let i = 0; i < parts.length; i += 12) {
-        const some = parts.slice(i, i + 12);
+      for (let i = 0; i < parts.length; i += 6) {
+        const some = parts.slice(i, i + 6);
         for (const [part] of some) part.visible = true;
         renderer.shadowMap.needsUpdate = sun.castShadow;
         renderer.render(scene, camera);

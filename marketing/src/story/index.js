@@ -1,5 +1,6 @@
 // Joins the page scroll to the 3D market. The 3D code is only downloaded when it is needed.
 import { due, goLight, light, onLight, pace } from '../device.js';
+import { quiet } from '../quiet.js';
 import { clamp, ramp } from '../journey/camera.js';
 import { CATEGORIES, liveShops } from '../journey/shops.js';
 import { STEPS } from './timeline.js';
@@ -113,6 +114,9 @@ async function load() {
     scene.draw(shown, 0);
     words();
     wake();
+    // The pictures just below the animation are made ready now, not while they scroll in.
+    await quiet();
+    for (const image of document.querySelectorAll('.explore img')) { image.loading = 'eager'; await image.decode().catch(() => {}); }
   } catch (error) {
     if (import.meta.env.DEV) console.error(error);
     fallBack();

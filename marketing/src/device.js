@@ -10,13 +10,16 @@ export const isLow = (gpu, { onPhone, memory = 8, cores = 8 }) =>
 
 const listeners = [];
 let low = navigator.connection?.saveData === true;
+const mark = () => document.documentElement.classList.toggle('easy', low);
 try { low ||= sessionStorage.getItem(KEY) === '1'; } catch { /* Judged again on the next page. */ }
+mark();
 
 export const light = () => low;
 export const onLight = (call) => listeners.push(call);
 export function goLight() {
   if (low) return;
   low = true;
+  mark();
   try { sessionStorage.setItem(KEY, '1'); } catch { /* Still applies to this page. */ }
   listeners.forEach((call) => call());
 }
