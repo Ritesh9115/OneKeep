@@ -1,5 +1,6 @@
 // Joins the page scroll to the 3D market. The 3D code is only downloaded when it is needed.
 import { clamp, ramp } from '../journey/camera.js';
+import { CATEGORIES, liveShops } from '../journey/shops.js';
 import { STEPS } from './timeline.js';
 
 const root = document.documentElement;
@@ -10,6 +11,7 @@ const captions = STEPS.map((step) => ({ ...step, element: section.querySelector(
 const finish = section.querySelector('.story-end');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const small = matchMedia('(max-width: 760px)').matches;
+const weak = (navigator.deviceMemory ?? 8) <= 3 || (navigator.hardwareConcurrency ?? 8) <= 4;
 
 let scene;
 let loading = false;
@@ -64,16 +66,21 @@ function tick(now) {
   const seconds = Math.min(.05, gap / 1000);
   last = now;
   if (shown === null || calm.matches) shown = target;
-  shown += (target - shown) * (1 - Math.exp(-seconds * 6.5));
+  shown += (target - shown) * (1 - Math.exp(-seconds * 10));
   if (Math.abs(target - shown) < .00002) shown = target;
   words();
   if (scrollY > start - 2) {
     scene.draw(shown, calm.matches ? 0 : now / 1000);
+    if (open) placeCard();
     // Slower phones get a slightly softer picture instead of a jerky one.
-    slow = gap > 26 && gap < 250 ? slow + 1 : Math.max(0, slow - .5);
-    if (slow > 24 && density > .8) { density = Math.max(.8, density * .8); slow = 0; measure(); }
+    slow = gap > 24 ? slow + (gap > 45 ? 2 : 1) : Math.max(0, slow - .5);
+    if (slow > 12) {
+      slow = 0;
+      if (density > .65) { density = Math.max(.65, density * .75); measure(); } else scene.plain();
+    }
   }
-  if (!calm.matches || shown !== target) frame = requestAnimationFrame(tick);
+  // Nothing is drawn while the page rests, which keeps phones cool.
+  if (shown !== target) frame = requestAnimationFrame(tick);
   else last = 0;
 }
 const wake = () => { if (!frame && near && scene) frame = requestAnimationFrame(tick); };
@@ -83,10 +90,14 @@ async function load() {
   loading = true;
   try {
     const [{ createScene }] = await Promise.all([import('./scene.js'), document.fonts?.load('800 40px "Bricolage Grotesque"').catch(() => {})]);
-    density = Math.min(devicePixelRatio || 1, small ? 1.6 : 1.75, Math.sqrt(3_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
-    scene = createScene(canvas, { small });
+    density = Math.min(devicePixelRatio || 1, weak ? 1 : small ? 1.4 : 1.5, Math.sqrt(2_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
+    const made = await createScene(canvas, { small, weak });
     canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); fallBack(); });
+    made.setLook(theme());
+    await made.ready();
+    scene = made;
     scene.setLook(theme());
+    nameShops();
     measure();
     readScroll();
     shown = target;
@@ -99,15 +110,81 @@ async function load() {
   }
 }
 
+// ---------- shops you can visit ----------
+const card = section.querySelector('#shop-card');
+let places = [];
+let open = null;
+let closing;
+
+async function nameShops() {
+  const { FRONTS } = await import('./world.js');
+  const byId = Object.fromEntries(CATEGORIES.map((place) => [place.id, place]));
+  places = FRONTS.map(({ goes }) => byId[goes]);
+  const real = await liveShops().catch(() => []);
+  const names = [];
+  FRONTS.forEach(({ free }, i) => {
+    const shop = free && real[free - 1];
+    if (shop) { places[i] = shop; names[i] = shop.name.toUpperCase(); }
+  });
+  if (names.length) { scene?.rename(names); if (near && shown !== null) scene?.draw(shown, 0); }
+}
+function placeCard() {
+  const { x, y, seen } = scene.where(open);
+  if (!seen) { closeCard(); return; }
+  const width = stage.clientWidth;
+  const left = clamp(x * width - card.offsetWidth / 2, 12, width - card.offsetWidth - 12);
+  const top = clamp(y * height, 84, height - card.offsetHeight - 16);
+  card.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`;
+}
+function openCard(shop) {
+  clearTimeout(closing);
+  if (open === shop || !places.length) return;
+  open = shop;
+  const place = places[shop.front];
+  card.querySelector('.card-name').textContent = place.name;
+  card.querySelector('.card-text').textContent = place.text;
+  const visit = card.querySelector('a');
+  visit.href = place.href;
+  visit.textContent = place.action;
+  card.hidden = false;
+  placeCard();
+}
+function closeCard() { clearTimeout(closing); open = null; card.hidden = true; }
+const closeSoon = () => { clearTimeout(closing); closing = setTimeout(closeCard, 320); };
+const under = (event) => {
+  if (!scene || shown > .96 || event.target.closest('a, .scene-text')) return null;
+  const area = stage.getBoundingClientRect();
+  return scene.pick((event.clientX - area.left) / area.width, (event.clientY - area.top) / area.height);
+};
+stage.addEventListener('pointermove', (event) => {
+  if (event.pointerType !== 'mouse') return;
+  if (card.contains(event.target)) { clearTimeout(closing); return; }
+  const shop = under(event);
+  stage.style.cursor = shop ? 'pointer' : '';
+  if (shop) openCard(shop); else if (open) closeSoon();
+});
+stage.addEventListener('pointerleave', () => { if (open) closeSoon(); });
+// On a phone a tap opens the card, and its button visits the shop.
+stage.addEventListener('click', (event) => {
+  if (card.contains(event.target)) return;
+  const shop = under(event);
+  if (shop) openCard(shop); else closeCard();
+});
+addEventListener('keydown', (event) => { if (event.key === 'Escape') closeCard(); });
+
 measure();
 readScroll();
 addEventListener('scroll', () => {
   readScroll();
-  // Start fetching while the visitor is still above India, so the market is ready in time.
-  if (!loading && scrollY > innerHeight * .8) load();
   wake();
 }, { passive: true });
 new ResizeObserver(() => { measure(); readScroll(); wake(); }).observe(stage);
 new ResizeObserver(() => { measure(); readScroll(); }).observe(document.body);
-new IntersectionObserver(([entry]) => { near = entry.isIntersecting; if (near) load(); wake(); }).observe(section);
-new MutationObserver(() => { scene?.setLook(theme()); wake(); if (scene && calm.matches) scene.draw(shown, 0); }).observe(root, { attributeFilter: ['data-theme'] });
+new IntersectionObserver((entries) => { near = entries.at(-1).isIntersecting; if (near) load(); wake(); }, { rootMargin: '100% 0px' }).observe(section);
+// Get the market ready in a quiet moment, before anyone scrolls to it.
+if (!navigator.connection?.saveData) {
+  const early = () => (window.requestIdleCallback ?? setTimeout)(() => load(), { timeout: 4000 });
+  if (document.readyState === 'complete') setTimeout(early, 1200);
+  else addEventListener('load', () => setTimeout(early, 1200), { once: true });
+}
+new MutationObserver(() => { scene?.setLook(theme()); if (scene && near && shown !== null) scene.draw(shown, 0); }).observe(root, { attributeFilter: ['data-theme'] });

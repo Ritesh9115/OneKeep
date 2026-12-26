@@ -1,14 +1,14 @@
 // Plays the story: for any moment (0-1) it puts every person, parcel and light in place.
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { build, drawing, glossy } from './kit.js';
+import { build, drawing, glossy, setDetail } from './kit.js';
 import { parcel, person, pose, POSES, scooter, stride } from './people.js';
 import { ARRIVE, DELIVER, HOME_WALK, PLACES, ramp, rideAngle, rideDistance, rideWeight, SHOP_WALK, storyCamera, TIMES, walk } from './timeline.js';
+import { quiet } from '../quiet.js';
 import { buildWorld } from './world.js';
 
 const LOOKS = {
-  light: { top: '#3d92d6', low: '#dcecf5', fog: '#d9e6ec', sun: '#fff0d6', sunAt: [-46, 62, 44], power: 3.5, sky: '#bfdcf5', ground: '#c9a878', fill: .72, room: .26, glow: '#e9dcc8', sign: 0, exposure: .93, lamp: '#fff4d6', beam: 0 },
-  dark: { top: '#141b3a', low: '#d9764f', fog: '#6d4a58', sun: '#ff9d66', sunAt: [-62, 24, 34], power: 1.9, sky: '#5a6bb0', ground: '#4a3348', fill: 1.1, room: .2, glow: '#ffffff', sign: .75, exposure: 1.06, lamp: '#ffffff', beam: 1 },
+  light: { top: '#3d92d6', low: '#dcecf5', fog: '#d9e6ec', sun: '#fff0d6', sunAt: [-46, 62, 44], power: 3.1, sky: '#bfdcf5', ground: '#c9a878', fill: 1.75, glow: '#e9dcc8', sign: 0, exposure: .93, lamp: '#fff4d6', beam: 0 },
+  dark: { top: '#141b3a', low: '#d9764f', fog: '#6d4a58', sun: '#ff9d66', sunAt: [-62, 24, 34], power: 1.9, sky: '#8b8fc4', ground: '#8a6258', fill: 3.1, glow: '#ffffff', sign: .75, exposure: 1.06, lamp: '#ffffff', beam: 1 },
 };
 const smooth = (points) => new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
 const span = (time, [from, to]) => Math.min(1, Math.max(0, (time - from) / (to - from)));
@@ -66,16 +66,16 @@ function phoneScreen(done) {
   });
 }
 
-export function createScene(canvas, { small }) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+export async function createScene(canvas, { small, weak }) {
+  setDetail(small ? .6 : .8);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !weak, failIfMajorPerformanceCaveat: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Buildings and trees stand still, so their shadows are only drawn again when the camera moves on.
+  renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, .3, 700);
-  const maker = new THREE.PMREMGenerator(renderer);
-  scene.environment = maker.fromScene(new RoomEnvironment(), .035).texture;
-  maker.dispose();
   scene.fog = new THREE.Fog('#ffffff', 60, 200);
   const sky = new THREE.Mesh(new THREE.SphereGeometry(480, 32, 20), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
@@ -92,7 +92,10 @@ export function createScene(canvas, { small }) {
   const fill = new THREE.HemisphereLight('#fff', '#fff', 1);
   scene.add(sun, sun.target, fill);
 
-  const world = buildWorld(scene);
+  // The same satellite picture the journey ends on.
+  const aerial = await new THREE.TextureLoader().loadAsync(`/journey/city${small ? '-small' : ''}.webp`).catch(() => null);
+  if (aerial) aerial.colorSpace = THREE.SRGBColorSpace;
+  const world = await buildWorld(scene, aerial);
 
   // ---------- cast ----------
   const buyer = person({ skin: '#b67b58', top: '#138a86', legs: '#f0e4d2', shoes: '#7a4a2f', look: 'bun', kurta: true, sleeve: '#138a86' });
@@ -103,6 +106,21 @@ export function createScene(canvas, { small }) {
   const bike = scooter();
   const box = parcel();
   scene.add(buyer.root, keeper.root, rider.root, bike.root, box.root);
+  // Moving things carry a soft round shadow, which costs almost nothing.
+  const soft = drawing(64, 64, (pen) => {
+    const spread = pen.createRadialGradient(32, 32, 2, 32, 32, 31);
+    spread.addColorStop(0, 'rgba(30,20,24,.55)'); spread.addColorStop(1, 'rgba(30,20,24,0)');
+    pen.fillStyle = spread; pen.fillRect(0, 0, 64, 64);
+  });
+  const softFace = new THREE.MeshBasicMaterial({ map: soft, transparent: true, depthWrite: false });
+  for (const [root, w, d, y] of [[buyer.root, .85, .85, .03], [rider.root, .8, .8, .05], [bike.root, 1.1, 2.5, .05]]) {
+    root.traverse((part) => { part.castShadow = false; });
+    const shade = new THREE.Mesh(new THREE.PlaneGeometry(w, d), softFace);
+    shade.rotation.x = -Math.PI / 2;
+    shade.position.y = y;
+    root.add(shade);
+  }
+  for (const root of [keeper.root, box.root]) root.traverse((part) => { part.castShadow = false; });
 
   const beam = new THREE.SpotLight('#ffe2ac', 0, 22, .5, .7, 1.4);
   beam.position.set(0, 1.02, .6);
@@ -140,7 +158,7 @@ export function createScene(canvas, { small }) {
   const to = new THREE.Vector3(-16, 2.2, -8);
   const flight = new THREE.CubicBezierCurve3(from, new THREE.Vector3(36, 17, 24), new THREE.Vector3(2, 17, 6), to);
   const trail = new THREE.Mesh(new THREE.TubeGeometry(flight, 160, .17, 8), new THREE.MeshBasicMaterial({ color: '#ff6a2b', transparent: true, opacity: .95, toneMapped: false, fog: false }));
-  const spark = new THREE.Mesh(new THREE.SphereGeometry(.5, 20, 14), new THREE.MeshBasicMaterial({ color: '#ffd9a8', toneMapped: false, fog: false }));
+  const spark = new THREE.Mesh(new THREE.SphereGeometry(.26, 16, 10), new THREE.MeshBasicMaterial({ color: '#ffd9a8', toneMapped: false, fog: false }));
   const halo = new THREE.Mesh(new THREE.RingGeometry(.4, .5, 48), new THREE.MeshBasicMaterial({ color: '#ff5722', transparent: true, side: THREE.DoubleSide, toneMapped: false }));
   halo.rotation.x = -Math.PI / 2;
   scene.add(trail, spark, halo);
@@ -164,6 +182,9 @@ export function createScene(canvas, { small }) {
     return Math.atan2(ahead.x - point.x, ahead.z - point.z);
   };
   const ease = (t) => t * t * (3 - 2 * t);
+  let shadowKey = '';
+  const ray = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
 
   function setLook(name) {
     const s = LOOKS[name];
@@ -173,23 +194,21 @@ export function createScene(canvas, { small }) {
     sun.color.set(s.sun);
     sun.intensity = s.power;
     sun.userData.at = new THREE.Vector3(...s.sunAt);
+    shadowKey = '';
     fill.color.set(s.sky);
     fill.groundColor.set(s.ground);
     fill.intensity = s.fill;
-    scene.environmentIntensity = s.room;
     world.glow.color.set(s.glow);
     world.signFace.emissiveIntensity = s.sign;
     world.soil.color.set(name === 'light' ? '#cdbd9b' : '#a48f7c');
+    if (aerial) world.soil.color.multiplyScalar(name === 'light' ? 2 : 1.7);
     beam.intensity = s.beam * 60;
     bike.lamp.material.color.set(s.lamp);
     renderer.toneMappingExposure = s.exposure;
   }
 
   let portrait = 0;
-  let wide = 1;
-  let tall = 1;
   function resize(width, height, density) {
-    [wide, tall] = [width, height];
     renderer.setPixelRatio(density);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
@@ -302,7 +321,6 @@ export function createScene(canvas, { small }) {
     else { const t = ease(span(time, T.handOver)); place.copy(hands(rider)); box.root.position.copy(place).lerp(hands(buyer), t); box.root.rotation.y = buyer.root.rotation.y; }
     if (holding) box.root.updateMatrixWorld();
 
-    world.crowd.forEach((figure, i) => { figure.body.rotation.y = Math.sin(clock * .7 + i * 1.7) * .16; figure.rArm.rotation.x = -.25 - Math.max(0, Math.sin(clock * 1.3 + i * 2.1)) * .55; });
     buyer.body.position.y = keeper.body.position.y = Math.sin(clock * 2) * .004;
 
     // Camera.
@@ -325,16 +343,58 @@ export function createScene(canvas, { small }) {
     scene.fog.far = 190 + reach * 2.4;
     sky.position.copy(camera.position);
 
-    // Shadows only cover what the camera is looking at, so they stay sharp.
-    const cover = Math.min(95, 15 + reach * .85);
-    const cell = cover * 2 / sun.shadow.mapSize.x;
-    sun.target.position.set(Math.round(look.x / cell) * cell, 0, Math.round(look.z / cell) * cell);
-    sun.position.copy(sun.target.position).addScaledVector(sun.userData.at, 1.6);
-    Object.assign(sun.shadow.camera, { left: -cover, right: cover, top: cover, bottom: -cover, near: 1, far: 330 });
-    sun.shadow.camera.updateProjectionMatrix();
+    // Shadows cover a block around what the camera looks at, and move on in steps.
+    const cover = [20, 34, 58, 95].find((step) => step >= 11 + reach * .75) ?? 95;
+    const step = cover * .4;
+    const [bx, bz] = [Math.round(look.x / step) * step, Math.round(look.z / step) * step];
+    const key = `${cover},${bx},${bz}`;
+    if (sun.castShadow && key !== shadowKey) {
+      shadowKey = key;
+      sun.target.position.set(bx, 0, bz);
+      sun.position.copy(sun.target.position).addScaledVector(sun.userData.at, 1.6);
+      Object.assign(sun.shadow.camera, { left: -cover, right: cover, top: cover, bottom: -cover, near: 1, far: 330 });
+      sun.shadow.camera.updateProjectionMatrix();
+      renderer.shadowMap.needsUpdate = true;
+    }
     renderer.render(scene, camera);
   }
 
   setLook('light');
-  return { draw, resize, setLook, info: () => renderer.info.render, size: () => [wide, tall] };
+  return {
+    draw, resize, setLook,
+    // Sends everything to the graphics chip a little at a time, so nothing stutters when it first appears.
+    async ready() {
+      await renderer.compileAsync(scene, camera);
+      screens.forEach((screen) => renderer.initTexture(screen));
+      const parts = [];
+      scene.traverse((part) => { if (part.isMesh || part.isSprite) parts.push([part, part.visible, part.frustumCulled]); });
+      for (const [part] of parts) { part.visible = false; part.frustumCulled = false; }
+      for (let i = 0; i < parts.length; i += 12) {
+        const some = parts.slice(i, i + 12);
+        for (const [part] of some) part.visible = true;
+        renderer.shadowMap.needsUpdate = sun.castShadow;
+        renderer.render(scene, camera);
+        for (const [part] of some) part.visible = false;
+        await quiet(300);
+      }
+      for (const [part, shown, culled] of parts) { part.visible = shown; part.frustumCulled = culled; }
+      shadowKey = '';
+    },
+    rename: world.rename,
+    // Which shop front is under this point of the screen (0-1)?
+    pick(x, y) {
+      ray.setFromCamera(pointer.set(x * 2 - 1, 1 - y * 2), camera);
+      const far = (box) => { const hit = ray.ray.intersectBox(box, ahead); return hit ? hit.distanceTo(camera.position) : Infinity; };
+      const wall = Math.min(...world.walls.map(far));
+      let best = null;
+      let nearest = Math.min(wall, 95);
+      for (const shop of world.fronts) { const d = far(shop.box); if (d < nearest) { nearest = d; best = shop; } }
+      return best;
+    },
+    where(shop) {
+      ahead.copy(shop.top).project(camera);
+      return { x: (ahead.x + 1) / 2, y: (1 - ahead.y) / 2, seen: ahead.z < 1 && Math.abs(ahead.x) < 1.1 && Math.abs(ahead.y) < 1.1 };
+    },
+    plain() { sun.castShadow = false; },
+  };
 }

@@ -11,6 +11,11 @@ const euler = new THREE.Euler();
 const one = new THREE.Vector3(1, 1, 1);
 const spot = new THREE.Vector3();
 
+// Round shapes get fewer sides on phones, and tiny ones never need many.
+let detailScale = 1;
+export const setDetail = (scale) => { detailScale = scale; };
+const sidesFor = (sides, radius) => Math.max(5, Math.min(radius < .1 ? 6 : 40, Math.round(sides * detailScale)));
+
 export class Kit {
   constructor() { this.parts = []; this.origin = new THREE.Matrix4(); }
   // Everything added inside `build` is placed relative to x, z and turned by yaw.
@@ -36,10 +41,28 @@ export class Kit {
   }
   box(w, h, d, x, y, z, tint, ry = 0, rx = 0, rz = 0) { return this.add(new THREE.BoxGeometry(w, h, d), tint, x, y, z, rx, ry, rz); }
   soft(w, h, d, x, y, z, tint, radius = .06, ry = 0, rx = 0, rz = 0) {
-    return this.add(new RoundedBoxGeometry(w, h, d, 2, Math.min(radius, w / 2.01, h / 2.01, d / 2.01)), tint, x, y, z, rx, ry, rz);
+    return this.add(new RoundedBoxGeometry(w, h, d, 1, Math.min(radius, w / 2.01, h / 2.01, d / 2.01)), tint, x, y, z, rx, ry, rz);
   }
-  tube(top, bottom, h, x, y, z, tint, sides = 14, rx = 0, rz = 0) { return this.add(new THREE.CylinderGeometry(top, bottom, h, sides), tint, x, y, z, rx, 0, rz); }
-  ball(r, x, y, z, tint, sx = 1, sy = 1, sz = 1, detail = 14) { return this.add(new THREE.SphereGeometry(r, detail, Math.ceil(detail * .7)), tint, x, y, z, 0, 0, 0, new THREE.Vector3(sx, sy, sz)); }
+  tube(top, bottom, h, x, y, z, tint, sides = 14, rx = 0, rz = 0) { return this.add(new THREE.CylinderGeometry(top, bottom, h, sidesFor(sides, bottom)), tint, x, y, z, rx, 0, rz); }
+  ball(r, x, y, z, tint, sx = 1, sy = 1, sz = 1, sides = 14) { const detail = sidesFor(sides, r); return this.add(new THREE.SphereGeometry(r, detail, Math.ceil(detail * .7)), tint, x, y, z, 0, 0, 0, new THREE.Vector3(sx, sy, sz)); }
+  // A figure that never moves becomes part of the street.
+  still(root) {
+    root.updateMatrixWorld(true);
+    root.traverse((part) => { if (part.isMesh) { this.parts.push(part.geometry.applyMatrix4(part.matrixWorld)); } });
+    return this;
+  }
+  // One mesh for each block of the town, so whatever is behind the camera is skipped.
+  blocks(material, options, size = 30) {
+    const groups = new Map();
+    for (const part of this.parts) {
+      part.computeBoundingBox();
+      part.boundingBox.getCenter(spot);
+      const key = `${Math.round(spot.x / size)},${Math.round(spot.z / size)}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(part);
+    }
+    return [...groups.values()].map((parts) => { this.parts = parts; return this.mesh(material, options); });
+  }
   mesh(material, { cast = true, receive = true } = {}) {
     const mesh = new THREE.Mesh(this.parts.length ? mergeGeometries(this.parts) : new THREE.BufferGeometry(), material);
     this.parts.forEach((part) => part.dispose());
@@ -50,8 +73,8 @@ export class Kit {
   }
 }
 
-export const painted = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .78, metalness: 0 });
-export const glossy = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .28, metalness: .12 });
+export const painted = new THREE.MeshLambertMaterial({ vertexColors: true });
+export const glossy = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 60, specular: '#3a3a3a' });
 export const build = (make, material = painted) => { const kit = new Kit(); make(kit); return kit.mesh(material); };
 
 export function drawing(width, height, paint) {
@@ -61,7 +84,7 @@ export function drawing(width, height, paint) {
   paint(canvas.getContext('2d'), width, height);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = 4;
   return texture;
 }
 
@@ -76,6 +99,6 @@ export function plate(w, h, words, { back = '#ff5722', ink = '#ffffff', size = .
     pen.font = `800 ${Math.round(ch * size)}px "Bricolage Grotesque", system-ui, sans-serif`;
     pen.fillText(words, cw / 2, ch * .53, cw * .88);
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map, roughness: .6 }));
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map }));
   return mesh;
 }

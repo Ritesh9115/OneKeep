@@ -1,5 +1,5 @@
 // One full-screen shader draws every stage of the journey, from the whole Earth
-// to the street map. Each pixel is traced back to a longitude and latitude, and
+// to the city from above. Each pixel is traced back to a longitude and latitude, and
 // takes its colour from the sharpest picture that covers it.
 import { lens } from './camera.js';
 
@@ -12,11 +12,11 @@ void main() { screen = at; gl_Position = vec4(at, 0., 1.); }`;
 const FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 screen; out vec4 colour;
-uniform float aspect, reach, cosLat, sinLat, tilt, haze, space, cloudDrift, cloudFade, mapFade, pixel, bright;
+uniform float aspect, reach, cosLat, sinLat, tilt, haze, space, cloudDrift, cloudFade, pixel, bright;
 uniform vec2 shift, centre;
-uniform sampler2D earth, night, clouds, india, punjab, region, city, map;
-uniform vec4 has, box[5];
-uniform vec2 span[5];
+uniform sampler2D earth, night, clouds, india, punjab, region, city;
+uniform vec4 has, box[4];
+uniform vec2 span[4];
 uniform float hasCity, hasNight;
 const float PI = 3.14159265;
 
@@ -49,7 +49,7 @@ void main() {
   vec2 p = ground * reach;
   float r2 = dot(p, p);
 
-  vec3 sky = vec3(.0011, .0014, .0026) + stars(screen * vec2(aspect, 1.)) * space;
+  vec3 sky = vec3(.0011, .0014, .0026) + (bright < .5 && space > 0. ? stars(screen * vec2(aspect, 1.)) * space : vec3(0.));
   float rim = sqrt(r2);
   float halo = exp(-max(rim - 1., 0.) * 13.) * .55 + exp(-max(rim - 1., 0.) * 48.) * .5;
   vec3 sun = normalize(vec3(-.58, .42, .62));
@@ -57,9 +57,14 @@ void main() {
   sky += vec3(.16, .42, 1.) * halo * lit * step(1., rim);
 
   // Light theme: the Earth floats in a pale morning sky instead of dark space.
-  vec3 morning = mix(vec3(.995, .955, .915), vec3(.82, .905, .975), smoothstep(-1., 1., screen.y + screen.x * .25));
-  morning -= vec3(.13, .1, .07) * exp(-max(rim - 1., 0.) * 5.5) * (1. - lit * .65);
+  vec3 morning = mix(vec3(.995, .955, .915), vec3(1., .985, .965), smoothstep(-1., 1., screen.y + screen.x * .25));
+  morning -= vec3(.08, .1, .13) * exp(-max(rim - 1., 0.) * 5.5) * (1. - lit * .65);
   morning += vec3(.1) * exp(-max(rim - 1., 0.) * 30.) * lit;
+  if (bright > .5 && space > 0.) {
+    // The same stars as the dark theme, in orange.
+    vec3 star = stars(screen * vec2(aspect, 1.));
+    morning = mix(morning, vec3(1., .4, .1), min(max(star.r, star.b) * 1.5, 1.) * space);
+  }
 
   float z = sqrt(max(1. - r2, 0.));
   float h = z * cosLat - p.y * sinLat;
@@ -75,36 +80,38 @@ void main() {
   vec3 ground0 = texture(earth, world).rgb;
   vec3 base = linear(ground0);
   float water = smoothstep(.02, .16, ground0.b - max(ground0.r, ground0.g * .92));
-  vec2 uv = inside(0, d);
-  vec3 found = texture(india, uv).rgb;
-  base = mix(base, linear(found), edge(uv, .16) * has.x);
-  uv = inside(1, d); found = texture(punjab, uv).rgb;
-  base = mix(base, linear(found) * 1.04, edge(uv, .2) * has.y * smoothstep(.3, .12, reach));
-  uv = inside(2, d); found = texture(region, uv).rgb;
-  base = mix(base, linear(found) * 1.5, edge(uv, .16) * has.z * smoothstep(.03, .011, reach));
-  uv = inside(3, d); found = texture(city, uv).rgb;
-  base = mix(base, linear(found) * 1.45, edge(uv, .1) * hasCity * smoothstep(.0065, .0032, reach));
+  // Pictures that cannot be seen at this height are not read at all.
+  vec2 uv; vec3 found;
+  if (has.x > 0. && reach > .0065) { uv = inside(0, d); found = texture(india, uv).rgb;
+  base = mix(base, linear(found), edge(uv, .16) * has.x); }
+  if (has.y > 0. && reach < .3 && reach > .0012) { uv = inside(1, d); found = texture(punjab, uv).rgb;
+  base = mix(base, linear(found) * 1.04, edge(uv, .2) * has.y * smoothstep(.3, .12, reach)); }
+  if (has.z > 0. && reach < .03) { uv = inside(2, d); found = texture(region, uv).rgb;
+  base = mix(base, linear(found) * 1.5, edge(uv, .16) * has.z * smoothstep(.03, .011, reach)); }
+  if (hasCity > 0. && reach < .0065) { uv = inside(3, d); found = texture(city, uv).rgb;
+  base = mix(base, linear(found) * 1.45, edge(uv, .1) * hasCity * smoothstep(.0065, .0032, reach)); }
 
   vec3 normal = vec3(p, z);
   float day = smoothstep(-.12, .42, dot(normal, sun));
   float light = mix(1., mix(.06 + 1.12 * day, .62 + .82 * day, bright), space) * (1. + bright * .16);
-  vec3 lamps = texture(night, world).rgb;
-  float cloud = texture(clouds, world + vec2(cloudDrift, 0.)).r * cloudFade;
-  float shade = texture(clouds, world + vec2(cloudDrift + .0016, .0012)).r * cloudFade;
+  vec3 lamps = vec3(0.);
+  float cloud = 0., shade = 0.;
+  if (bright < .5 && space * hasNight > 0.) lamps = texture(night, world).rgb;
+  if (cloudFade > 0.) {
+    cloud = texture(clouds, world + vec2(cloudDrift, 0.)).r * cloudFade;
+    shade = texture(clouds, world + vec2(cloudDrift + .0016, .0012)).r * cloudFade;
+  }
   vec3 lands = base * light * (1. - shade * .35);
   lands += vec3(1., .72, .38) * lamps * lamps * (1. - day) * 1.5 * space * hasNight * (1. - bright);
   float shine = pow(max(dot(reflect(-sun, normal), vec3(0., 0., 1.)), 0.), 26.);
   lands += vec3(1., .9, .74) * shine * water * .42 * space;
   lands = mix(lands, vec3(.94, .96, 1.) * light, cloud * .88);
   float fresnel = pow(1. - z, 2.6);
-  lands = mix(lands, mix(vec3(.2, .5, 1.) * (.12 + day), vec3(.72, .87, 1.), bright), fresnel * .72 * space);
+  lands = mix(lands, mix(vec3(.2, .5, 1.) * (.12 + day), vec3(1., .96, .91), bright), fresnel * .72 * space);
 
   vec3 shown = sqrt(max(lands, 0.));
-  uv = inside(4, d);
-  float mapped = edge(uv, .1) * mapFade * has.w;
-  shown = mix(shown, texture(map, uv).rgb, mapped);
   // Distance haze softens the far edge once the camera leans.
-  shown = mix(shown, vec3(.62, .72, .8), haze * smoothstep(.35, 1.25, screen.y) * (1. - mapped * .65));
+  shown = mix(shown, mix(vec3(.62, .72, .8), vec3(.93, .9, .85), bright), haze * smoothstep(.35, 1.25, screen.y));
 
   float surface = smoothstep(1. + pixel * reach, 1. - pixel * reach, rim);
   colour = vec4(mix(mix(sqrt(max(sky, 0.)), morning, bright), shown, surface), 1.);
@@ -115,11 +122,10 @@ export const PICTURES = Object.freeze({
   punjab: { slot: 1, west: 72, south: 28.5, east: 79, north: 34.5 },
   region: { slot: 2, west: 75.02, south: 30.72, east: 76.1, north: 31.6 },
   city: { slot: 3, west: 75.47, south: 31.22, east: 75.69, north: 31.42 },
-  map: { slot: 4 },
 });
 
 export function createGlobe(canvas, { onLost } = {}) {
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, failIfMajorPerformanceCaveat: true, powerPreference: 'high-performance' });
   if (!gl) return null;
   const compile = (type, source) => {
     const shader = gl.createShader(type);
@@ -146,7 +152,7 @@ export function createGlobe(canvas, { onLost } = {}) {
     if (!places.has(name)) places.set(name, gl.getUniformLocation(program, name));
     return places.get(name);
   };
-  const units = ['earth', 'night', 'clouds', 'india', 'punjab', 'region', 'city', 'map'];
+  const units = ['earth', 'night', 'clouds', 'india', 'punjab', 'region', 'city'];
   const textures = {};
   const fades = {};
   const anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -210,14 +216,13 @@ export function createGlobe(canvas, { onLost } = {}) {
       gl.uniform1f(at('space'), look.space);
       gl.uniform1f(at('bright'), look.bright);
       gl.uniform1f(at('haze'), look.haze);
-      gl.uniform1f(at('mapFade'), look.map);
       gl.uniform1f(at('cloudFade'), look.clouds * fades.clouds);
       gl.uniform1f(at('cloudDrift'), look.drift);
-      gl.uniform4f(at('has'), fades.india, fades.punjab, fades.region, fades.map);
+      gl.uniform4f(at('has'), fades.india, fades.punjab, fades.region, 0);
       gl.uniform1f(at('hasCity'), fades.city);
       gl.uniform1f(at('hasNight'), fades.night);
-      const box = new Float32Array(20);
-      const span = new Float32Array(10);
+      const box = new Float32Array(16);
+      const span = new Float32Array(8);
       boxes.forEach((b, i) => {
         if (b.west === undefined) return;
         box[i * 4] = (lon - b.west) / (b.east - b.west);
