@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createShakeDetector, isShakeSupported, requestMotionAccess } from '../lib/shakeDetector';
 
 export const ThemeContext = createContext(undefined);
 
@@ -10,6 +11,17 @@ function getSystemTheme() {
     return 'light';
   }
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyTheme(newTheme) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.setAttribute('data-theme', newTheme);
+  if (newTheme === 'dark') {
+    root.classList.add('dark');
+  } else {
+    root.classList.remove('dark');
+  }
 }
 
 export function ThemeProvider({ children }) {
@@ -44,18 +56,7 @@ export function ThemeProvider({ children }) {
     } catch {}
   };
 
-  const applyTheme = (newTheme) => {
-    if (typeof document === 'undefined') return;
-    const root = document.documentElement;
-    root.setAttribute('data-theme', newTheme);
-    if (newTheme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  };
-
-  const setThemePreference = (pref) => {
+  const setThemePreference = useCallback((pref) => {
     const validPref = pref === 'dark' || pref === 'light' || pref === 'system' ? pref : 'system';
     setThemePreferenceState(validPref);
     try {
@@ -66,7 +67,7 @@ export function ThemeProvider({ children }) {
     const resolved = validPref === 'system' ? getSystemTheme() : validPref;
     setSystemTheme(getSystemTheme());
     applyTheme(resolved);
-  };
+  }, []);
 
   const setTheme = (newTheme) => {
     setThemePreference(newTheme);
@@ -79,70 +80,30 @@ export function ThemeProvider({ children }) {
   const themeRef = React.useRef(theme);
   themeRef.current = theme;
 
-  // Optional 4-Shake-to-Switch Theme (persistent ON until user disables)
+  // Optional shake gesture (stays on until the user turns it off)
   useEffect(() => {
-    if (!shakeToSwitchTheme || typeof window === 'undefined') return;
+    if (!shakeToSwitchTheme || !isShakeSupported()) return undefined;
 
-    let lastX = null;
-    let lastY = null;
-    let lastZ = null;
-    let lastUpdate = 0;
-    let lastShakePeak = 0;
-    let lastToggleTime = 0;
-    let shakeCount = 0;
-    let firstShakeTime = 0;
-    const SHAKE_THRESHOLD = 14;
-    const REQUIRED_SHAKES = 4;
-    const SHAKE_WINDOW_MS = 3000;
-    const MIN_SHAKE_GAP_MS = 180;
-    const TOGGLE_COOLDOWN_MS = 1500;
+    const handleMotion = createShakeDetector(() => {
+      if (document.hidden) return;
+      setThemePreference(themeRef.current === 'light' ? 'dark' : 'light');
+      navigator.vibrate?.(40);
+    });
+    const onMotion = (event) => handleMotion(event);
+    window.addEventListener('devicemotion', onMotion);
 
-    const handleMotion = (event) => {
-      const current = event.accelerationIncludingGravity || event.acceleration;
-      if (!current || current.x == null || current.y == null || current.z == null) return;
-
-      const now = Date.now();
-      if (now - lastUpdate < 60) return;
-
-      const diffTime = Math.max(1, now - lastUpdate);
-      lastUpdate = now;
-
-      if (lastX !== null && lastY !== null && lastZ !== null) {
-        const deltaX = Math.abs(current.x - lastX);
-        const deltaY = Math.abs(current.y - lastY);
-        const deltaZ = Math.abs(current.z - lastZ);
-        const speed = ((deltaX + deltaY + deltaZ) / diffTime) * 1000;
-
-        if (
-          speed > SHAKE_THRESHOLD &&
-          now - lastShakePeak > MIN_SHAKE_GAP_MS &&
-          now - lastToggleTime > TOGGLE_COOLDOWN_MS
-        ) {
-          lastShakePeak = now;
-          if (shakeCount === 0 || now - firstShakeTime > SHAKE_WINDOW_MS) {
-            firstShakeTime = now;
-            shakeCount = 1;
-          } else {
-            shakeCount += 1;
-          }
-
-          if (shakeCount >= REQUIRED_SHAKES) {
-            shakeCount = 0;
-            firstShakeTime = 0;
-            lastToggleTime = now;
-            setThemePreference(themeRef.current === 'light' ? 'dark' : 'light');
-          }
-        }
-      }
-
-      lastX = current.x;
-      lastY = current.y;
-      lastZ = current.z;
+    // iPhones forget motion access whenever the page reloads, so ask again on the first tap
+    const onFirstTap = () => {
+      requestMotionAccess();
     };
+    const needsPermission = typeof DeviceMotionEvent.requestPermission === 'function';
+    if (needsPermission) window.addEventListener('click', onFirstTap, { once: true });
 
-    window.addEventListener('devicemotion', handleMotion, false);
-    return () => window.removeEventListener('devicemotion', handleMotion, false);
-  }, [shakeToSwitchTheme]);
+    return () => {
+      window.removeEventListener('devicemotion', onMotion);
+      window.removeEventListener('click', onFirstTap);
+    };
+  }, [shakeToSwitchTheme, setThemePreference]);
 
   useEffect(() => {
     applyTheme(theme);

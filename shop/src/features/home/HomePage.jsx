@@ -36,12 +36,18 @@ import { MobileTopBar } from '../../components/navigation/MobileTopBar';
 import { UnifiedSearchBox } from './components/UnifiedSearchBox';
 import { DiscoveryCardsGrid } from './components/DiscoveryCardsGrid';
 import { SocialPostCard } from '../discovery/components/SocialPostCard';
+import { readFeedCache, saveFeedCache } from '../../lib/feedCache';
 
 const CreateModal = React.lazy(() => import('../../components/creation/CreateModal').then((m) => ({ default: m.CreateModal || m.default })));
 const StoryViewerModal = React.lazy(() => import('../stories/StoryViewerModal').then((m) => ({ default: m.StoryViewerModal || m.default })));
 const NotificationDrawer = React.lazy(() => import('./components/NotificationDrawer').then((m) => ({ default: m.NotificationDrawer || m.default })));
 const ProductDetailModal = React.lazy(() => import('../discovery/components/ProductDetailModal').then((m) => ({ default: m.ProductDetailModal || m.default })));
 const VendorDetailModal = React.lazy(() => import('../discovery/components/VendorDetailModal').then((m) => ({ default: m.VendorDetailModal || m.default })));
+
+const isLiveOrder = (ord) => {
+  const status = String(ord?.status || ord?.orderStatus || '').toUpperCase();
+  return Boolean(status) && !['DELIVERED', 'CANCELLED', 'REFUNDED', 'COMPLETED'].includes(status);
+};
 
 export const HomePage = () => {
   const navigate = useNavigate();
@@ -63,9 +69,9 @@ export const HomePage = () => {
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [deliveryLocation, setDeliveryLocation] = useState(() => {
     try {
-      return localStorage.getItem('wynkie_user_location') || 'Sector 62, Noida';
+      return localStorage.getItem('wynkie_user_location') || 'Jalandhar';
     } catch {
-      return 'Sector 62, Noida';
+      return 'Jalandhar';
     }
   });
   const [isLocating, setIsLocating] = useState(false);
@@ -89,29 +95,27 @@ export const HomePage = () => {
   const { data: liveOrdersData } = useSafeQuery({
     queryKey: ['homeLiveOrders', user?.id || 'guest'],
     enabled: Boolean(!isAuthLoading && isAuthenticated),
-    refetchInterval: 20000,
-    queryFn: async ({ signal }) => {
-      try {
-        return await checkoutService.listOrders({ limit: 5 }, signal);
-      } catch {
-        return { orders: [] };
-      }
-    },
+    // Poll quickly only while an order is actually on its way
+    refetchInterval: (query) => ((query.state.data?.orders || []).some(isLiveOrder) ? 20000 : 120000),
+    queryFn: ({ signal }) => checkoutService.listOrders({ limit: 5 }, signal),
   });
 
-  const liveOrders = (liveOrdersData?.orders || []).filter((ord) => {
-    const status = String(ord?.status || ord?.orderStatus || '').toUpperCase();
-    return status && !['DELIVERED', 'CANCELLED', 'REFUNDED', 'COMPLETED'].includes(status);
-  });
+  const liveOrders = (liveOrdersData?.orders || []).filter(isLiveOrder);
   const primaryLiveOrder = liveOrders[0] || null;
 
   const {
     data: initialFeedData,
     isLoading: isQueryLoadingFeed,
+    isError: isFeedError,
+    isFetching: isFetchingFeed,
     refetch: refetchHomeFeed,
+    isFetchedAfterMount: isFeedFresh,
   } = useSafeQuery({
     queryKey: ['homeFeed', isAuthenticated ? user?.id || 'auth' : 'guest'],
     enabled: !isAuthLoading,
+    // Show the last feed immediately and replace it as soon as the server answers
+    initialData: () => readFeedCache(user?.id) || undefined,
+    initialDataUpdatedAt: 0,
     queryFn: async ({ signal }) => {
       const dedupeList = (list) => {
         const seen = new Set();
@@ -146,36 +150,31 @@ export const HomePage = () => {
         }
       }
 
-      try {
-        const discoveryRes = await socialService.getFeed(
-          {
-            feedType: 'TRENDING',
-            limit: 6,
-          },
-          signal
-        );
-        return {
-          posts: dedupeList(discoveryRes?.posts || []),
-          feedPhase: 'DISCOVERY_FALLBACK',
-          nextCursor: discoveryRes?.nextCursor || null,
-          hasMore: Boolean(discoveryRes?.nextCursor),
-        };
-      } catch {
-        return {
-          posts: [],
-          feedPhase: 'DISCOVERY_FALLBACK',
-          nextCursor: null,
-          hasMore: false,
-        };
-      }
+      // A failure here must surface: returning an empty list would be cached as "no posts yet"
+      const discoveryRes = await socialService.getFeed(
+        {
+          feedType: 'TRENDING',
+          limit: 6,
+        },
+        signal
+      );
+      return {
+        posts: dedupeList(discoveryRes?.posts || []),
+        feedPhase: 'DISCOVERY_FALLBACK',
+        nextCursor: discoveryRes?.nextCursor || null,
+        hasMore: Boolean(discoveryRes?.nextCursor),
+      };
     },
     staleTime: 1000 * 90,
   });
 
+  useEffect(() => {
+    if (isFeedFresh && !isFeedError && initialFeedData) saveFeedCache(user?.id, initialFeedData);
+  }, [isFeedFresh, isFeedError, initialFeedData, user?.id]);
+
   const isLoadingFeed = isAuthLoading || isQueryLoadingFeed;
-  const basePosts = initialFeedData?.posts || [];
+  const basePosts = React.useMemo(() => initialFeedData?.posts || [], [initialFeedData]);
   const feedPhase = overrideFeedPhase !== undefined ? overrideFeedPhase : (initialFeedData?.feedPhase || 'FOLLOWING');
-  const setFeedPhase = setOverrideFeedPhase;
   const nextCursor = overrideNextCursor !== undefined ? overrideNextCursor : (initialFeedData?.nextCursor || null);
   const hasMore = overrideHasMore !== undefined ? overrideHasMore : Boolean(initialFeedData?.hasMore);
 
@@ -247,8 +246,6 @@ export const HomePage = () => {
     }
     setPostOverrides((prev) => ({ ...prev, ...updatedMap }));
   }, [posts]);
-  const setNextCursor = setOverrideNextCursor;
-  const setHasMore = setOverrideHasMore;
 
   // 2. Seamless Infinite Scroll / Pagination
   const loadMorePosts = useCallback(async () => {
@@ -272,11 +269,11 @@ export const HomePage = () => {
 
         if (unique.length > 0) {
           setExtraPosts((prev) => [...prev, ...unique]);
-          setNextCursor(res.nextCursor || null);
-          setHasMore(Boolean(res.nextCursor));
+          setOverrideNextCursor(res.nextCursor || null);
+          setOverrideHasMore(Boolean(res.nextCursor));
         } else {
           // Following exhausted! Seamlessly switch to Discovery Fallback
-          setFeedPhase('DISCOVERY_FALLBACK');
+          setOverrideFeedPhase('DISCOVERY_FALLBACK');
           const discRes = await socialService.getFeed({
             feedType: 'TRENDING',
             limit: 6,
@@ -290,8 +287,8 @@ export const HomePage = () => {
           });
 
           setExtraPosts((prev) => [...prev, ...uniqueDisc]);
-          setNextCursor(discRes?.nextCursor || null);
-          setHasMore(Boolean(discRes?.nextCursor));
+          setOverrideNextCursor(discRes?.nextCursor || null);
+          setOverrideHasMore(Boolean(discRes?.nextCursor));
         }
       } else {
         // In Discovery phase, load next page of discovery posts
@@ -310,14 +307,14 @@ export const HomePage = () => {
 
         if (unique.length > 0) {
           setExtraPosts((prev) => [...prev, ...unique]);
-          setNextCursor(res.nextCursor || null);
-          setHasMore(Boolean(res.nextCursor));
+          setOverrideNextCursor(res.nextCursor || null);
+          setOverrideHasMore(Boolean(res.nextCursor));
         } else {
-          setHasMore(false);
+          setOverrideHasMore(false);
         }
       }
     } catch {
-      setHasMore(false);
+      setOverrideHasMore(false);
     } finally {
       setIsLoadingMore(false);
     }
@@ -361,19 +358,23 @@ export const HomePage = () => {
   const handleUseCurrentGps = () => {
     setLocationError('');
     if (!navigator.geolocation) {
-      setLocationError('Geolocation is not supported by your browser.');
+      setLocationError('Your browser cannot share your location. Please pick an area below.');
       return;
     }
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setIsLocating(false);
-        const locString = `Live GPS (${pos.coords.latitude.toFixed(2)}, ${pos.coords.longitude.toFixed(2)})`;
+        const locString = 'My current location';
         handleSelectLocation(locString);
       },
       (err) => {
         setIsLocating(false);
-        setLocationError('Unable to retrieve GPS location: ' + err.message);
+        setLocationError(
+          err.code === 1
+            ? 'Location is turned off for this site. Allow it in your browser, or pick an area below.'
+            : 'We could not find your location. Please pick an area below.'
+        );
       },
       { timeout: 8000, enableHighAccuracy: true }
     );
@@ -462,7 +463,7 @@ export const HomePage = () => {
               <span>
                 {feedPhase === 'FOLLOWING'
                   ? 'Posts From Accounts You Follow'
-                  : 'Neighborhood Discovery Feed'}
+                  : 'Near you'}
               </span>
             </h2>
 
@@ -492,6 +493,28 @@ export const HomePage = () => {
                   <div className="h-3 bg-[var(--bg-secondary)] rounded-md w-3/4" />
                 </div>
               ))}
+            </div>
+          ) : isFeedError && posts.length === 0 ? (
+            /* Feed could not be loaded */
+            <div
+              role="alert"
+              className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-8 text-center space-y-3"
+            >
+              <AlertCircle className="w-10 h-10 mx-auto text-[var(--brand-primary)]" />
+              <h3 className="font-display font-bold text-base text-[var(--text-main)]">
+                Couldn't load your feed
+              </h3>
+              <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
+                Check your internet and try again. It can take a minute to start.
+              </p>
+              <button
+                type="button"
+                onClick={() => refetchHomeFeed()}
+                disabled={isFetchingFeed}
+                className="px-4 py-2 rounded-full bg-[var(--brand-primary)] text-white text-xs font-bold hover:opacity-90 transition-opacity disabled:opacity-60"
+              >
+                {isFetchingFeed ? 'Trying again...' : 'Try again'}
+              </button>
             </div>
           ) : posts.length === 0 ? (
             /* Empty Feed State */
@@ -544,7 +567,7 @@ export const HomePage = () => {
                     You're all caught up on followed posts!
                   </p>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    Continuing with fresh community discoveries below.
+                    More from people near you.
                   </p>
                 </div>
               )}
@@ -560,7 +583,7 @@ export const HomePage = () => {
                     {isLoadingMore ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--brand-primary)]" />
-                        <span>Loading more discoveries...</span>
+                        <span>Loading more...</span>
                       </>
                     ) : (
                       <span>Load More Neighborhood Finds</span>
@@ -683,20 +706,20 @@ export const HomePage = () => {
               ) : (
                 <Navigation className="w-4 h-4" />
               )}
-              <span>Use Current GPS Location</span>
+              <span>Use my location</span>
             </button>
 
             {/* Quick Neighborhood Presets */}
             <div className="space-y-1.5 pt-1">
               <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                Select Neighborhood
+                Pick your area
               </span>
               {[
-                'Sector 62, Noida',
-                'Indirapuram, Ghaziabad',
-                'Noida Sector 18 (Atta Market)',
-                'Vaishali Sector 4',
-                'South Extension, New Delhi',
+                'Model Town, Jalandhar',
+                'Rama Mandi, Jalandhar',
+                'Nakodar Road, Jalandhar',
+                'Urban Estate, Jalandhar',
+                'Maqsudan, Jalandhar',
               ].map((loc) => (
                 <button
                   key={loc}

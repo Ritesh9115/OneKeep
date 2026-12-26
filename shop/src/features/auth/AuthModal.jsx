@@ -125,7 +125,7 @@ export const AuthModal = () => {
       setSuccessMessage(res.message || 'Verification code sent if account exists.');
       setEmailStep('RESET_CONFIRM');
     } catch (err) {
-      setErrorMessage(err.message || 'Failed to initiate password reset.');
+      setErrorMessage(err.message || 'Could not send the reset code. Please try again.');
     } finally {
       setIsLoading(false);
     }

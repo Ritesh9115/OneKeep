@@ -671,25 +671,25 @@ describe('WYNKIE — Google OAuth PKCE Storage & Callback Exchange', () => {
       // Email-specific conflict
       expect(
         formatCallbackErrorMessage({ message: 'A record with this identifier already exists on field(s): email' })
-      ).toBe('An account with this email address already exists. Please sign in using your existing account credentials.');
+      ).toBe('You already have an account with this email. Please sign in with it.');
 
       expect(
         formatCallbackErrorMessage({ message: 'An account with this email already exists' })
-      ).toBe('An account with this email address already exists. Please sign in using your existing account credentials.');
+      ).toBe('You already have an account with this email. Please sign in with it.');
 
       // Phone-specific conflict
       expect(
         formatCallbackErrorMessage({ message: 'A record with this identifier already exists on field(s): phone_number' })
-      ).toBe('An account with this phone number already exists. Please sign in using your existing account credentials.');
+      ).toBe('You already have an account with this phone number. Please sign in with it.');
 
       // Other conflicts (e.g. session id, duplicate pkey) do NOT misreport as email conflict
       expect(
         formatCallbackErrorMessage({ message: 'duplicate key value violates unique constraint auth_sessions_pkey' })
-      ).toBe('An account conflict occurred while signing in. Please sign in using your existing account credentials.');
+      ).toBe('You already have an account. Please sign in with your email and password.');
 
       expect(
         formatCallbackErrorMessage({ message: 'A record with this identifier already exists on field(s): supabase_session_id' })
-      ).toBe('An account conflict occurred while signing in. Please sign in using your existing account credentials.');
+      ).toBe('You already have an account. Please sign in with your email and password.');
     });
   });
 });

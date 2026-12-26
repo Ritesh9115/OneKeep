@@ -75,7 +75,7 @@ export const DiscoveryCardsGrid = ({ onOpenLocationModal, className = '' }) => {
   ];
 
   return (
-    <section className={`w-full select-none ${className}`} aria-label="Quick Discovery Pillars">
+    <section className={`w-full select-none ${className}`} aria-label="Quick links">
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
         {cards.map((card) => {
           const IconComponent = card.icon;

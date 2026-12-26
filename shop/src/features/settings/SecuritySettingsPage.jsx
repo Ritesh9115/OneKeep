@@ -33,7 +33,7 @@ export const SecuritySettingsPage = () => {
             Security &amp; Sessions
           </h1>
           <p className="text-xs text-[var(--text-muted)] pt-1">
-            Strengthen your account password and manage authenticated device logins
+            Change your password and see where you are signed in
           </p>
         </div>
 

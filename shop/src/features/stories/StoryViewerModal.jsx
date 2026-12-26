@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { X, Volume2, VolumeX, Store, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import { X, Volume2, VolumeX, Store, ChevronLeft, ChevronRight, Pause, Play, Trash2 } from 'lucide-react';
 import { storyService } from '../../services/api/storyService';
+import { useAuth } from '../../context/AuthContext';
 import { useProfileModal } from '../../context/ProfileModalContext';
 import { useBodyScrollLock } from '../../hooks/useBodyScrollLock';
 import { OverlayPortal } from '../../components/ui/OverlayPortal';
@@ -34,6 +35,10 @@ export const StoryViewerModal = ({
   const [isMuted, setIsMuted] = useState(true);
   const timerRef = useRef(null);
   const { openProfile } = useProfileModal();
+  const { user } = useAuth();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const activeGroup = groups[creatorIndex] || groups[0];
   const activeStories = activeGroup?.stories || [];
@@ -53,6 +58,27 @@ export const StoryViewerModal = ({
       setIsPaused(false);
     }
   }, [isOpen, initialCreatorIndex, initialStoryIndex, groups]);
+
+  const isMine = Boolean(user?.id && currentStory?.authorUserId === user.id);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+    setDeleteError('');
+  }, [currentStory?.id]);
+
+  const handleDelete = async () => {
+    setIsDeleting(true);
+    setDeleteError('');
+    try {
+      await storyService.deleteStory(currentStory.id);
+      window.dispatchEvent(new CustomEvent('wynkie:stories-updated'));
+      onClose();
+    } catch (err) {
+      setDeleteError(err?.message || 'Could not delete this story. Please try again.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   // Record view on current active story
   useEffect(() => {
@@ -96,7 +122,7 @@ export const StoryViewerModal = ({
 
   // Story progression timer (5 seconds)
   useEffect(() => {
-    if (!isOpen || isPaused || !currentStory) return;
+    if (!isOpen || isPaused || confirmDelete || !currentStory) return;
 
     const interval = 50; // update every 50ms
     const step = (100 / (5000 / interval)); // total 5000ms
@@ -114,7 +140,7 @@ export const StoryViewerModal = ({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [isOpen, isPaused, currentStory, handleNext]);
+  }, [isOpen, isPaused, confirmDelete, currentStory, handleNext]);
 
   // Keyboard navigation (Escape is handled LIFO by useBodyScrollLock)
   useEffect(() => {
@@ -268,6 +294,18 @@ export const StoryViewerModal = ({
                   {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
               )}
+              {isMine && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmDelete(true);
+                  }}
+                  className="p-2 text-white/80 hover:text-white rounded-full hover:bg-white/10 transition-colors"
+                  aria-label="Delete story"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -304,6 +342,30 @@ export const StoryViewerModal = ({
 
         {/* Bottom Caption & Tagged Shop CTA */}
         <div className="relative z-20 p-5 space-y-3 text-white">
+          {confirmDelete && (
+            <div role="alertdialog" aria-label="Delete this story?" className="rounded-2xl bg-black/80 border border-white/20 p-4 space-y-3">
+              <p className="text-sm font-semibold">Delete this story? People will not be able to see it.</p>
+              {deleteError && <p className="text-xs text-rose-300">{deleteError}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={handleDelete}
+                  className="flex-1 min-h-[44px] rounded-xl bg-rose-600 text-sm font-bold disabled:opacity-60"
+                >
+                  {isDeleting ? 'Deleting…' : 'Delete'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setConfirmDelete(false)}
+                  className="flex-1 min-h-[44px] rounded-xl bg-white/20 text-sm font-bold"
+                >
+                  Keep it
+                </button>
+              </div>
+            </div>
+          )}
           {currentStory.caption && (
             <p className="text-sm font-medium leading-relaxed drop-shadow-md">
               {currentStory.caption}

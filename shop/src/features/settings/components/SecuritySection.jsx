@@ -68,7 +68,7 @@ export const SecuritySection = ({ onBanner }) => {
       setSessions(Array.isArray(items) ? items : []);
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        setSessionsError(err?.message || 'Unable to load active sessions.');
+        setSessionsError(err?.message || 'Could not load your devices.');
       }
     } finally {
       setIsSessionsLoading(false);
@@ -147,9 +147,9 @@ export const SecuritySection = ({ onBanner }) => {
     try {
       await authService.revokeSession(sessionId);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      onBanner?.({ type: 'success', text: 'Device session revoked.' });
+      onBanner?.({ type: 'success', text: 'Signed out of that device.' });
     } catch (err) {
-      setSessionsError(err?.message || 'Unable to revoke selected session.');
+      setSessionsError(err?.message || 'Could not sign out that device.');
     } finally {
       setRevokingId(null);
     }
@@ -166,7 +166,7 @@ export const SecuritySection = ({ onBanner }) => {
         text: `Signed out ${res?.revokedCount ?? 0} other session(s).`,
       });
     } catch (err) {
-      setSessionsError(err?.message || 'Unable to revoke other sessions.');
+      setSessionsError(err?.message || 'Could not sign out the other devices.');
     } finally {
       setIsRevokingOthers(false);
     }
@@ -351,10 +351,10 @@ export const SecuritySection = ({ onBanner }) => {
           <div>
             <h3 className="font-bold text-sm text-[var(--text-main)] flex items-center gap-2">
               <Laptop className="w-4 h-4 text-[var(--brand-primary)]" />
-              <span>Active Device Sessions</span>
+              <span>Where you are signed in</span>
             </h3>
             <p className="text-[11px] text-[var(--text-muted)]">
-              Live authenticated sessions stored on your account
+              Phones and computers using your account
             </p>
           </div>
 
@@ -364,7 +364,7 @@ export const SecuritySection = ({ onBanner }) => {
               onClick={() => fetchSessions()}
               disabled={isSessionsLoading}
               className="p-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--text-main)]"
-              aria-label="Refresh sessions"
+              aria-label="Refresh"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSessionsLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -392,11 +392,11 @@ export const SecuritySection = ({ onBanner }) => {
         {isSessionsLoading ? (
           <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
             <Loader2 className="w-4 h-4 animate-spin text-[var(--brand-primary)]" />
-            <span>Loading active sessions...</span>
+            <span>Loading...</span>
           </div>
         ) : sessions.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)] py-3">
-            No active session records found for this account.
+            No devices found.
           </p>
         ) : (
           <div className="divide-y divide-[var(--border-line)] text-xs">
@@ -471,7 +471,7 @@ export const SecuritySection = ({ onBanner }) => {
             className="px-3.5 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] font-bold text-[var(--text-main)] flex items-center gap-1.5"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Log Out Current Session</span>
+            <span>Sign out here</span>
           </button>
 
           <button
@@ -479,7 +479,7 @@ export const SecuritySection = ({ onBanner }) => {
             onClick={() => setIsLogoutAllConfirmOpen(true)}
             className="px-3.5 py-2 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-500 font-bold hover:bg-rose-500/20"
           >
-            Log Out All Sessions
+            Sign out everywhere
           </button>
         </div>
       </div>
@@ -493,7 +493,7 @@ export const SecuritySection = ({ onBanner }) => {
             onClick={() => setIsLogoutAllConfirmOpen(false)}
             role="dialog"
             aria-modal="true"
-            aria-label="Confirm log out from all sessions"
+            aria-label="Sign out everywhere?"
             data-lenis-prevent
           >
             <div
@@ -505,7 +505,7 @@ export const SecuritySection = ({ onBanner }) => {
                   Log out from every device?
                 </h4>
                 <p className="text-[var(--text-muted)] leading-relaxed">
-                  This will immediately revoke all active WYNKIE sessions including your current browser session.
+                  This signs you out on every device, including this one.
                 </p>
               </div>
               <div className="flex items-center justify-end gap-2">

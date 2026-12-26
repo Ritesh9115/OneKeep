@@ -114,7 +114,7 @@ export const ShoppingSection = () => {
               <span>Pay on Delivery (Digital Only)</span>
             </div>
             <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-              Supported orders can be settled via dynamic UPI QR verification at doorstep delivery. Physical cash COD is not accepted.
+              For some orders you can pay by UPI at your door. We do not take cash.
             </p>
           </div>
         </div>
@@ -122,7 +122,7 @@ export const ShoppingSection = () => {
         <div className="p-3 rounded-2xl bg-[var(--brand-primary)]/8 border border-[var(--brand-primary)]/20 flex items-start gap-2 text-[11px] text-[var(--text-main)]">
           <Tag className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0 mt-0.5" />
           <span>
-            Coupon eligibility and multi-vendor price totals are always calculated server-side in Cart and Checkout before payment creation.
+            You can see your discount in the cart before you pay.
           </span>
         </div>
       </div>

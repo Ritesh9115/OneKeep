@@ -34,7 +34,7 @@ const TRANSLATIONS = {
       ctaVendor: 'Join as a Business',
       proof1: '5 in 1 local platform',
       proof2: 'AI natural search',
-      proof3: 'Single multi-vendor cart',
+      proof3: 'One cart for every shop',
     },
     discovery: {
       stories: 'Local Stories',

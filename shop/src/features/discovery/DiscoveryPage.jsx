@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Compass,
   Users,
@@ -60,7 +60,7 @@ export const DiscoveryPage = () => {
   // Modals state
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedVendorId, setSelectedVendorId] = useState(null);
-  const [selectedVendorName, setSelectedVendorName] = useState('Local Merchant');
+  const [selectedVendorName, setSelectedVendorName] = useState('Local shop');
 
   // Search Results state
   const [searchResults, setSearchResults] = useState([]);
@@ -296,7 +296,7 @@ export const DiscoveryPage = () => {
           <aside className="hidden lg:block lg:col-span-3 sticky top-24 space-y-6">
             <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl p-4 space-y-2 shadow-sm">
               <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider px-3">
-                Discovery Channels
+                Explore
               </span>
 
               <button
@@ -312,7 +312,7 @@ export const DiscoveryPage = () => {
                 }`}
               >
                 <Compass className="w-4 h-4" />
-                <span>For You (Discover)</span>
+                <span>For you</span>
               </button>
 
               <button
@@ -328,7 +328,7 @@ export const DiscoveryPage = () => {
                 }`}
               >
                 <Users className="w-4 h-4" />
-                <span>Following Vendors</span>
+                <span>Shops you follow</span>
               </button>
 
               <button
@@ -351,7 +351,7 @@ export const DiscoveryPage = () => {
             {/* Category Quick Links */}
             <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl p-4 space-y-2 shadow-sm">
               <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider px-3">
-                Local Verticals
+                Categories
               </span>
               {[
                 { id: 'groceries', label: 'Groceries & Staples', icon: Layers },
@@ -380,9 +380,26 @@ export const DiscoveryPage = () => {
           {/* ========================================================= */}
           <main className="lg:col-span-6 space-y-6">
             {/* 1. Stories Bar */}
-            <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl p-3.5 shadow-sm">
+            <div className="empty:hidden bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl p-3.5 shadow-sm">
               <StoriesBar />
             </div>
+
+            <nav aria-label="More ways to shop" className="flex gap-2 overflow-x-auto pb-1">
+              {[
+                ['/verticals?tab=food', 'Order food'],
+                ['/verticals?tab=services', 'Book a service'],
+                ['/verticals?tab=rentals', 'Rent something'],
+                ['/group-carts', 'Shop with friends'],
+              ].map(([to, label]) => (
+                <Link
+                  key={to}
+                  to={to}
+                  className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--border-line)] bg-[var(--bg-card)] px-4 text-sm font-semibold hover:border-[var(--brand-primary)]"
+                >
+                  {label}
+                </Link>
+              ))}
+            </nav>
 
             {/* 2. Universal Search Bar */}
             <div className="space-y-3">
@@ -703,7 +720,7 @@ export const DiscoveryPage = () => {
                           : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
                       }`}
                     >
-                      Trending in Locality
+                      Popular near you
                     </button>
                     <button
                       onClick={() => setActiveTab('FOLLOWING')}
@@ -713,7 +730,7 @@ export const DiscoveryPage = () => {
                           : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
                       }`}
                     >
-                      Following Stores
+                      Shops you follow
                     </button>
                   </div>
                 </div>

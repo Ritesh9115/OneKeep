@@ -386,7 +386,7 @@ export const UnifiedSearchBox = ({
       {isOpenSuggestions && suggestions.length > 0 && (
         <div className="absolute left-0 right-0 z-30 mt-2 bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl shadow-xl overflow-hidden py-1.5 max-h-64 overflow-y-auto animate-in fade-in slide-in-from-top-1">
           <div className="px-4 py-1.5 text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-            Suggested Local Discoveries
+            You may like
           </div>
           {suggestions.map((item, idx) => (
             <button

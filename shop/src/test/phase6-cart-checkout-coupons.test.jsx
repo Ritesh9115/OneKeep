@@ -299,7 +299,7 @@ describe('WYNKIE SHOP — Priority 7: Cart, Coupons & Appendix D Checkout', () =
       expect(screen.getByText('Group Cart')).toBeInTheDocument();
       // Fixed per-vendor deliveryFeeAmount bug check: MUST show ₹40, NOT "Free delivery"
       expect(screen.getByText('Delivery ₹40')).toBeInTheDocument();
-      expect(screen.getByText('Vendor Discount')).toBeInTheDocument();
+      expect(screen.getByText('Shop discount')).toBeInTheDocument();
       expect(screen.getByText('-₹30')).toBeInTheDocument();
       expect(screen.getByText('Platform Coupon (MIX50)')).toBeInTheDocument();
       expect(screen.getByText('-₹50')).toBeInTheDocument();

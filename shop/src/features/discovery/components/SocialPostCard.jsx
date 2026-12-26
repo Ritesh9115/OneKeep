@@ -916,7 +916,7 @@ export const SocialPostCard = ({
             onClick={handleToggleComments}
             className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] font-medium mb-1.5 block focus:outline-none"
           >
-            {showComments ? 'Hide comments' : `View all ${commentCount} comments`}
+            {showComments ? 'Hide comments' : (Number(commentCount) === 1 ? 'View 1 comment' : `View all ${commentCount} comments`)}
           </button>
         )}
 

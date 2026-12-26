@@ -141,7 +141,7 @@ export const AddressesSection = ({ onBanner }) => {
 
   const handleUseGps = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setFormError('Geolocation is not supported in this browser.');
+      setFormError('Your browser cannot share your location.');
       return;
     }
     setIsLocating(true);
@@ -352,7 +352,7 @@ export const AddressesSection = ({ onBanner }) => {
                       {addr.latitude != null && addr.longitude != null && (
                         <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 font-semibold">
                           <Navigation className="w-2.5 h-2.5" />
-                          <span>GPS coordinates verified</span>
+                          <span>Location saved</span>
                         </span>
                       )}
                     </div>
@@ -563,7 +563,7 @@ export const AddressesSection = ({ onBanner }) => {
                   <span className="text-[11px] text-[var(--text-muted)]">
                     {form.latitude && form.longitude
                       ? `Pinned at ${form.latitude}, ${form.longitude}`
-                      : 'Optional: pin exact GPS coordinates for hyperlocal delivery radius matching'}
+                      : 'Optional: save your exact spot so riders can find you'}
                   </span>
                 </div>
                 <button

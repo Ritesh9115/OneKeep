@@ -2,7 +2,12 @@ import { apiRequest } from './apiClient';
 
 export const verticalService = {
   async getBranchMenus(branchId) {
-    const res = await apiRequest(`/restaurants/menus?branchId=${encodeURIComponent(branchId)}&includeItems=true`);
+    const res = await apiRequest(`/restaurants/menus?branchId=${encodeURIComponent(branchId)}&includeItems=true&isActiveOnly=true`);
+    return res?.data || res;
+  },
+
+  async listRestaurants() {
+    const res = await apiRequest('/restaurants/branches');
     return res?.data || res;
   },
 
@@ -31,7 +36,15 @@ export const verticalService = {
   },
 
   async listMyServiceBookings() {
-    const res = await apiRequest('/services/bookings');
+    const res = await apiRequest('/services/bookings?mine=true&take=50');
+    return res?.data || res;
+  },
+
+  async cancelServiceBooking(bookingId, reason) {
+    const res = await apiRequest(`/services/bookings/${bookingId}/status`, {
+      method: 'PATCH',
+      body: { newStatus: 'CANCELLED', ...(reason ? { reason } : {}) },
+    });
     return res?.data || res;
   },
 
@@ -60,7 +73,7 @@ export const verticalService = {
   },
 
   async listMyRentalBookings() {
-    const res = await apiRequest('/rentals/bookings');
+    const res = await apiRequest('/rentals/bookings?mine=true&take=50');
     return res?.data || res;
   },
 };

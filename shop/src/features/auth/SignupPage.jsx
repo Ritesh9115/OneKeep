@@ -92,7 +92,7 @@ export const SignupPage = () => {
     } catch (err) {
       const rawMsg = String(err?.message || '');
       if (/failed to reach hook|service unavailable|temporarily busy/i.test(rawMsg) || err?.status === 503) {
-        setErrorMessage('Our verification email server is waking up. Please wait 5 seconds and click Create Account again.');
+        setErrorMessage('Please wait 5 seconds and tap Create Account again.');
       } else {
         setErrorMessage(rawMsg || 'Account creation failed.');
       }

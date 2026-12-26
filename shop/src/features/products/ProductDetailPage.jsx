@@ -117,7 +117,7 @@ export const ProductDetailPage = () => {
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-bold hover:opacity-90"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to Discover</span>
+            <span>Back</span>
           </Link>
         </div>
       </div>
@@ -197,7 +197,7 @@ export const ProductDetailPage = () => {
           className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--brand-primary)] font-medium transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Discover</span>
+          <span>Back</span>
         </Link>
 
         {toastMessage && (
@@ -304,7 +304,7 @@ export const ProductDetailPage = () => {
 
             {variants.length > 1 && (
               <div className="space-y-2">
-                <span className="text-xs font-bold text-[var(--text-muted)] block">Variant</span>
+                <span className="text-xs font-bold text-[var(--text-muted)] block">Size or type</span>
                 <div className="flex flex-wrap gap-2">
                   {variants.map((v, idx) => (
                     <button
@@ -328,7 +328,7 @@ export const ProductDetailPage = () => {
 
             {branchBalances.length > 1 && (
               <div className="space-y-2">
-                <span className="text-xs font-bold text-[var(--text-muted)] block">Fulfillment Branch</span>
+                <span className="text-xs font-bold text-[var(--text-muted)] block">Sold by</span>
                 <div className="flex flex-wrap gap-2">
                   {branchBalances.map((b) => (
                     <button
@@ -369,7 +369,7 @@ export const ProductDetailPage = () => {
                     </span>
                     <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
                       <Store className="w-3 h-3" />
-                      <span>{product.vendor.businessType || 'Neighborhood Merchant'}</span>
+                      <span>{product.vendor.businessType || 'Local shop'}</span>
                     </span>
                   </div>
                 </Link>
@@ -397,11 +397,11 @@ export const ProductDetailPage = () => {
                 <Truck className="w-4 h-4" />
               </div>
               <div>
-                <span className="font-bold text-[var(--text-main)] block">Hyperlocal Fulfillment</span>
+                <span className="font-bold text-[var(--text-main)] block">Sent from near you</span>
                 <span className="text-[var(--text-muted)]">
                   {activeBranch?.city
                     ? `Dispatched from ${activeBranch.branchName || activeBranch.city}`
-                    : `Dispatched from ${product.vendor?.tradeName || 'merchant branch'}`}
+                    : `Dispatched from ${product.vendor?.tradeName || 'shop'}`}
                   {product.distanceKm != null ? ` (${product.distanceKm} km away)` : ''}
                 </span>
               </div>
@@ -449,7 +449,7 @@ export const ProductDetailPage = () => {
             <div className="space-y-3 pt-4 border-t border-[var(--border-line)] text-xs">
               <h3 className="font-bold text-[var(--text-main)]">Product Description</h3>
               <p className="text-[var(--text-muted)] leading-relaxed">
-                {product.description || 'Description not provided by vendor.'}
+                {product.description || 'The shop has not added a description yet.'}
               </p>
 
               {isServiceOrRental && (product.serviceDetails || product.rentalDetails) && (
@@ -490,7 +490,7 @@ export const ProductDetailPage = () => {
               ) : (
                 <div className="p-2.5 rounded-xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)] flex items-center gap-2 text-[var(--text-muted)]">
                   <Info className="w-4 h-4 shrink-0" />
-                  <span>Additional attributes not provided by vendor.</span>
+                  <span>The shop has not added more details yet.</span>
                 </div>
               )}
             </div>

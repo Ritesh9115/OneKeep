@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Package,
   Clock,
@@ -16,11 +16,40 @@ import {
 import { checkoutService } from '../../services/api/checkoutService';
 import { useAuth } from '../../context/AuthContext';
 import { WynkieLoader, SafeImage } from '../../components/ui';
+import { MyBookings } from './components/MyBookings';
+import { MyCoupons } from './components/MyCoupons';
+
+const VIEWS = [
+  { key: 'orders', label: 'Orders' },
+  { key: 'bookings', label: 'Bookings' },
+  { key: 'coupons', label: 'Coupons' },
+];
+
+const STATUS_LABELS = {
+  PENDING_ACCEPTANCE: 'Waiting for the shop',
+  PLACED: 'Order placed',
+  CONFIRMED: 'Confirmed',
+  ACCEPTED: 'Accepted by shop',
+  PREPARING: 'Being packed',
+  READY_FOR_PICKUP: 'Packed and ready',
+  CANCELLED: 'Cancelled',
+  REJECTED: 'Shop could not accept',
+  RETURN_REQUESTED: 'Return asked',
+  RETURNED: 'Returned',
+  REFUNDED: 'Refunded',
+  CONFIRMED_PENDING_POD_PAYMENT: 'Pay on delivery',
+};
+
+function statusLabel(status) {
+  const key = String(status || 'PENDING').toUpperCase();
+  const words = key.replace(/_/g, ' ').toLowerCase();
+  return STATUS_LABELS[key] || words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 const ORDER_FILTER_TABS = [
   { key: 'ALL', label: 'All' },
   { key: 'ACTIVE', label: 'Active' },
-  { key: 'CONFIRMED_PENDING_POD_PAYMENT', label: 'POD Active' },
+  { key: 'CONFIRMED_PENDING_POD_PAYMENT', label: 'Pay on delivery' },
   { key: 'DELIVERED', label: 'Delivered' },
   { key: 'CANCELLED', label: 'Cancelled' },
 ];
@@ -46,6 +75,9 @@ function formatPaymentStatusLabel(status) {
 
 export const OrdersPage = () => {
   const { isAuthenticated, openAuthModal } = useAuth();
+
+  const [params, setParams] = useSearchParams();
+  const view = VIEWS.some((v) => v.key === params.get('view')) ? params.get('view') : 'orders';
 
   const [orders, setOrders] = useState([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -106,7 +138,7 @@ export const OrdersPage = () => {
         return (
           <span className="px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold text-xs flex items-center gap-1 border border-blue-500/20">
             <Store className="w-3 h-3" />
-            <span>{status.replace(/_/g, ' ')}</span>
+            <span>{statusLabel(status)}</span>
           </span>
         );
       case 'CANCELLED':
@@ -114,14 +146,14 @@ export const OrdersPage = () => {
         return (
           <span className="px-2.5 py-1 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 font-semibold text-xs flex items-center gap-1 border border-red-500/20">
             <XCircle className="w-3 h-3" />
-            <span>{status}</span>
+            <span>{statusLabel(status)}</span>
           </span>
         );
       default:
         return (
           <span className="px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold text-xs flex items-center gap-1 border border-amber-500/20">
             <Clock className="w-3 h-3" />
-            <span>{(status || 'PENDING').replace(/_/g, ' ')}</span>
+            <span>{statusLabel(status)}</span>
           </span>
         );
     }
@@ -133,14 +165,14 @@ export const OrdersPage = () => {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
             <h1 className="font-display font-extrabold text-3xl sm:text-4xl text-[var(--text-main)]">
-              Your Orders
+              Your orders
             </h1>
             <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-              Real-time status tracking and multi-vendor delivery decomposition.
+              See where your orders are, plus your bookings and coupons.
             </p>
           </div>
 
-          {isAuthenticated && (
+          {isAuthenticated && view === 'orders' && (
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
               {ORDER_FILTER_TABS.map((tab) => (
                 <button
@@ -160,6 +192,25 @@ export const OrdersPage = () => {
           )}
         </div>
 
+        {isAuthenticated && (
+          <div role="tablist" aria-label="What to show" className="flex gap-1 rounded-2xl bg-[var(--bg-secondary)] p-1">
+            {VIEWS.map((v) => (
+              <button
+                key={v.key}
+                type="button"
+                role="tab"
+                aria-selected={view === v.key}
+                onClick={() => setParams(v.key === 'orders' ? {} : { view: v.key }, { replace: true })}
+                className={`min-h-[44px] flex-1 rounded-xl text-sm font-bold ${
+                  view === v.key ? 'bg-[var(--bg-card)] text-[var(--text-main)] shadow-sm' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {!isAuthenticated ? (
           <div className="p-8 sm:p-12 text-center bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl space-y-4 shadow-sm">
             <Package className="w-12 h-12 text-[var(--brand-primary)] mx-auto opacity-80" />
@@ -167,7 +218,7 @@ export const OrdersPage = () => {
               Log in to view your orders
             </h3>
             <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
-              Please sign in to view past orders, inspect dynamic receipts, and manage cancellations.
+              Sign in to see your orders, bills and bookings.
             </p>
             <button
               onClick={openAuthModal}
@@ -176,12 +227,15 @@ export const OrdersPage = () => {
               Sign In to Your Account
             </button>
           </div>
+        ) : view === 'bookings' ? (
+          <MyBookings />
+        ) : view === 'coupons' ? (
+          <MyCoupons />
         ) : isLoading ? (
           <div className="py-16 flex justify-center">
             <WynkieLoader
               size="sm"
               message="Loading your orders..."
-              subMessage="Fetching confirmed suborders from local ledger"
             />
           </div>
         ) : error ? (
@@ -196,7 +250,7 @@ export const OrdersPage = () => {
               No orders yet
             </h3>
             <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
-              Explore your neighbourhood catalog to add items from local stores and track deliveries in one cart.
+              Find something you like from shops near you.
             </p>
             <Link
               to="/discover"
@@ -262,7 +316,7 @@ export const OrdersPage = () => {
                   {/* Vendor suborders */}
                   <div className="space-y-3">
                     <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider block">
-                      Vendor Suborders ({vendorOrders.length})
+                      {vendorOrders.length === 1 ? 'From 1 shop' : `From ${vendorOrders.length} shops`}
                     </span>
 
                     {vendorOrders.map((suborder) => {
@@ -289,7 +343,7 @@ export const OrdersPage = () => {
                             <div className="space-y-0.5 min-w-0">
                               <div className="flex items-center gap-2">
                                 <span className="font-semibold text-xs text-[var(--text-main)] truncate">
-                                  {suborder.vendor?.tradeName || suborder.vendorName || 'Local Merchant'}
+                                  {suborder.vendor?.tradeName || suborder.vendorName || 'Local shop'}
                                 </span>
                                 {suborder.branchName && (
                                   <span className="text-[10px] text-[var(--text-muted)] truncate">
@@ -317,7 +371,7 @@ export const OrdersPage = () => {
                   <div className="flex items-center justify-between text-xs pt-1">
                     <span className="text-[11px] text-[var(--text-muted)]">
                       {order.cancellationEligibility?.eligible
-                        ? 'Eligible for direct cancellation before store acceptance'
+                        ? 'You can still cancel this order'
                         : ''}
                     </span>
                     <span className="font-semibold text-[var(--brand-primary)] inline-flex items-center gap-1 ml-auto">

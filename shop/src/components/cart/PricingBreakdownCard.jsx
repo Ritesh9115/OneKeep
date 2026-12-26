@@ -222,7 +222,7 @@ export function AppendixDPricingBreakdown({
       {vendorDiscount > 0 && (
         <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
           <span>
-            Vendor Discount{appliedCouponCode && platformDiscount === 0 ? ` (${appliedCouponCode})` : ''}
+            Shop discount{appliedCouponCode && platformDiscount === 0 ? ` (${appliedCouponCode})` : ''}
           </span>
           <span className="font-semibold">-₹{formatInrAmount(vendorDiscount)}</span>
         </div>
@@ -239,7 +239,7 @@ export function AppendixDPricingBreakdown({
 
       {otherDiscount > 0 && (
         <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
-          <span>Other Eligible Discount</span>
+          <span>Other discount</span>
           <span className="font-semibold">-₹{formatInrAmount(otherDiscount)}</span>
         </div>
       )}

@@ -104,7 +104,7 @@ export const CartPage = () => {
       const vId = item.vendorId || item.vendor?.id || 'vendor-default';
       const bId = item.branchId || 'primary';
       const key = `${vId}:${bId}`;
-      const vendorName = item.vendorName || item.vendor?.tradeName || item.vendor?.legalName || 'Local Merchant';
+      const vendorName = item.vendorName || item.vendor?.tradeName || item.vendor?.legalName || 'Local shop';
       const branchName = item.branchName || '';
 
       if (!groups.has(key)) {
@@ -155,7 +155,7 @@ export const CartPage = () => {
               Your Cart is Empty
             </h2>
             <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-              Discover fresh neighborhood groceries, trending fashion, electronics, and rental services nearby.
+              Find groceries, clothes, gadgets and more from shops near you.
             </p>
           </div>
 
@@ -182,7 +182,7 @@ export const CartPage = () => {
             </h1>
             <p className="text-xs text-[var(--text-muted)] font-medium">
               {totalItemsCount} {totalItemsCount === 1 ? 'item' : 'items'} from {groupedVendors.length}{' '}
-              {groupedVendors.length === 1 ? 'neighborhood merchant' : 'neighborhood merchants'}
+              {groupedVendors.length === 1 ? 'shop' : 'shops'}
             </p>
           </div>
 
@@ -193,6 +193,10 @@ export const CartPage = () => {
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Continue Shopping</span>
+            </Link>
+
+            <Link to="/group-carts" className="text-xs font-semibold text-[var(--brand-primary)]">
+              Share with friends
             </Link>
 
             <button
@@ -340,6 +344,9 @@ export const CartPage = () => {
                             <h4 className="font-semibold text-xs sm:text-sm text-[var(--text-main)] truncate leading-tight">
                               {item.title}
                             </h4>
+                          )}
+                          {item.extras?.length > 0 && (
+                            <p className="text-[11px] text-[var(--text-muted)]">With {item.extras.map((extra) => extra.name).join(', ')}</p>
                           )}
                           {item.variantTitle && item.variantTitle !== item.title && (
                             <p className="text-[11px] text-[var(--text-muted)] truncate">
@@ -519,7 +526,7 @@ export const CartPage = () => {
 
               <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)] pt-2 justify-center">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>100% Concurrency Safe Stock Reservation</span>
+                <span>We hold your items while you pay</span>
               </div>
             </div>
           </div>

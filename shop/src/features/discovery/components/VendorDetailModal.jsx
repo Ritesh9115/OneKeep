@@ -25,7 +25,7 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 
 export const VendorDetailModal = ({
   vendorId,
-  vendorName = 'Neighborhood Merchant',
+  vendorName = 'Local shop',
   isOpen = true,
   onClose,
   onSelectProduct,
@@ -196,7 +196,7 @@ export const VendorDetailModal = ({
                     {resolvedName}
                   </h2>
                   {isVerified && (
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" title="Verified Merchant" />
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" title="Checked shop" />
                   )}
                 </div>
                 <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] flex-wrap">
@@ -245,7 +245,7 @@ export const VendorDetailModal = ({
                 onClick={handleMessage}
                 disabled={isMessaging}
                 className="px-3.5 py-2 rounded-full border border-[var(--border-line)] bg-[var(--bg-secondary)] hover:bg-[var(--bg-card)] text-[var(--text-main)] flex items-center gap-1.5 text-xs font-semibold transition-colors disabled:opacity-50"
-                title="Message Merchant"
+                title="Message shop"
               >
                 {isMessaging ? (
                   <Loader2 className="w-4 h-4 animate-spin text-[var(--brand-primary)]" />
@@ -288,14 +288,14 @@ export const VendorDetailModal = ({
             isLoadingItems ? (
               <div className="py-12 flex flex-col items-center justify-center gap-2 text-[var(--text-muted)] text-xs">
                 <Loader2 className="w-6 h-6 animate-spin text-[var(--brand-primary)]" />
-                <span>Loading merchant products...</span>
+                <span>Loading products...</span>
               </div>
             ) : items.length === 0 ? (
               <div className="py-12 text-center space-y-2">
                 <ShoppingBag className="w-10 h-10 text-[var(--text-muted)]/50 mx-auto" />
                 <h4 className="text-sm font-bold text-[var(--text-main)]">No Products Listed Yet</h4>
                 <p className="text-xs text-[var(--text-muted)] max-w-xs mx-auto">
-                  This merchant has not published catalog products yet. Use the Message button above to inquire directly!
+                  This shop has not added products yet. Send them a message to ask.
                 </p>
               </div>
             ) : (
@@ -373,7 +373,7 @@ export const VendorDetailModal = ({
                   </div>
                 ) : (
                   <p className="text-xs text-[var(--text-muted)]">
-                    Hours not published by vendor yet.
+                    Opening hours not added yet.
                   </p>
                 )}
               </div>
@@ -385,7 +385,7 @@ export const VendorDetailModal = ({
                 </div>
                 <p className="text-xs text-[var(--text-muted)]">
                   {vendor?.legalName ? `${vendor.legalName} · ` : ''}
-                  {isVerified ? 'Verified Storefront' : 'Merchant on WYNKIE'}
+                  {isVerified ? 'Verified Storefront' : 'Shop on WYNKIE'}
                   {vendor?.businessType ? ` · ${vendor.businessType}` : ''}
                 </p>
               </div>

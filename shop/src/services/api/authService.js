@@ -170,7 +170,7 @@ export const authService = {
   async completeSupabasePasswordRecovery(newPassword) {
     const supabase = await loadSupabaseClient();
     if (!supabase) {
-      throw new ApiError('Supabase client is not configured for link-based password recovery.', 'CONFIG_ERROR', 500);
+      throw new ApiError('This reset link is not working right now. Please use the email code.', 'CONFIG_ERROR', 500);
     }
     const { data, error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) {
@@ -232,6 +232,11 @@ export const authService = {
       const res = await apiRequest('/auth/refresh', {
         method: 'POST',
         skipAuthRefresh: true,
+        // Refresh tokens are single-use. Abandoning this request after the server rotated the token
+        // loses the replacement and the session gets revoked, so outlast a sleeping backend waking up
+        // and let the browser finish it (and store the cookie) even if the tab is closed.
+        timeoutMs: 75000,
+        keepalive: true,
       });
       if (res.data?.token) {
         setAuthToken(res.data.token);
@@ -414,10 +419,10 @@ export const authService = {
     if (!config.enabled) {
       const reasonMsg =
         config.reason === 'GOOGLE_PROVIDER_DISABLED_IN_SUPABASE'
-          ? 'Google Sign-In is not enabled in the Supabase authentication dashboard yet. Please continue with Email & Password.'
+          ? 'Google sign-in is not ready yet. Please use your email and password.'
           : config.reason === 'SUPABASE_SETTINGS_UNREACHABLE' || config.reason === 'SUPABASE_SETTINGS_UNAVAILABLE'
-          ? 'Unable to verify Google Sign-In readiness right now. Please try Email & Password or retry shortly.'
-          : 'Google Sign-In is not configured on this environment yet. Please continue with Email & Password.';
+          ? 'Google sign-in is not working right now. Please use your email and password.'
+          : 'Google sign-in is not ready yet. Please use your email and password.';
       throw new ApiError(reasonMsg, config.reason || 'GOOGLE_DISABLED', 400);
     }
 
@@ -458,7 +463,7 @@ export const authService = {
     }
 
     throw new ApiError(
-      'Google Sign-In requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY configuration.',
+      'Google sign-in is not ready yet. Please use your email and password.',
       'SUPABASE_CLIENT_NOT_CONFIGURED',
       500
     );

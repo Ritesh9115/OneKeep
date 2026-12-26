@@ -129,8 +129,8 @@ export const ReportContentModal = ({
               </h4>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                 {submittedState.isDuplicate
-                  ? 'You have already submitted a report for this item. Our moderation team is reviewing it.'
-                  : 'Thank you for helping keep WYNKIE safe. Our moderation team will review your report.'}
+                  ? 'You have already reported this. Our team is checking it.'
+                  : 'Thank you for keeping WYNKIE safe. Our team will check your report.'}
               </p>
             </div>
             <button
@@ -189,7 +189,7 @@ export const ReportContentModal = ({
                 maxLength={1000}
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
-                placeholder="Share helpful details for our moderation team..."
+                placeholder="Tell us what is wrong..."
                 className="w-full rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] p-2.5 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)] resize-none"
               />
             </div>

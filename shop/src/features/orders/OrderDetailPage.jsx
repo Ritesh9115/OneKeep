@@ -256,7 +256,7 @@ export const OrderDetailPage = () => {
       setIsCancelModalOpen(false);
       await loadOrder();
     } catch (err) {
-      setCancelError(err?.message || 'Unable to cancel this order under current store status.');
+      setCancelError(err?.message || 'This order cannot be cancelled any more.');
     } finally {
       setIsCancelling(false);
     }
@@ -274,7 +274,7 @@ export const OrderDetailPage = () => {
         data: receipt,
       });
     } catch (err) {
-      setDocumentError(err?.message || 'Unable to fetch receipt right now.');
+      setDocumentError(err?.message || 'Could not open the bill right now.');
     } finally {
       setIsLoadingDocument(false);
     }
@@ -292,7 +292,7 @@ export const OrderDetailPage = () => {
         data: invoice,
       });
     } catch (err) {
-      setDocumentError(err?.message || 'Tax invoice is not yet available for this suborder.');
+      setDocumentError(err?.message || 'The GST bill is not ready yet.');
     } finally {
       setIsLoadingDocument(false);
     }
@@ -325,7 +325,7 @@ export const OrderDetailPage = () => {
         <WynkieLoader
           size="md"
           message="Loading order details..."
-          subMessage="Fetching live suborder fulfillment, payments, and policy rules"
+          subMessage="This takes a moment"
         />
       </div>
     );
@@ -431,7 +431,7 @@ export const OrderDetailPage = () => {
               <p className="opacity-90">
                 {location.state?.paymentMethod === 'DIGITAL_POD'
                   ? 'A single-use dynamic UPI QR will be presented per store upon doorstep arrival.'
-                  : 'Track real-time store acceptance and delivery updates below.'}
+                  : 'Follow your order below.'}
               </p>
             </div>
           </div>
@@ -446,7 +446,7 @@ export const OrderDetailPage = () => {
             <p className="text-[var(--text-main)]">
               {cancelSuccessResult?.refundState?.message ||
                 paymentSummary.refundNotice ||
-                'This order has been cancelled and reserved inventory has been released.'}
+                'This order was cancelled.'}
             </p>
           </div>
         )}
@@ -462,7 +462,7 @@ export const OrderDetailPage = () => {
           {/* LEFT COLUMN: Suborders, Items, Shipments & Timeline */}
           <div className="lg:col-span-7 space-y-6">
             {vendorOrders.map((vo) => {
-              const storeName = vo.vendor?.tradeName || vo.vendorName || 'Local Merchant';
+              const storeName = vo.vendor?.tradeName || vo.vendorName || 'Local shop';
               const storeLogo = vo.vendor?.logoUrl || vo.vendorLogoUrl || null;
               const storeSlugOrId = vo.vendor?.slug || vo.vendorId;
               const subStatus = String(vo.fulfillmentStatus || vo.suborderStatus || 'PENDING_ACCEPTANCE').toUpperCase();
@@ -557,7 +557,7 @@ export const OrderDetailPage = () => {
 
                               {item.variantTitle && (
                                 <span className="text-[11px] text-[var(--text-muted)] block">
-                                  Variant: {item.variantTitle}
+                                  Type: {item.variantTitle}
                                 </span>
                               )}
 
@@ -687,7 +687,7 @@ export const OrderDetailPage = () => {
                                                     setOtpOverrides((prev) => ({ ...prev, [task.id]: res.handoverOtp }));
                                                   }
                                                 } catch (err) {
-                                                  setOtpError(err?.message || 'Unable to load handover OTP.');
+                                                  setOtpError(err?.message || 'Could not load your delivery code.');
                                                 } finally {
                                                   setOtpLoadingTaskId(null);
                                                 }
@@ -844,7 +844,7 @@ export const OrderDetailPage = () => {
                   <>
                     {Number(pricing.vendorDiscountAmount || 0) > 0 && (
                       <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
-                        <span>Store / Vendor Discount</span>
+                        <span>Shop discount</span>
                         <span className="font-semibold">-₹{formatInr(pricing.vendorDiscountAmount)}</span>
                       </div>
                     )}
@@ -858,7 +858,7 @@ export const OrderDetailPage = () => {
                     )}
                     {Number(pricing.otherDiscountAmount || 0) > 0 && (
                       <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
-                        <span>Other Eligible Discount</span>
+                        <span>Other discount</span>
                         <span className="font-semibold">-₹{formatInr(pricing.otherDiscountAmount)}</span>
                       </div>
                     )}
@@ -1018,7 +1018,7 @@ export const OrderDetailPage = () => {
                   Cancel Order #{order.orderNumber || order.id}
                 </h2>
                 <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  Confirm your reason below. Reserved items will be released back to the store immediately.
+                  Tell us why. The items will go back to the shop.
                 </p>
               </div>
               <button
@@ -1139,7 +1139,7 @@ export const OrderDetailPage = () => {
                   {receiptModalData.title}
                 </h2>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Authoritative WYNKIE Billing Record
+                  WYNKIE bill
                 </p>
               </div>
               <div className="flex items-center gap-2">

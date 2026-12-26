@@ -107,7 +107,7 @@ export const UnifiedProfileView = ({
     );
   }, [type, identifier]);
 
-  const defaultTab = isVendor ? 'LISTINGS' : 'POSTS';
+  const defaultTab = isVendor ? 'PRODUCTS' : 'POSTS';
   const [activeTab, setActiveTab] = useState(defaultTab);
   const tabsRef = useRef(null);
 
@@ -169,7 +169,7 @@ export const UnifiedProfileView = ({
     setShowProfileMenu(false);
     setIsConfirmBlockOpen(false);
     closeAvatarZoom();
-    setActiveTab(isVendor ? 'LISTINGS' : 'POSTS');
+    setActiveTab(isVendor ? 'PRODUCTS' : 'POSTS');
   }, [identifier, isVendor, closeAvatarZoom]);
 
   // 1. Primary Profile / Storefront Query (keyed by viewer scope to prevent leakage)
@@ -387,12 +387,12 @@ export const UnifiedProfileView = ({
     : Boolean(targetKey) && !profile && isProfileLoading;
 
   const error = isVendor && !identifier
-    ? 'Vendor identifier is missing.'
+    ? 'This shop could not be found.'
     : !isVendor && !targetKey
       ? 'Sign in to view your profile.'
       : profileQueryError && !profile
         ? profileQueryError?.message ||
-          (isVendor ? 'Unable to load storefront profile.' : 'Profile could not be loaded.')
+          (isVendor ? 'Could not load this shop.' : 'Profile could not be loaded.')
         : null;
 
   // Refresh profile & posts when posts or profile settings mutate anywhere in Shop
@@ -606,7 +606,7 @@ export const UnifiedProfileView = ({
             : s
       )
     );
-  }, []);
+  }, [setPosts, setWynks, setSavedItems]);
 
   const handlePostRemoved = useCallback((postId, reason) => {
     if (!postId) return;
@@ -626,7 +626,7 @@ export const UnifiedProfileView = ({
           : prev
       );
     }
-  }, []);
+  }, [setPosts, setWynks, setSavedItems, setProfile]);
 
   const handlePostRestored = useCallback((restoredPost) => {
     if (!restoredPost?.id) return;
@@ -638,7 +638,7 @@ export const UnifiedProfileView = ({
     setProfile((prev) =>
       prev ? { ...prev, postsCount: Number(prev.postsCount ?? 0) + 1 } : prev
     );
-  }, []);
+  }, [setPosts, setWynks, setProfile]);
 
   if (isLoading) {
     return (
@@ -873,13 +873,13 @@ export const UnifiedProfileView = ({
               <>
                 <button
                   type="button"
-                  onClick={() => scrollToProfileTab('LISTINGS')}
+                  onClick={() => scrollToProfileTab('PRODUCTS')}
                   className="cursor-pointer group py-1 rounded-xl hover:bg-[var(--bg-secondary)]/60 transition-colors"
                 >
                   <div className="font-extrabold text-base sm:text-lg text-[var(--text-main)] leading-tight group-hover:text-[var(--brand-primary)] transition-colors">
                     {profile?.listingsCount ?? listings.length}
                   </div>
-                  <div className="text-[11px] text-[var(--text-muted)] font-medium">Listings</div>
+                  <div className="text-[11px] text-[var(--text-muted)] font-medium">Products</div>
                 </button>
                 <button
                   type="button"
@@ -1182,7 +1182,7 @@ export const UnifiedProfileView = ({
             You blocked {displayName}
           </h3>
           <p className="text-xs text-[var(--text-muted)] max-w-xs leading-relaxed">
-            Posts, listings, and messaging are hidden while this block is active.
+            You blocked this account, so its posts, products and messages are hidden.
           </p>
           <button
             type="button"
@@ -1202,7 +1202,7 @@ export const UnifiedProfileView = ({
           </div>
           <h3 className="font-bold text-base text-[var(--text-main)]">This account is private</h3>
           <p className="text-xs text-[var(--text-muted)] max-w-xs leading-relaxed">
-            Follow this account to see their photos, Wynks, and hyperlocal discoveries.
+            Follow this account to see their photos and Wynks.
           </p>
           <button
             type="button"
@@ -1228,15 +1228,15 @@ export const UnifiedProfileView = ({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeTab === 'LISTINGS'}
-                  onClick={() => setActiveTab('LISTINGS')}
-                  className={`flex-1 py-3 text-xs font-bold transition-all flex items-center justify-center gap-1.5 border-b-2 ${activeTab === 'LISTINGS'
+                  aria-selected={activeTab === 'PRODUCTS'}
+                  onClick={() => setActiveTab('PRODUCTS')}
+                  className={`flex-1 py-3 text-xs font-bold transition-all flex items-center justify-center gap-1.5 border-b-2 ${activeTab === 'PRODUCTS'
                     ? 'border-[var(--brand-primary)] text-[var(--brand-primary)]'
                     : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
                     }`}
                 >
                   <ShoppingBag className="w-4 h-4" />
-                  <span>LISTINGS</span>
+                  <span>PRODUCTS</span>
                 </button>
                 <button
                   type="button"
@@ -1330,13 +1330,13 @@ export const UnifiedProfileView = ({
           {/* TAB CONTENT */}
           <div className="pt-4">
             {/* 1. LISTINGS TAB (VENDOR PRIMARY) */}
-            {activeTab === 'LISTINGS' &&
+            {activeTab === 'PRODUCTS' &&
               isVendor &&
               (listings.length === 0 ? (
                 <div className="py-12 text-center rounded-2xl border border-[var(--border-line)] bg-[var(--bg-secondary)]/30 space-y-2">
                   <ShoppingBag className="w-7 h-7 mx-auto text-[var(--text-muted)] opacity-50" />
                   <p className="text-xs font-medium text-[var(--text-muted)]">
-                    No active catalog listings yet.
+                    No products yet.
                   </p>
                 </div>
               ) : (
@@ -1577,6 +1577,11 @@ export const UnifiedProfileView = ({
         targetUserId={profile?.id || identifier}
         mode={socialModal.mode}
         accountOwnerName={displayName}
+        onFollowerRemoved={() =>
+          setProfile((prev) =>
+            prev ? { ...prev, followersCount: Math.max(0, Number(prev.followersCount ?? 0) - 1) } : prev
+          )
+        }
       />
 
       {/* Follow Requests Modal (owner-only for private accounts) */}

@@ -92,7 +92,7 @@ export function normalizeOrder(order) {
       taxAmount: Number(vo.taxAmount ?? 0),
       discountAmount: Number(vo.discountAmount ?? 0),
       totalAmount: Number(vo.totalAmount ?? 0),
-      vendorName: vo.vendor?.tradeName || vo.vendorName || 'Local Merchant',
+      vendorName: vo.vendor?.tradeName || vo.vendorName || 'Local shop',
       vendorSlug: vo.vendor?.slug || null,
       vendorLogoUrl: vo.vendor?.logoUrl || vo.vendorLogoUrl || null,
       branchName: vo.branch?.name || vo.branch?.branchName || vo.branchName || '',

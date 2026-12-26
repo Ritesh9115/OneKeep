@@ -24,12 +24,12 @@ import { SafeImage } from '../../components/ui/ProductPlaceholder';
 import { useProfileModal } from '../../context/ProfileModalContext';
 
 const SEARCH_CATEGORIES = [
-  { id: 'all', label: 'All Verticals' },
+  { id: 'all', label: 'Everything' },
   { id: 'groceries', label: 'Groceries' },
   { id: 'electronics', label: 'Electronics' },
   { id: 'restaurants', label: 'Food & Bakery' },
   { id: 'services', label: 'Repairs & Services' },
-  { id: 'rentals', label: 'Rentals & Gear' },
+  { id: 'rentals', label: 'On rent' },
   { id: 'fashion', label: 'Fashion & Shoes' },
 ];
 
@@ -79,13 +79,16 @@ export const SearchPage = () => {
   // Modals
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedVendorId, setSelectedVendorId] = useState(null);
-  const [selectedVendorName, setSelectedVendorName] = useState('Local Merchant');
+  const [selectedVendorName, setSelectedVendorName] = useState('Local shop');
 
+  // Only the newest search may update the page; slower, older responses are dropped
+  const latestSearchRef = React.useRef(0);
   const executeSearch = useCallback(
     async (q, cat, genMode, sort, minP, maxP, inStock, rating = minRating) => {
       const trimmed = (q || '').trim();
       const hasCat = cat && cat !== 'all';
 
+      const requestId = ++latestSearchRef.current;
       setIsSearching(true);
       setSearchError(null);
 
@@ -114,6 +117,7 @@ export const SearchPage = () => {
           setResults([]);
           setParsedIntent(null);
           const [vRes, uRes] = await Promise.all([vendorPromise, userPromise]);
+          if (requestId !== latestSearchRef.current) return;
           setMatchedShops(vRes?.vendors || []);
           setMatchedUsers(uRes?.users || []);
           setSearchError(null);
@@ -139,6 +143,7 @@ export const SearchPage = () => {
           userPromise,
         ]);
 
+        if (requestId !== latestSearchRef.current) return;
         const nextResults = data.results || [];
         const nextShops = vRes?.vendors || [];
         const nextUsers = uRes?.users || [];
@@ -156,6 +161,7 @@ export const SearchPage = () => {
               : Promise.resolve({ results: [] }),
             searchService.search({ q: '', limit: 16 }).catch(() => ({ results: [] })),
           ]);
+          if (requestId !== latestSearchRef.current) return;
           const catItems = catRes?.results || [];
           const allItems = allRes?.results || [];
           const tokens = trimmed.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
@@ -180,10 +186,11 @@ export const SearchPage = () => {
           setOtherSuggestions([]);
         }
       } catch (err) {
+        if (requestId !== latestSearchRef.current) return;
         setSearchError(err.message || 'Search service temporarily unavailable');
         setResults([]);
       } finally {
-        setIsSearching(false);
+        if (requestId === latestSearchRef.current) setIsSearching(false);
       }
     },
     [minRating]
@@ -208,8 +215,13 @@ export const SearchPage = () => {
     });
   }, [query, selectedCategory, activeTab, useGenerative, sortBy, minPrice, maxPrice, minRating, inStockOnly, results, matchedShops, matchedUsers, parsedIntent]);
 
+  // Typed values are read at search time: they are submitted explicitly, not on every keystroke
+  const typedFiltersRef = React.useRef(null);
+  typedFiltersRef.current = { query, useGenerative, minPrice, maxPrice, minRating };
+
   useEffect(() => {
-    executeSearch(query, selectedCategory, useGenerative, sortBy, minPrice, maxPrice, inStockOnly, minRating);
+    const typed = typedFiltersRef.current;
+    executeSearch(typed.query, selectedCategory, typed.useGenerative, sortBy, typed.minPrice, typed.maxPrice, inStockOnly, typed.minRating);
   }, [selectedCategory, sortBy, inStockOnly, executeSearch]);
 
   const handleSubmit = (e) => {
