@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react';
 import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query';
+import { clearFeedCache } from './feedCache';
 
 export const appQueryClient = new QueryClient({
   defaultOptions: {
@@ -19,6 +20,7 @@ export const appQueryClient = new QueryClient({
 export function clearViewerQueryCache() {
   appQueryClient.cancelQueries().catch(() => {});
   appQueryClient.clear();
+  clearFeedCache();
 }
 
 /**

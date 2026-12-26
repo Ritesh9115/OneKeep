@@ -53,7 +53,8 @@ export const catalogService = {
       limit: String(limit),
       offset: String(offset),
     });
-    if (status && status !== 'ALL') params.set('status', status);
+    // Without a status the server only sends products that are live in the shop.
+    params.set('status', status || 'ALL');
     if (search) params.set('search', search);
     const res = await apiRequest(`/listings?${params.toString()}`, {
       method: 'GET',

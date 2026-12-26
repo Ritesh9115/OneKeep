@@ -94,8 +94,8 @@ describe('Phase 2 Retail Commerce UI', () => {
       expect(screen.getByText('Maggi 2-Minute Noodles 70g')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText('+ Custom / Loose Item'));
-    expect(screen.getByText('Create Custom or Loose-Weight Product')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('+ Add my own'));
+    expect(screen.getByText('Add your own product')).toBeInTheDocument();
   });
 
   it('InventoryPage computes sellable stock excluding reserved, transfer-reserved, and damaged quantities', async () => {
@@ -169,7 +169,7 @@ describe('Phase 2 Retail Commerce UI', () => {
       expect(screen.getByText(/WYN-1001/)).toBeInTheDocument();
     });
 
-    expect(screen.getAllByText(/3PL Delivery Boundary/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/The rider collects the UPI payment at the door/i).length).toBeGreaterThan(0);
     // Vendor is strictly WYNKIE 3PL delivery only: never expose self-delivery Digital POD QR or Mark Delivered
     expect(screen.queryByRole('button', { name: /Digital POD QR/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Mark Delivered/i })).not.toBeInTheDocument();
@@ -218,7 +218,7 @@ describe('Phase 2 Retail Commerce UI', () => {
       expect(screen.getByText(/12000\.00/)).toBeInTheDocument();
       expect(screen.getByText(/11380\.00/)).toBeInTheDocument();
     });
-    expect(screen.getByText(/Effective Commission Rate: Not configured/i)).toBeInTheDocument();
+    expect(screen.getByText(/fee on each sale: not set yet/i)).toBeInTheDocument();
   });
 
   it('InventoryPage lets vendor add 1 single product with custom subcategory & stock, and shows CSV format guide', async () => {
@@ -237,27 +237,27 @@ describe('Phase 2 Retail Commerce UI', () => {
     );
 
     // CSV format guide visible on CSV Import tab
-    fireEvent.click(screen.getByRole('button', { name: /CSV Import/i }));
-    expect(screen.getByText(/Required CSV Column Format/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Download Sample CSV Format/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Upload a sheet/i }));
+    expect(screen.getByText(/Your sheet needs these columns/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Download a sample sheet/i })).toBeInTheDocument();
 
     // Add single product 1-by-1 with custom subcategory directly from Inventory
-    fireEvent.click(screen.getByRole('button', { name: /Add Single Item/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^\+? ?Add item/i }));
     await waitFor(() => expect(screen.getByLabelText(/Product Name \*/i)).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText(/Product Name \*/i), {
       target: { value: 'Truffle Cake 500g' },
     });
-    fireEvent.change(screen.getByLabelText(/Custom Subcategory/i), {
+    fireEvent.change(screen.getByLabelText(/Smaller group/i), {
       target: { value: 'Artisan Cakes' },
     });
     fireEvent.change(screen.getByLabelText(/Selling Price/i), {
       target: { value: '450' },
     });
-    fireEvent.change(screen.getByLabelText(/Opening Stock Qty/i), {
+    fireEvent.change(screen.getByLabelText(/How many do you have/i), {
       target: { value: '6' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Save Item & Stock/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save item/i }));
 
     await waitFor(() => {
       expect(draftSpy).toHaveBeenCalledTimes(1);
@@ -304,19 +304,19 @@ describe('Phase 2 Retail Commerce UI', () => {
       </QueryClientProvider>
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Add Single Item/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^\+? ?Add item/i }));
     await waitFor(() => expect(screen.getByText('Snacks → Chocolates')).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText(/Category \*/i), { target: { value: 'cat-child' } });
     fireEvent.change(screen.getByLabelText(/Product Name \*/i), { target: { value: 'Dark Chocolate' } });
     fireEvent.change(screen.getByLabelText(/Selling Price/i), { target: { value: '250' } });
-    fireEvent.change(screen.getByLabelText(/Opening Stock Qty/i), { target: { value: '100' } });
-    const photoInput = screen.getByLabelText(/Product Photo/i);
+    fireEvent.change(screen.getByLabelText(/How many do you have/i), { target: { value: '100' } });
+    const photoInput = screen.getByLabelText(/Photo \(needed/i);
     fireEvent.change(photoInput, {
       target: { files: [new File(['img'], 'chocolate.jpg', { type: 'image/jpeg' })] },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Save Item & Stock/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save item/i }));
 
     await waitFor(() => {
       expect(uploadSpy).toHaveBeenCalledWith(expect.objectContaining({ vendorId: 'v-1' }));
@@ -362,8 +362,8 @@ describe('Phase 2 Retail Commerce UI', () => {
     await waitFor(() => {
       expect(screen.getByText(/03ABCDE1234F1Z5/)).toBeInTheDocument();
       expect(screen.getByText('₹0.00')).toBeInTheDocument();
-      expect(screen.getByText('0 Published')).toBeInTheDocument();
-      expect(screen.getByText('1 SKUs')).toBeInTheDocument();
+      expect(screen.getByText('0 in shop')).toBeInTheDocument();
+      expect(screen.getByText('1 items')).toBeInTheDocument();
       expect(screen.getByText('chocolate')).toBeInTheDocument();
     });
 
@@ -481,12 +481,12 @@ describe('Phase 2 Retail Commerce UI', () => {
 
     await waitFor(() => expect(screen.getByText('chocolate (PACK)')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /Adjust/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Change$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Adjust Stock: chocolate \(PACK\)/i)).toBeInTheDocument();
-      expect(screen.getByText(/Quantity Delta \(\+ to add stock, - to deduct\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Change stock: chocolate \(PACK\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/How many\? \(use - to remove\)/i)).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Close adjust modal/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Close$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /Delete chocolate \(PACK\)/i }));
     await waitFor(() => {

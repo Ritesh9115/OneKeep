@@ -138,6 +138,33 @@ class HybridSearchRepository {
     }
 
     try {
+      // Started first so it runs alongside the identifier lookup below
+      const exactTitlePromise = this.prisma.vendorListing.findMany({
+        where: {
+          title: { equals: clean, mode: 'insensitive' },
+          listingStatus: 'PUBLISHED',
+          vendor: {
+            status: 'ACTIVE',
+            NOT: { slug: { startsWith: 'wynkie-demo-' } },
+            ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
+          },
+          ...(categoryId ? { categoryId } : {}),
+        },
+        include: {
+          vendor: { select: { id: true, tradeName: true, slug: true } },
+          category: { select: { id: true, name: true, slug: true } },
+          variants: {
+            where: {
+              isActive: true,
+              ...(maxPrice != null ? { sellingPrice: { lte: maxPrice } } : {}),
+              ...(minPrice != null ? { sellingPrice: { gte: minPrice } } : {}),
+            },
+          },
+        },
+        take: 5,
+      });
+      exactTitlePromise.catch?.(() => {}); // awaited below; avoids an unhandled rejection if step 1 throws
+
       // 1. Check Product Identifiers (GTIN, EAN, UPC, ISBN, BARCODE)
       const matchingIdentifiers = await this.prisma.productIdentifier.findMany({
         where: {
@@ -239,30 +266,7 @@ class HybridSearchRepository {
       }
 
       // 2. Check Exact Title match on vendor_listings
-      const exactTitleListings = await this.prisma.vendorListing.findMany({
-        where: {
-          title: { equals: clean, mode: 'insensitive' },
-          listingStatus: 'PUBLISHED',
-          vendor: {
-            status: 'ACTIVE',
-            NOT: { slug: { startsWith: 'wynkie-demo-' } },
-            ...(spatialVendorIds ? { id: { in: spatialVendorIds } } : {}),
-          },
-          ...(categoryId ? { categoryId } : {}),
-        },
-        include: {
-          vendor: { select: { id: true, tradeName: true, slug: true } },
-          category: { select: { id: true, name: true, slug: true } },
-          variants: {
-            where: {
-              isActive: true,
-              ...(maxPrice != null ? { sellingPrice: { lte: maxPrice } } : {}),
-              ...(minPrice != null ? { sellingPrice: { gte: minPrice } } : {}),
-            },
-          },
-        },
-        take: 5,
-      });
+      const exactTitleListings = await exactTitlePromise;
 
       for (const vl of exactTitleListings) {
         if (String(vl.title || '').trim().toLowerCase() !== clean.toLowerCase()) continue;

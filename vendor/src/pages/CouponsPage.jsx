@@ -53,7 +53,7 @@ export function CouponsPage() {
           ? valNum
           : 0;
     if (!Number.isFinite(maxDiscNum) || maxDiscNum <= 0) {
-      setError('Enter a valid Max Discount Cap in INR.');
+      setError('Enter the most money off, in rupees.');
       return;
     }
 
@@ -77,7 +77,7 @@ export function CouponsPage() {
         status: 'ACTIVE',
       };
       await verticalService.createCoupon(activeVendorId, payload);
-      setSuccessMsg(`Vendor-funded coupon ${payload.code} created.`);
+      setSuccessMsg(`Coupon ${payload.code} created.`);
       setForm((prev) => ({
         ...prev,
         code: '',
@@ -92,7 +92,7 @@ export function CouponsPage() {
       }));
       await queryClient.invalidateQueries({ queryKey: ['vendor-coupons', activeVendorId] });
     } catch (err) {
-      setError(err?.message || 'Unable to create vendor coupon.');
+      setError(err?.message || 'Could not create this coupon.');
     } finally {
       setBusy(false);
     }
@@ -114,7 +114,7 @@ export function CouponsPage() {
       const data = await verticalService.getCouponRedemptions(activeVendorId, id);
       setSelectedRedemptions(data);
     } catch (err) {
-      setError(err?.message || 'Unable to load redemption history.');
+      setError(err?.message || 'Could not load who used this coupon.');
     }
   };
 
@@ -127,10 +127,10 @@ export function CouponsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-black flex items-center gap-2">
-            <Ticket className="w-5 h-5 text-[#FF5722]" /> Vendor Coupons & Promotions
+            <Ticket className="w-5 h-5 text-[#FF5722]" /> Coupons
           </h1>
           <p className="text-xs text-[var(--text-muted)]">
-            All coupons created here are strictly vendor-funded (`VENDOR`) and reflected separately in Finance settlements.
+            You pay for these discounts. They are shown separately in your Money page.
           </p>
         </div>
       </div>
@@ -138,9 +138,9 @@ export function CouponsPage() {
       {error && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600">{error}</div>}
       {successMsg && <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700">{successMsg}</div>}
 
-      <form onSubmit={handleCreate} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-4">
+      <form onSubmit={handleCreate} className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-4">
         <h2 className="text-sm font-bold flex items-center gap-1.5">
-          <Plus className="w-4 h-4 text-[#FF5722]" /> Create Vendor Coupon
+          <Plus className="w-4 h-4 text-[#FF5722]" /> Create coupon
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           <div>
@@ -153,12 +153,12 @@ export function CouponsPage() {
               placeholder="e.g. WELCOME10"
               value={form.code}
               onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs font-mono"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs font-mono"
             />
           </div>
           <div>
             <label htmlFor="cp-name" className="block text-[11px] font-bold mb-1">
-              Campaign Title *
+              Offer name *
             </label>
             <input
               id="cp-name"
@@ -166,7 +166,7 @@ export function CouponsPage() {
               placeholder="e.g. First Order 10% Off"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
@@ -177,10 +177,10 @@ export function CouponsPage() {
               id="cp-type"
               value={form.discountType}
               onChange={(e) => setForm({ ...form, discountType: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             >
-              <option value="PERCENTAGE">Percentage (%)</option>
-              <option value="FIXED_AMOUNT">Fixed Amount (INR)</option>
+              <option value="PERCENTAGE">Percent off</option>
+              <option value="FIXED_AMOUNT">Rupees off</option>
             </select>
           </div>
           <div>
@@ -196,12 +196,12 @@ export function CouponsPage() {
               placeholder={form.discountType === 'PERCENTAGE' ? 'e.g. 10 (for 10% off)' : 'e.g. 100 (for ₹100 off)'}
               value={form.value}
               onChange={(e) => setForm({ ...form, value: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
             <label htmlFor="cp-max-disc" className="block text-[11px] font-bold mb-1">
-              Max Discount Cap (INR) {form.discountType === 'PERCENTAGE' ? '*' : '(Optional)'}
+              Most money off (₹) {form.discountType === 'PERCENTAGE' ? '*' : '(Optional)'}
             </label>
             <input
               id="cp-max-disc"
@@ -211,12 +211,12 @@ export function CouponsPage() {
               placeholder={form.discountType === 'PERCENTAGE' ? 'e.g. 150 (max ₹150 off)' : 'Same as discount amount if blank'}
               value={form.maxDiscountInr}
               onChange={(e) => setForm({ ...form, maxDiscountInr: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
             <label htmlFor="cp-min-basket" className="block text-[11px] font-bold mb-1">
-              Minimum Order Value (INR)
+              Smallest order (₹)
             </label>
             <input
               id="cp-min-basket"
@@ -225,27 +225,27 @@ export function CouponsPage() {
               placeholder="e.g. 299 (0 or blank for no minimum)"
               value={form.minBasketInr}
               onChange={(e) => setForm({ ...form, minBasketInr: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
             <label htmlFor="cp-cohort" className="block text-[11px] font-bold mb-1">
-              Customer Eligibility
+              Who can use it?
             </label>
             <select
               id="cp-cohort"
               value={form.customerCohort}
               onChange={(e) => setForm({ ...form, customerCohort: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             >
               <option value="ALL">All Customers</option>
-              <option value="NEW_TO_STORE">New Store Customers (1st Order at This Store)</option>
-              <option value="NEW_CUSTOMERS">1st WYNKIE Order Only (Brand-New Users)</option>
+              <option value="NEW_TO_STORE">First order at my shop</option>
+              <option value="NEW_CUSTOMERS">First ever WYNKIE order</option>
             </select>
           </div>
           <div>
             <label htmlFor="cp-per-customer" className="block text-[11px] font-bold mb-1">
-              Uses Per Customer
+              How many times per customer?
             </label>
             <input
               id="cp-per-customer"
@@ -254,12 +254,12 @@ export function CouponsPage() {
               placeholder="e.g. 1 (default 1 use per customer)"
               value={form.perCustomerLimit}
               onChange={(e) => setForm({ ...form, perCustomerLimit: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
             <label htmlFor="cp-max-redemptions" className="block text-[11px] font-bold mb-1">
-              Total Redemption Limit
+              How many times in total?
             </label>
             <input
               id="cp-max-redemptions"
@@ -268,7 +268,7 @@ export function CouponsPage() {
               placeholder="e.g. 100 (leave blank for unlimited)"
               value={form.maxRedemptions}
               onChange={(e) => setForm({ ...form, maxRedemptions: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
@@ -280,7 +280,7 @@ export function CouponsPage() {
               type="datetime-local"
               value={form.startsAt}
               onChange={(e) => setForm({ ...form, startsAt: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
@@ -292,7 +292,7 @@ export function CouponsPage() {
               type="datetime-local"
               value={form.endsAt}
               onChange={(e) => setForm({ ...form, endsAt: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <div>
@@ -305,7 +305,7 @@ export function CouponsPage() {
               placeholder="e.g. Valid on first store order above ₹299"
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
         </div>
@@ -314,24 +314,24 @@ export function CouponsPage() {
           disabled={busy}
           className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold hover:opacity-95 disabled:opacity-60"
         >
-          {busy ? 'Creating...' : 'Create Vendor Coupon'}
+          {busy ? 'Creating...' : 'Create coupon'}
         </button>
       </form>
 
-      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
-        <h2 className="text-sm font-bold">Active & Historical Coupons</h2>
+      <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-3">
+        <h2 className="text-sm font-bold">Your coupons</h2>
         {isLoading ? (
           <p className="text-xs text-[var(--text-muted)]">Loading coupons...</p>
         ) : coupons.length === 0 ? (
-          <p className="text-xs text-[var(--text-muted)]">No vendor coupons created yet.</p>
+          <p className="text-xs text-[var(--text-muted)]">No coupons yet.</p>
         ) : (
           <div className="space-y-2">
             {coupons.map((c) => {
               const cohortLabel =
                 c.customerCohort === 'NEW_TO_STORE'
-                  ? 'New Store Customers (1st Order)'
+                  ? 'First order at my shop'
                   : c.customerCohort === 'NEW_CUSTOMERS'
-                    ? '1st WYNKIE Order Only'
+                    ? 'First ever WYNKIE order'
                     : 'All Customers';
               const discountLabel =
                 c.discountType === 'FIXED_AMOUNT'
@@ -340,7 +340,7 @@ export function CouponsPage() {
               return (
               <div
                 key={c.id}
-                className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)]"
+                className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)]"
               >
                 <div className="space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -370,7 +370,7 @@ export function CouponsPage() {
                     <button
                       type="button"
                       onClick={() => handleStatusChange(c.id, 'ACTIVE')}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-color)] text-[11px] font-semibold flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border-line)] text-[11px] font-semibold flex items-center gap-1"
                     >
                       <Play className="w-3 h-3" /> Activate
                     </button>
@@ -379,7 +379,7 @@ export function CouponsPage() {
                     <button
                       type="button"
                       onClick={() => handleStatusChange(c.id, 'PAUSED')}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-color)] text-[11px] font-semibold flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border-line)] text-[11px] font-semibold flex items-center gap-1"
                     >
                       <Pause className="w-3 h-3" /> Pause
                     </button>
@@ -388,15 +388,15 @@ export function CouponsPage() {
                     <button
                       type="button"
                       onClick={() => handleStatusChange(c.id, 'EXPIRED')}
-                      className="px-2.5 py-1 rounded-lg border border-[var(--border-color)] text-[11px] font-semibold flex items-center gap-1"
+                      className="px-2.5 py-1 rounded-lg border border-[var(--border-line)] text-[11px] font-semibold flex items-center gap-1"
                     >
-                      <Ban className="w-3 h-3" /> Expire
+                      <Ban className="w-3 h-3" /> End now
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => handleViewRedemptions(c.id)}
-                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] text-[11px] font-semibold"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-line)] text-[11px] font-semibold"
                   >
                     History
                   </button>
@@ -409,10 +409,10 @@ export function CouponsPage() {
       </div>
 
       {selectedRedemptions && (
-        <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-2">
+        <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-4 space-y-2">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold">
-              Redemption History — {selectedRedemptions.campaign?.code} ({selectedRedemptions.total || 0})
+              Who used it — {selectedRedemptions.campaign?.code} ({selectedRedemptions.total || 0})
             </h3>
             <button
               type="button"
@@ -423,11 +423,11 @@ export function CouponsPage() {
             </button>
           </div>
           {(selectedRedemptions.items || []).length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">No redemptions recorded yet.</p>
+            <p className="text-xs text-[var(--text-muted)]">Nobody has used it yet.</p>
           ) : (
             <div className="space-y-1">
               {selectedRedemptions.items.map((r) => (
-                <div key={r.id} className="text-xs flex justify-between py-1 border-b border-[var(--border-color)]">
+                <div key={r.id} className="text-xs flex justify-between py-1 border-b border-[var(--border-line)]">
                   <span>Order {r.customerOrderId || r.id}</span>
                   <span>{r.status} • ₹{((r.discountPaise || 0) / 100).toFixed(2)}</span>
                 </div>

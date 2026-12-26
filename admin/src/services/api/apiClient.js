@@ -38,6 +38,8 @@ export async function refreshAccessToken() {
     try {
       response = await fetch(buildApiUrl('/auth/refresh'), {
         method: 'POST',
+        // Refresh tokens are single-use: let the browser finish rotation and store the cookie even if the tab closes
+        keepalive: true,
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({}),
@@ -72,6 +74,25 @@ export async function refreshAccessToken() {
   });
 
   return refreshInFlight;
+}
+
+// Retry schedule for restoring a session while the backend is waking up or briefly unreachable
+const RESTORE_RETRY_DELAYS_MS = [1200, 3000, 6000];
+
+/**
+ * Startup session restore. Only a definitive rejection should send the user to the login page, so
+ * transient failures (network drop, 409 rotation race, 5xx during a cold start) are retried first.
+ */
+export async function restoreAccessToken() {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await refreshAccessToken();
+    } catch (err) {
+      const isTransient = !err?.status || err.status === 409 || err.status >= 502;
+      if (!isTransient || attempt >= RESTORE_RETRY_DELAYS_MS.length) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RESTORE_RETRY_DELAYS_MS[attempt]));
+    }
+  }
 }
 
 export async function apiRequest(path, options = {}) {

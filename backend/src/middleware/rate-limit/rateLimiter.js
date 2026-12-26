@@ -3,6 +3,7 @@
 // In-memory sliding window rate limiter for brute-force and abuse protection
 // =========================================================================
 
+const crypto = require('crypto');
 const AppError = require('../../shared/errors/AppError');
 const { ErrorCodes } = require('../../shared/errors/constants');
 const {
@@ -70,6 +71,15 @@ function createRateLimiter({
   };
 }
 
+// The account a credential request is aimed at, hashed so emails never appear in Redis keys
+function targetAccount(req) {
+  const account = req.body?.email || req.body?.employeeId || req.body?.phoneNumber || req.body?.phone;
+  if (typeof account !== 'string' && typeof account !== 'number') return null;
+  const normalized = String(account).trim().toLowerCase();
+  return normalized ? crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 32) : null;
+}
+
+const GENERAL_MAX_REQUESTS = parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 300;
 const isProdOrStaging = process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
 
 module.exports = {
@@ -78,8 +88,20 @@ module.exports = {
     name: 'auth',
     windowMs: 60 * 1000,
     maxRequests: isProdOrStaging ? 30 : 10000,
+    // Customers arrive through shared Vercel addresses, so allow some headroom but far less than for browsing
+    sharedPeerMultiplier: 3,
     failClosed: isProdOrStaging,
     message: 'Too many authentication attempts, please slow down',
+  }),
+  // Guessing one account's password or code is capped no matter how many addresses the attempts come from
+  accountAttemptRateLimiter: createDistributedRateLimiter({
+    name: 'auth_account',
+    windowMs: 60 * 1000,
+    maxRequests: isProdOrStaging ? 10 : 10000,
+    keyGenerator: targetAccount,
+    skip: (req) => !targetAccount(req),
+    failClosed: isProdOrStaging,
+    message: 'Too many attempts for this account. Please wait a minute and try again.',
   }),
   sensitiveActionRateLimiter: createDistributedRateLimiter({
     name: 'sensitive_action',
@@ -106,8 +128,11 @@ module.exports = {
   generalRateLimiter: createDistributedRateLimiter({
     name: 'general',
     windowMs: 15 * 60 * 1000,
-    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : (parseInt(process.env.RATE_LIMIT_MAX_REQUESTS, 10) || 300),
+    maxRequests: process.env.NODE_ENV === 'test' ? 10000 : GENERAL_MAX_REQUESTS,
+    // Signed-in portals poll orders, tasks and notifications, so they need far more headroom than anonymous visitors
+    identifiedMaxRequests: process.env.NODE_ENV === 'test' ? 10000 : GENERAL_MAX_REQUESTS * 5,
     failClosed: false,
+    deferRedis: true,
     message: 'Too many requests, please try again later',
   }),
 };

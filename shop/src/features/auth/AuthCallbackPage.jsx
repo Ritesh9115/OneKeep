@@ -13,7 +13,7 @@ const inFlightCallbacks = new Map();
 export function formatCallbackErrorMessage(err) {
   const raw = String(err?.message || '').trim();
   if (!raw) {
-    return 'Failed to finalize authentication. Please sign in again.';
+    return 'We could not sign you in. Please try again.';
   }
   if (/access_denied|user denied|cancelled/i.test(raw)) {
     return 'Google sign-in was cancelled. Please try again whenever you are ready.';
@@ -22,19 +22,19 @@ export function formatCallbackErrorMessage(err) {
     return 'Your sign-in verification state could not be found in this browser tab. Please return to Sign In and try Google login again in the same tab.';
   }
   if (/expired|invalid grant|already been used|flow state|bad_oauth_callback/i.test(raw)) {
-    return 'Your Google sign-in session expired or was already used. Please return to Sign In and try again.';
+    return 'Your Google sign-in took too long. Please go back and try again.';
   }
   if (/failed to fetch|networkerror|network request failed|timed out|econn/i.test(raw)) {
-    return 'Unable to reach authentication servers right now. Please check your connection and try again.';
+    return 'We cannot reach WYNKIE right now. Check your internet and try again.';
   }
   if (/email.*already exists|identifier already exists on field\(s\): email|account with this email/i.test(raw)) {
-    return 'An account with this email address already exists. Please sign in using your existing account credentials.';
+    return 'You already have an account with this email. Please sign in with it.';
   }
   if (/phone.*already exists|identifier already exists on field\(s\): phone/i.test(raw)) {
-    return 'An account with this phone number already exists. Please sign in using your existing account credentials.';
+    return 'You already have an account with this phone number. Please sign in with it.';
   }
   if (/already exists|duplicate|identifier already exists/i.test(raw)) {
-    return 'An account conflict occurred while signing in. Please sign in using your existing account credentials.';
+    return 'You already have an account. Please sign in with your email and password.';
   }
   return raw;
 }
@@ -103,7 +103,7 @@ export const AuthCallbackPage = () => {
         if (code) {
           if (!supabase) {
             throw new Error(
-              'Unable to complete sign-in callback because Supabase client configuration is missing.'
+              'Google sign-in is not working right now. Please use your email.'
             );
           }
 
@@ -117,7 +117,7 @@ export const AuthCallbackPage = () => {
           }
 
           if (!data?.session?.access_token) {
-            throw new Error('Authentication code exchange did not return a valid session token.');
+            throw new Error('We could not finish signing you in. Please try again.');
           }
 
           await loginRef.current(data.session.access_token, data.session.refresh_token || null);
@@ -164,7 +164,7 @@ export const AuthCallbackPage = () => {
           return { destination: returnTo };
         }
 
-        throw new Error('Authentication callback did not contain a valid session or authorization code.');
+        throw new Error('This sign-in link does not work any more. Please sign in again.');
       } catch (err) {
         await cleanupFailedOAuthState(supabase);
         throw err;
@@ -215,7 +215,7 @@ export const AuthCallbackPage = () => {
             <div className="space-y-1">
               <h2 className="text-lg font-bold">Signing you in...</h2>
               <p className="text-xs text-[var(--text-muted)] dark:text-neutral-400">
-                Verifying your WYNKIE session safely
+                Signing you in
               </p>
             </div>
           </div>

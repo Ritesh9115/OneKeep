@@ -52,7 +52,6 @@ function formatBranchDto(branch) {
     slug: branch.slug || null,
     phone: branch.phoneNumber || branch.contactPhone || branch.phone || null,
     phoneNumber: branch.phoneNumber || branch.contactPhone || branch.phone || null,
-    email: branch.email || null,
     addressLine1: branch.addressLine1 || null,
     addressLine2: branch.addressLine2 || null,
     landmark: branch.landmark || null,
@@ -214,6 +213,28 @@ function extractListingAttributes(listing) {
   return specs;
 }
 
+// Product pages are public. Owner contacts, tax, payout and review details are not.
+const PRIVATE_VENDOR_FIELDS = [
+  'legalName',
+  'taxIdentifier',
+  'primaryContactName',
+  'primaryContactEmail',
+  'primaryContactPhone',
+  'commissionRateOverride',
+  'verificationNotes',
+  'rejectionReason',
+  'suspensionReason',
+  'verifiedByUserId',
+  'cashfreeVendorId',
+  'cashfreeStatus',
+];
+
+function withoutPrivateVendorFields(vendor) {
+  const safe = { ...vendor };
+  for (const field of PRIVATE_VENDOR_FIELDS) delete safe[field];
+  return safe;
+}
+
 /**
  * Hydrate a Prisma VendorListing (or sparse search row) into a unified DTO
  * while strictly preserving original Prisma fields for internal callers/tests.
@@ -245,8 +266,10 @@ function hydrateListing(listing, { reviewStats = null, distanceMeters = null } =
       ? v.identifiers
       : [];
 
+    // The shop's buying price is private.
+    const { costPrice: _private, ...publicVariant } = v;
     return {
-      ...v,
+      ...publicVariant,
       id: v.id,
       title: v.variantTitle || v.title || 'Standard',
       variantTitle: v.variantTitle || v.title || 'Standard',
@@ -311,7 +334,7 @@ function hydrateListing(listing, { reviewStats = null, distanceMeters = null } =
 
   const vendor = listing.vendor
     ? {
-        ...listing.vendor,
+        ...withoutPrivateVendorFields(listing.vendor),
         id: listing.vendor.id || listing.vendorId,
         tradeName: listing.vendor.tradeName || listing.vendor.name || null,
         name: listing.vendor.tradeName || listing.vendor.name || null,

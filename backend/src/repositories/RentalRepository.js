@@ -494,7 +494,7 @@ class RentalRepository {
           // Unpaid reservations have no linked vendor order or unconfirmed order
           OR: [
             { vendorOrderId: null },
-            { vendorOrder: { status: { in: ['PENDING', 'CANCELLED'] } } },
+            { vendorOrder: { fulfillmentStatus: { in: ['PENDING_ACCEPTANCE', 'CANCELLED'] } } },
           ],
         },
         include: {
@@ -565,10 +565,7 @@ class RentalRepository {
       include: {
         listing: {
           include: {
-            vendor: true,
-            branchListings: {
-              include: { branch: true },
-            },
+            vendor: { select: { id: true, tradeName: true, slug: true, status: true } },
           },
         },
         assets: true,
@@ -593,7 +590,7 @@ class RentalRepository {
         take,
         include: {
           listing: {
-            include: { vendor: true },
+            include: { vendor: { select: { id: true, tradeName: true, slug: true, status: true } } },
           },
           assets: true,
         },
@@ -724,6 +721,7 @@ class RentalRepository {
     toDate = null,
     skip = 0,
     take = 20,
+    newestFirst = false,
   } = {}) {
     const where = {};
     if (customerId) where.customerId = customerId;
@@ -749,10 +747,11 @@ class RentalRepository {
           asset: true,
           deposit: true,
           inspections: true,
+          vendor: { select: { id: true, tradeName: true, slug: true } },
           customer: { select: { id: true, phoneNumber: true, email: true } },
           branch: { select: { id: true, name: true, vendorId: true } },
         },
-        orderBy: { rentalStartTime: 'asc' },
+        orderBy: { rentalStartTime: newestFirst ? 'desc' : 'asc' },
       }),
       this.prisma.rentalBooking.count({ where }),
     ]);
@@ -791,7 +790,7 @@ class RentalRepository {
         rentalBooking: {
           include: {
             customer: { select: { id: true, phoneNumber: true, email: true } },
-            vendor: { select: { id: true, name: true } },
+            vendor: { select: { id: true, tradeName: true } },
             inspections: true,
           },
         },

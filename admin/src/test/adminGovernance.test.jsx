@@ -20,7 +20,7 @@ describe('WYNKIE Admin Console — Phase 3 Vertical & Coupon Governance', () => 
 
   it('lists vertical capability requests and approves them', async () => {
     vi.spyOn(adminGovernanceService, 'listCapabilities').mockResolvedValue({
-      items: [{ id: 'cap-1', vendorId: 'v-1', vertical: 'SERVICE', status: 'PENDING_REVIEW', vendor: { businessName: 'FixIt Pro' } }],
+      items: [{ id: 'cap-1', vendorId: 'v-1', vertical: 'SERVICE', status: 'PENDING_REVIEW', vendor: { tradeName: 'FixIt Pro' } }],
     });
     vi.spyOn(adminGovernanceService, 'listCoupons').mockResolvedValue({ items: [] });
     const adjSpy = vi.spyOn(adminGovernanceService, 'adjudicateCapability').mockResolvedValue({ id: 'cap-1', status: 'ACTIVE' });

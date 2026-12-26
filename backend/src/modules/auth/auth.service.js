@@ -184,6 +184,21 @@ class AuthService {
   }
 
   /**
+   * Attach region/district assignment for WYNKIE staff. The admin portal needs it on every session
+   * restore, not only right after login, or scoped admins lose their jurisdiction on page reload.
+   */
+  async attachEmployeeWorkspace(profile, userId, { isEmployeeSession = false } = {}) {
+    if (!profile || profile.employeeWorkspace || !this.prisma?.employee?.findUnique) return profile;
+    const isStaff = isEmployeeSession || (profile.roles || []).some((role) => /ADMIN|CUSTOMER_CARE/.test(String(role)));
+    if (!isStaff) return profile;
+    const AdminWorkforceRepository = require('../../repositories/AdminWorkforceRepository');
+    profile.employeeWorkspace = await new AdminWorkforceRepository(this.prisma)
+      .getEmployeeWorkspaceContext(userId)
+      .catch(() => null);
+    return profile;
+  }
+
+  /**
    * Get current authenticated user profile, roles, and active session summary
    *
    * @param {string} userId
@@ -994,8 +1009,14 @@ class AuthService {
       throw new AppError('Refresh session is missing or invalid', 401, ErrorCodes.AUTH_REQUIRED);
     }
 
-    // 1. Authoritative PostgreSQL session check BEFORE any cache lookup
-    const session = await this.sessionService.validateSession(sessionId);
+    const incomingHash = this._hashRefreshToken(refreshToken);
+
+    // 1. Authoritative PostgreSQL session check. The rotation cache is read concurrently to save a
+    //    round trip, but its result is never used unless this check passes first.
+    const [session, prefetchedRotation] = await Promise.all([
+      this.sessionService.validateSession(sessionId),
+      this._getDistributedRotatedPayload(sessionId, incomingHash),
+    ]);
     if (session.userId !== userId) {
       throw new AppError('Session does not belong to this user', 401, ErrorCodes.TOKEN_INVALID);
     }
@@ -1004,7 +1025,6 @@ class AuthService {
       throw new AppError('Identity provider configuration incomplete', 503, ErrorCodes.SERVICE_UNAVAILABLE);
     }
 
-    const incomingHash = this._hashRefreshToken(refreshToken);
     const cacheKey = `${sessionId}:${incomingHash}`;
     const now = Date.now();
 
@@ -1045,7 +1065,7 @@ class AuthService {
     }
 
     // 3. Fast-path coalesce within process or distributed cache
-    const distCached = await this._getDistributedRotatedPayload(sessionId, incomingHash);
+    const distCached = prefetchedRotation;
     if (distCached) {
       // Re-verify session wasn't revoked right before returning
       await this.sessionService.validateSession(sessionId);
@@ -1081,6 +1101,12 @@ class AuthService {
           throw new AppError('Session was rotated concurrently; please retry.', 409, ErrorCodes.CONFLICT);
         }
 
+        // Load everything the response needs alongside the reservation. Besides saving round trips, this
+        // surfaces lookup failures before the provider token is rotated, when they are still harmless.
+        const userContextPromise = Promise.resolve(this.userRepo.findUserWithRolesAndPermissions(userId));
+        const recoveryPromise = this._loadRecoveryRotation(sessionId, incomingHash, lockedSession.tokenGeneration);
+        userContextPromise.catch(() => {});
+
         // Durable PostgreSQL refresh-operation reservation (authoritative even when Redis is offline or lock expires)
         const leaseMs = this._refreshLeaseMs || 15000;
         let pgLockId = null;
@@ -1102,6 +1128,7 @@ class AuthService {
         // Renew PostgreSQL reservation lease while provider HTTP call is in flight so slow provider responses
         // cannot allow a second instance to initiate a concurrent provider refresh.
         let leaseTimer = null;
+        let reservationConsumed = false;
         if (pgLockId && typeof this.sessionService.renewRefreshReservation === 'function') {
           const heartbeatMs = Math.max(20, Math.floor(leaseMs / 3));
           leaseTimer = setInterval(() => {
@@ -1114,7 +1141,16 @@ class AuthService {
           // Check if a prior provider rotation succeeded but DB persistence failed (recovery path)
           let newAccessToken;
           let newRefreshToken;
-          const recoveryRec = await this._loadRecoveryRotation(sessionId, incomingHash, lockedSession.tokenGeneration);
+          const [userContext, recoveryRec] = await Promise.all([userContextPromise, recoveryPromise]);
+          if (!userContext || !userContext.user) {
+            throw new AppError('User account not found', 401, ErrorCodes.AUTH_REQUIRED);
+          }
+          if (userContext.isActive === false) {
+            throw new AppError('Account is inactive', 403, ErrorCodes.FORBIDDEN);
+          }
+          if (userContext.isSuspended === true) {
+            throw new AppError('Account is suspended', 403, ErrorCodes.FORBIDDEN);
+          }
           let resolvedAal = 'aal1';
           if (recoveryRec?.newRefreshToken && recoveryRec?.newAccessToken) {
             newAccessToken = recoveryRec.newAccessToken;
@@ -1183,21 +1219,15 @@ class AuthService {
               if (winnerPayload) return winnerPayload;
               throw new AppError('Concurrent session refresh detected; please retry.', 409, ErrorCodes.CONFLICT);
             }
-          }
-          await this._clearRecoveryRotation(sessionId, incomingHash);
-
-          const userContext = await this.userRepo.findUserWithRolesAndPermissions(userId);
-          if (!userContext || !userContext.user) {
-            throw new AppError('User account not found', 401, ErrorCodes.AUTH_REQUIRED);
-          }
-          if (userContext.isActive === false) {
-            throw new AppError('Account is inactive', 403, ErrorCodes.FORBIDDEN);
-          }
-          if (userContext.isSuspended === true) {
-            throw new AppError('Account is suspended', 403, ErrorCodes.FORBIDDEN);
+            // The rotation already cleared the reservation columns, so there is nothing left to release
+            if (rotRes?.rotated === true) reservationConsumed = true;
           }
 
-          const userProfile = this.formatUserProfileFromContext(userContext, session.id, { aal: resolvedAal });
+          const userProfile = await this.attachEmployeeWorkspace(
+            this.formatUserProfileFromContext(userContext, session.id, { aal: resolvedAal }),
+            userId,
+            { isEmployeeSession: String(refreshToken).startsWith('wynkie_emp_rt:') }
+          );
 
           const payload = {
             success: true,
@@ -1219,12 +1249,15 @@ class AuthService {
             session: payload.session,
             expiresAtMs: Date.now() + 5000,
           });
-          await this._setDistributedRotatedPayload(sessionId, incomingHash, payload);
+          await Promise.all([
+            this._clearRecoveryRotation(sessionId, incomingHash),
+            this._setDistributedRotatedPayload(sessionId, incomingHash, payload),
+          ]);
 
           return payload;
         } finally {
           if (leaseTimer) clearInterval(leaseTimer);
-          if (pgLockId && typeof this.sessionService.releaseRefreshReservation === 'function') {
+          if (pgLockId && !reservationConsumed && typeof this.sessionService.releaseRefreshReservation === 'function') {
             await this.sessionService.releaseRefreshReservation(sessionId, pgLockId).catch(() => {});
           }
         }

@@ -95,17 +95,21 @@ export const WynkieLoader = ({
     };
   }, [isReady, phase, prefersReducedMotion]);
 
+  // Read through a ref: the sequence below changes the phase itself, and must not restart when it does
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+
   // Readiness exit sequence: accelerate -> sprint rapidly off viewport -> reveal content immediately
   useEffect(() => {
     if (!isReady) {
-      if (phase === 'exited' && !initiallyReadyRef.current) {
+      if (phaseRef.current === 'exited' && !initiallyReadyRef.current) {
         exitNotifiedRef.current = false;
         setPhase('running');
       }
       return undefined;
     }
 
-    if (phase === 'exited') {
+    if (phaseRef.current === 'exited') {
       return undefined;
     }
 

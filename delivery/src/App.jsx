@@ -1,15 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Bike, 
-  MapPin, 
-  Clock, 
-  CheckCircle2, 
-  Navigation, 
-  History, 
-  User, 
-  Bell, 
-  ListOrdered 
-} from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { IndianRupee, Map as MapIcon, Package, User } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { DeliveryAuthPanel } from './components/DeliveryAuthPanel';
 import { DeliveryDashboard } from './features/dashboard/DeliveryDashboard';
@@ -29,6 +19,29 @@ import {
   clearDeliveryAccessToken,
   isDeliveryDemoMode,
 } from './services/api/deliveryApi';
+import { useRiderLocation } from './hooks/useRiderLocation';
+import { isActive, shopOf } from './lib/task';
+
+const TABS = [
+  { id: 'tasks', label: 'Orders', icon: Package },
+  { id: 'map', label: 'Map', icon: MapIcon },
+  { id: 'earnings', label: 'Earnings', icon: IndianRupee },
+  { id: 'profile', label: 'Account', icon: User },
+];
+
+const DESKTOP_QUERY = '(min-width: 1024px)';
+
+function useIsDesktop() {
+  const [isDesktop, setIsDesktop] = useState(() => Boolean(window.matchMedia?.(DESKTOP_QUERY)?.matches));
+  useEffect(() => {
+    const query = window.matchMedia?.(DESKTOP_QUERY);
+    if (!query?.addEventListener) return undefined;
+    const onChange = () => setIsDesktop(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+  return isDesktop;
+}
 
 export function App() {
   const demoMode = isDeliveryDemoMode();
@@ -48,10 +61,16 @@ export function App() {
   const [earningsSummary, setEarningsSummary] = useState(null);
   const [activeBatch, setActiveBatch] = useState(null);
   const [onboardingState, setOnboardingState] = useState(null);
-  const [activeTab, setActiveTab] = useState('tasks'); // 'tasks' | 'map' | 'history' | 'profile'
+  const [activeTab, setActiveTab] = useState('tasks');
   const [selectedTaskForMap, setSelectedTaskForMap] = useState(null);
   const [taskActionError, setTaskActionError] = useState(null);
-  const [isOnline, setIsOnline] = useState(true);
+  // The server decides who is online. Assuming "online" on every load hid riders who were getting no orders.
+  const [isOnline, setIsOnline] = useState(demoMode);
+  const [isSwitching, setIsSwitching] = useState(false);
+  const [busyTaskId, setBusyTaskId] = useState(null);
+  const [connectionLost, setConnectionLost] = useState(false);
+  const isDesktop = useIsDesktop();
+  const gps = useRiderLocation(isOnline && authStatus === 'authenticated');
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [newTaskBanner, setNewTaskBanner] = useState(null);
@@ -78,7 +97,8 @@ export function App() {
   }, [theme]);
 
   // Startup authentication bootstrap & initial task load
-  const runAuthBootstrap = async () => {
+  // quiet: refresh in place, so the joining form keeps what the person has typed
+  const runAuthBootstrap = async ({ quiet = false } = {}) => {
     if (isDeliveryDemoMode()) {
       setAuthStatus('authenticated');
       setAuthError(null);
@@ -93,7 +113,7 @@ export function App() {
       return;
     }
 
-    setAuthStatus('loading');
+    if (!quiet) setAuthStatus('loading');
     setAuthError(null);
     try {
       const session = await bootstrapDeliverySession();
@@ -122,7 +142,7 @@ export function App() {
           }
           setTasks([]);
           setIsOnline(false);
-          setAuthError(onboardingErr?.message || 'Unable to verify delivery partner onboarding status.');
+          setAuthError(onboardingErr?.message || 'We could not open your account.');
           setAuthStatus('error');
           return;
         }
@@ -138,7 +158,7 @@ export function App() {
 
       setAuthStatus('authenticated');
       try {
-        const [liveTasks, batch, liveNotifs, liveEarnings] = await Promise.all([
+        const [liveTasks, batch, liveNotifs, liveEarnings, availability] = await Promise.all([
           deliveryApi.getTasks(),
           typeof deliveryApi.getActiveBatch === 'function'
             ? deliveryApi.getActiveBatch().catch(() => null)
@@ -149,6 +169,7 @@ export function App() {
           typeof deliveryApi.getPartnerEarnings === 'function'
             ? deliveryApi.getPartnerEarnings().catch(() => null)
             : Promise.resolve(null),
+          deliveryApi.getAvailability().catch(() => null),
         ]);
         const safeTasks = Array.isArray(liveTasks) ? liveTasks : [];
         seenTaskIdsRef.current = new Set(safeTasks.map((t) => t.id));
@@ -156,6 +177,7 @@ export function App() {
         setActiveBatch(batch);
         setNotifications(Array.isArray(liveNotifs) ? liveNotifs : []);
         setEarningsSummary(liveEarnings || null);
+        setIsOnline(Boolean(availability?.isOnline));
       } catch (taskErr) {
         if (taskErr?.status === 401 || taskErr?.status === 403) {
           setTasks([]);
@@ -167,12 +189,13 @@ export function App() {
           }
           return;
         }
-        setTasks([]);
+        // Say so instead of showing an empty list; the 20-second refresh fills it in
+        setConnectionLost(true);
       }
     } catch (err) {
       setRider(null);
       setTasks([]);
-      setAuthError(err?.message || 'Unable to verify delivery partner session.');
+      setAuthError(err?.message || 'We could not open your account.');
       setAuthStatus('error');
     }
   };
@@ -181,31 +204,15 @@ export function App() {
     runAuthBootstrap();
   }, []);
 
-  // Periodic presence + GPS heartbeat while partner is authenticated and online (keeps 180s presence & 120s GPS fresh)
+  // Tell the server every minute that the rider is still here, with the latest real position if there is one
+  const { getFreshLocation } = gps;
   useEffect(() => {
     if (demoMode || authStatus !== 'authenticated' || !isOnline) return undefined;
-    const sendHeartbeat = () => {
-      if (typeof navigator !== 'undefined' && navigator.geolocation && typeof navigator.geolocation.getCurrentPosition === 'function') {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            deliveryApi.updateAvailability(true, {
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude,
-            }).catch(() => {});
-          },
-          () => {
-            deliveryApi.updateAvailability(true).catch(() => {});
-          },
-          { maximumAge: 30000, timeout: 5000 }
-        );
-      } else {
-        deliveryApi.updateAvailability(true).catch(() => {});
-      }
-    };
-    sendHeartbeat();
-    const timer = setInterval(sendHeartbeat, 60000);
+    const timer = setInterval(() => {
+      deliveryApi.updateAvailability(true, getFreshLocation()).catch(() => setConnectionLost(true));
+    }, 60000);
     return () => clearInterval(timer);
-  }, [demoMode, authStatus, isOnline]);
+  }, [demoMode, authStatus, isOnline, getFreshLocation]);
 
   // Poll live delivery tasks, batch & notifications every 20 seconds
   useEffect(() => {
@@ -250,17 +257,20 @@ export function App() {
             const latest = fresh[0];
             setNewTaskBanner({
               count: fresh.length,
-              taskNumber: latest.taskNumber || 'New Task',
-              storeName: latest.vendor?.name || latest.pickupAddressSnapshot?.name || 'WYNKIE Store',
+              storeName: shopOf(latest).name,
             });
             playTaskChime();
+            navigator.vibrate?.([200, 100, 200]);
           }
         }
         seenTaskIdsRef.current = new Set(safeTasks.map((t) => t.id));
         setTasks(safeTasks);
         setActiveBatch(batch);
         if (Array.isArray(liveNotifs)) setNotifications(liveNotifs);
-      } catch {}
+        setConnectionLost(false);
+      } catch {
+        setConnectionLost(true);
+      }
     };
 
     const pollTimer = setInterval(pollUpdates, 20000);
@@ -274,11 +284,34 @@ export function App() {
   const handleToggleOnline = async () => {
     const nextState = !isOnline;
     setIsOnline(nextState);
+    setTaskActionError(null);
+    if (demoMode) return;
+    setIsSwitching(true);
     try {
-      await deliveryApi.updateAvailability(nextState);
-    } catch {
-      // Handled by caller/banner in live mode
+      await deliveryApi.updateAvailability(nextState, nextState ? getFreshLocation() : null);
+    } catch (err) {
+      setIsOnline(!nextState);
+      setTaskActionError(
+        `You are still ${nextState ? 'offline' : 'online'}. ${err?.message || 'Please try again.'}`
+      );
+    } finally {
+      setIsSwitching(false);
     }
+  };
+
+  const handleSignOut = async () => {
+    if (demoMode) {
+      handleSwitchRider(DEMO_RIDERS[0]);
+      return;
+    }
+    if (isOnline) await deliveryApi.updateAvailability(false).catch(() => {});
+    await deliveryApi.logout().catch(() => {});
+    clearDeliveryAccessToken();
+    setIsOnline(false);
+    setRider(null);
+    setTasks([]);
+    setOnboardingState(null);
+    setAuthStatus('unauthenticated');
   };
 
   const handleSwitchRider = (newRider) => {
@@ -293,34 +326,35 @@ export function App() {
     setActiveTab('map');
   };
 
-  // State machine transition handler (lifecycle states only; handover/POD use server verification endpoints)
-  const handleUpdateTaskStatus = async (taskId, newStatus, metadata = {}) => {
+  // Order steps only; delivery and payment are confirmed by their own server checks below
+  const handleUpdateTaskStatus = async (taskId, newStatus, metadata = {}, { throwOnError = false } = {}) => {
     setTaskActionError(null);
-    const previousTasks = tasks;
-    setTasks((prevTasks) =>
-      prevTasks.map((t) => {
-        if (t.id !== taskId) return t;
-        return {
-          ...t,
-          taskStatus: newStatus,
-          failureReason: metadata.failureReason || t.failureReason,
-          exceptionDetails: metadata.exceptionDetails || t.exceptionDetails,
-        };
-      })
-    );
-
+    const previous = tasks.find((t) => t.id === taskId);
+    const patchTask = (changes) =>
+      setTasks((prevTasks) => prevTasks.map((t) => (t.id === taskId ? { ...t, ...changes } : t)));
+    patchTask({ taskStatus: newStatus });
+    if (!demoMode) setBusyTaskId(taskId);
     try {
-      await deliveryApi.updateStatus(taskId, newStatus, metadata);
+      await deliveryApi.updateStatus(taskId, newStatus, { ...metadata, location: getFreshLocation() });
     } catch (err) {
-      setTasks(previousTasks);
-      setTaskActionError(err?.message || 'Unable to update task status.');
+      patchTask({ taskStatus: previous?.taskStatus });
+      if (throwOnError) throw err;
+      setTaskActionError(err?.message || 'We could not save that. Please try again.');
+    } finally {
+      setBusyTaskId(null);
     }
   };
+
+  const refreshEarnings = useCallback(() => {
+    if (demoMode) return;
+    deliveryApi.getPartnerEarnings().then((data) => data && setEarningsSummary(data)).catch(() => {});
+  }, [demoMode]);
 
   const handleVerifyOtp = async (taskId, otp) => {
     setTaskActionError(null);
     const result = await deliveryApi.verifyOtp(taskId, otp);
     if (result?.success) {
+      if (result.isDelivered) refreshEarnings();
       setTasks((prevTasks) =>
         prevTasks.map((t) => {
           if (t.id !== taskId) return t;
@@ -345,6 +379,7 @@ export function App() {
     setTaskActionError(null);
     const result = await deliveryApi.verifyPodPayment(taskId, qrCodeId);
     if (result?.isPaid) {
+      refreshEarnings();
       setTasks((prevTasks) =>
         prevTasks.map((t) =>
           t.id === taskId
@@ -361,24 +396,14 @@ export function App() {
     return result;
   };
 
-  // Active tasks count for tab badge
-  const activeTasksCount = tasks.filter((t) =>
-    ['ASSIGNED', 'ACCEPTED', 'AT_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'HANDOVER_VERIFIED_PAYMENT_PENDING'].includes(
-      t.taskStatus
-    )
-  ).length;
+  const activeTasks = tasks.filter(isActive);
 
   if (authStatus === 'loading') {
     return (
-      <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-6">
-        <div className="max-w-sm w-full rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 text-center space-y-3">
-          <div className="w-10 h-10 rounded-full bg-[#FF5722]/10 text-[#FF5722] flex items-center justify-center mx-auto">
-            <Bike className="w-5 h-5" />
-          </div>
-          <h1 className="text-base font-extrabold">Verifying Delivery Session</h1>
-          <p className="text-xs text-[var(--text-muted)]">
-            Restoring your WYNKIE Rider Ops authentication...
-          </p>
+      <div className="grid min-h-screen place-items-center bg-[var(--bg-main)] p-6 text-[var(--text-main)]">
+        <div className="text-center" role="status">
+          <img src="/assets/wynkie-favicon.webp" alt="" width="56" height="56" className="mx-auto animate-pulse" />
+          <p className="mt-4 text-[15px] text-[var(--text-muted)]">Opening your account…</p>
         </div>
       </div>
     );
@@ -388,294 +413,168 @@ export function App() {
     return (
       <PartnerOnboardingPortal
         onboardingState={onboardingState}
-        onReload={runAuthBootstrap}
-        onSignOut={() => {
-          clearDeliveryAccessToken();
-          setRider(null);
-          setTasks([]);
-          setOnboardingState(null);
-          setAuthStatus('unauthenticated');
-        }}
+        onReload={() => runAuthBootstrap({ quiet: true })}
+        onSignOut={handleSignOut}
       />
     );
   }
 
   if (authStatus === 'unauthenticated') {
-    return (
-      <DeliveryAuthPanel
-        onAuthenticated={runAuthBootstrap}
-        onRetryBootstrap={runAuthBootstrap}
-      />
-    );
+    return <DeliveryAuthPanel onAuthenticated={() => runAuthBootstrap({ quiet: true })} />;
   }
 
   if (authStatus === 'error') {
     return (
-      <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-6">
-        <div className="max-w-sm w-full rounded-2xl border border-red-500/30 bg-[var(--bg-card)] p-6 text-center space-y-4">
-          <h1 className="text-base font-extrabold text-red-600">Session Verification Failed</h1>
-          <p className="text-xs text-[var(--text-muted)]">{authError}</p>
-          <button
-            type="button"
-            onClick={runAuthBootstrap}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold hover:opacity-95 transition-opacity"
-          >
-            Retry
+      <div className="grid min-h-screen place-items-center bg-[var(--bg-main)] p-6 text-[var(--text-main)]">
+        <div className="card w-full max-w-sm space-y-4 p-6 text-center">
+          <h1 className="font-display text-xl font-bold">We could not open your account</h1>
+          <p className="text-[15px] text-[var(--text-muted)]">{authError}</p>
+          <button type="button" onClick={() => runAuthBootstrap()} className="btn-main w-full">
+            Try again
           </button>
         </div>
       </div>
     );
   }
 
+  const mapPanel = (
+    <RouteMapPanel tasks={activeTasks} selectedTask={selectedTaskForMap} onSelectTask={setSelectedTaskForMap} gps={gps} />
+  );
+
   return (
-    <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] transition-colors duration-200 pb-20 md:pb-6">
-      {/* Top Operations Header */}
+    <div className="min-h-screen bg-[var(--bg-main)] pb-24 text-[var(--text-main)] lg:pb-8">
       <Navbar
         rider={rider}
         isOnline={isOnline}
+        isSwitching={isSwitching}
         onToggleOnline={handleToggleOnline}
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
-        unreadCount={
-          demoMode
-            ? 2
-            : notifications.filter((n) => !n.isRead).length || tasks.filter((t) => t.taskStatus === 'ASSIGNED').length
-        }
-        onSwitchRider={() => setActiveTab('profile')}
+        onOpenHelp={() => setActiveTab('help')}
+        unreadCount={demoMode ? 1 : notifications.filter((n) => !n.isRead).length}
       />
 
-      {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-4 py-4 sm:py-6">
-        {newTaskBanner && (
-          <div
-            role="status"
-            className="mb-4 p-4 rounded-2xl bg-[#FF5722]/10 border border-[#FF5722]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3">
-              <Bell className="w-5 h-5 text-[#FF5722] shrink-0 animate-bounce" />
-              <div>
-                <p className="text-xs font-extrabold text-[var(--text-main)]">
-                  {newTaskBanner.count > 1
-                    ? `${newTaskBanner.count} New Delivery Tasks Assigned!`
-                    : `New Delivery Task Assigned: ${newTaskBanner.taskNumber}`}
-                </p>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  Pickup: {newTaskBanner.storeName}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
+      <main className="mx-auto max-w-6xl gap-6 px-3 py-4 sm:px-4 lg:grid lg:grid-cols-[190px_minmax(0,1fr)_minmax(0,1fr)] lg:items-start">
+        <nav
+          aria-label="Main menu"
+          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-[var(--border-line)] bg-[var(--bg-card)] pb-[env(safe-area-inset-bottom)] lg:sticky lg:top-20 lg:grid-cols-1 lg:gap-1 lg:border-0 lg:bg-transparent lg:pb-0"
+        >
+          {TABS.map(({ id, label, icon: Icon }) => {
+            const selected = activeTab === id;
+            const count = id === 'tasks' ? activeTasks.length : 0;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={selected ? 'page' : undefined}
+                aria-label={count > 0 ? `${label}, ${count} to deliver` : undefined}
+                onClick={() => {
+                  setActiveTab(id);
+                  window.scrollTo?.(0, 0);
+                }}
+                className={`flex min-h-[60px] flex-col items-center justify-center gap-0.5 text-[13px] font-semibold lg:min-h-[48px] lg:flex-row lg:justify-start lg:gap-3 lg:rounded-xl lg:px-4 lg:text-[15px] ${
+                  selected
+                    ? 'text-[#C2380C] dark:text-[#FF8A65] lg:bg-[var(--bg-card)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <span className="relative">
+                  <Icon className="h-6 w-6" strokeWidth={selected ? 2.5 : 2} />
+                  {count > 0 && (
+                    <span className="absolute -right-3 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#D9400F] px-1 text-xs font-bold text-white">
+                      {count}
+                    </span>
+                  )}
+                </span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className={`min-w-0 space-y-4 ${activeTab === 'tasks' && isDesktop ? '' : 'lg:col-span-2 lg:max-w-2xl'}`}>
+          {connectionLost && (
+            <p role="status" className="note-wait">
+              No connection to WYNKIE. New orders may be late. We keep trying.
+            </p>
+          )}
+          {newTaskBanner && (
+            <div role="status" className="flex items-center justify-between gap-3 rounded-2xl bg-[#D9400F] p-4 text-white">
+              <p className="text-base font-bold">
+                {newTaskBanner.count > 1 ? `${newTaskBanner.count} new orders` : `New order from ${newTaskBanner.storeName}`}
+              </p>
               <button
                 type="button"
                 onClick={() => {
                   setActiveTab('tasks');
                   setNewTaskBanner(null);
                 }}
-                className="px-3.5 py-1.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold"
+                className="btn shrink-0 bg-white text-[#B5340B]"
               >
-                View Task
-              </button>
-              <button
-                type="button"
-                onClick={() => setNewTaskBanner(null)}
-                className="text-xs font-bold text-[var(--text-muted)] px-2 py-1"
-              >
-                Dismiss
+                See order
               </button>
             </div>
-          </div>
-        )}
-        <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* Desktop Side Navigation Tabs */}
-          <aside
-            aria-label="Partner Navigation"
-            className="hidden lg:flex lg:flex-col w-52 shrink-0 sticky top-20 p-2 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] shadow-sm space-y-1"
-          >
-            {[
-              { id: 'tasks', label: 'Tasks', icon: ListOrdered, badge: activeTasksCount },
-              { id: 'map', label: 'Map', icon: Navigation },
-              { id: 'history', label: 'History', icon: History },
-              { id: 'profile', label: 'Profile', icon: User },
-            ].map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-colors ${
-                    active
-                      ? 'bg-[#FF5722]/10 text-[#FF5722]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </span>
-                  {item.badge > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[#FF5722] text-white text-[10px] font-black">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </aside>
+          )}
+          {taskActionError && (
+            <p role="alert" className="note-bad">
+              {taskActionError}
+            </p>
+          )}
 
-          <div className="flex-1 min-w-0 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Main Tab Content (Full width on mobile, 7 cols on desktop) */}
-          <div className="lg:col-span-7 space-y-4">
-            {taskActionError && (
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs font-semibold">
-                {taskActionError}
-              </div>
-            )}
-            {activeTab === 'tasks' && (
-              <>
-                <PartnerBatchPanel batch={activeBatch} />
-                <DeliveryDashboard
-                  rider={rider}
-                  tasks={tasks}
-                  earnings={earningsSummary}
-                  onUpdateTaskStatus={handleUpdateTaskStatus}
-                  onVerifyOtp={handleVerifyOtp}
-                  onVerifyPodPayment={handleVerifyPodPayment}
-                  onSelectForMap={handleSelectForMap}
-                />
-              </>
-            )}
-            {activeTab === 'map' && (
-              <RouteMapPanel
-                tasks={tasks.filter((t) =>
-                  ['ASSIGNED', 'ACCEPTED', 'AT_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'HANDOVER_VERIFIED_PAYMENT_PENDING'].includes(
-                    t.taskStatus
-                  )
-                )}
-                selectedTask={selectedTaskForMap}
+          {activeTab === 'tasks' && (
+            <>
+              <PartnerBatchPanel batch={activeBatch} />
+              <DeliveryDashboard
+                rider={rider}
+                tasks={tasks}
+                earnings={earningsSummary}
                 isOnline={isOnline}
+                busyTaskId={busyTaskId}
+                onGoOnline={handleToggleOnline}
+                onUpdateTaskStatus={handleUpdateTaskStatus}
+                onVerifyOtp={handleVerifyOtp}
+                onVerifyPodPayment={handleVerifyPodPayment}
+                onSelectForMap={handleSelectForMap}
               />
-            )}
-            {activeTab === 'history' && (
-              <div className="space-y-4">
-                <PartnerEarningsPanel />
-                <DeliveryHistory tasks={tasks} rider={rider} earnings={earningsSummary} />
-              </div>
-            )}
-            {activeTab === 'profile' && (
-              <div className="space-y-4">
-                <PartnerSafetyPanel activeTask={selectedTaskForMap} />
-                <RiderProfile
-                  rider={rider}
-                  onSwitchRider={handleSwitchRider}
-                  onLogout={() => {
-                    clearDeliveryAccessToken();
-                    if (isDeliveryDemoMode()) {
-                      handleSwitchRider(DEMO_RIDERS[0]);
-                      return;
-                    }
-                    setRider(null);
-                    setTasks([]);
-                    setAuthStatus('unauthenticated');
-                  }}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Right Column (5 cols): Persistent Live Map Preview & GPS Radar on Desktop */}
-          <div className="hidden lg:block lg:col-span-5 sticky top-20 space-y-4">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="font-extrabold text-xs uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                <Navigation className="w-3.5 h-3.5 text-[#FF5722]" /> Live Field GPS Route
-              </h3>
-              <span className="text-[10px] text-emerald-600 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                Active Telemetry
-              </span>
-            </div>
-            <RouteMapPanel
-              tasks={tasks.filter((t) =>
-                ['ASSIGNED', 'ACCEPTED', 'AT_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'HANDOVER_VERIFIED_PAYMENT_PENDING'].includes(
-                  t.taskStatus
-                )
-              )}
-              selectedTask={selectedTaskForMap}
-              isOnline={isOnline}
-            />
-          </div>
-          </div>
+            </>
+          )}
+          {activeTab === 'map' && mapPanel}
+          {activeTab === 'earnings' && (
+            <>
+              <PartnerEarningsPanel onLoaded={setEarningsSummary} />
+              <DeliveryHistory tasks={tasks} />
+            </>
+          )}
+          {activeTab === 'help' && <PartnerSafetyPanel activeTask={activeTasks[0] || null} getLocation={getFreshLocation} />}
+          {activeTab === 'profile' && (
+            <>
+              <RiderProfile rider={rider} onboarding={onboardingState} onSwitchRider={handleSwitchRider} onLogout={handleSignOut} />
+              <button type="button" onClick={() => setActiveTab('help')} className="btn-plain w-full">
+                Get help
+              </button>
+            </>
+          )}
         </div>
+
+        {isDesktop && activeTab === 'tasks' && <aside className="sticky top-20 min-w-0">{mapPanel}</aside>}
       </main>
 
-      {/* Notifications Drawer */}
       <NotificationsDrawer
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
         notifications={notifications}
         demoMode={demoMode}
         onMarkAllRead={async () => {
+          const previous = notifications;
           setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
           try {
-            await deliveryApi.markNotificationsRead?.();
-          } catch {}
+            await deliveryApi.markNotificationsRead();
+          } catch {
+            setNotifications(previous);
+          }
         }}
       />
-
-      {/* Mobile Sticky Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-[var(--bg-card)] border-t border-[var(--border-line)] px-3 py-2 shadow-lg lg:hidden">
-        <div className="max-w-md mx-auto flex items-center justify-around">
-          {/* Tasks Tab */}
-          <button
-            onClick={() => setActiveTab('tasks')}
-            className={`relative flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-colors ${
-              activeTab === 'tasks' ? 'text-[#FF5722]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <ListOrdered className="w-5 h-5" />
-            <span className="text-[10px] font-bold">Tasks</span>
-            {activeTasksCount > 0 && (
-              <span className="absolute top-0 right-2 w-4 h-4 rounded-full bg-[#FF5722] text-white text-[9px] font-black flex items-center justify-center">
-                {activeTasksCount}
-              </span>
-            )}
-          </button>
-
-          {/* Map Tab */}
-          <button
-            onClick={() => setActiveTab('map')}
-            className={`flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-colors ${
-              activeTab === 'map' ? 'text-[#FF5722]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <Navigation className="w-5 h-5" />
-            <span className="text-[10px] font-bold">Map</span>
-          </button>
-
-          {/* History Tab */}
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-colors ${
-              activeTab === 'history' ? 'text-[#FF5722]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <History className="w-5 h-5" />
-            <span className="text-[10px] font-bold">History</span>
-          </button>
-
-          {/* Profile Tab */}
-          <button
-            onClick={() => setActiveTab('profile')}
-            className={`flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-colors ${
-              activeTab === 'profile' ? 'text-[#FF5722]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
-            }`}
-          >
-            <User className="w-5 h-5" />
-            <span className="text-[10px] font-bold">Profile</span>
-          </button>
-        </div>
-      </nav>
     </div>
   );
 }

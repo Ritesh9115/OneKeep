@@ -76,7 +76,7 @@ describe('Vendor Phase 3 Auth Reliability (503 handling & Show/Hide password)', 
     fireEvent.click(screen.getByRole('button', { name: /Sign In to Vendor Hub/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Temporary service interruption detected/i)).toBeInTheDocument();
+      expect(screen.getByText(/We had a short problem/i)).toBeInTheDocument();
     });
   });
 
@@ -100,7 +100,7 @@ describe('Vendor Phase 3 Auth Reliability (503 handling & Show/Hide password)', 
         getCurrentPosition: (_s, err) => err({ code: 1 }),
       },
     });
-    await expect(requestBrowserLocation()).rejects.toThrow(/Location permission was denied/i);
+    await expect(requestBrowserLocation()).rejects.toThrow(/Location is turned off/i);
 
     Object.defineProperty(navigator, 'geolocation', {
       configurable: true,

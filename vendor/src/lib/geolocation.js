@@ -1,7 +1,7 @@
 export function requestBrowserLocation({ timeoutMs = 8000 } = {}) {
   return new Promise((resolve, reject) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      reject(new Error('Browser geolocation is not supported on this device. Please enter coordinates manually.'));
+      reject(new Error('This device cannot share its location. You can type it in instead.'));
       return;
     }
 
@@ -10,7 +10,7 @@ export function requestBrowserLocation({ timeoutMs = 8000 } = {}) {
         const lat = Number(pos?.coords?.latitude);
         const lng = Number(pos?.coords?.longitude);
         if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-          reject(new Error('Received invalid coordinates. Please enter latitude and longitude manually.'));
+          reject(new Error('We could not read your location. You can type it in instead.'));
           return;
         }
         resolve({
@@ -21,11 +21,11 @@ export function requestBrowserLocation({ timeoutMs = 8000 } = {}) {
       },
       (err) => {
         if (err?.code === 1) {
-          reject(new Error('Location permission was denied. You can still enter your store coordinates manually.'));
+          reject(new Error('Location is turned off for this site. Allow it in your browser, or type the location in.'));
         } else if (err?.code === 3) {
-          reject(new Error('Location request timed out. Please retry or enter coordinates manually.'));
+          reject(new Error('Finding your location took too long. Try again or type it in.'));
         } else {
-          reject(new Error('Unable to detect location right now. Please enter coordinates manually.'));
+          reject(new Error('We could not find your location. You can type it in instead.'));
         }
       },
       {

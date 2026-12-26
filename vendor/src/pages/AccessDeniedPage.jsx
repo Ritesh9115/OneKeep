@@ -14,11 +14,11 @@ export function AccessDeniedPage({ reason }) {
           <ShieldAlert className="w-6 h-6" />
         </div>
         <h1 className="mt-4 font-display font-bold text-2xl text-[var(--text-main)]">
-          Vendor Portal Access Restricted
+          You cannot open this yet
         </h1>
         <p className="mt-2 text-sm text-[var(--text-muted)] leading-relaxed">
           {reason ||
-            'Full Vendor Hub operations are available only after your store application and KYC compliance documents are verified and activated by WYNKIE Admin.'}
+            'You can use this once WYNKIE has checked your shop papers and opened your shop.'}
         </p>
 
         <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -26,7 +26,7 @@ export function AccessDeniedPage({ reason }) {
             to="/onboarding"
             className="w-full sm:w-auto px-5 py-2.5 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-sm font-bold inline-flex items-center justify-center gap-2"
           >
-            <span>Go to Store Onboarding</span>
+            <span>Finish setting up my shop</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
           <a

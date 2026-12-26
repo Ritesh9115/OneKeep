@@ -82,7 +82,7 @@ export const Footer = () => {
             </li>
             <li>
               <a href="/#vendors" className="hover:text-[var(--brand-primary)] transition-colors">
-                Vendor Hub
+                For shops
               </a>
             </li>
             <li>
@@ -128,7 +128,7 @@ export const Footer = () => {
       <div className="max-w-7xl mx-auto pt-6 border-t border-[var(--border-line)] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
         <p>© 2026 WYNKIE Technologies Pvt Ltd. All rights reserved.</p>
         <p className="text-[var(--text-muted)]">
-          Built for local neighbourhoods · Multi-vendor cart · Real-time delivery
+          Made for local shops · One cart for every shop · Live delivery
         </p>
       </div>
     </footer>

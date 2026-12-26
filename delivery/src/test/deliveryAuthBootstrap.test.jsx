@@ -70,7 +70,7 @@ describe('WYNKIE Delivery Partner Auth Bootstrap & Fail-Closed Security', () => 
     await waitFor(() => {
       expect(screen.getAllByText(/Arjun Live Rider/i).length).toBeGreaterThan(0);
     });
-    expect(screen.queryByText(/Delivery Partner Sign-In Required/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Delivery partner sign in/i)).not.toBeInTheDocument();
   });
 
   it('routes authenticated but unactivated applicants to PartnerOnboardingPortal instead of operational dashboard', async () => {
@@ -107,10 +107,10 @@ describe('WYNKIE Delivery Partner Auth Bootstrap & Fail-Closed Security', () => 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/WYNKIE Delivery Partner Onboarding/i)).toBeInTheDocument();
-      expect(screen.getByText(/Submitted for Verification/i)).toBeInTheDocument();
+      expect(screen.getByText(/Join WYNKIE as a delivery partner/i)).toBeInTheDocument();
+      expect(screen.getByText(/We are checking your details/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /ONLINE/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
   it('fails closed to sign-in prompt when refresh cookie is missing or expired (never falls back to demo)', async () => {
@@ -128,7 +128,7 @@ describe('WYNKIE Delivery Partner Auth Bootstrap & Fail-Closed Security', () => 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Delivery Partner Sign-In Required/i)).toBeInTheDocument();
+      expect(screen.getByText(/Delivery partner sign in/i)).toBeInTheDocument();
     });
     expect(screen.queryByText(/Ravi Kumar/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Sharma Electronics/i)).not.toBeInTheDocument();

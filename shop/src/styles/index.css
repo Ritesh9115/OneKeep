@@ -340,3 +340,9 @@ html.lenis, html.lenis body {
   content-visibility: auto;
   contain-intrinsic-size: auto 520px;
 }
+
+/* Spacing between page sections must not push full-screen overlays down */
+.fixed.inset-0 {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}

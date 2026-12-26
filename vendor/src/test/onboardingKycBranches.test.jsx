@@ -52,32 +52,32 @@ describe('Vendor Onboarding, KYC & Branch Management', () => {
       </QueryClientProvider>
     );
 
-    expect(screen.getByText('1. Select What You Sell or Provide')).toBeInTheDocument();
+    expect(screen.getByText('1. What do you sell?')).toBeInTheDocument();
     expect(screen.getByText('Food & Beverage')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Food & Beverage'));
 
     // Jump to Step 2
-    fireEvent.click(screen.getByText('2. Store'));
-    fireEvent.change(screen.getByLabelText('Legal Business Name *'), {
+    fireEvent.click(screen.getByText('2. Shop'));
+    fireEvent.change(screen.getByLabelText('Registered business name *'), {
       target: { value: 'Gupta Sweets Pvt Ltd' },
     });
-    fireEvent.change(screen.getByLabelText('Store Display / Trade Name *'), {
+    fireEvent.change(screen.getByLabelText('Shop name customers see *'), {
       target: { value: 'Gupta Sweets' },
     });
 
     // Jump to Step 5
-    fireEvent.click(screen.getByText('5. Primary'));
+    fireEvent.click(screen.getByText('5. Address'));
     fireEvent.change(screen.getByLabelText('Street Address *'), {
       target: { value: 'Shop 14, Sector 62' },
     });
     fireEvent.change(screen.getByLabelText('City *'), { target: { value: 'Noida' } });
-    fireEvent.change(screen.getByLabelText('Postal Code *'), { target: { value: '201309' } });
+    fireEvent.change(screen.getByLabelText('PIN code *'), { target: { value: '201309' } });
 
     // Jump to Step 8
     fireEvent.click(screen.getByText('8. Review'));
-    expect(screen.getByText(/Store activation is performed strictly by WYNKIE Platform Admin/i)).toBeInTheDocument();
+    expect(screen.getByText(/until WYNKIE has checked your papers/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Save & Continue to KYC'));
+    fireEvent.click(screen.getByText('Save and go to papers'));
 
     await waitFor(() => {
       expect(onboardSpy).toHaveBeenCalledTimes(1);
@@ -125,7 +125,7 @@ describe('Vendor Onboarding, KYC & Branch Management', () => {
     await waitFor(() => {
       expect(screen.getByText(/Document expired last month/i)).toBeInTheDocument();
     });
-    expect(screen.getByText(/Registered Legal Entity:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Business name:/i)).toBeInTheDocument();
   });
 
   it('lists branches and allows toggling branch operational status', async () => {
@@ -160,8 +160,8 @@ describe('Vendor Onboarding, KYC & Branch Management', () => {
     });
 
     fireEvent.click(screen.getByText('Pause'));
-    expect(screen.getByText('Pause Branch Orders?')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Pause Branch'));
+    expect(screen.getByText('Stop taking orders here?')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Stop orders'));
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith('b-1', { isActive: false }, { vendorId: 'v-1' });

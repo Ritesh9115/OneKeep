@@ -1,37 +1,56 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { AdminLayout } from './components/AdminLayout';
 import { AdminLoginPage } from './pages/AdminLoginPage';
-import { AdminForgotPasswordPage } from './pages/AdminForgotPasswordPage';
 import { AdminResetPasswordPage } from './pages/AdminResetPasswordPage';
-import { RoleDashboardPage } from './pages/RoleDashboardPage';
-import { EmployeeRegistryPage } from './pages/EmployeeRegistryPage';
-import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
-import { HiringGeneratorPage } from './pages/HiringGeneratorPage';
-import { HiringRequestsPage } from './pages/HiringRequestsPage';
-import { GeographyPage } from './pages/GeographyPage';
-import { WorkforceAuditPage } from './pages/WorkforceAuditPage';
-import { HierarchicalKycPage } from './pages/HierarchicalKycPage';
-import { VendorManagementPage } from './pages/VendorManagementPage';
-import { UserManagementPage } from './pages/UserManagementPage';
-import { OrdersDisputesPage } from './pages/OrdersDisputesPage';
-import { CustomerCarePage } from './pages/CustomerCarePage';
-import { AnalyticsIntelligencePage } from './pages/AnalyticsIntelligencePage';
-import { FinanceSettlementsPage } from './pages/FinanceSettlementsPage';
-import { DeliveryOperationsPage } from './pages/DeliveryOperationsPage';
-import { WorkforcePerformancePage } from './pages/WorkforcePerformancePage';
-import { PlatformControlCenterPage } from './pages/PlatformControlCenterPage';
-import { KycQueuePage } from './pages/KycQueuePage';
-import { GovernancePage } from './pages/GovernancePage';
+import { AdminForgotPasswordPage } from './pages/AdminForgotPasswordPage';
+
+// Each page loads on demand so the first visit downloads only what it shows
+const lazyPage = (load, name) => React.lazy(() => load().then((m) => ({ default: m[name] })));
+const RoleDashboardPage = lazyPage(() => import('./pages/RoleDashboardPage'), 'RoleDashboardPage');
+const EmployeeRegistryPage = lazyPage(() => import('./pages/EmployeeRegistryPage'), 'EmployeeRegistryPage');
+const EmployeeDetailPage = lazyPage(() => import('./pages/EmployeeDetailPage'), 'EmployeeDetailPage');
+const HiringGeneratorPage = lazyPage(() => import('./pages/HiringGeneratorPage'), 'HiringGeneratorPage');
+const HiringRequestsPage = lazyPage(() => import('./pages/HiringRequestsPage'), 'HiringRequestsPage');
+const GeographyPage = lazyPage(() => import('./pages/GeographyPage'), 'GeographyPage');
+const WorkforceAuditPage = lazyPage(() => import('./pages/WorkforceAuditPage'), 'WorkforceAuditPage');
+const HierarchicalKycPage = lazyPage(() => import('./pages/HierarchicalKycPage'), 'HierarchicalKycPage');
+const VendorManagementPage = lazyPage(() => import('./pages/VendorManagementPage'), 'VendorManagementPage');
+const UserManagementPage = lazyPage(() => import('./pages/UserManagementPage'), 'UserManagementPage');
+const OrdersDisputesPage = lazyPage(() => import('./pages/OrdersDisputesPage'), 'OrdersDisputesPage');
+const CustomerCarePage = lazyPage(() => import('./pages/CustomerCarePage'), 'CustomerCarePage');
+const AnalyticsIntelligencePage = lazyPage(() => import('./pages/AnalyticsIntelligencePage'), 'AnalyticsIntelligencePage');
+const FinanceSettlementsPage = lazyPage(() => import('./pages/FinanceSettlementsPage'), 'FinanceSettlementsPage');
+const DeliveryOperationsPage = lazyPage(() => import('./pages/DeliveryOperationsPage'), 'DeliveryOperationsPage');
+const WorkforcePerformancePage = lazyPage(() => import('./pages/WorkforcePerformancePage'), 'WorkforcePerformancePage');
+const PlatformControlCenterPage = lazyPage(() => import('./pages/PlatformControlCenterPage'), 'PlatformControlCenterPage');
+const KycQueuePage = lazyPage(() => import('./pages/KycQueuePage'), 'KycQueuePage');
+const GovernancePage = lazyPage(() => import('./pages/GovernancePage'), 'GovernancePage');
+
+// Keeps the portal frame in place while a page's code loads
+function PageFallback() {
+  return (
+    <div role="status" aria-label="Loading page" className="space-y-4 animate-pulse motion-reduce:animate-none">
+      <div className="h-7 w-48 rounded-xl bg-[var(--bg-secondary)]" />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-24 rounded-2xl bg-[var(--bg-secondary)]" />
+        ))}
+      </div>
+      <div className="h-64 rounded-2xl bg-[var(--bg-secondary)]" />
+    </div>
+  );
+}
 
 function ProtectedAdminRoute({ children }) {
   const { isAuthenticated, isBootstrapping } = useAdminAuth();
   if (isBootstrapping) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-main)] text-xs text-[var(--text-muted)]">
+      <div role="status" className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[var(--bg-main)] text-xs text-[var(--text-muted)]">
+        <img src="/assets/wynkie-favicon.webp" alt="" className="w-12 h-12 animate-pulse motion-reduce:animate-none" />
         Verifying admin session...
       </div>
     );
@@ -51,12 +70,13 @@ export function AdminRoutes({ theme, toggleTheme }) {
   const wrap = (element) => (
     <ProtectedAdminRoute>
       <AdminLayout theme={theme} toggleTheme={toggleTheme}>
-        {element}
+        <Suspense fallback={<PageFallback />}>{element}</Suspense>
       </AdminLayout>
     </ProtectedAdminRoute>
   );
 
   return (
+    <Suspense fallback={<PageFallback />}>
     <Routes>
       <Route path="/login" element={<AdminLoginPage />} />
       <Route path="/forgot-password" element={<AdminForgotPasswordPage />} />
@@ -97,11 +117,18 @@ export function AdminRoutes({ theme, toggleTheme }) {
 
       <Route path="*" element={<ProtectedAdminRoute><DefaultWorkspaceRedirect /></ProtectedAdminRoute>} />
     </Routes>
+    </Suspense>
   );
 }
 
 export default function App() {
-  const [theme, setTheme] = useState('light');
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('wynkie-admin-theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -112,7 +139,15 @@ export default function App() {
     }
   }, [theme]);
 
-  const toggleTheme = () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    try {
+      localStorage.setItem('wynkie-admin-theme', next);
+    } catch {
+      // Preference simply is not remembered when storage is unavailable
+    }
+  };
 
   return (
     <QueryClientProvider client={queryClient}>

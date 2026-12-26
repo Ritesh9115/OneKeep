@@ -254,11 +254,12 @@ class CategoryRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'ADMIN',
             actorUserId,
             action: 'CATEGORY_DELETED',
-            resourceType: 'CATEGORY',
-            resourceId: id,
-            detailsJson: { categoryName: category.name, slug: category.slug },
+            targetEntityType: 'CATEGORY',
+            targetEntityId: id,
+            metadata: { categoryName: category.name, slug: category.slug },
           },
         });
       } catch (_) {}
@@ -277,11 +278,12 @@ class CategoryRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'ADMIN',
             actorUserId,
             action: 'CATEGORY_SOFT_DISABLED',
-            resourceType: 'CATEGORY',
-            resourceId: id,
-            detailsJson: { isEnabled: false },
+            targetEntityType: 'CATEGORY',
+            targetEntityId: id,
+            metadata: { isEnabled: false },
           },
         });
       } catch (_) {}
@@ -341,11 +343,12 @@ class CategoryRepository {
         try {
           await tx.securityAuditLog.create({
             data: {
+              actorRole: 'ADMIN',
               actorUserId,
               action: 'CATEGORY_MERGED',
-              resourceType: 'CATEGORY',
-              resourceId: sourceCategoryId,
-              detailsJson: {
+              targetEntityType: 'CATEGORY',
+              targetEntityId: sourceCategoryId,
+              metadata: {
                 sourceCategoryId,
                 sourceName: source.name,
                 targetCategoryId,
@@ -403,11 +406,12 @@ class CategoryRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'ADMIN',
             actorUserId: proposedByUserId,
             action: 'CATEGORY_CHANGE_PROPOSED',
-            resourceType: 'CATEGORY_PROPOSAL',
-            resourceId: proposal.id,
-            detailsJson: proposal,
+            targetEntityType: 'CATEGORY_PROPOSAL',
+            targetEntityId: proposal.id,
+            metadata: proposal,
           },
         });
       } catch (_) {}
@@ -445,11 +449,12 @@ class CategoryRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'ADMIN',
             actorUserId: requestedByUserId,
             action: 'CATEGORY_REQUESTED_BY_VENDOR',
-            resourceType: 'CATEGORY_REQUEST',
-            resourceId: request.id,
-            detailsJson: request,
+            targetEntityType: 'CATEGORY_REQUEST',
+            targetEntityId: request.id,
+            metadata: request,
           },
         });
       } catch (_) {}
@@ -480,11 +485,12 @@ class CategoryRepository {
       try {
         await this.prisma.securityAuditLog.create({
           data: {
+            actorRole: 'ADMIN',
             actorUserId: adminUserId,
             action: 'CATEGORY_PROPOSAL_APPROVED',
-            resourceType: 'CATEGORY',
-            resourceId: category.id,
-            detailsJson: { proposalId, categoryId: category.id, name: category.name },
+            targetEntityType: 'CATEGORY',
+            targetEntityId: category.id,
+            metadata: { proposalId, categoryId: category.id, name: category.name },
           },
         });
       } catch (_) {}

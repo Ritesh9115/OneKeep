@@ -13,14 +13,14 @@ export const CANONICAL_BUSINESS_TYPES = [
   {
     code: 'GROCERY',
     label: 'Grocery & Daily Needs',
-    description: 'Supermarkets, kirana stores, fresh produce, dairy & staples',
+    description: 'Kirana shops, supermarkets, vegetables, dairy and daily needs',
     defaultVerticals: ['GROCERY'],
     requiredDocsHint: ['FSSAI Basic/State License', 'Shop & Establishment / GST'],
   },
   {
     code: 'PHARMACY',
     label: 'Pharmacy & Wellness',
-    description: 'Licensed medical stores, OTC healthcare & wellness products',
+    description: 'Medical shops with a licence',
     defaultVerticals: ['PHARMACY'],
     requiredDocsHint: ['Drug License (20B/21B)', 'Pharmacist Registration & GST'],
   },
@@ -34,7 +34,7 @@ export const CANONICAL_BUSINESS_TYPES = [
   {
     code: 'SERVICE',
     label: 'Local Services',
-    description: 'Repairs, salons, clinics, home maintenance & bookings',
+    description: 'Repairs, salons, clinics and home help',
     defaultVerticals: ['SERVICE'],
     requiredDocsHint: ['Business Identity / PAN', 'Service Trade Registration'],
   },

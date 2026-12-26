@@ -111,7 +111,7 @@ export const SettingsPage = () => {
               Settings &amp; Account
             </h1>
             <p className="text-xs text-[var(--text-muted)] pt-0.5">
-              Manage your profile identity, saved addresses, privacy, device security, preferences, and partner access
+              Change your details, addresses, privacy and more
             </p>
           </div>
         </div>

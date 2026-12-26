@@ -355,7 +355,7 @@ export const AccountSection = ({ onBanner }) => {
       <div className="bg-[var(--bg-card)] border border-[var(--border-line)] rounded-3xl p-5 shadow-sm space-y-4">
         <div className="flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)]" />
-          <h3 className="font-bold text-sm text-[var(--text-main)]">Verified Contact Identity</h3>
+          <h3 className="font-bold text-sm text-[var(--text-main)]">Your phone and email</h3>
         </div>
 
         <div className="divide-y divide-[var(--border-line)] text-xs">

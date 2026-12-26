@@ -355,7 +355,7 @@ export const ReelsPage = () => {
 
   const feedError = reelsQueryError ? reelsQueryError?.message || 'Unable to load Wynks right now.' : '';
 
-  const baseReels = initialReelsData?.items || [];
+  const baseReels = useMemo(() => initialReelsData?.items || [], [initialReelsData]);
   const nextCursor = overrideNextCursor !== undefined ? overrideNextCursor : (initialReelsData?.nextCursor || null);
   const hasMoreReels = overrideHasMore !== undefined ? overrideHasMore : Boolean(initialReelsData?.hasMore);
 
@@ -1969,7 +1969,7 @@ export const ReelsPage = () => {
         targetId={reportReel?.id}
         targetLabel={reportReel ? `Wynk by ${reportReel.creatorName}` : 'this Wynk'}
         onReported={() => {
-          setToastMessage('Report submitted for moderation review');
+          setToastMessage('Thank you. Our team will check it');
         }}
       />
 

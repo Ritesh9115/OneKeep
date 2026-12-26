@@ -65,6 +65,7 @@ router.post('/shifts/:shiftId/drawer-movements', ...requirePosCashier, sensitive
 router.post('/shifts/:shiftId/close', ...requirePosCashier, sensitiveActionRateLimiter, controller.closeShift);
 
 // POS Billing & Sales
+router.get('/sales/by-number/:saleNumber', ...requirePosCashier, controller.findSale);
 router.post('/sales', ...requirePosCashier, sensitiveActionRateLimiter, controller.createSale);
 
 // Returns & Exchanges

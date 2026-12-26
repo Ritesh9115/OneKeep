@@ -547,14 +547,12 @@ class ServiceBookingRepository {
       include: {
         listing: {
           include: {
-            vendor: true,
+            vendor: { select: { id: true, tradeName: true, slug: true, status: true } },
             variants: {
               where: { isActive: true },
               orderBy: { createdAt: 'asc' },
               take: 5,
-            },
-            branchListings: {
-              include: { branch: true },
+              omit: { costPrice: true },
             },
           },
         },
@@ -584,7 +582,7 @@ class ServiceBookingRepository {
         take,
         include: {
           listing: {
-            include: { vendor: true },
+            include: { vendor: { select: { id: true, tradeName: true, slug: true, status: true } } },
           },
           availabilitySlots: {
             where: { isActive: true },
@@ -695,6 +693,7 @@ class ServiceBookingRepository {
     toDate = null,
     skip = 0,
     take = 20,
+    newestFirst = false,
   } = {}) {
     const where = {};
     if (customerId) where.customerId = customerId;
@@ -717,6 +716,7 @@ class ServiceBookingRepository {
           serviceOffering: {
             include: { listing: true },
           },
+          vendor: { select: { id: true, tradeName: true, slug: true } },
           customer: {
             select: { id: true, phoneNumber: true, email: true },
           },
@@ -726,7 +726,7 @@ class ServiceBookingRepository {
           slot: true,
           customerAddress: true,
         },
-        orderBy: { scheduledStartTime: 'asc' },
+        orderBy: { scheduledStartTime: newestFirst ? 'desc' : 'asc' },
       }),
       this.prisma.serviceBooking.count({ where }),
     ]);
@@ -823,7 +823,7 @@ class ServiceBookingRepository {
       include: {
         lineItems: true,
         booking: true,
-        vendor: { select: { id: true, name: true } },
+        vendor: { select: { id: true, tradeName: true } },
         customer: { select: { id: true, phoneNumber: true, email: true } },
       },
     });

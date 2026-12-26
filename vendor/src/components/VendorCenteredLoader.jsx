@@ -2,8 +2,8 @@ import React from 'react';
 import { Logo } from './Logo';
 
 export function VendorCenteredLoader({
-  title = 'Setting up your WYNKIE workspace...',
-  subtitle = 'Verifying your merchant session securely.',
+  title = 'Opening your shop...',
+  subtitle = 'This takes a moment.',
   fullscreen = true,
 }) {
   const isDark =

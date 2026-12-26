@@ -304,7 +304,7 @@ export function useBodyScrollLock(isOpen, onClose = null, optionsOrRef = null) {
         restorePreviousFocus(removed.prevFocus);
       }
     };
-  }, [isOpen, minZIndex]);
+  }, [isOpen, minZIndex, containerRef]);
 
   return { zIndex };
 }

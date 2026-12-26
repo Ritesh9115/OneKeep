@@ -32,12 +32,12 @@ import {
 
 const STEPS = [
   { id: 1, title: 'Business Type' },
-  { id: 2, title: 'Store Identity' },
-  { id: 3, title: 'Primary Contact' },
-  { id: 4, title: 'Fulfillment' },
-  { id: 5, title: 'Primary Branch' },
-  { id: 6, title: 'Operating Hours' },
-  { id: 7, title: 'KYC Checklist' },
+  { id: 2, title: 'Shop name' },
+  { id: 3, title: 'Contact' },
+  { id: 4, title: 'Delivery' },
+  { id: 5, title: 'Address' },
+  { id: 6, title: 'Opening hours' },
+  { id: 7, title: 'Papers' },
   { id: 8, title: 'Review & Submit' },
 ];
 
@@ -212,9 +212,9 @@ export function OnboardingWizardPage() {
     if (targetStep === 1) {
       if (!form.businessType) errs.push('Business type');
     } else if (targetStep === 2) {
-      if (!form.legalName?.trim()) errs.push('Legal business name');
-      if (!form.tradeName?.trim()) errs.push('Store display / trade name');
-      if (!form.slug?.trim() || form.slug.trim().length < 2) errs.push('Valid store URL slug');
+      if (!form.legalName?.trim()) errs.push('Registered business name');
+      if (!form.tradeName?.trim()) errs.push('Shop name');
+      if (!form.slug?.trim() || form.slug.trim().length < 2) errs.push('Shop web address');
     } else if (targetStep === 3) {
       if (!form.primaryContactName?.trim()) errs.push('Primary contact name');
       if (!form.primaryContactEmail?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.primaryContactEmail.trim())) {
@@ -225,7 +225,7 @@ export function OnboardingWizardPage() {
       }
     } else if (targetStep === 4) {
       if (!form.isPickupEnabled && !form.isDeliveryEnabled) {
-        errs.push('At least one fulfillment option (Pickup or Delivery)');
+        errs.push('Choose pickup, delivery or both');
       }
       if (form.isDeliveryEnabled && (!Number.isFinite(Number(form.serviceRadiusKm)) || Number(form.serviceRadiusKm) <= 0)) {
         errs.push('Valid delivery radius');
@@ -267,9 +267,9 @@ export function OnboardingWizardPage() {
   const missingFields = useMemo(() => {
     const missing = [];
     if (!form.businessType) missing.push('Business type');
-    if (!form.legalName?.trim()) missing.push('Legal business name');
-    if (!form.tradeName?.trim()) missing.push('Store display / trade name');
-    if (!form.slug?.trim()) missing.push('Store URL slug');
+    if (!form.legalName?.trim()) missing.push('Registered business name');
+    if (!form.tradeName?.trim()) missing.push('Shop name');
+    if (!form.slug?.trim()) missing.push('Shop web address');
     if (!form.primaryContactName?.trim()) missing.push('Primary contact name');
     if (!form.primaryContactEmail?.trim()) missing.push('Primary contact email');
     if (!form.primaryContactPhone?.trim()) missing.push('Primary contact phone');
@@ -421,7 +421,7 @@ export function OnboardingWizardPage() {
           navigate(`/onboarding/${err.details.vendorId}`, { replace: true });
         }
       } else {
-        setError(err?.message || 'Failed to save onboarding application.');
+        setError(err?.message || 'Could not save your details. Please try again.');
       }
     } finally {
       setSubmitting(false);
@@ -482,14 +482,14 @@ export function OnboardingWizardPage() {
       {activeChangesApp && (
         <div className="rounded-3xl bg-amber-500/10 border border-amber-500/30 p-5 space-y-2">
           <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
-            Changes Requested by WYNKIE Compliance
+            Please change a few things
           </p>
           <p className="text-xs text-[var(--text-main)]">
-            {activeChangesApp.requestedChanges?.reason || activeChangesApp.verificationNotes || 'Please update the requested fields and resubmit.'}
+            {activeChangesApp.requestedChanges?.reason || activeChangesApp.verificationNotes || 'Fix the details below and send again.'}
           </p>
           {activeChangesApp.requestedChanges?.requestedFields?.length > 0 && (
             <p className="text-[11px] text-[var(--text-muted)]">
-              Editable fields requested: <strong>{activeChangesApp.requestedChanges.requestedFields.join(', ')}</strong>
+              What to change: <strong>{activeChangesApp.requestedChanges.requestedFields.join(', ')}</strong>
             </p>
           )}
         </div>
@@ -499,7 +499,7 @@ export function OnboardingWizardPage() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="font-display font-bold text-xl sm:text-2xl">
-                {existingVendor ? `Resume Onboarding: ${existingVendor.tradeName}` : 'New Store Onboarding'}
+                {existingVendor ? `Continue: ${existingVendor.tradeName}` : 'Set up your shop'}
               </h1>
               {existingVendor && (
                 <StatusBadge status={existingVendor.verificationStatus || existingVendor.status} />
@@ -517,7 +517,7 @@ export function OnboardingWizardPage() {
                 className="px-3.5 py-2 rounded-xl bg-[#FF5722]/10 text-[#FF5722] text-xs font-bold inline-flex items-center gap-1.5"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Go to KYC Docs</span>
+                <span>Go to shop papers</span>
               </Link>
             </div>
           )}
@@ -549,7 +549,7 @@ export function OnboardingWizardPage() {
         <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-4 flex items-center gap-3 text-xs font-medium text-amber-700 dark:text-amber-300">
           <Lock className="w-4 h-4 shrink-0" />
           <span>
-            Verified store identity fields (Legal Name, Business Type, Tax ID) are locked after KYC approval.
+            Business name, type and GST number cannot be changed after approval.
           </span>
         </div>
       )}
@@ -567,9 +567,9 @@ export function OnboardingWizardPage() {
       <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-5">
         {step === 1 && (
           <div className="space-y-4">
-            <h2 className="font-display font-bold text-lg">1. Select What You Sell or Provide</h2>
+            <h2 className="font-display font-bold text-lg">1. What do you sell?</h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Tick one or more verticals you operate. Only the tabs you select here will be unlocked in your Vendor Hub after verification.
+              Choose all that fit. We will show only the tools you need.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {CANONICAL_BUSINESS_TYPES.map((type) => {
@@ -615,14 +615,14 @@ export function OnboardingWizardPage() {
               })}
             </div>
             <p className="text-[11px] font-semibold text-[var(--text-muted)]">
-              Selected verticals ({(form.selectedVerticals || [form.businessType]).length}):{' '}
+              You chose ({(form.selectedVerticals || [form.businessType]).length}):{' '}
               <span className="text-[var(--text-main)]">
                 {(form.selectedVerticals || [form.businessType]).map((c) => getBusinessTypeMeta(c).label).join(', ')}
               </span>
             </p>
             {!CANONICAL_BUSINESS_TYPES.some((t) => t.code === form.businessType) && (
               <div className="p-3 rounded-xl bg-[var(--bg-secondary)] text-xs">
-                Preserved vertical: <strong>{businessMeta.label}</strong> ({form.businessType})
+                Also kept: <strong>{businessMeta.label}</strong> ({form.businessType})
               </div>
             )}
           </div>
@@ -630,11 +630,11 @@ export function OnboardingWizardPage() {
 
         {step === 2 && (
           <div className="space-y-4">
-            <h2 className="font-display font-bold text-lg">2. Legal & Store Identity</h2>
+            <h2 className="font-display font-bold text-lg">2. Your shop</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="ob-legal-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                  Legal Business Name *
+                  Registered business name *
                 </label>
                 <input
                   id="ob-legal-name"
@@ -648,7 +648,7 @@ export function OnboardingWizardPage() {
               </div>
               <div>
                 <label htmlFor="ob-trade-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                  Store Display / Trade Name *
+                  Shop name customers see *
                 </label>
                 <input
                   id="ob-trade-name"
@@ -661,7 +661,7 @@ export function OnboardingWizardPage() {
               </div>
               <div>
                 <label htmlFor="ob-slug" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                  Storefront URL Slug *
+                  Shop web address *
                 </label>
                 <input
                   id="ob-slug"
@@ -677,7 +677,7 @@ export function OnboardingWizardPage() {
               </div>
               <div>
                 <label htmlFor="ob-tax-id" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                  GSTIN / Tax Identifier (Optional)
+                  GST number (optional)
                 </label>
                 <input
                   id="ob-tax-id"
@@ -692,14 +692,14 @@ export function OnboardingWizardPage() {
             </div>
             <div>
               <label htmlFor="ob-desc" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                Store Description
+                About your shop
               </label>
               <textarea
                 id="ob-desc"
                 rows={3}
                 value={form.description}
                 onChange={(e) => updateField('description', e.target.value)}
-                placeholder="Tell local customers what your store specializes in..."
+                placeholder="Tell customers what you are good at..."
                 className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
               />
             </div>
@@ -708,7 +708,7 @@ export function OnboardingWizardPage() {
 
         {step === 3 && (
           <div className="space-y-4">
-            <h2 className="font-display font-bold text-lg">3. Primary Contact & Support</h2>
+            <h2 className="font-display font-bold text-lg">3. Who should we contact?</h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label htmlFor="ob-contact-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
@@ -753,7 +753,7 @@ export function OnboardingWizardPage() {
 
         {step === 4 && (
           <div className="space-y-4">
-            <h2 className="font-display font-bold text-lg">4. Fulfillment & Discovery Mode</h2>
+            <h2 className="font-display font-bold text-lg">4. How do customers get orders?</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="flex items-start gap-3 p-4 rounded-2xl border border-[var(--border-line)] bg-[var(--bg-secondary)]/40 cursor-pointer">
                 <input
@@ -763,9 +763,9 @@ export function OnboardingWizardPage() {
                   className="mt-1 accent-[#FF5722]"
                 />
                 <div>
-                  <span className="font-bold text-sm block">Hyperlocal Delivery</span>
+                  <span className="font-bold text-sm block">Home delivery</span>
                   <span className="text-xs text-[var(--text-muted)]">
-                    Accept doorstep delivery orders via WYNKIE partners.
+                    WYNKIE riders take orders to your customers.
                   </span>
                 </div>
               </label>
@@ -778,9 +778,9 @@ export function OnboardingWizardPage() {
                   className="mt-1 accent-[#FF5722]"
                 />
                 <div>
-                  <span className="font-bold text-sm block">In-Store Self Pickup</span>
+                  <span className="font-bold text-sm block">Pick up from shop</span>
                   <span className="text-xs text-[var(--text-muted)]">
-                    Allow nearby customers to reserve & collect orders in store.
+                    Customers order in the app and collect from you.
                   </span>
                 </div>
               </label>
@@ -792,7 +792,7 @@ export function OnboardingWizardPage() {
           <div className="space-y-4">
             <h2 className="font-display font-bold text-lg flex items-center gap-2">
               <MapPin className="w-5 h-5 text-[#FF5722]" />
-              <span>5. Primary Store Branch</span>
+              <span>5. Your shop address</span>
             </h2>
             {existingVendor?.branches?.length > 0 ? (
               <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs">
@@ -819,7 +819,7 @@ export function OnboardingWizardPage() {
                 </div>
                 <div>
                   <label htmlFor="ob-branch-code" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                    Branch Code
+                    Short code (optional)
                   </label>
                   <input
                     id="ob-branch-code"
@@ -857,7 +857,7 @@ export function OnboardingWizardPage() {
                 </div>
                 <div>
                   <label htmlFor="ob-branch-pin" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                    Postal Code *
+                    PIN code *
                   </label>
                   <input
                     id="ob-branch-pin"
@@ -870,7 +870,7 @@ export function OnboardingWizardPage() {
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="ob-branch-state" className="block text-xs font-bold text-[var(--text-muted)] mb-1.5">
-                    State / Region
+                    State
                   </label>
                   <input
                     id="ob-branch-state"
@@ -923,10 +923,10 @@ export function OnboardingWizardPage() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-secondary)] hover:border-[#FF5722]/50 text-xs font-bold transition-colors"
                   >
                     <Crosshair className="w-3.5 h-3.5 text-[#FF5722]" />
-                    <span>Use Current Store Location</span>
+                    <span>Use my location</span>
                   </button>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    Used only for branch delivery radius; district jurisdiction remains platform-verified.
+                    Stand in your shop and tap this, so riders can find you.
                   </span>
                 </div>
               </div>
@@ -938,7 +938,7 @@ export function OnboardingWizardPage() {
           <div className="space-y-4">
             <h2 className="font-display font-bold text-lg flex items-center gap-2">
               <Clock className="w-5 h-5 text-[#FF5722]" />
-              <span>6. Weekly Operating Hours</span>
+              <span>6. Opening hours</span>
             </h2>
             <div className="space-y-2">
               {form.hours.map((h, idx) => (
@@ -983,21 +983,20 @@ export function OnboardingWizardPage() {
           <div className="space-y-4">
             <h2 className="font-display font-bold text-lg flex items-center gap-2">
               <FileCheck className="w-5 h-5 text-[#FF5722]" />
-              <span>7. Required KYC & Compliance Checklist</span>
+              <span>7. Papers you will need</span>
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              For <strong>{businessMeta.label}</strong>, you will upload these private compliance documents right after
-              saving your store draft:
+              For <strong>{businessMeta.label}</strong>, you will upload these papers next:
             </p>
             <div className="space-y-2">
               {(rules.length > 0
                 ? rules.map((r) => ({
                     title: r.requiredDocumentType.replace(/_/g, ' '),
-                    desc: r.description || (r.isMandatory ? 'Mandatory for store activation' : 'Optional'),
+                    desc: r.description || (r.isMandatory ? 'Needed' : 'Optional'),
                   }))
                 : businessMeta.requiredDocsHint.map((h) => ({
                     title: h,
-                    desc: 'Required before admin activation',
+                    desc: 'Needed before your shop opens',
                   }))
               ).map((item) => (
                 <div
@@ -1019,12 +1018,12 @@ export function OnboardingWizardPage() {
           <div className="space-y-4">
             <h2 className="font-display font-bold text-lg flex items-center gap-2">
               <Store className="w-5 h-5 text-[#FF5722]" />
-              <span>8. Review & Submit Application</span>
+              <span>8. Check and save</span>
             </h2>
 
             {missingFields.length > 0 ? (
               <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs space-y-1">
-                <p className="font-bold text-amber-700 dark:text-amber-300">Missing required fields:</p>
+                <p className="font-bold text-amber-700 dark:text-amber-300">Still needed:</p>
                 <ul className="list-disc pl-5 text-[var(--text-muted)]">
                   {missingFields.map((m) => (
                     <li key={m}>{m}</li>
@@ -1033,7 +1032,7 @@ export function OnboardingWizardPage() {
               </div>
             ) : (
               <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
-                All required business and branch fields are complete. Save to proceed to private KYC document upload.
+                All details are filled in. Save and go on to your papers.
               </div>
             )}
 
@@ -1047,11 +1046,11 @@ export function OnboardingWizardPage() {
                 <p className="font-bold mt-0.5">{businessMeta.label}</p>
               </div>
               <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50">
-                <p className="text-[var(--text-muted)]">Primary Contact</p>
+                <p className="text-[var(--text-muted)]">Contact</p>
                 <p className="font-bold mt-0.5">{form.primaryContactEmail || '—'}</p>
               </div>
               <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50">
-                <p className="text-[var(--text-muted)]">Primary Branch</p>
+                <p className="text-[var(--text-muted)]">Address</p>
                 <p className="font-bold mt-0.5">
                   {form.branchName} {form.city ? `• ${form.city}` : ''}
                 </p>
@@ -1059,8 +1058,7 @@ export function OnboardingWizardPage() {
             </div>
 
             <div className="p-3.5 rounded-2xl border border-[var(--border-line)] text-[11px] text-[var(--text-muted)]">
-              Note: Submitting your application creates a <strong>DRAFT / PENDING_VERIFICATION</strong> store. Store
-              activation is performed strictly by WYNKIE Platform Admin after MFA-protected KYC review.
+              After you save, your shop stays <strong>closed</strong> until WYNKIE has checked your papers.
             </div>
           </div>
         )}
@@ -1093,7 +1091,7 @@ export function OnboardingWizardPage() {
               onClick={handleSubmitApplication}
               className="px-6 py-2.5 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
             >
-              <span>{submitting ? 'Saving Application...' : 'Save & Continue to KYC'}</span>
+              <span>{submitting ? 'Saving...' : 'Save and go to papers'}</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           )}

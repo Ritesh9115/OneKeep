@@ -6,6 +6,8 @@
 const { app } = require('./app');
 const config = require('./config/env');
 const { logger } = require('./infrastructure/logger/logger');
+const { redisManager } = require('./infrastructure/cache/redis.client');
+const { prewarmJwks } = require('./infrastructure/auth/supabaseAuth');
 const { getPrismaClient, warmUpDatabase, disconnectPrisma } = require('./infrastructure/prisma/client');
 
 let server = null;
@@ -25,7 +27,11 @@ async function startServer(port = config.port, options = {}) {
 
     const prismaClient = options.prisma || getPrismaClient();
     const warmupFn = options.warmUpDatabase || warmUpDatabase;
-    await warmupFn(prismaClient, options.warmupOptions || {});
+    // Warm every dependency the first session refresh needs. Only the database is required to start.
+    await Promise.all([
+      warmupFn(prismaClient, options.warmupOptions || {}),
+      ...(config.isTest ? [] : [redisManager.waitUntilReady(3000), prewarmJwks()]),
+    ]);
 
     const httpApp = options.app || app;
     return await new Promise((resolve, reject) => {

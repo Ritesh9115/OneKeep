@@ -27,7 +27,7 @@ class VendorCapabilityService {
   async listVendorCapabilities(vendorId) {
     const vendor = await this.prisma.vendor.findUnique({
       where: { id: vendorId },
-      select: { id: true, businessName: true, businessType: true, status: true },
+      select: { id: true, tradeName: true, businessType: true, status: true },
     });
     if (!vendor) {
       throw new AppError(`Vendor ${vendorId} not found`, 404, ErrorCodes.NOT_FOUND);
@@ -182,7 +182,7 @@ class VendorCapabilityService {
         rejectionReason: normalizedStatus === 'ACTIVE' ? null : (rejectionReason || existing.rejectionReason),
       },
       include: {
-        vendor: { select: { id: true, businessName: true, businessType: true, status: true } },
+        vendor: { select: { id: true, tradeName: true, businessType: true, status: true } },
       },
     });
 
@@ -219,7 +219,7 @@ class VendorCapabilityService {
         skip: Number(offset) || 0,
         orderBy: { updatedAt: 'desc' },
         include: {
-          vendor: { select: { id: true, businessName: true, businessType: true, status: true } },
+          vendor: { select: { id: true, tradeName: true, businessType: true, status: true } },
         },
       }),
       this.prisma.vendorVerticalCapability.count({ where }),

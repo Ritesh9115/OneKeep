@@ -1,4 +1,4 @@
-import { apiRequest, clearAccessToken, refreshAccessToken, setAccessToken } from './apiClient';
+import { apiRequest, clearAccessToken, restoreAccessToken, setAccessToken } from './apiClient';
 
 export const adminKycService = {
   async loginWithPassword({ email, password }) {
@@ -13,7 +13,7 @@ export const adminKycService = {
   },
 
   async refreshSession() {
-    return refreshAccessToken();
+    return restoreAccessToken();
   },
 
   async getMe({ signal } = {}) {

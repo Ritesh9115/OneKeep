@@ -201,7 +201,7 @@ export function DeliveryOperationsPage() {
       })
       .join(' ');
     return (
-      <svg viewBox="0 0 200 80" className="w-full h-24 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-line)]">
+      <svg viewBox="0 0 200 80" className="w-full h-24 rounded-xl bg-[var(--bg-main)] border border-[var(--border-line)]">
         <polyline fill="none" stroke="#FF5722" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" points={points} />
       </svg>
     );

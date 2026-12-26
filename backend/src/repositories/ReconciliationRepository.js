@@ -73,7 +73,7 @@ class ReconciliationRepository {
               resolutionNotes: notes || `Cycle count audit discrepancy of ${delta}`,
             },
             include: {
-              variant: { select: { id: true, sku: true, title: true } },
+              listingVariant: { select: { id: true, vendorSku: true, variantTitle: true, listing: { select: { title: true } } } },
             },
           });
 
@@ -212,9 +212,9 @@ class ReconciliationRepository {
       this.prisma.inventoryReconciliationRecord.findMany({
         where,
         include: {
-          variant: { select: { id: true, sku: true, title: true } },
+          listingVariant: { select: { id: true, vendorSku: true, variantTitle: true, listing: { select: { title: true } } } },
           branch: { select: { id: true, name: true, branchCode: true } },
-          resolvedByUser: { select: { id: true, fullName: true, email: true } },
+          resolvedByUser: { select: { id: true, displayName: true } },
         },
         orderBy: { createdAt: 'desc' },
         take: Math.min(limit, 100),

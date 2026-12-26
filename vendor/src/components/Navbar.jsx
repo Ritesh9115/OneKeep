@@ -23,7 +23,7 @@ export const Navbar = ({
               <div className="flex items-center gap-1.5">
                 <span className="font-display font-bold text-base text-[var(--text-main)]">Vendor Hub</span>
                 <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                  MERCHANT
+                  FOR SHOPS
                 </span>
               </div>
               <p className="text-[11px] text-[var(--text-muted)] hidden sm:block truncate max-w-[220px]">
@@ -71,7 +71,7 @@ export const Navbar = ({
             rel="noreferrer"
             className="hidden sm:flex items-center gap-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--brand-primary)] px-2.5 py-1.5 rounded-xl hover:bg-[var(--bg-secondary)] transition-colors"
           >
-            <span>Customer View</span>
+            <span>See shop as a customer</span>
             <ExternalLink className="w-3 h-3" />
           </a>
 

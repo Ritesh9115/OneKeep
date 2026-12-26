@@ -3,16 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/webp" href="/assets/wynkie-favicon.webp" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
-    <title>WYNKIE Delivery Partner — Onboarding, KYC & Live Fulfilment</title>
-    <meta name="description" content="Official WYNKIE Delivery Partner Portal (partner.wynkie.in) for onboarding, KYC verification, live routes, Cashfree dynamic POD QR, and OTP handover." />
+    <title>WYNKIE Delivery Partner</title>
+    <meta name="description" content="Deliver with WYNKIE: see your orders, find the way, and get paid." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <script>
+      // Apply the saved theme before first paint
+      try {
+        if (localStorage.getItem('wynkie-delivery-theme') === 'dark') document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
   </head>
   <body class="bg-[#FFF8F6] text-[#1E1E24] antialiased selection:bg-[#FF5722] selection:text-white transition-colors duration-200">
-    <div id="root"></div>
+    <div id="root">
+      <!-- Shown before any JavaScript loads; React replaces it on first render -->
+      <style>
+        .boot{position:fixed;inset:0;display:grid;place-items:center;background:#FCF8F3}
+        .dark .boot{background:#121214}
+        .boot img{width:56px;height:56px;animation:boot 1.2s ease-in-out infinite}
+        @keyframes boot{50%{transform:scale(1.1);opacity:.65}}
+        @media (prefers-reduced-motion:reduce){.boot img{animation:none}}
+      </style>
+      <div class="boot" role="status" aria-label="Loading WYNKIE"><img src="/assets/wynkie-favicon.webp" alt="" width="56" height="56" /></div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

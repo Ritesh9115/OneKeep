@@ -193,7 +193,7 @@ export const ReelQuickViewSheet = ({ product, isOpen, onClose, onAddToCart }) =>
         {variantsList.length > 0 && (
           <div className="space-y-1.5">
             <span className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider">
-              Select Variant:
+              Choose size or type:
             </span>
             <div className="flex flex-wrap gap-2">
               {variantsList.map((v, idx) => {

@@ -75,6 +75,8 @@ const createServiceQuotationSchema = z.object({
 });
 
 const listServiceBookingsQuerySchema = z.object({
+  // "My bookings" in the shop, even when the shopper also owns a shop.
+  mine: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
   customerId: uuidSchema.optional(),
   vendorId: uuidSchema.optional(),
   branchId: uuidSchema.optional(),

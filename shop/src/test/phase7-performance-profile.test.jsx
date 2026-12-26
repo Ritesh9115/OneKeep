@@ -394,7 +394,7 @@ describe('Phase 7 — Performance Optimization & Instagram-Inspired Profile Head
     expect(screen.getByRole('button', { name: /Message Store/i })).toBeInTheDocument();
 
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent?.trim());
-    expect(tabs).toEqual(['LISTINGS', 'POSTS', 'WYNKS']);
+    expect(tabs).toEqual(['PRODUCTS', 'POSTS', 'WYNKS']);
   });
 
   it('Phase 7.1: optimizeVideoUrl rewrites Cloudinary /video/upload URLs and preserves third-party origins', () => {

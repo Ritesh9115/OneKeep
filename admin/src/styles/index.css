@@ -37,3 +37,19 @@ body {
 .font-display {
   font-family: 'Outfit', system-ui, sans-serif;
 }
+
+/* iOS Safari zooms the page when a focused field is under 16px. Zoom stays available for accessibility,
+   so touch devices get 16px fields instead of a zoom lock. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Spacing between page sections must not push full-screen overlays down */
+.fixed.inset-0 {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}

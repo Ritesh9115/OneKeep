@@ -60,9 +60,9 @@ class CatalogService {
           idType: m.idType,
           idValue: m.idValue,
           catalogVariant: m.catalogVariant,
-          catalogProduct: m.catalogVariant?.product || null,
+          catalogProduct: m.catalogVariant?.catalogProduct || m.catalogVariant?.product || null,
         })),
-        product: first.catalogVariant?.product || null,
+        product: first.catalogVariant?.catalogProduct || first.catalogVariant?.product || null,
       };
     }
 

@@ -5,14 +5,29 @@ import {
   getAuthToken,
   setSessionRefreshHandler,
   subscribeAuthSync,
+  openSessionRestoreGate,
+  releaseSessionRestoreGate,
 } from '../services/api/apiClient';
 import { clearViewerQueryCache } from '../lib/queryClient';
+import { readSessionHint, saveSessionHint, clearSessionHint } from '../lib/sessionHint';
+
+// Retry schedule while a remembered session cannot be verified because the server is unreachable
+const RESTORE_RETRY_DELAYS_MS = [1500, 4000, 8000];
 
 export const AuthContext = createContext(undefined);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // Start from the remembered user so returning customers see the app instead of a "verifying" screen.
+  // OAuth callbacks establish a new session, so they never start from the previous one.
+  const [initialHint] = useState(() => {
+    if (window.location?.pathname?.startsWith('/auth/callback')) return null;
+    const hint = readSessionHint();
+    if (hint && !getAuthToken()) openSessionRestoreGate();
+    return hint;
+  });
+  const [user, setUser] = useState(initialHint);
+  const [isLoading, setIsLoading] = useState(!initialHint);
+  const [isVerified, setIsVerified] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
   const refreshSessionToken = useCallback(async () => {
@@ -25,11 +40,11 @@ export function AuthProvider({ children }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const profile = await authService.getMe();
+      const profile = await authService.getMe(); // null only when the session was rejected
       setUser(profile);
       return profile;
     } catch {
-      setUser(null);
+      // Network or server hiccup: keep the signed-in user rather than bouncing them to login
       return null;
     } finally {
       setIsLoading(false);
@@ -115,27 +130,38 @@ export function AuthProvider({ children }) {
 
     const restoreSession = async () => {
       try {
-        if (!AuthContext._activeRestorePromise) {
-          AuthContext._activeRestorePromise = runRestoreTask().finally(() => {
-            AuthContext._activeRestorePromise = null;
-          });
-        }
+        for (let attempt = 0; ; attempt += 1) {
+          if (!AuthContext._activeRestorePromise) {
+            AuthContext._activeRestorePromise = runRestoreTask().finally(() => {
+              AuthContext._activeRestorePromise = null;
+            });
+          }
 
-        const { profile, authRejected, transientFailure } = await AuthContext._activeRestorePromise;
+          const { profile, authRejected, transientFailure } = await AuthContext._activeRestorePromise;
+          if (!isMounted) return;
 
-        if (isMounted) {
+          if (transientFailure && initialHint && attempt < RESTORE_RETRY_DELAYS_MS.length) {
+            await new Promise((resolve) => setTimeout(resolve, RESTORE_RETRY_DELAYS_MS[attempt]));
+            if (!isMounted) return;
+            continue;
+          }
+
           if (profile) {
+            if (initialHint && initialHint.id !== profile.id) clearViewerQueryCache();
             setUser(profile);
-          } else if (authRejected) {
-            setUser(null);
-          } else if (!transientFailure && !getAuthToken()) {
+          } else if (authRejected || (!transientFailure && !getAuthToken())) {
+            if (initialHint) clearViewerQueryCache();
             setUser(null);
           }
-          setIsLoading(false);
+          setIsVerified(!transientFailure);
+          break;
         }
       } catch {
+        // Unexpected failure: fall through and stop blocking the UI
+      } finally {
         if (isMounted) {
           setIsLoading(false);
+          releaseSessionRestoreGate();
         }
       }
     };
@@ -160,7 +186,16 @@ export function AuthProvider({ children }) {
       isMounted = false;
       unsubscribeSync();
     };
-  }, []);
+  }, [initialHint]);
+
+  // Remember only users confirmed by the server, and forget them as soon as they sign out
+  useEffect(() => {
+    if (user) {
+      if (isVerified) saveSessionHint(user);
+    } else if (!isLoading) {
+      clearSessionHint();
+    }
+  }, [user, isVerified, isLoading]);
 
   // Keep global auth context avatar/name/privacy synchronized when profile mutates
   useEffect(() => {
@@ -185,6 +220,7 @@ export function AuthProvider({ children }) {
           // fallback to bootstrapped user summary if /auth/me fails transiently
         }
       }
+      setIsVerified(true);
       setUser(fullProfile);
       setIsAuthModalOpen(false);
       return fullProfile;
@@ -198,6 +234,7 @@ export function AuthProvider({ children }) {
     try {
       clearViewerQueryCache();
       const result = await authService.loginWithPassword(params);
+      setIsVerified(true);
       setUser(result.user);
       setIsAuthModalOpen(false);
       return result;
@@ -212,6 +249,7 @@ export function AuthProvider({ children }) {
       clearViewerQueryCache();
       const result = await authService.signupWithPassword(params);
       if (result?.user && result?.token) {
+        setIsVerified(true);
         setUser(result.user);
         setIsAuthModalOpen(false);
       }

@@ -12,6 +12,7 @@ import {
 import { useVendor } from '../context/VendorContext';
 import { financeService } from '../services/api/financeService';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { NoStoreState } from '../components/ui/NoStoreState';
 
 export function FinancePage() {
   const { activeVendorId } = useVendor();
@@ -80,22 +81,18 @@ export function FinancePage() {
         ...(accountForm.upiId.trim() ? { upiId: accountForm.upiId.trim() } : {}),
         isPrimary: true,
       });
-      setSuccessMsg('Payout account registered.');
+      setSuccessMsg('Bank account added.');
       setAccountForm({ accountHolderName: '', bankName: '', accountNumber: '', ifscCode: '', upiId: '' });
       await queryClient.invalidateQueries({ queryKey: ['vendor-payout-accounts', activeVendorId] });
     } catch (err) {
-      setError(err?.message || 'Unable to register payout account (Owner role + MFA required).');
+      setError(err?.message || 'Could not add this account. Only the shop owner can do this, with two-step sign-in turned on.');
     } finally {
       setBusy(false);
     }
   };
 
   if (!activeVendorId) {
-    return (
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 text-sm text-[var(--text-muted)]">
-        Select an active verified store to view Vendor Finance & Payouts.
-      </div>
-    );
+    return <NoStoreState purpose="see your money" />;
   }
 
   const summary = summaryQuery.data;
@@ -120,26 +117,26 @@ export function FinancePage() {
         <div>
           <h1 className="font-display font-bold text-xl sm:text-2xl flex items-center gap-2">
             <IndianRupee className="w-5 h-5 text-[#FF5722]" />
-            <span>Vendor Finance Center</span>
+            <span>Money</span>
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             {summary?.commissionConfigured
-              ? `Effective Platform Commission Rate: ${summary.effectiveCommissionRate}%`
-              : 'Effective Commission Rate: Not configured (contact WYNKIE Admin)'}
+              ? `WYNKIE fee on each sale: ${summary.effectiveCommissionRate}%`
+              : 'WYNKIE fee on each sale: not set yet (please ask WYNKIE support)'}
           </p>
         </div>
 
         <div className="text-xs px-3.5 py-2 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] flex items-center gap-1.5">
           <Lock className="w-3.5 h-3.5 text-[#FF5722]" />
-          <span>Payout execution managed by CORE_ADMIN + MFA</span>
+          <span>WYNKIE sends payments to your bank after a safety check</span>
         </div>
       </div>
 
       <div className="flex flex-wrap gap-1.5 p-1 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] w-fit">
         {[
-          { id: 'OVERVIEW', label: 'Earnings & Settlements' },
-          { id: 'PAYOUTS', label: 'Payouts' },
-          { id: 'LEDGER', label: 'Ledger Statement' },
+          { id: 'OVERVIEW', label: 'Earnings' },
+          { id: 'PAYOUTS', label: 'Bank payments' },
+          { id: 'LEDGER', label: 'All money in and out' },
           { id: 'ACCOUNTS', label: 'Bank / UPI Accounts' },
           { id: 'INVOICES', label: 'GST Invoices' },
         ].map((t) => (
@@ -175,14 +172,14 @@ export function FinancePage() {
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { label: 'Gross Sales', val: b.grossSales ?? 0 },
-              { label: 'Vendor-Funded Discounts', val: b.vendorFundedDiscounts ?? 0 },
-              { label: 'Platform-Funded Discounts', val: b.platformFundedDiscounts ?? 0 },
-              { label: 'Platform Commission', val: b.platformCommission ?? 0 },
-              { label: 'Platform Fees', val: b.platformFees ?? 0 },
+              { label: 'Total sales', val: b.grossSales ?? 0 },
+              { label: 'Discounts you gave', val: b.vendorFundedDiscounts ?? 0 },
+              { label: 'Discounts WYNKIE gave', val: b.platformFundedDiscounts ?? 0 },
+              { label: 'WYNKIE fee', val: b.platformCommission ?? 0 },
+              { label: 'Other WYNKIE charges', val: b.platformFees ?? 0 },
               { label: 'Refunds', val: b.refunds ?? 0 },
-              { label: 'Adjustments', val: b.adjustments ?? 0 },
-              { label: 'Net Payable', val: b.netPayable ?? 0, highlight: true },
+              { label: 'Corrections', val: b.adjustments ?? 0 },
+              { label: 'You get', val: b.netPayable ?? 0, highlight: true },
             ].map((card) => (
               <div
                 key={card.label}
@@ -199,15 +196,15 @@ export function FinancePage() {
           </div>
 
           <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
-            <h2 className="font-display font-bold text-base">Settlement Batches ({settlements.length})</h2>
+            <h2 className="font-display font-bold text-base">Payment statements ({settlements.length})</h2>
             {settlements.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">No settlement batches generated yet.</p>
+              <p className="text-xs text-[var(--text-muted)]">No payment statements yet.</p>
             ) : (
               settlements.map((s) => (
                 <div key={s.id} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">
                   <div>
-                    <p className="font-bold">Batch #{s.id.slice(0, 8)}</p>
-                    <p className="text-[11px] text-[var(--text-muted)]">Net: ₹{Number(s.netPayableAmount ?? s.netAmount ?? 0).toFixed(2)}</p>
+                    <p className="font-bold">Statement #{s.id.slice(0, 8)}</p>
+                    <p className="text-[11px] text-[var(--text-muted)]">You get: ₹{Number(s.netPayableAmount ?? s.netAmount ?? 0).toFixed(2)}</p>
                   </div>
                   <StatusBadge status={s.status} />
                 </div>
@@ -220,20 +217,20 @@ export function FinancePage() {
       {tab === 'PAYOUTS' && (
         <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-display font-bold text-base">Payout Requests ({payouts.length})</h2>
+            <h2 className="font-display font-bold text-base">Bank payments ({payouts.length})</h2>
             <div className="text-xs text-[var(--text-muted)]">
               Pending: <strong>₹{Number(summary?.payoutTotals?.pending ?? 0).toFixed(2)}</strong> • Completed:{' '}
               <strong>₹{Number(summary?.payoutTotals?.completed ?? 0).toFixed(2)}</strong>
             </div>
           </div>
           {payouts.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">No payouts recorded yet.</p>
+            <p className="text-xs text-[var(--text-muted)]">No bank payments yet.</p>
           ) : (
             payouts.map((p) => (
               <div key={p.id} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">
                 <div>
                   <p className="font-bold">₹{Number(p.amount ?? 0).toFixed(2)}</p>
-                  <p className="text-[11px] text-[var(--text-muted)]">UTR: {p.utrNumber || 'Pending'}</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">Bank reference (UTR): {p.utrNumber || 'Pending'}</p>
                 </div>
                 <StatusBadge status={p.status} />
               </div>
@@ -246,10 +243,10 @@ export function FinancePage() {
         <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
           <h2 className="font-display font-bold text-base flex items-center gap-2">
             <Receipt className="w-4 h-4 text-[#FF5722]" />
-            <span>Double-Entry Vendor Ledger Statement</span>
+            <span>All money in and out</span>
           </h2>
           {ledgerEntries.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">No ledger entries recorded yet.</p>
+            <p className="text-xs text-[var(--text-muted)]">Nothing here yet.</p>
           ) : (
             ledgerEntries.map((entry, i) => (
               <div key={entry.id || i} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">
@@ -269,7 +266,7 @@ export function FinancePage() {
           <form onSubmit={handleRegisterPayoutAccount} className="lg:col-span-5 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
             <h2 className="font-display font-bold text-base flex items-center gap-2">
               <Landmark className="w-4 h-4 text-[#FF5722]" />
-              <span>Add Payout Account (Owner + MFA)</span>
+              <span>Add a bank account (owner only)</span>
             </h2>
             <input
               type="text"
@@ -316,14 +313,14 @@ export function FinancePage() {
               className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
             />
             <button type="submit" disabled={busy} className="w-full py-2.5 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-              Register Payout Account
+              Save account
             </button>
           </form>
 
           <div className="lg:col-span-7 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
-            <h2 className="font-display font-bold text-base">Registered Payout Accounts ({accounts.length})</h2>
+            <h2 className="font-display font-bold text-base">Your accounts ({accounts.length})</h2>
             {accounts.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">No payout accounts registered yet.</p>
+              <p className="text-xs text-[var(--text-muted)]">No accounts yet.</p>
             ) : (
               accounts.map((acc) => (
                 <div key={acc.id} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">
@@ -345,10 +342,10 @@ export function FinancePage() {
         <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-5 space-y-3">
           <h2 className="font-display font-bold text-base flex items-center gap-2">
             <FileText className="w-4 h-4 text-[#FF5722]" />
-            <span>GST Tax Invoices & Credit Notes ({invoices.length})</span>
+            <span>GST bills and credit notes ({invoices.length})</span>
           </h2>
           {invoices.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">No GST invoices issued yet.</p>
+            <p className="text-xs text-[var(--text-muted)]">No GST bills yet.</p>
           ) : (
             invoices.map((inv) => (
               <div key={inv.id} className="p-3 rounded-2xl bg-[var(--bg-secondary)]/50 flex items-center justify-between text-xs">

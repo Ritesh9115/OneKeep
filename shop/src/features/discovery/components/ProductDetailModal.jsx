@@ -62,6 +62,9 @@ export const ProductDetailModal = ({
   // Background body scroll locking with Escape key listener
   const { zIndex } = useBodyScrollLock(activeOpen, onClose);
 
+  const baseItemId = baseItem?.id;
+  const baseItemSlug = baseItem?.slug;
+
   // Reset transient state when switching items
   useEffect(() => {
     setFetchedItem(null);
@@ -71,18 +74,21 @@ export const ProductDetailModal = ({
     setActiveImageIndex(0);
     setJustAdded(false);
     setCartError('');
-  }, [baseItem?.id, baseItem?.slug]);
+  }, [baseItemId, baseItemSlug]);
+
+  const baseItemRef = React.useRef(baseItem);
+  baseItemRef.current = baseItem;
 
   // Enrich sparse search/feed items from backend listing endpoint without overwriting passed props synchronously
   useEffect(() => {
-    if (!activeOpen || !baseItem) return;
-    const lookupKey = baseItem.id || baseItem.slug;
-    if (!lookupKey) return;
+    const sourceItem = baseItemRef.current;
+    const lookupKey = baseItemId || baseItemSlug;
+    if (!activeOpen || !sourceItem || !lookupKey) return;
 
     const alreadyHydrated = Boolean(
-      baseItem.variants?.[0]?.branchBalances &&
-      baseItem.specifications &&
-      baseItem.description
+      sourceItem.variants?.[0]?.branchBalances &&
+      sourceItem.specifications &&
+      sourceItem.description
     );
     if (alreadyHydrated) return;
 
@@ -101,7 +107,7 @@ export const ProductDetailModal = ({
     return () => {
       mounted = false;
     };
-  }, [activeOpen, baseItem?.id, baseItem?.slug]);
+  }, [activeOpen, baseItemId, baseItemSlug]);
 
   const activeItem = useMemo(() => {
     if (!baseItem) return null;
@@ -314,7 +320,7 @@ export const ProductDetailModal = ({
             {activeItem.vendor?.isVerified && (
               <span className="text-xs text-[var(--text-muted)] hidden sm:flex items-center gap-1 shrink-0">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                Verified Merchant
+                Checked shop
               </span>
             )}
           </div>
@@ -453,7 +459,7 @@ export const ProductDetailModal = ({
               {/* Available Variants */}
               {variants.length > 1 && (
                 <div className="space-y-2 pt-2 border-t border-[var(--border-line)]">
-                  <span className="block text-xs font-bold text-[var(--text-muted)]">Select Variant</span>
+                  <span className="block text-xs font-bold text-[var(--text-muted)]">Choose size or type</span>
                   <div className="flex flex-wrap gap-2">
                     {variants.map((v, i) => (
                       <button
@@ -468,7 +474,7 @@ export const ProductDetailModal = ({
                             : 'border-[var(--border-line)] text-[var(--text-main)] hover:bg-[var(--bg-secondary)]'
                         }`}
                       >
-                        {v.variantTitle || v.title || v.name || v.sku || `Variant ${i + 1}`}
+                        {v.variantTitle || v.title || v.name || v.sku || `Size or type ${i + 1}`}
                       </button>
                     ))}
                   </div>
@@ -635,7 +641,7 @@ export const ProductDetailModal = ({
                 ) : (
                   <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)]/80 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                     <Info className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-                    <span>Detailed service/rental terms not provided by vendor.</span>
+                    <span>The shop has not added more details yet.</span>
                   </div>
                 )}
               </div>
@@ -656,7 +662,7 @@ export const ProductDetailModal = ({
                 ) : (
                   <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)]/80 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                     <Info className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span>Ingredients information not provided by vendor.</span>
+                    <span>The shop has not added ingredients yet.</span>
                   </div>
                 )}
 
@@ -744,7 +750,7 @@ export const ProductDetailModal = ({
                 ) : (
                   <div className="p-3 rounded-2xl bg-[var(--bg-secondary)]/60 border border-[var(--border-line)]/80 flex items-center gap-2 text-xs text-[var(--text-muted)]">
                     <Info className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-                    <span>Specifications not provided by vendor.</span>
+                    <span>The shop has not added more details yet.</span>
                   </div>
                 )}
               </div>
@@ -757,7 +763,7 @@ export const ProductDetailModal = ({
               <Clock className="w-4 h-4 text-[var(--brand-primary)] shrink-0 mt-0.5" />
               <div>
                 <span className="block text-xs font-semibold text-[var(--text-main)]">
-                  Local Store Fulfillment
+                  Sent from a shop near you
                 </span>
                 <span className="text-[11px] text-[var(--text-muted)]">
                   {activeBranchEntry?.city
@@ -771,10 +777,10 @@ export const ProductDetailModal = ({
               <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               <div>
                 <span className="block text-xs font-semibold text-[var(--text-main)]">
-                  Stock Reserved for 5 Minutes
+                  We hold it for 5 minutes
                 </span>
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  Atomic concurrency check locks inventory at checkout
+                  Your item is kept for you while you pay
                 </span>
               </div>
             </div>
@@ -789,7 +795,7 @@ export const ProductDetailModal = ({
             className="flex items-center gap-2 px-4 py-2.5 rounded-full border border-[var(--border-line)] bg-[var(--bg-card)] text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-secondary)] transition-colors active:scale-95"
           >
             <MessageSquare className="w-4 h-4 text-[var(--brand-primary)]" />
-            <span>Chat with Merchant</span>
+            <span>Chat with shop</span>
           </button>
 
           <div className="flex items-center gap-3">

@@ -514,14 +514,14 @@ describe('WYNKIE SHOP — Phase 6 Settings & Account Management (Sections A–I)
     expect(screen.queryByTestId('section-manage-vendor-profile')).not.toBeInTheDocument();
 
     // Start Vendor Application
-    fireEvent.click(screen.getByRole('button', { name: /Start Vendor Application/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Start$/i }));
     fireEvent.change(screen.getByPlaceholderText(/Sharma Bakery Pvt Ltd/i), {
       target: { value: 'Ritesh Artisanal Foods LLP' },
     });
     fireEvent.change(screen.getByPlaceholderText(/Sharma Fresh Bakes/i), {
       target: { value: 'Ritesh Bakes' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Submit Vendor Application/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Send$/i }));
 
     await waitFor(() => {
       expect(userService.onboardVendor).toHaveBeenCalledWith(
@@ -597,7 +597,7 @@ describe('WYNKIE SHOP — Phase 6 Settings & Account Management (Sections A–I)
       expect(screen.getByTestId('section-manage-vendor-profile')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Manage Vendor Profile/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Manage your shop/i }));
 
     await waitFor(() => {
       expect(authService.issuePortalSsoHandoff).toHaveBeenCalledWith('VENDOR');

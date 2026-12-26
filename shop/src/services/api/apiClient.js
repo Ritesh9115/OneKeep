@@ -195,6 +195,24 @@ async function attemptSingleFlightRefresh() {
   }
 }
 
+// While a remembered session is being verified, pages are already mounted and requesting data.
+// Holding those requests until the access token arrives avoids a burst of 401s and retries.
+let sessionRestoreGate = null;
+
+export function openSessionRestoreGate() {
+  if (sessionRestoreGate) return;
+  let release;
+  const promise = new Promise((resolve) => {
+    release = resolve;
+  });
+  sessionRestoreGate = { promise, release };
+}
+
+export function releaseSessionRestoreGate() {
+  sessionRestoreGate?.release();
+  sessionRestoreGate = null;
+}
+
 export function setGuestToken(token) {
   guestCartToken = token;
   if (token) {
@@ -225,6 +243,10 @@ export async function apiRequest(endpoint, options = {}) {
     _isRetry = false,
     ...fetchOptions
   } = options;
+
+  if (sessionRestoreGate && !activeAuthToken && !String(endpoint).startsWith('/auth/')) {
+    await sessionRestoreGate.promise;
+  }
 
   let url = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
@@ -322,7 +344,7 @@ export async function apiRequest(endpoint, options = {}) {
       }
       const errorPayload = responseData?.error || {};
       throw new ApiError(
-        errorPayload.message || response.statusText || 'An unexpected server error occurred',
+        errorPayload.message || response.statusText || 'Something went wrong. Please try again.',
         errorPayload.code || `HTTP_${response.status}`,
         response.status,
         errorPayload.details

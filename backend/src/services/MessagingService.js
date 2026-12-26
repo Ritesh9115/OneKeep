@@ -334,20 +334,20 @@ class MessagingService {
       throw new AppError('Forbidden: You are not an authorized participant in this conversation', 403, ErrorCodes.FORBIDDEN);
     }
 
-    // Fetch messages
-    const result = await this.messagingRepo.getConversationMessages({
-      conversationId,
-      cursor: query.cursor || null,
-      limit: query.limit || 50,
-    });
-
-    // Mark as read asynchronously
+    // Fetch messages and mark the conversation read in one step
     const isCustomer = userContext.id === conv.customerUserId;
-    await this.messagingRepo.markConversationRead({
-      conversationId,
-      userId: userContext.id,
-      isCustomer,
-    }).catch(() => {});
+    const [result] = await Promise.all([
+      this.messagingRepo.getConversationMessages({
+        conversationId,
+        cursor: query.cursor || null,
+        limit: query.limit || 50,
+      }),
+      this.messagingRepo.markConversationRead({
+        conversationId,
+        userId: userContext.id,
+        isCustomer,
+      }).catch(() => {}),
+    ]);
 
     return {
       conversation: conv,

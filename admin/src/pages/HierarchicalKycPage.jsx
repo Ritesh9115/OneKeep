@@ -36,7 +36,7 @@ export function HierarchicalKycPage() {
   });
 
   const hierarchy = hierarchyQuery.data || { regions: [], totalPending: 0, unassignedCount: 0 };
-  const regions = hierarchy.regions || [];
+  const regions = React.useMemo(() => hierarchyQuery.data?.regions || [], [hierarchyQuery.data]);
 
   // Auto-scope Regional and District Admins to their level
   useEffect(() => {

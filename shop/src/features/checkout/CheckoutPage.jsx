@@ -142,7 +142,7 @@ export const CheckoutPage = () => {
         }
       } catch (err) {
         if (!active) return;
-        setReturnVerificationError(err?.message || 'Unable to verify payment status with gateway.');
+        setReturnVerificationError(err?.message || 'We could not check your payment. Please try again.');
         setIsVerifyingReturn(false);
       }
     }
@@ -243,7 +243,7 @@ export const CheckoutPage = () => {
       })
       .catch((err) => {
         if (err.code !== 'TIMEOUT' && err.name !== 'AbortError') {
-          setQuoteError(err.message || 'Unable to compute authoritative order quote');
+          setQuoteError(err.message || 'Could not work out your total. Please try again.');
           setIsQuoting(false);
         }
       });
@@ -253,7 +253,7 @@ export const CheckoutPage = () => {
 
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
-      setAddressError('Geolocation is not supported by your browser.');
+      setAddressError('Your browser cannot share your location.');
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -265,7 +265,7 @@ export const CheckoutPage = () => {
         }));
       },
       (err) => {
-        setAddressError(err?.message || 'Unable to capture current GPS coordinates.');
+        setAddressError(err?.message || 'We could not find your location.');
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
@@ -334,7 +334,7 @@ export const CheckoutPage = () => {
     }
 
     setIsPlacingOrder(true);
-    setPaymentStageMessage('Reserving live inventory & locking prices...');
+    setPaymentStageMessage('Holding your items...');
 
     try {
       const checkoutPayload = {
@@ -387,7 +387,7 @@ export const CheckoutPage = () => {
       });
 
       if (!payRes?.paymentSessionId) {
-        throw new Error('Cashfree payment session could not be initialized by the server.');
+        throw new Error('The payment page did not open. Please try again.');
       }
 
       setPaymentStageMessage('Complete payment in Cashfree popup...');
@@ -420,7 +420,7 @@ export const CheckoutPage = () => {
       const failMsg =
         sdkResult?.error?.message ||
         verifyRes?.message ||
-        'Payment was not completed at the gateway.';
+        'Your payment was not completed.';
       setOrderError(failMsg);
       setPendingOrderInfo({
         orderId: payRes.customerOrderId,
@@ -442,7 +442,7 @@ export const CheckoutPage = () => {
         <WynkieLoader
           size="md"
           message="Verifying Cashfree payment..."
-          subMessage="Checking authoritative transaction status with payment gateway"
+          subMessage="Checking your payment"
         />
       </div>
     );
@@ -571,7 +571,7 @@ export const CheckoutPage = () => {
           <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--brand-glow)] text-[var(--brand-primary)] text-xs font-bold border border-[var(--brand-primary)]/20 self-start sm:self-auto">
             <Clock className="w-4 h-4" />
             <span>
-              {reservationExpiresAt ? `Stock Locked: ${formatTimer(timeLeft)}` : '5-Min Stock Reservation'}
+              {reservationExpiresAt ? `Stock Locked: ${formatTimer(timeLeft)}` : 'Items held for 5 minutes'}
             </span>
           </div>
         </div>
@@ -860,7 +860,7 @@ export const CheckoutPage = () => {
                       </span>
                     </div>
                     <p className="text-[var(--text-muted)]">
-                      Scan a verified single-use UPI QR per merchant upon doorstep arrival. Physical cash is disabled.
+                      Scan the rider's UPI QR code at your door. We do not take cash.
                     </p>
                   </div>
                 </div>
@@ -924,7 +924,7 @@ export const CheckoutPage = () => {
                       >
                         <span className="flex items-center gap-1.5 truncate">
                           <Store className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{vq.vendorName || 'Merchant'}</span>
+                          <span className="truncate">{vq.vendorName || 'Shop'}</span>
                         </span>
                         {vq.isWithinDelivery === false ? (
                           <span className="text-red-500 font-semibold shrink-0">Out of range</span>
@@ -994,7 +994,7 @@ export const CheckoutPage = () => {
                 ) : (
                   <>
                     <span>
-                      {paymentMethod === 'CASHFREE' ? 'Proceed to Pay Online' : 'Confirm & Place POD Order'}
+                      {paymentMethod === 'CASHFREE' ? 'Proceed to Pay Online' : 'Place order, pay at the door'}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </>
@@ -1003,7 +1003,7 @@ export const CheckoutPage = () => {
 
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Protected by WYNKIE Double-Entry Ledger</span>
+                <span>Safe and secure payment</span>
               </div>
             </div>
           </div>

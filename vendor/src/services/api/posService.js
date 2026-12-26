@@ -80,6 +80,14 @@ export const posService = {
     return res?.data || res;
   },
 
+  async findSale(vendorId, saleNumber, branchId) {
+    const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    const res = await apiRequest(`/pos/sales/by-number/${encodeURIComponent(saleNumber.trim())}${qs}`, {
+      headers: { 'x-vendor-id': vendorId, ...(branchId ? { 'x-branch-id': branchId } : {}) },
+    });
+    return res?.data || res;
+  },
+
   async processReturn(vendorId, payload) {
     const res = await apiRequest('/pos/returns', {
       method: 'POST',

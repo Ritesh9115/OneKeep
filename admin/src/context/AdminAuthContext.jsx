@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { adminKycService } from '../services/api/adminKycService';
 import { adminWorkforceService } from '../services/api/adminWorkforceService';
 import { clearAccessToken } from '../services/api/apiClient';
@@ -16,18 +16,16 @@ const WORKSPACE_ROUTE_MAP = {
 export function AdminAuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
-  const startedRef = useRef(false);
 
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
     let active = true;
 
     async function bootstrap() {
       try {
         const refreshed = await adminKycService.refreshSession().catch(() => null);
         if (!active || !refreshed?.token) return;
-        const me = await adminKycService.getMe().catch(() => null);
+        // The refresh response already carries the full profile; only ask again if it is missing
+        const me = refreshed.user?.id ? refreshed.user : await adminKycService.getMe().catch(() => null);
         if (active && me) setUser(me);
       } finally {
         if (active) setIsBootstrapping(false);

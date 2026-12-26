@@ -10,8 +10,13 @@ const LedgerRepository = require('../repositories/LedgerRepository');
 const { CacheService } = require('../infrastructure/cache/cache.service');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
-const { assertNotDemoVendor } = require('../shared/utils/demoGuard');
+const { assertNotDemoVendor, DEMO_SLUG_PREFIX } = require('../shared/utils/demoGuard');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
+
+const PUBLIC_LISTING_WHERE = {
+  listingStatus: 'PUBLISHED',
+  vendor: { status: 'ACTIVE', NOT: { slug: { startsWith: DEMO_SLUG_PREFIX } } },
+};
 
 class RentalService {
   /**
@@ -48,6 +53,10 @@ class RentalService {
     if (branchId) {
       where.assets = { some: { branchId } };
     }
+    if (!vendorId) {
+      // Public browsing: only live products from real shops.
+      where.listing = PUBLIC_LISTING_WHERE;
+    }
 
     const [items, total] = await Promise.all([
       this.prisma.rentalOffering.findMany({
@@ -64,6 +73,7 @@ class RentalService {
               description: true,
               listingStatus: true,
               categoryId: true,
+              vendor: { select: { id: true, tradeName: true, slug: true } },
             },
           },
           assets: {
@@ -353,7 +363,12 @@ class RentalService {
   /**
    * List rental bookings with role/tenant isolation.
    */
-  async listRentalBookings(filters = {}, userContext = {}) {
+  async listRentalBookings({ mine = false, ...filters } = {}, userContext = {}) {
+    if (mine) {
+      return this.rentalRepo.getRentalBookings({
+        skip: filters.skip, take: filters.take, customerId: userContext.userId, newestFirst: true,
+      });
+    }
     const query = { ...filters };
 
     if (userContext.role === 'CUSTOMER' || (!userContext.role && userContext.userId)) {

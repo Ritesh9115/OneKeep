@@ -45,24 +45,24 @@ describe('WYNKIE Vendor Hub — Phase 3 Multi-Vertical Pages', () => {
     });
     const createSpy = vi.spyOn(verticalService, 'createCoupon').mockResolvedValue({ id: 'c2' });
     renderWithQuery(<CouponsPage />);
-    expect(screen.getByText(/Vendor Coupons & Promotions/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Coupons$/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('SAVE10')).toBeInTheDocument());
-    expect(screen.getByText(/New Store Customers \(1st Order\)/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/First order at my shop/i).length).toBeGreaterThan(0);
 
     // Numeric fields start empty with placeholders instead of prefilled hardcoded numbers
     const valInput = screen.getByLabelText(/Discount Percentage/i);
-    const maxDiscInput = screen.getByLabelText(/Max Discount Cap/i);
-    const minBasketInput = screen.getByLabelText(/Minimum Order Value/i);
+    const maxDiscInput = screen.getByLabelText(/Most money off/i);
+    const minBasketInput = screen.getByLabelText(/Smallest order/i);
     expect(valInput.value).toBe('');
     expect(maxDiscInput.value).toBe('');
     expect(minBasketInput.value).toBe('');
 
     fireEvent.change(screen.getByLabelText(/Coupon Code/i), { target: { value: 'FIRST10' } });
-    fireEvent.change(screen.getByLabelText(/Campaign Title/i), { target: { value: 'New Buyer Offer' } });
+    fireEvent.change(screen.getByLabelText(/Offer name/i), { target: { value: 'New Buyer Offer' } });
     fireEvent.change(valInput, { target: { value: '10' } });
     fireEvent.change(maxDiscInput, { target: { value: '150' } });
-    fireEvent.change(screen.getByLabelText(/Customer Eligibility/i), { target: { value: 'NEW_TO_STORE' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Vendor Coupon/i }));
+    fireEvent.change(screen.getByLabelText(/Who can use it/i), { target: { value: 'NEW_TO_STORE' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create coupon/i }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
@@ -81,7 +81,7 @@ describe('WYNKIE Vendor Hub — Phase 3 Multi-Vertical Pages', () => {
     vi.spyOn(verticalService, 'listBranchMenus').mockResolvedValue({ menus: [] });
     vi.spyOn(verticalService, 'getBranchKots').mockResolvedValue({ kots: [] });
     renderWithQuery(<FoodMenuPage />);
-    expect(screen.getByText(/Food & Beverage Menus & KOT Queue/i)).toBeInTheDocument();
+    expect(screen.getByText(/Food menu and kitchen orders/i)).toBeInTheDocument();
   });
 
   it('renders Services Catalog & Appointments page and sends newStatus on confirm', async () => {
@@ -91,7 +91,7 @@ describe('WYNKIE Vendor Hub — Phase 3 Multi-Vertical Pages', () => {
     });
     const statusSpy = vi.spyOn(verticalService, 'updateServiceBookingStatus').mockResolvedValue({ id: 'bk-1' });
     renderWithQuery(<ServicesPage />);
-    expect(screen.getByText(/Service Catalog & Appointments/i)).toBeInTheDocument();
+    expect(screen.getByText(/Services and bookings/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('SRV-1')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /Confirm/i }));
     await waitFor(() => expect(statusSpy).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 'bk-1', 'CONFIRMED'));
@@ -104,9 +104,9 @@ describe('WYNKIE Vendor Hub — Phase 3 Multi-Vertical Pages', () => {
     });
     const rentSpy = vi.spyOn(verticalService, 'updateRentalBookingStatus').mockResolvedValue({ id: 'rb-1' });
     renderWithQuery(<RentalsPage />);
-    expect(screen.getByText(/Rental Catalog & Serialized Assets/i)).toBeInTheDocument();
+    expect(screen.getByText(/Things you rent out/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('RNT-1')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /Handover \/ Dispatch/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Given to customer/i }));
     await waitFor(() => expect(rentSpy).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 'rb-1', 'HANDED_OVER'));
   });
 });

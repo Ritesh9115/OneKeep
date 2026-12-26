@@ -197,12 +197,12 @@ export const PartnerSection = ({ onBanner }) => {
     try {
       const handoff = await authService.issuePortalSsoHandoff(targetPortal);
       if (!handoff?.targetUrl) {
-        throw new Error('Unable to generate authenticated portal handoff link.');
+        throw new Error('Could not open it. Please try again.');
       }
       setSsoUrlNotice({ targetPortal, targetUrl: handoff.targetUrl });
       onBanner?.({
         type: 'success',
-        text: `Authorized ${targetPortal === 'VENDOR' ? 'Vendor' : 'Delivery'} Portal session prepared.`,
+        text: `Authorized ${targetPortal === 'VENDOR' ? 'Vendor' : 'Delivery'} Ready to open.`,
       });
       if (typeof window !== 'undefined' && typeof window.open === 'function') {
         window.open(handoff.targetUrl, '_blank', 'noopener,noreferrer');
@@ -248,10 +248,10 @@ export const PartnerSection = ({ onBanner }) => {
       await refreshUser?.();
       onBanner?.({
         type: 'success',
-        text: 'Vendor onboarding application submitted for KYC verification.',
+        text: 'Your shop details were sent. We will check them soon.',
       });
     } catch (err) {
-      setVendorError(err?.message || 'Could not submit vendor application.');
+      setVendorError(err?.message || 'Could not send your shop details.');
     } finally {
       setVendorSubmitting(false);
     }
@@ -376,10 +376,10 @@ export const PartnerSection = ({ onBanner }) => {
         <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs flex items-center justify-between gap-2">
           <div className="min-w-0">
             <span className="font-bold text-emerald-700 dark:text-emerald-400 block">
-              SSO Link Ready ({ssoUrlNotice.targetPortal === 'VENDOR' ? 'Vendor Portal' : 'Delivery Portal'})
+              SSO Link Ready ({ssoUrlNotice.targetPortal === 'VENDOR' ? 'Your shop' : 'Delivery Portal'})
             </span>
             <span className="text-[11px] text-[var(--text-muted)] truncate block">
-              Authenticated handoff without re-entering credentials.
+              You do not need to sign in again.
             </span>
           </div>
           <a
@@ -410,7 +410,7 @@ export const PartnerSection = ({ onBanner }) => {
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-bold text-sm text-[var(--text-main)]">
-                    Manage Vendor Profile
+                    Manage your shop
                   </h3>
                   <StatusBadge status="ACTIVE" />
                 </div>
@@ -419,7 +419,7 @@ export const PartnerSection = ({ onBanner }) => {
                   <strong className="text-[var(--text-main)]">
                     {approvedVendor?.tradeName || user?.managedVendorName || 'Your Store'}
                   </strong>
-                  . Launch vendor dashboard seamlessly using your verified WYNKIE session.
+                  . You can open it without signing in again.
                 </p>
               </div>
             </div>
@@ -435,7 +435,7 @@ export const PartnerSection = ({ onBanner }) => {
               ) : (
                 <ExternalLink className="w-3.5 h-3.5" />
               )}
-              <span>Manage Vendor Profile</span>
+              <span>Manage your shop</span>
             </button>
           </div>
         </div>
@@ -458,9 +458,9 @@ export const PartnerSection = ({ onBanner }) => {
                   <Store className="w-5 h-5" />
                 </div>
                 <div className="space-y-1">
-                  <h3 className="font-bold text-sm text-[var(--text-main)]">Become a Vendor</h3>
+                  <h3 className="font-bold text-sm text-[var(--text-main)]">Sell on WYNKIE</h3>
                   <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                    Open a neighbourhood digital storefront on WYNKIE, tag real products in Wynks, manage multi-branch inventory, and receive verified settlement payouts.
+                    Open your shop on WYNKIE, show your products in Wynks, and get paid to your bank.
                   </p>
                 </div>
               </div>
@@ -480,7 +480,7 @@ export const PartnerSection = ({ onBanner }) => {
                       rel="noreferrer"
                       className="px-3.5 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
                     >
-                      <span>{isUnderReviewApp ? 'View Application Under Review' : 'Open Vendor Hub'}</span>
+                      <span>{isUnderReviewApp ? 'View Application Under Review' : 'Open my shop'}</span>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   );
@@ -491,7 +491,7 @@ export const PartnerSection = ({ onBanner }) => {
                     onClick={() => setOpenPanel(openPanel === 'vendor' ? null : 'vendor')}
                     className="px-3.5 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0"
                   >
-                    <span>Start Vendor Application</span>
+                    <span>Start</span>
                     {openPanel === 'vendor' ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
                 );
@@ -629,7 +629,7 @@ export const PartnerSection = ({ onBanner }) => {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    Submitting creates a DRAFT vendor application pending KYC verification.
+                    We will check your details before your shop opens.
                   </span>
                   <button
                     type="submit"
@@ -637,7 +637,7 @@ export const PartnerSection = ({ onBanner }) => {
                     className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-bold flex items-center gap-1.5 disabled:opacity-60"
                   >
                     {vendorSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{vendorSubmitting ? 'Submitting...' : 'Submit Vendor Application'}</span>
+                    <span>{vendorSubmitting ? 'Submitting...' : 'Send'}</span>
                   </button>
                 </div>
               </form>

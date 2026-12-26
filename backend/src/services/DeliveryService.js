@@ -153,6 +153,31 @@ class DeliveryService {
     return safeTask;
   }
 
+  /**
+   * What a rider needs at the shop and at the door: who to call, what to carry, and whether money is still due.
+   * Shop commission and payout figures are removed from the nested order.
+   */
+  _riderOrderDetails(task) {
+    const order = task.shipment?.vendorOrder;
+    if (!order) return {};
+    const { commissionRate, commissionAmount, vendorPayoutAmount, vendor, branch, items, ...riderOrder } = order;
+    const isFinished = ['DELIVERED', 'CANCELLED'].includes(task.taskStatus);
+    return {
+      orderTotal: order.totalAmount != null ? Number(order.totalAmount) : null,
+      paymentStatus: order.paymentStatus || null,
+      paymentMethod: order.paymentStatus === 'PAID' ? 'PREPAID' : 'DIGITAL_POD',
+      vendor: {
+        name: vendor?.tradeName || branch?.name || null,
+        branch: [branch?.addressLine1, branch?.addressLine2, branch?.city].filter(Boolean).join(', ') || null,
+        phone: isFinished ? null : branch?.phoneNumber || null,
+        latitude: branch?.latitude != null ? Number(branch.latitude) : null,
+        longitude: branch?.longitude != null ? Number(branch.longitude) : null,
+      },
+      items: (items || []).map((item) => ({ name: item.itemTitleSnapshot, quantity: Number(item.quantity) })),
+      shipment: { ...task.shipment, vendorOrder: riderOrder },
+    };
+  }
+
   async _runInTransaction(callback) {
     if (this.prisma && typeof this.prisma.$transaction === 'function') {
       return this.prisma.$transaction((tx) => callback(tx));
@@ -586,6 +611,7 @@ class DeliveryService {
       const safeTask = this._sanitizeTaskForActor(task, { user, isRider });
       return {
         ...safeTask,
+        ...(isRider ? this._riderOrderDetails(safeTask) : {}),
         isReadyForPickup: isVendorReady,
         pickupInstructions: isVendorReady
           ? safeTask.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'
@@ -1065,6 +1091,7 @@ class DeliveryService {
 
     return {
       ...safeTask,
+      ...(riderId || ELIGIBLE_DELIVERY_ROLES.includes(user?.role) ? this._riderOrderDetails(safeTask) : {}),
       isReadyForPickup: isVendorReady,
       pickupInstructions: isVendorReady
         ? safeTask.pickupAddressSnapshot?.instructions || 'Proceed to designated vendor pickup counter'

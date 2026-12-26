@@ -39,6 +39,7 @@ export const FollowersListModal = ({
   mode = 'FOLLOWERS', // 'FOLLOWERS' | 'FOLLOWING'
   accountOwnerName = '',
   onFollowChanged,
+  onFollowerRemoved,
 }) => {
   const navigate = useNavigate();
   const { user, isAuthenticated, openAuthModal } = useAuth();
@@ -52,6 +53,8 @@ export const FollowersListModal = ({
   const [error, setError] = useState(null);
   const [isLockedPrivate, setIsLockedPrivate] = useState(false);
   const [followStateMap, setFollowStateMap] = useState({});
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState(null);
+  const isOwnFollowers = mode === 'FOLLOWERS' && Boolean(currentUserId) && currentUserId === targetUserId;
   const [togglingId, setTogglingId] = useState(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
@@ -161,6 +164,22 @@ export const FollowersListModal = ({
     [isAuthenticated, openAuthModal, followStateMap, onFollowChanged]
   );
 
+  const handleRemoveFollower = async (itemUser) => {
+    const key = `${itemUser.entityType}:${itemUser.entityId}`;
+    setTogglingId(key);
+    setError(null);
+    try {
+      await socialService.removeFollower(itemUser.entityId);
+      setUsers((prev) => prev.filter((u) => `${u.entityType}:${u.entityId}` !== key));
+      onFollowerRemoved?.();
+    } catch (err) {
+      setError(err?.message || 'Could not remove this follower. Please try again.');
+    } finally {
+      setTogglingId(null);
+      setConfirmRemoveKey(null);
+    }
+  };
+
   const handleUserClick = (itemUser) => {
     onClose();
     if (itemUser.entityType === 'VENDOR') {
@@ -231,7 +250,7 @@ export const FollowersListModal = ({
                 <Lock className="w-6 h-6" />
               </div>
               <p className="font-bold text-sm text-[var(--text-main)]">Private Account</p>
-              <p>This user's {mode.toLowerCase()} list is restricted to accepted followers.</p>
+              <p>Only people who follow this account can see this list.</p>
             </div>
           ) : error ? (
             <div className="flex flex-col items-center justify-center py-12 text-center text-xs text-rose-500 space-y-3 px-6">
@@ -316,6 +335,21 @@ export const FollowersListModal = ({
                       {isRequested && <Clock className="w-3.5 h-3.5" />}
                       {!isFollowing && !isRequested && <UserPlus className="w-3.5 h-3.5" />}
                       <span>{isFollowing ? 'Following' : isRequested ? 'Requested' : 'Follow'}</span>
+                    </button>
+                  )}
+                  {isOwnFollowers && !isSelf && itemUser.entityType === 'USER' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => (confirmRemoveKey === key ? handleRemoveFollower(itemUser) : setConfirmRemoveKey(key))}
+                      aria-label={confirmRemoveKey === key ? `Yes, remove ${itemUser.resolvedName}` : `Remove ${itemUser.resolvedName} from your followers`}
+                      className={`text-xs font-bold px-3 py-1.5 rounded-full border shrink-0 disabled:opacity-60 ${
+                        confirmRemoveKey === key
+                          ? 'border-rose-500 bg-rose-500 text-white'
+                          : 'border-[var(--border-line)] text-[var(--text-muted)] hover:text-rose-500'
+                      }`}
+                    >
+                      {confirmRemoveKey === key ? 'Sure?' : 'Remove'}
                     </button>
                   )}
                 </div>

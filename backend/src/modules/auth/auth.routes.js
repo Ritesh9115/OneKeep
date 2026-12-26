@@ -7,7 +7,7 @@ const express = require('express');
 const AuthController = require('./auth.controller');
 const { authenticate, optionalAuth } = require('../../middleware/auth/authenticate');
 const { requireActiveUser, requireRole, requireMfa, requireStepUp } = require('../../middleware/auth/authorize');
-const { authRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
+const { authRateLimiter, accountAttemptRateLimiter, sensitiveActionRateLimiter } = require('../../middleware/rate-limit/rateLimiter');
 
 const router = express.Router();
 const controller = new AuthController();
@@ -17,18 +17,18 @@ router.get('/providers', controller.getProviders);
 router.post('/session/bootstrap', authRateLimiter, optionalAuth, controller.bootstrapSession);
 
 // 1b. Direct Authentication via Password / Refresh / Verification
-router.post('/login', authRateLimiter, controller.loginWithPassword);
+router.post('/login', authRateLimiter, accountAttemptRateLimiter, controller.loginWithPassword);
 router.post('/signup', authRateLimiter, controller.signupWithPassword);
 router.post('/refresh', authRateLimiter, controller.refreshSession);
 router.post('/resend-verification', authRateLimiter, controller.resendVerification);
 router.post('/otp/send', authRateLimiter, controller.sendOtp);
-router.post('/otp/verify', authRateLimiter, controller.verifyOtp);
+router.post('/otp/verify', authRateLimiter, accountAttemptRateLimiter, controller.verifyOtp);
 router.post('/employee/otp/send', authRateLimiter, controller.sendEmployeeLoginOtp);
-router.post('/employee/otp/verify', authRateLimiter, controller.verifyEmployeeLoginOtp);
+router.post('/employee/otp/verify', authRateLimiter, accountAttemptRateLimiter, controller.verifyEmployeeLoginOtp);
 
 // 1c. Password Recovery, Reset & Authenticated Change
 router.post('/password/reset-request', authRateLimiter, controller.requestPasswordReset);
-router.post('/password/reset-confirm', authRateLimiter, sensitiveActionRateLimiter, controller.confirmPasswordReset);
+router.post('/password/reset-confirm', authRateLimiter, accountAttemptRateLimiter, sensitiveActionRateLimiter, controller.confirmPasswordReset);
 router.post('/password/setup', authenticate, requireActiveUser, sensitiveActionRateLimiter, controller.setupInitialPassword);
 router.post('/password/change', authenticate, requireActiveUser, requireStepUp('PASSWORD_CHANGE', { allowRecentAuthWhenLowRisk: true }), sensitiveActionRateLimiter, controller.changePassword);
 

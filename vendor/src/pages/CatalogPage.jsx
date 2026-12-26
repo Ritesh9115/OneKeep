@@ -21,6 +21,7 @@ import { catalogService, flattenCategoryTree } from '../services/api/catalogServ
 import { inventoryService } from '../services/api/inventoryService';
 import { mediaService } from '../services/api/mediaService';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { NoStoreState } from '../components/ui/NoStoreState';
 
 function useDebouncedValue(value, delayMs = 300) {
   const [debounced, setDebounced] = useState(value);
@@ -52,6 +53,7 @@ export function CatalogPage() {
   const videoRef = useRef(null);
 
   const [priceModal, setPriceModal] = useState(null); // { variantId, title, sellingPrice, mrp, branchId }
+  const [editModal, setEditModal] = useState(null); // { id, title, description, categoryId }
   const [barcodeModal, setBarcodeModal] = useState(null); // { variantId, title, idType, idValue }
   const [customForm, setCustomForm] = useState({
     title: '',
@@ -129,6 +131,7 @@ export function CatalogPage() {
   };
 
   // Barcode camera scanner (graceful fallback when BarcodeDetector unavailable)
+  const lookupBarcodeRef = React.useRef(null);
   useEffect(() => {
     if (!scanningCamera) return;
     let stream = null;
@@ -138,7 +141,7 @@ export function CatalogPage() {
     async function startCamera() {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error('Camera access is not supported in this browser. Use manual barcode entry.');
+          throw new Error('The camera does not work in this browser. Type the barcode instead.');
         }
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
         if (videoRef.current && active) {
@@ -156,7 +159,7 @@ export function CatalogPage() {
               if (codes.length > 0 && codes[0].rawValue) {
                 setBarcodeInput(codes[0].rawValue);
                 setScanningCamera(false);
-                handleLookupBarcode(codes[0].rawValue);
+                lookupBarcodeRef.current?.(codes[0].rawValue);
                 return;
               }
             } catch {
@@ -168,7 +171,7 @@ export function CatalogPage() {
         }
       } catch (err) {
         if (active) {
-          setError(err?.message || 'Unable to start camera scanner.');
+          setError(err?.message || 'Could not start the camera.');
           setScanningCamera(false);
         }
       }
@@ -193,11 +196,12 @@ export function CatalogPage() {
       const res = await catalogService.lookupBarcode(code);
       setBarcodeResult(res);
     } catch (err) {
-      setError(err?.message || 'Barcode lookup failed.');
+      setError(err?.message || 'Could not check this barcode. Please try again.');
     } finally {
       setBusy(false);
     }
   };
+  lookupBarcodeRef.current = handleLookupBarcode;
 
   const handleAddMasterProductToStore = async (product) => {
     if (!activeVendorId) return;
@@ -220,11 +224,11 @@ export function CatalogPage() {
             : availableBranches.map((b) => b.id);
         await catalogService.associateBranches(activeVendorId, created.id, branchIds).catch(() => null);
       }
-      setSuccessMsg(`Added "${product.title || product.name}" to your store drafts.`);
+      setSuccessMsg(`Added "${product.title || product.name}" to your products. Add a photo, then put it in the shop.`);
       setTab('LISTINGS');
       await refreshListings();
     } catch (err) {
-      setError(err?.message || 'Unable to add canonical product to store.');
+      setError(err?.message || 'Could not add this product.');
     } finally {
       setBusy(false);
     }
@@ -250,15 +254,15 @@ export function CatalogPage() {
     const stepNum = Number(customForm.stepQty);
     const minNum = Number(customForm.minOrderQty);
     if (!Number.isFinite(stepNum) || stepNum <= 0) {
-      setError('Quantity increment must be a positive number.');
+      setError('"Sold in steps of" must be more than 0.');
       return;
     }
     if (customForm.sellingMode === 'UNIT' && !Number.isInteger(stepNum)) {
-      setError('Unit-based products require whole-number quantity increments.');
+      setError('Products sold by piece need whole numbers.');
       return;
     }
     if (!Number.isFinite(minNum) || minNum < stepNum) {
-      setError('Minimum order quantity must be >= quantity increment.');
+      setError('The smallest order cannot be less than one step.');
       return;
     }
 
@@ -352,13 +356,13 @@ export function CatalogPage() {
 
         setSuccessMsg(
           publishedLive
-            ? `Created "${customForm.title}" and published live to Shop.`
+            ? `Created "${customForm.title}". It is now live in the shop.`
             : publishNotice
-              ? `Created "${customForm.title}" as Draft (${publishNotice}).`
-              : `Created "${customForm.title}" in your store catalog. Upload a photo and click Publish to list on Shop.`
+              ? `Created "${customForm.title}". It is not in the shop yet (${publishNotice}).`
+              : `Created "${customForm.title}". Add a photo and tap "Put in shop" so customers can see it.`
         );
       } else {
-        setSuccessMsg(`Created "${customForm.title}" in your store catalog.`);
+        setSuccessMsg(`Created "${customForm.title}" in your products.`);
       }
 
       setCustomForm({
@@ -380,7 +384,7 @@ export function CatalogPage() {
       setTab('LISTINGS');
       await refreshListings();
     } catch (err) {
-      setError(err?.message || 'Failed to create custom product.');
+      setError(err?.message || 'Could not add this product.');
     } finally {
       setBusy(false);
     }
@@ -395,7 +399,7 @@ export function CatalogPage() {
       const uploaded = await mediaService.uploadPublicProductImage({ vendorId: activeVendorId, file });
       const mediaAssetId = uploaded?.assetId || uploaded?.id;
       if (!mediaAssetId) {
-        throw new Error('Image upload did not return a media asset.');
+        throw new Error('The photo did not upload. Please try again.');
       }
       await mediaService.linkListingMedia({
         vendorId: activeVendorId,
@@ -403,10 +407,10 @@ export function CatalogPage() {
         mediaAssetId,
         isPrimary: true,
       });
-      setSuccessMsg('Product photo uploaded. Click Publish to show this product on Shop.');
+      setSuccessMsg('Photo added. Tap "Put in shop" so customers can see it.');
       await refreshListings();
     } catch (err) {
-      setError(err?.message || 'Unable to upload product photo.');
+      setError(err?.message || 'Could not upload the photo.');
     } finally {
       setBusy(false);
     }
@@ -422,10 +426,16 @@ export function CatalogPage() {
       else if (action === 'resume') await catalogService.resumeListing(activeVendorId, listingId);
       else if (action === 'archive') await catalogService.archiveListing(activeVendorId, listingId);
       else if (action === 'reactivate') await catalogService.reactivateListing(activeVendorId, listingId);
-      setSuccessMsg(`Listing ${action} succeeded.`);
+      setSuccessMsg({
+        publish: 'Your product is now live in the shop.',
+        pause: 'Your product is hidden from the shop.',
+        resume: 'Your product is live in the shop again.',
+        archive: 'Moved to old products.',
+        reactivate: 'Your product is back in your list.',
+      }[action]);
       await refreshListings();
     } catch (err) {
-      setError(err?.message || `Unable to ${action} listing.`);
+      setError(err?.message || 'That did not work. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -436,7 +446,7 @@ export function CatalogPage() {
     if (
       typeof window !== 'undefined' &&
       typeof window.confirm === 'function' &&
-      !window.confirm(`Delete "${item.title}"? Unsold stock balances for this item will also be removed.`)
+      !window.confirm(`Delete "${item.title}"? Its stock count will be removed too.`)
     ) {
       return;
     }
@@ -447,12 +457,12 @@ export function CatalogPage() {
       const result = await catalogService.deleteListing(activeVendorId, item.id);
       setSuccessMsg(
         result?.mode === 'ARCHIVED_WITH_LEDGER'
-          ? `"${item.title}" removed from active catalog, inventory, and Shop (stock movement history retained).`
+          ? `"${item.title}" removed from your products and the shop. Its past stock record is kept.`
           : `"${item.title}" deleted permanently.`
       );
       await refreshListings();
     } catch (err) {
-      setError(err?.message || 'Unable to delete listing.');
+      setError(err?.message || 'Could not delete this product.');
     } finally {
       setBusy(false);
     }
@@ -477,7 +487,28 @@ export function CatalogPage() {
       setPriceModal(null);
       await refreshListings();
     } catch (err) {
-      setError(err?.message || 'Unable to update variant price.');
+      setError(err?.message || 'Could not change the price.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveDetails = async (e) => {
+    e.preventDefault();
+    if (!editModal || !activeVendorId) return;
+    setBusy(true);
+    setError('');
+    try {
+      await catalogService.updateListing(activeVendorId, editModal.id, {
+        title: editModal.title.trim(),
+        description: editModal.description.trim(),
+        ...(editModal.categoryId ? { categoryId: editModal.categoryId } : {}),
+      });
+      setSuccessMsg(`Saved changes to ${editModal.title.trim()}.`);
+      setEditModal(null);
+      await refreshListings();
+    } catch (err) {
+      setError(err?.message || 'Could not save the changes. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -497,18 +528,14 @@ export function CatalogPage() {
       setBarcodeModal(null);
       await refreshListings();
     } catch (err) {
-      setError(err?.message || 'Failed to register barcode.');
+      setError(err?.message || 'Could not save the barcode.');
     } finally {
       setBusy(false);
     }
   };
 
   if (!activeVendorId) {
-    return (
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 text-sm text-[var(--text-muted)]">
-        Select an active verified store to manage Catalog & Products.
-      </div>
-    );
+    return <NoStoreState purpose="add and edit products" />;
   }
 
   const rawListings = listingsQuery.data?.listings || [];
@@ -526,18 +553,18 @@ export function CatalogPage() {
         <div>
           <h1 className="font-display font-bold text-xl sm:text-2xl flex items-center gap-2">
             <Package className="w-5 h-5 text-[#FF5722]" />
-            <span>Catalog & Product Management</span>
+            <span>Your products</span>
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Search the WYNKIE Master Catalog, scan barcodes, or publish custom & loose-weight items.
+            Find ready-made products, scan a barcode, or add your own.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-1.5 p-1 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)]">
           {[
-            { id: 'LISTINGS', label: 'My Listings' },
-            { id: 'MASTER', label: 'Master Catalog & Scan' },
-            { id: 'CREATE', label: '+ Custom / Loose Item' },
+            { id: 'LISTINGS', label: 'My products' },
+            { id: 'MASTER', label: 'Find or scan' },
+            { id: 'CREATE', label: '+ Add my own' },
           ].map((t) => (
             <button
               key={t.id}
@@ -578,21 +605,21 @@ export function CatalogPage() {
                 type="text"
                 value={listingSearch}
                 onChange={(e) => setListingSearch(e.target.value)}
-                placeholder="Search your store listings..."
+                placeholder="Search your products..."
                 className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-sm"
               />
             </div>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              aria-label="Filter listings by status"
+              aria-label="Show products by status"
               className="px-4 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-xs font-bold"
             >
-              <option value="ALL">All Statuses</option>
-              <option value="PUBLISHED">Published</option>
-              <option value="DRAFT">Draft</option>
-              <option value="PAUSED">Paused</option>
-              <option value="ARCHIVED">Archived</option>
+              <option value="ALL">All</option>
+              <option value="PUBLISHED">In the shop</option>
+              <option value="DRAFT">Not in shop yet</option>
+              <option value="PAUSED">Hidden</option>
+              <option value="ARCHIVED">Old products</option>
             </select>
           </div>
 
@@ -600,7 +627,7 @@ export function CatalogPage() {
             <div className="h-48 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] animate-pulse" />
           ) : listings.length === 0 ? (
             <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 text-center text-sm text-[var(--text-muted)]">
-              No listings match this filter. Search the Master Catalog or create a custom product to get started.
+              No products here. Use "Find or scan" for ready-made products, or add your own.
             </div>
           ) : (
             <div className="space-y-3">
@@ -616,14 +643,29 @@ export function CatalogPage() {
                         <StatusBadge status={item.listingStatus} />
                       </div>
                       <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        {item.catalogProductId ? 'Linked to Master Catalog' : 'Custom Store Listing'}
+                        {item.catalogProductId ? 'From the WYNKIE product list' : 'Added by you'}
                         {item.listingStatus === 'DRAFT' && !(item.media && item.media.length > 0)
-                          ? ' • Photo required before publishing to Shop'
+                          ? ' • Add a photo to put it in the shop'
                           : ''}
                       </p>
                     </div>
 
                     <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          setEditModal({
+                            id: item.id,
+                            title: item.title || '',
+                            description: item.description || '',
+                            categoryId: item.categoryId || item.category?.id || '',
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] text-xs font-bold"
+                      >
+                        Edit details
+                      </button>
                       {item.listingStatus === 'DRAFT' && (
                         <>
                           <label className="px-3 py-1.5 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold inline-flex items-center gap-1 cursor-pointer">
@@ -648,7 +690,7 @@ export function CatalogPage() {
                             className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1"
                           >
                             <PlayCircle className="w-3.5 h-3.5" />
-                            <span>Publish</span>
+                            <span>Put in shop</span>
                           </button>
                         </>
                       )}
@@ -660,7 +702,7 @@ export function CatalogPage() {
                           className="px-3 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1"
                         >
                           <PauseCircle className="w-3.5 h-3.5" />
-                          <span>Pause</span>
+                          <span>Hide from shop</span>
                         </button>
                       )}
                       {item.listingStatus === 'PAUSED' && (
@@ -671,7 +713,7 @@ export function CatalogPage() {
                           className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1"
                         >
                           <PlayCircle className="w-3.5 h-3.5" />
-                          <span>Resume</span>
+                          <span>Show in shop</span>
                         </button>
                       )}
                       {item.listingStatus !== 'ARCHIVED' ? (
@@ -682,7 +724,7 @@ export function CatalogPage() {
                           className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] text-xs font-bold inline-flex items-center gap-1"
                         >
                           <Archive className="w-3.5 h-3.5" />
-                          <span>Archive</span>
+                          <span>Move to old</span>
                         </button>
                       ) : (
                         <button
@@ -691,7 +733,7 @@ export function CatalogPage() {
                           onClick={() => handleLifecycleAction(item.id, 'reactivate')}
                           className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] text-xs font-bold"
                         >
-                          Reactivate
+                          Bring back
                         </button>
                       )}
                       <button
@@ -774,7 +816,7 @@ export function CatalogPage() {
                   type="text"
                   value={barcodeInput}
                   onChange={(e) => setBarcodeInput(e.target.value)}
-                  placeholder="Enter EAN / UPC / GTIN barcode manually..."
+                  placeholder="Type the barcode number..."
                   className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
                 />
               </div>
@@ -784,7 +826,7 @@ export function CatalogPage() {
                 disabled={busy}
                 className="px-4 py-2.5 rounded-2xl bg-[#FF5722] text-white text-xs font-bold"
               >
-                Lookup Barcode
+                Find
               </button>
               <button
                 type="button"
@@ -806,10 +848,10 @@ export function CatalogPage() {
               <div className="p-4 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] space-y-2 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-bold">
-                    Lookup Source: {barcodeResult.source}
+                    Found in: {barcodeResult.source}
                     {barcodeResult.attribution ? ` (${barcodeResult.attribution})` : ''}
                   </span>
-                  <button type="button" onClick={() => setBarcodeResult(null)} aria-label="Dismiss lookup">
+                  <button type="button" onClick={() => setBarcodeResult(null)} aria-label="Close">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
@@ -818,7 +860,7 @@ export function CatalogPage() {
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="font-bold text-sm">{barcodeResult.product.title}</p>
-                      <p className="text-[var(--text-muted)]">Canonical Master Catalog match</p>
+                      <p className="text-[var(--text-muted)]">This product is in the WYNKIE list</p>
                     </div>
                     <button
                       type="button"
@@ -834,10 +876,10 @@ export function CatalogPage() {
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="font-bold text-sm">
-                        Suggestion: {barcodeResult.product.title} ({barcodeResult.product.brandName || 'FMCG'})
+                        Is it this? {barcodeResult.product.title} ({barcodeResult.product.brandName || 'FMCG'})
                       </p>
                       <p className="text-[var(--text-muted)]">
-                        External suggestion — confirm product identity before creating your listing.
+                        Please check this is the right product before you add it.
                       </p>
                     </div>
                     <button
@@ -845,14 +887,14 @@ export function CatalogPage() {
                       onClick={() => handleConfirmExternalSuggestion(barcodeResult.product)}
                       className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold"
                     >
-                      Confirm & Customize
+                      Yes, add my price
                     </button>
                   </div>
                 )}
 
                 {barcodeResult.source === 'NONE' && (
                   <p className="text-[var(--text-muted)]">
-                    No product found for barcode {barcodeResult.barcode}. Create a custom product instead.
+                    No product found for barcode {barcodeResult.barcode}. You can add it yourself.
                   </p>
                 )}
               </div>
@@ -869,7 +911,7 @@ export function CatalogPage() {
                   setMasterSearch(e.target.value);
                   setMasterPage(0);
                 }}
-                placeholder="Search WYNKIE Master Catalog (e.g. Maggi, Amul, Paracetamol)..."
+                placeholder="Search ready-made products (Maggi, Amul...)"
                 className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-sm"
               />
             </div>
@@ -879,7 +921,7 @@ export function CatalogPage() {
                 setCategoryFilter(e.target.value);
                 setMasterPage(0);
               }}
-              aria-label="Filter master catalog by category"
+              aria-label="Show one category"
               className="px-3 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-xs font-bold"
             >
               <option value="">All Categories</option>
@@ -895,7 +937,7 @@ export function CatalogPage() {
                 setBrandFilter(e.target.value);
                 setMasterPage(0);
               }}
-              aria-label="Filter master catalog by brand"
+              aria-label="Show one brand"
               className="px-3 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-xs font-bold"
             >
               <option value="">All Brands</option>
@@ -911,7 +953,7 @@ export function CatalogPage() {
             <div className="h-48 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] animate-pulse" />
           ) : masterProducts.length === 0 ? (
             <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 text-center text-sm text-[var(--text-muted)]">
-              No canonical catalog products matched. Use "+ Custom / Loose Item" to create your own listing.
+              Nothing found. Use "+ Add my own" to add it yourself.
             </div>
           ) : (
             <>
@@ -948,7 +990,7 @@ export function CatalogPage() {
                       className="w-full py-2 rounded-xl bg-[#FF5722]/15 hover:bg-[#FF5722] hover:text-white text-[#FF5722] text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Add to Store Offer</span>
+                      <span>Add to my shop</span>
                     </button>
                   </div>
                 ))}
@@ -956,7 +998,7 @@ export function CatalogPage() {
 
               <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
                 <span>
-                  Page {masterPage + 1} • {masterTotal} total canonical products
+                  Page {masterPage + 1} • {masterTotal} products
                 </span>
                 <div className="flex gap-2">
                   <button
@@ -990,13 +1032,13 @@ export function CatalogPage() {
         >
           <div className="flex items-center gap-2">
             <Scale className="w-5 h-5 text-[#FF5722]" />
-            <h2 className="font-display font-bold text-lg">Create Custom or Loose-Weight Product</h2>
+            <h2 className="font-display font-bold text-lg">Add your own product</h2>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="cp-title" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Product Title *
+                Product name *
               </label>
               <input
                 id="cp-title"
@@ -1019,7 +1061,7 @@ export function CatalogPage() {
                 onChange={(e) => setCustomForm((p) => ({ ...p, categoryId: e.target.value }))}
                 className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
               >
-                <option value="">Default Category</option>
+                <option value="">Choose a category</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -1030,7 +1072,7 @@ export function CatalogPage() {
 
             <div>
               <label htmlFor="cp-subcategory" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Custom Subcategory (Optional)
+                Smaller group (optional)
               </label>
               <input
                 id="cp-subcategory"
@@ -1044,7 +1086,7 @@ export function CatalogPage() {
 
             <div>
               <label htmlFor="cp-opening-stock" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Opening Stock Qty (Optional)
+                How many do you have? (optional)
               </label>
               <input
                 id="cp-opening-stock"
@@ -1059,7 +1101,7 @@ export function CatalogPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">Selling Mode</label>
+              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">How do you sell it?</label>
               <select
                 value={customForm.sellingMode}
                 onChange={(e) =>
@@ -1073,13 +1115,13 @@ export function CatalogPage() {
                 }
                 className="w-full px-4 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
               >
-                <option value="UNIT">Unit-Based (Pieces / Packs)</option>
-                <option value="WEIGHT">Loose / Weight-Based (Kg / Grams / Liters)</option>
+                <option value="UNIT">By piece or pack</option>
+                <option value="WEIGHT">Loose, by weight or litre</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">Unit & Increment</label>
+              <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">Unit and step</label>
               <div className="grid grid-cols-2 gap-2">
                 <select
                   value={customForm.unitLabel}
@@ -1106,7 +1148,7 @@ export function CatalogPage() {
                   required
                   value={customForm.stepQty}
                   onChange={(e) => setCustomForm((p) => ({ ...p, stepQty: e.target.value }))}
-                  placeholder="Step qty"
+                  placeholder="Sold in steps of"
                   className="px-3 py-2.5 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-sm"
                 />
               </div>
@@ -1156,7 +1198,7 @@ export function CatalogPage() {
 
             <div>
               <label className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Product Image (Optional — generic category icon used if omitted)
+                Photo (needed to show it in the shop)
               </label>
               <input
                 type="file"
@@ -1173,10 +1215,60 @@ export function CatalogPage() {
               disabled={busy}
               className="px-6 py-2.5 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white text-xs font-bold disabled:opacity-50"
             >
-              {busy ? 'Creating...' : 'Save Product & Variant'}
+              {busy ? 'Creating...' : 'Save product'}
             </button>
           </div>
         </form>
+      )}
+
+      {/* Edit details */}
+      {editModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="edit-details-title">
+          <form onSubmit={handleSaveDetails} className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4">
+            <h3 id="edit-details-title" className="font-display font-bold text-lg">Edit product</h3>
+            <div>
+              <label htmlFor="edit-title" className="block text-xs font-bold mb-1">Product name</label>
+              <input
+                id="edit-title"
+                required
+                maxLength={255}
+                value={editModal.title}
+                onChange={(e) => setEditModal((p) => ({ ...p, title: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-category" className="block text-xs font-bold mb-1">Category</label>
+              <select
+                id="edit-category"
+                value={editModal.categoryId}
+                onChange={(e) => setEditModal((p) => ({ ...p, categoryId: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+              >
+                {!editModal.categoryId && <option value="">Choose a category</option>}
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.label || c.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-description" className="block text-xs font-bold mb-1">About this product</label>
+              <textarea
+                id="edit-description"
+                rows={4}
+                value={editModal.description}
+                onChange={(e) => setEditModal((p) => ({ ...p, description: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditModal(null)} className="min-h-[44px] px-4 rounded-xl border text-sm font-bold">Cancel</button>
+              <button type="submit" disabled={busy || !editModal.title.trim()} className="min-h-[44px] px-5 rounded-xl bg-[#FF5722] text-white text-sm font-bold disabled:opacity-50">
+                {busy ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Price Modal */}
@@ -1188,16 +1280,16 @@ export function CatalogPage() {
           >
             <h3 className="font-display font-bold text-lg">Update Price: {priceModal.title}</h3>
             <div>
-              <label className="block text-xs font-bold mb-1">Target Scope</label>
+              <label className="block text-xs font-bold mb-1">Where?</label>
               <select
                 value={priceModal.branchId}
                 onChange={(e) => setPriceModal((p) => ({ ...p, branchId: e.target.value }))}
                 className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
               >
-                <option value="">Base Variant Price (All Branches)</option>
+                <option value="">All branches</option>
                 {availableBranches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    Branch Override: {b.name}
+                    Only {b.name}
                   </option>
                 ))}
               </select>
@@ -1244,9 +1336,9 @@ export function CatalogPage() {
             onSubmit={handleSaveBarcode}
             className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4"
           >
-            <h3 className="font-display font-bold text-lg">Register Barcode: {barcodeModal.title}</h3>
+            <h3 className="font-display font-bold text-lg">Add barcode: {barcodeModal.title}</h3>
             <div>
-              <label className="block text-xs font-bold mb-1">Identifier Type</label>
+              <label className="block text-xs font-bold mb-1">Barcode type</label>
               <select
                 value={barcodeModal.idType}
                 onChange={(e) => setBarcodeModal((p) => ({ ...p, idType: e.target.value }))}
@@ -1256,11 +1348,11 @@ export function CatalogPage() {
                 <option value="GTIN-8">EAN-8 / GTIN-8</option>
                 <option value="UPC">UPC-A</option>
                 <option value="GTIN">GTIN</option>
-                <option value="BARCODE">Store Custom Barcode</option>
+                <option value="BARCODE">My own barcode</option>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold mb-1">Barcode Value *</label>
+              <label className="block text-xs font-bold mb-1">Barcode number *</label>
               <input
                 type="text"
                 required
@@ -1275,7 +1367,7 @@ export function CatalogPage() {
                 Cancel
               </button>
               <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-                Register Barcode
+                Save barcode
               </button>
             </div>
           </form>

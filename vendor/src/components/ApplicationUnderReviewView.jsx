@@ -41,29 +41,29 @@ export function ApplicationUnderReviewView({ application }) {
   const progressSteps = [
     {
       label: 'Application Submitted',
-      detail: 'Business profile, branch details, and declarations locked for review',
+      detail: 'Your shop details are saved and being checked',
       done: true,
       active: false,
     },
     {
-      label: isActivelyReviewing ? 'Compliance Review In Progress' : 'Queued for Compliance Verification',
-      detail: 'WYNKIE Compliance team is verifying your submitted KYC documents',
+      label: isActivelyReviewing ? 'We are checking your papers' : 'Waiting to be checked',
+      detail: 'The WYNKIE team is checking the papers you sent',
       done: false,
       active: true,
     },
     {
-      label: 'Store Approval & Activation',
-      detail: 'Dashboard, catalog, inventory, and live orders unlock upon approval',
+      label: 'Shop approved and opened',
+      detail: 'You can add products and get orders once you are approved',
       done: false,
       active: false,
     },
   ];
 
   const checklist = [
-    { label: 'Business & Legal Entity Details', value: application.legalName || application.tradeName || 'Completed' },
-    { label: 'Primary Branch & Location', value: `${branchesCount} branch${branchesCount === 1 ? '' : 'es'} configured` },
-    { label: 'KYC & Compliance Documents', value: `${docsCount} document${docsCount === 1 ? '' : 's'} submitted` },
-    { label: 'Merchant Declarations', value: 'Confirmed & locked' },
+    { label: 'Business details', value: application.legalName || application.tradeName || 'Completed' },
+    { label: 'Main branch and address', value: `${branchesCount} branch${branchesCount === 1 ? '' : 'es'} configured` },
+    { label: 'Shop papers', value: `${docsCount} document${docsCount === 1 ? '' : 's'} submitted` },
+    { label: 'Your declaration', value: 'Confirmed' },
   ];
 
   return (
@@ -80,7 +80,7 @@ export function ApplicationUnderReviewView({ application }) {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FF5722]/10 text-[#FF5722]">
                   <Sparkles className="w-3 h-3" />
-                  <span>Application Locked for Review</span>
+                  <span>Being checked</span>
                 </span>
                 <StatusBadge
                   status={application.verificationStatus || 'SUBMITTED'}
@@ -98,7 +98,7 @@ export function ApplicationUnderReviewView({ application }) {
 
           <div className="rounded-2xl bg-[var(--bg-secondary)]/70 border border-[var(--border-line)] px-4 py-3 shrink-0">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              Application Reference
+              Application number
             </p>
             <p className="font-mono font-bold text-sm text-[var(--text-main)] mt-0.5" data-testid="application-reference">
               {appRef}
@@ -147,14 +147,14 @@ export function ApplicationUnderReviewView({ application }) {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Building2 className="w-5 h-5 text-[#FF5722]" />
-              <h2 className="font-display font-bold text-base">Submitted Application Summary</h2>
+              <h2 className="font-display font-bold text-base">What you sent us</h2>
             </div>
-            <span className="text-[11px] font-semibold text-[var(--text-muted)]">Read-only</span>
+            <span className="text-[11px] font-semibold text-[var(--text-muted)]">For viewing only</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
-              <p className="text-[var(--text-muted)]">Store / Trade Name</p>
+              <p className="text-[var(--text-muted)]">Shop name</p>
               <p className="font-bold mt-0.5">
                 {application.tradeName || '—'}
                 {application.slug ? (
@@ -165,16 +165,16 @@ export function ApplicationUnderReviewView({ application }) {
               </p>
             </div>
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
-              <p className="text-[var(--text-muted)]">Legal Entity Name</p>
+              <p className="text-[var(--text-muted)]">Registered business name</p>
               <p className="font-bold mt-0.5">{application.legalName || '—'}</p>
             </div>
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
-              <p className="text-[var(--text-muted)]">Business Vertical</p>
+              <p className="text-[var(--text-muted)]">Type of business</p>
               <p className="font-bold mt-0.5">{businessMeta.label}</p>
             </div>
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
-              <p className="text-[var(--text-muted)]">Tax ID / GSTIN</p>
-              <p className="font-bold font-mono mt-0.5">{application.taxIdentifier || 'Not provided / Exempt'}</p>
+              <p className="text-[var(--text-muted)]">GST number</p>
+              <p className="font-bold font-mono mt-0.5">{application.taxIdentifier || 'Not given'}</p>
             </div>
             <div className="p-3.5 rounded-2xl bg-[var(--bg-secondary)]/50 border border-[var(--border-line)]">
               <p className="text-[var(--text-muted)]">Primary Contact</p>
@@ -213,7 +213,7 @@ export function ApplicationUnderReviewView({ application }) {
 
           {Array.isArray(application.complianceDocuments) && application.complianceDocuments.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-bold text-[var(--text-muted)]">Submitted KYC Documents</p>
+              <p className="text-xs font-bold text-[var(--text-muted)]">Papers you sent</p>
               <div className="flex flex-wrap gap-2">
                 {application.complianceDocuments.map((doc) => (
                   <div
@@ -231,7 +231,7 @@ export function ApplicationUnderReviewView({ application }) {
           <div className="space-y-2">
             <p className="text-xs font-bold text-[var(--text-muted)] flex items-center gap-1.5">
               <FileCheck2 className="w-4 h-4 text-[#FF5722]" />
-              <span>Submission Checklist</span>
+              <span>Checklist</span>
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {checklist.map((item) => (
@@ -258,7 +258,7 @@ export function ApplicationUnderReviewView({ application }) {
             <Mail className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-xs font-bold">Need to reach Partner Support?</p>
+            <p className="text-xs font-bold">Need help?</p>
             <p className="text-[11px] text-[var(--text-muted)]">
               Reference <span className="font-mono font-semibold">{appRef}</span> when contacting{' '}
               <a href={`mailto:${supportEmail}`} className="text-[#FF5722] font-semibold hover:underline">

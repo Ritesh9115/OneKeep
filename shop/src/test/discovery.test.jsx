@@ -129,9 +129,9 @@ describe('WYNKIE — Discovery Page Layout & Feed', () => {
     );
 
     // Left sidebar discovery channels
-    expect(screen.getByText('Discovery Channels')).toBeInTheDocument();
-    expect(screen.getByText('For You (Discover)')).toBeInTheDocument();
-    expect(screen.getByText('Following Vendors')).toBeInTheDocument();
+    expect(screen.getByText('Explore')).toBeInTheDocument();
+    expect(screen.getByText('For you')).toBeInTheDocument();
+    expect(screen.getAllByText('Shops you follow').length).toBeGreaterThan(0);
 
     // Center stories and reels
     await waitFor(() => {

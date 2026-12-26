@@ -28,7 +28,7 @@ export const ForgotPasswordPage = () => {
         navigate(`/reset-password?email=${encodeURIComponent(email.trim())}`);
       }, 1500);
     } catch (err) {
-      setErrorMessage(err.message || 'Failed to dispatch password recovery email.');
+      setErrorMessage(err.message || 'Could not send the email. Please try again.');
     } finally {
       setIsLoading(false);
     }

@@ -6,6 +6,7 @@
 
 const { Prisma } = require('@prisma/client');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
+const { DEMO_SLUG_PREFIX } = require('../shared/utils/demoGuard');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
 
@@ -87,6 +88,29 @@ class RestaurantRepository {
    * List menus for a specific vendor branch.
    * Calculates real-time time-window availability based on branch's timezone.
    */
+  /** Open branches of live shops that have a menu customers can order from. */
+  async listBranchesWithMenus({ limit = 50 } = {}) {
+    return this.prisma.vendorBranch.findMany({
+      where: {
+        isActive: true,
+        isTemporarilyClosed: false,
+        vendor: { status: 'ACTIVE', NOT: { slug: { startsWith: DEMO_SLUG_PREFIX } } },
+        restaurantMenus: { some: { isActive: true, items: { some: { isAvailable: true } } } },
+      },
+      select: {
+        id: true,
+        name: true,
+        addressLine1: true,
+        city: true,
+        isDeliveryEnabled: true,
+        isPickupEnabled: true,
+        vendor: { select: { id: true, tradeName: true, slug: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(100, Number(limit) || 50),
+    });
+  }
+
   async getMenusByBranch(branchId, { isActiveOnly = false, includeItems = false, tx = null } = {}) {
     const client = tx || this.prisma;
 
@@ -121,7 +145,8 @@ class RestaurantRepository {
               include: {
                 listing: {
                   include: {
-                    variants: true,
+                    // costPrice is the shop's private buying price; this menu is public.
+                    variants: { where: { isActive: true }, omit: { costPrice: true } },
                     media: {
                       include: { mediaAsset: true },
                     },
@@ -212,7 +237,7 @@ class RestaurantRepository {
               include: {
                 listing: {
                   include: {
-                    variants: true,
+                    variants: { where: { isActive: true }, omit: { costPrice: true } },
                     media: { include: { mediaAsset: true } },
                   },
                 },

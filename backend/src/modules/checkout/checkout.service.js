@@ -193,8 +193,9 @@ class CheckoutService {
     let subtotalPaise = 0;
     let totalPackagingPaise = 0;
 
-    for (const item of resolvedItems) {
-      const variant = await this.prisma.listingVariant.findUnique({
+    // Issued together so Prisma can batch them, instead of one round trip per cart line
+    const variants = await Promise.all(
+      resolvedItems.map((item) => this.prisma.listingVariant.findUnique({
         where: { id: item.listingVariantId },
         include: {
           listing: {
@@ -249,7 +250,23 @@ class CheckoutService {
           },
           inventoryBalances: item.branchId ? { where: { branchId: item.branchId } } : true,
         },
-      });
+      }))
+    );
+    const menuItems = await Promise.all(
+      variants.map((variant) => (this.prisma.restaurantMenuItem?.findFirst && variant?.isActive && variant.listing?.id
+        ? this.prisma.restaurantMenuItem.findFirst({
+          where: { listingId: variant.listing.id },
+          include: {
+            modifierGroups: {
+              include: { options: true },
+            },
+          },
+        })
+        : null))
+    );
+
+    for (const [itemIndex, item] of resolvedItems.entries()) {
+      const variant = variants[itemIndex];
 
       if (!variant || !variant.isActive) {
         throw new AppError(
@@ -286,41 +303,31 @@ class CheckoutService {
       let itemPackagingPaise = 0;
 
       // Apply restaurant modifier pricing and packaging fee when applicable
-      if (this.prisma.restaurantMenuItem?.findFirst && variant.listing?.id) {
-        const menuItem = await this.prisma.restaurantMenuItem.findFirst({
-          where: { listingId: variant.listing.id },
-          include: {
-            modifierGroups: {
-              include: { options: true },
-            },
-          },
-        });
+      const menuItem = menuItems[itemIndex];
+      if (menuItem) {
+        if (menuItem.isAvailable === false) {
+          throw new AppError(
+            `ITEM_UNAVAILABLE: Menu item "${variant.listing.title}" is currently out of stock (86ed)`,
+            400,
+            ErrorCodes.BAD_REQUEST
+          );
+        }
 
-        if (menuItem) {
-          if (menuItem.isAvailable === false) {
-            throw new AppError(
-              `ITEM_UNAVAILABLE: Menu item "${variant.listing.title}" is currently out of stock (86ed)`,
-              400,
-              ErrorCodes.BAD_REQUEST
-            );
-          }
+        if (menuItem.packagingFee != null) {
+          itemPackagingPaise = Math.round(toPaise(menuItem.packagingFee) * Number(qtyDecimal));
+        }
 
-          if (menuItem.packagingFee != null) {
-            itemPackagingPaise = Math.round(toPaise(menuItem.packagingFee) * Number(qtyDecimal));
-          }
-
-          const optIds = item.selectedOptions?.optionIds || item.selectedOptions?.selectedOptionIds || [];
-          if (Array.isArray(optIds) && optIds.length > 0 && Array.isArray(menuItem.modifierGroups)) {
-            let modifierSum = new Prisma.Decimal('0.00');
-            for (const group of menuItem.modifierGroups) {
-              for (const opt of group.options || []) {
-                if (optIds.includes(opt.id)) {
-                  modifierSum = modifierSum.add(opt.priceAdjustment || '0.00');
-                }
+        const optIds = item.selectedOptions?.optionIds || item.selectedOptions?.selectedOptionIds || [];
+        if (Array.isArray(optIds) && optIds.length > 0 && Array.isArray(menuItem.modifierGroups)) {
+          let modifierSum = new Prisma.Decimal('0.00');
+          for (const group of menuItem.modifierGroups) {
+            for (const opt of group.options || []) {
+              if (optIds.includes(opt.id)) {
+                modifierSum = modifierSum.add(opt.priceAdjustment || '0.00');
               }
             }
-            unitPriceDecimal = unitPriceDecimal.add(modifierSum);
           }
+          unitPriceDecimal = unitPriceDecimal.add(modifierSum);
         }
       }
 

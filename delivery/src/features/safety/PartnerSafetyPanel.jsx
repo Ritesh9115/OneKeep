@@ -1,229 +1,175 @@
 import React, { useState } from 'react';
-import { AlertTriangle, LifeBuoy, Send, ShieldAlert } from 'lucide-react';
+import { Phone } from 'lucide-react';
 import { deliveryApi } from '../../services/api/deliveryApi';
 
-export function PartnerSafetyPanel({ activeTask = null }) {
+const INCIDENTS = [
+  ['SOS', 'I am not safe'],
+  ['ACCIDENT', 'Road accident'],
+  ['MEDICAL', 'Medical emergency'],
+  ['THREAT', 'Someone is threatening me'],
+  ['VEHICLE_BREAKDOWN', 'My vehicle broke down'],
+];
+const TOPICS = [
+  ['TASK_ISSUE', 'An order'],
+  ['PAYOUT_EARNINGS', 'My money'],
+  ['DELIVERY_SAFETY', 'Safety'],
+  ['OTHER', 'Something else'],
+];
+
+const findLocation = () =>
+  new Promise((resolve) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) =>
+        resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracyMeters: Math.round(position.coords.accuracy || 0),
+        }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 4000, maximumAge: 60000 }
+    );
+  });
+
+export function PartnerSafetyPanel({ activeTask = null, getLocation = null }) {
   const [incidentType, setIncidentType] = useState('SOS');
-  const [sosNotes, setSosNotes] = useState('');
-  const [sosStatus, setSosStatus] = useState(null);
-  const [sosLoading, setSosLoading] = useState(false);
-
-  const [category, setCategory] = useState('DELIVERY_SAFETY');
-  const [priority, setPriority] = useState('HIGH');
-  const [subject, setSubject] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [sosBusy, setSosBusy] = useState(false);
+  const [sosResult, setSosResult] = useState(null);
+  const [category, setCategory] = useState('TASK_ISSUE');
   const [description, setDescription] = useState('');
-  const [ticketStatus, setTicketStatus] = useState(null);
-  const [ticketLoading, setTicketLoading] = useState(false);
+  const [ticketBusy, setTicketBusy] = useState(false);
+  const [ticketResult, setTicketResult] = useState(null);
 
-  const [gpsAttachConsent, setGpsAttachConsent] = useState(true);
-
-  const captureForegroundGps = () =>
-    new Promise((resolve) => {
-      if (!gpsAttachConsent || typeof navigator === 'undefined' || !navigator.geolocation) {
-        resolve(null);
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(
-        (pos) =>
-          resolve({
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracyMeters: Math.round(pos.coords.accuracy || 0),
-            capturedAt: new Date(pos.timestamp || Date.now()).toISOString(),
-          }),
-        () => resolve(null),
-        { enableHighAccuracy: true, timeout: 4000, maximumAge: 15000 }
-      );
-    });
-
-  const handleTriggerSos = async () => {
-    setSosLoading(true);
-    setSosStatus(null);
+  const handleSos = async () => {
+    setSosBusy(true);
+    setSosResult(null);
     try {
-      const gps = await captureForegroundGps();
-      const idempotencyKey =
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? `sos-${crypto.randomUUID()}`
-          : `sos-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-      const gpsSuffix = gps
-        ? ` [Device GPS ±${gps.accuracyMeters}m at ${gps.capturedAt}]`
-        : gpsAttachConsent
-          ? ' [Device GPS unavailable or permission denied]'
-          : '';
-      const res = await deliveryApi.triggerSos({
-        deliveryTaskId: activeTask?.id || undefined,
-        batchId: activeTask?.batchId || undefined,
+      const location = getLocation?.() || (await findLocation());
+      const response = await deliveryApi.triggerSos({
+        deliveryTaskId: activeTask?.id,
         incidentType,
-        latitude: gps?.latitude,
-        longitude: gps?.longitude,
-        description: `${sosNotes.trim() || 'Emergency SOS triggered'}${gpsSuffix}`.trim(),
-        idempotencyKey,
+        latitude: location?.latitude,
+        longitude: location?.longitude,
+        description: location
+          ? `Rider asked for help. Location is accurate to ${Math.round(location.accuracyMeters)} m.`
+          : 'Rider asked for help. Phone location was not available.',
+        idempotencyKey: `sos-${crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`}`,
       });
-      const responderMsg = res?.duplicateSuppressed
-        ? `Active SOS already logged (${res.incident?.incidentNumber || 'open'}).`
-        : res?.notificationStatus === 'QUEUED_FOR_RESPONDERS'
-          ? `SOS incident ${res?.incident?.incidentNumber || ''} recorded and queued for ${res.respondersResolvedCount} authorized responder(s).`
-          : `SOS incident ${res?.incident?.incidentNumber || ''} recorded, but responder notification is pending/unconfigured (no active geo-scoped responders found).`;
-      setSosStatus({
-        ok: true,
-        message: `${responderMsg} Note: this is an in-app alert only — no automated call or SMS was placed; dial 112 for immediate physical emergencies.`,
+      const reached = response?.duplicateSuppressed || response?.notificationStatus === 'QUEUED_FOR_RESPONDERS';
+      setSosResult({
+        ok: reached,
+        text: reached
+          ? 'WYNKIE team has your alert. If you are in danger, call 112 now.'
+          : 'Your alert is saved, but no team member is available right now. Call 112 now.',
       });
-      setSosNotes('');
-    } catch (err) {
-      setSosStatus({ ok: false, message: err?.message || 'Unable to log SOS alert.' });
+      setConfirming(false);
+    } catch {
+      setSosResult({ ok: false, text: 'We could not send the alert. Call 112 now.' });
     } finally {
-      setSosLoading(false);
+      setSosBusy(false);
     }
   };
 
-  const handleCreateTicket = async (e) => {
+  const handleTicket = async (e) => {
     e.preventDefault();
-    if (!subject.trim() || !description.trim()) return;
-    setTicketLoading(true);
-    setTicketStatus(null);
+    const text = description.trim();
+    if (!text) return;
+    setTicketBusy(true);
+    setTicketResult(null);
     try {
-      const res = await deliveryApi.createSupportTicket({
-        deliveryTaskId: activeTask?.id || undefined,
+      const response = await deliveryApi.createSupportTicket({
+        deliveryTaskId: activeTask?.id,
         category,
-        priority,
-        subject: subject.trim(),
-        description: description.trim(),
+        priority: 'NORMAL',
+        subject: `Help with: ${TOPICS.find(([id]) => id === category)[1]}`,
+        description: text,
       });
-      setTicketStatus({
-        ok: true,
-        message: `Support ticket ${res?.ticket?.ticketNumber || ''} submitted.`,
-      });
-      setSubject('');
+      const number = response?.ticket?.ticketNumber;
+      setTicketResult({ ok: true, text: `Message sent.${number ? ` Your number is ${number}.` : ''}` });
       setDescription('');
     } catch (err) {
-      setTicketStatus({ ok: false, message: err?.message || 'Unable to submit support ticket.' });
+      setTicketResult({ ok: false, text: err?.message || 'We could not send your message. Please try again.' });
     } finally {
-      setTicketLoading(false);
+      setTicketBusy(false);
     }
   };
 
   return (
     <div className="space-y-4">
-      <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-rose-500/30 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-rose-500" />
-            <h3 className="text-sm font-extrabold font-['Outfit']">Safety &amp; SOS Escalation</h3>
-          </div>
-          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500">
-            Admin + Care Alert
-          </span>
-        </div>
-
-        <p className="text-[11px] text-[var(--text-muted)]">
-          Triggering SOS creates an audited safety incident for WYNKIE Admin &amp; Customer Care. It does not place an automated phone call or SMS — call 112 for immediate physical emergencies.
+      <section className="card space-y-3 border-rose-600/40 p-5">
+        <h2 className="font-display text-xl font-bold">Emergency</h2>
+        <a href="tel:112" className="btn w-full bg-rose-700 text-base text-white hover:bg-rose-800">
+          <Phone className="h-5 w-5" /> Call 112
+        </a>
+        <p className="text-[15px] text-[var(--text-muted)]">
+          Police, ambulance and fire. You can also alert the WYNKIE team. We send your location with it.
         </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <select
-            value={incidentType}
-            onChange={(e) => setIncidentType(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-semibold"
-          >
-            <option value="SOS">SOS — Immediate Safety</option>
-            <option value="ACCIDENT">Road Accident / Injury</option>
-            <option value="THREAT">Harassment / Threat</option>
-            <option value="MEDICAL">Medical Emergency</option>
-            <option value="VEHICLE_BREAKDOWN">Vehicle Breakdown</option>
-          </select>
-          <input
-            type="text"
-            value={sosNotes}
-            onChange={(e) => setSosNotes(e.target.value)}
-            placeholder="Optional details (location landmark, issue)"
-            className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
-          />
-        </div>
-
-        <label className="flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={gpsAttachConsent}
-            onChange={(e) => setGpsAttachConsent(e.target.checked)}
-            className="rounded"
-          />
-          <span>Attach current foreground device GPS coordinates (if permitted)</span>
-        </label>
-
-        <button
-          type="button"
-          disabled={sosLoading}
-          onClick={handleTriggerSos}
-          className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60"
-        >
-          <AlertTriangle className="w-4 h-4" />
-          <span>{sosLoading ? 'Logging SOS...' : 'Trigger Safety SOS Alert'}</span>
-        </button>
-
-        {sosStatus && (
-          <p className={`text-[11px] font-semibold ${sosStatus.ok ? 'text-emerald-600' : 'text-rose-500'}`}>
-            {sosStatus.message}
+        {confirming ? (
+          <div className="space-y-3">
+            <label className="block text-sm font-semibold">
+              What happened?
+              <select value={incidentType} onChange={(e) => setIncidentType(e.target.value)} className="field mt-1.5 font-normal">
+                {INCIDENTS.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button type="button" onClick={() => setConfirming(false)} className="btn-plain">
+                Cancel
+              </button>
+              <button type="button" disabled={sosBusy} onClick={handleSos} className="btn bg-rose-700 text-white">
+                {sosBusy ? 'Sending…' : 'Send alert'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" onClick={() => setConfirming(true)} className="btn-plain w-full">
+            Alert WYNKIE team
+          </button>
+        )}
+        {sosResult && (
+          <p role="alert" className={sosResult.ok ? 'note-good' : 'note-bad'}>
+            {sosResult.text}
           </p>
         )}
-      </div>
+      </section>
 
-      <form onSubmit={handleCreateTicket} className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
-        <div className="flex items-center gap-2">
-          <LifeBuoy className="w-4 h-4 text-[#FF5722]" />
-          <h3 className="text-sm font-extrabold font-['Outfit']">Partner Support Ticket</h3>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
-          >
-            <option value="DELIVERY_SAFETY">Delivery Safety</option>
-            <option value="PAYOUT_EARNINGS">Payout &amp; Earnings</option>
-            <option value="TASK_ISSUE">Task / Handover Issue</option>
-            <option value="OTHER">Other</option>
+      <form onSubmit={handleTicket} className="card space-y-3 p-5">
+        <h2 className="font-display text-xl font-bold">Ask for help</h2>
+        <label className="block text-sm font-semibold">
+          About
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className="field mt-1.5 font-normal">
+            {TOPICS.map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
           </select>
-          <select
-            value={priority}
-            onChange={(e) => setPriority(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
-          >
-            <option value="NORMAL">Normal</option>
-            <option value="HIGH">High</option>
-            <option value="URGENT">Urgent</option>
-          </select>
-        </div>
-
-        <input
-          type="text"
-          value={subject}
-          onChange={(e) => setSubject(e.target.value)}
-          placeholder="Ticket subject"
-          required
-          className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
-        />
-        <textarea
-          rows={3}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Describe your issue..."
-          required
-          className="w-full px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs"
-        />
-
-        <button
-          type="submit"
-          disabled={ticketLoading}
-          className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
-        >
-          <Send className="w-3.5 h-3.5" />
-          <span>{ticketLoading ? 'Submitting...' : 'Submit Support Ticket'}</span>
+        </label>
+        <label className="block text-sm font-semibold">
+          Your message
+          <textarea
+            rows={3}
+            maxLength={1500}
+            required
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="field mt-1.5 font-normal"
+          />
+        </label>
+        <button type="submit" disabled={ticketBusy} className="btn-main w-full">
+          {ticketBusy ? 'Sending…' : 'Send message'}
         </button>
-
-        {ticketStatus && (
-          <p className={`text-[11px] font-semibold ${ticketStatus.ok ? 'text-emerald-600' : 'text-rose-500'}`}>
-            {ticketStatus.message}
+        {ticketResult && (
+          <p role="status" className={ticketResult.ok ? 'note-good' : 'note-bad'}>
+            {ticketResult.text}
           </p>
         )}
       </form>

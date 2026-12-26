@@ -38,13 +38,8 @@ export const StoriesBar = () => {
     );
   };
 
-  if (stories.length === 0) {
-    return (
-      <div className="w-full py-2 px-1 text-xs text-[var(--text-muted)]">
-        No active stories right now.
-      </div>
-    );
-  }
+  // Render nothing so the page's stories card collapses instead of showing an empty box
+  if (stories.length === 0) return null;
 
   return (
     <div className="w-full">

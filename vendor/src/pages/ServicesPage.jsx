@@ -4,6 +4,11 @@ import { CalendarClock, Plus } from 'lucide-react';
 import { useVendor } from '../context/VendorContext';
 import { verticalService } from '../services/api/verticalService';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { ProductSelect } from '../components/ui/ProductSelect';
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const showTime = (value) =>
+  new Date(value).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 export function ServicesPage() {
   const { activeVendorId, activeBranchId, availableBranches } = useVendor();
@@ -41,7 +46,7 @@ export function ServicesPage() {
       setOfferingForm((p) => ({ ...p, listingId: '' }));
       await queryClient.invalidateQueries({ queryKey: ['vendor-service-offerings', activeVendorId] });
     } catch (err) {
-      setError(err?.message || 'Unable to create service offering.');
+      setError(err?.message || 'Could not save this service.');
     }
   };
 
@@ -58,7 +63,7 @@ export function ServicesPage() {
       });
       await queryClient.invalidateQueries({ queryKey: ['vendor-service-offerings', activeVendorId] });
     } catch (err) {
-      setError(err?.message || 'Unable to create availability slot.');
+      setError(err?.message || 'Could not add this time.');
     }
   };
 
@@ -68,116 +73,127 @@ export function ServicesPage() {
       await verticalService.updateServiceBookingStatus(activeVendorId, bookingId, status);
       await queryClient.invalidateQueries({ queryKey: ['vendor-service-bookings', activeVendorId] });
     } catch (err) {
-      setError(err?.message || 'Failed to update booking status.');
+      setError(err?.message || 'Could not update this booking.');
     }
   };
 
   if (!activeVendorId) {
-    return <div className="p-6 text-sm text-[var(--text-muted)]">Select an active store to manage Services.</div>;
+    return <div className="p-6 text-sm text-[var(--text-muted)]">Choose a shop first.</div>;
   }
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-black flex items-center gap-2">
-          <CalendarClock className="w-5 h-5 text-[#FF5722]" /> Service Catalog & Appointments
+          <CalendarClock className="w-5 h-5 text-[#FF5722]" /> Services and bookings
         </h1>
         <p className="text-xs text-[var(--text-muted)]">
-          Configure service durations, branch booking slots, and manage customer appointments.
+          Set your services, the times you work, and accept bookings.
         </p>
       </div>
 
       {error && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600">{error}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <form onSubmit={handleCreateOffering} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3">
+        <form onSubmit={handleCreateOffering} className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-4 space-y-3">
           <h2 className="text-sm font-bold flex items-center gap-1.5">
-            <Plus className="w-4 h-4 text-[#FF5722]" /> Configure Service Offering
+            <Plus className="w-4 h-4 text-[#FF5722]" /> Add a service
           </h2>
-          <input
-            required
-            placeholder="Listing UUID"
+          <ProductSelect
+            vendorId={activeVendorId}
             value={offeringForm.listingId}
-            onChange={(e) => setOfferingForm({ ...offeringForm, listingId: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            onChange={(listingId) => setOfferingForm({ ...offeringForm, listingId })}
+            className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
           />
           <div className="grid grid-cols-2 gap-2">
             <input
               required
               type="number"
               min="5"
-              placeholder="Duration (mins)"
+              placeholder="Minutes it takes"
               value={offeringForm.durationMinutes}
               onChange={(e) => setOfferingForm({ ...offeringForm, durationMinutes: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
             <select
               value={offeringForm.pricingModel}
               onChange={(e) => setOfferingForm({ ...offeringForm, pricingModel: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             >
-              <option value="FIXED">FIXED</option>
-              <option value="STARTING_AT">STARTING_AT</option>
-              <option value="HOURLY">HOURLY</option>
-              <option value="QUOTE_REQUIRED">QUOTE_REQUIRED</option>
+              <option value="FIXED">Fixed price</option>
+              <option value="STARTING_AT">Starting from</option>
+              <option value="HOURLY">Per hour</option>
+              <option value="QUOTE_REQUIRED">Price after checking</option>
             </select>
           </div>
           <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-            Save Service Offering
+            Save service
           </button>
         </form>
 
-        <form onSubmit={handleCreateSlot} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 space-y-3">
-          <h2 className="text-sm font-bold">Add Weekly Availability Slot</h2>
+        <form onSubmit={handleCreateSlot} className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-4 space-y-3">
+          <h2 className="text-sm font-bold">When do you work?</h2>
           <select
             required
             value={slotForm.offeringId}
             onChange={(e) => setSlotForm({ ...slotForm, offeringId: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+            className="w-full px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
           >
-            <option value="">Select Service Offering...</option>
+            <option value="">Choose a service...</option>
             {offerings.map((o) => (
               <option key={o.id} value={o.id}>{o.listing?.title || o.id}</option>
             ))}
           </select>
           <div className="grid grid-cols-3 gap-2">
-            <input
-              type="number"
-              min="0"
-              max="6"
+            <select
+              aria-label="Day"
               value={slotForm.dayOfWeek}
               onChange={(e) => setSlotForm({ ...slotForm, dayOfWeek: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
-            />
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
+            >
+              {DAYS.map((day, index) => (
+                <option key={day} value={String(index)}>{day}</option>
+              ))}
+            </select>
             <input
               type="time"
+              aria-label="Opens at"
               value={slotForm.startTime}
               onChange={(e) => setSlotForm({ ...slotForm, startTime: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
             <input
               type="time"
+              aria-label="Closes at"
               value={slotForm.endTime}
               onChange={(e) => setSlotForm({ ...slotForm, endTime: e.target.value })}
-              className="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+              className="px-3 py-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs"
             />
           </div>
           <button type="submit" className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold">
-            Add Slot
+            Add time
           </button>
         </form>
       </div>
 
-      <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 space-y-3">
+      <div className="rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)] p-5 space-y-3">
         <h2 className="text-sm font-bold">Service Bookings</h2>
         {bookings.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)]">No service bookings yet.</p>
         ) : (
           bookings.map((b) => (
-            <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs">
+            <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] text-xs">
               <div>
                 <span className="font-bold">{b.bookingNumber || b.id}</span>
                 <span className="ml-2"><StatusBadge status={b.bookingStatus} /></span>
+                <p className="mt-1 text-sm font-semibold">{b.serviceOffering?.listing?.title}</p>
+                {b.scheduledStartTime && (
+                  <p className="text-[var(--text-muted)]">
+                    {showTime(b.scheduledStartTime)} • ₹{Number(b.agreedPrice || 0).toFixed(2)}
+                  </p>
+                )}
+                {b.customerNotes && <p>Note: {b.customerNotes}</p>}
+                {b.customer?.phoneNumber && <a className="font-semibold underline" href={`tel:${b.customer.phoneNumber}`}>Call customer</a>}
               </div>
               <div className="flex gap-2">
                 {(b.bookingStatus === 'REQUESTED' || b.bookingStatus === 'PENDING') && (
@@ -195,7 +211,7 @@ export function ServicesPage() {
                     onClick={() => handleBookingStatus(b.id, 'COMPLETED')}
                     className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold"
                   >
-                    Complete
+                    Mark done
                   </button>
                 )}
               </div>

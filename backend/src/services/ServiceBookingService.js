@@ -8,8 +8,13 @@ const ServiceBookingRepository = require('../repositories/ServiceBookingReposito
 const { CacheService } = require('../infrastructure/cache/cache.service');
 const AppError = require('../shared/errors/AppError');
 const { ErrorCodes } = require('../shared/errors/constants');
-const { assertNotDemoVendor } = require('../shared/utils/demoGuard');
+const { assertNotDemoVendor, DEMO_SLUG_PREFIX } = require('../shared/utils/demoGuard');
 const { getPrismaClient } = require('../infrastructure/prisma/client');
+
+const PUBLIC_LISTING_WHERE = {
+  listingStatus: 'PUBLISHED',
+  vendor: { status: 'ACTIVE', NOT: { slug: { startsWith: DEMO_SLUG_PREFIX } } },
+};
 
 class ServiceBookingService {
   /**
@@ -45,6 +50,10 @@ class ServiceBookingService {
     if (branchId) {
       where.availabilitySlots = { some: { branchId, isActive: true } };
     }
+    if (!vendorId) {
+      // Public browsing: only live products from real shops.
+      where.listing = { ...where.listing, ...PUBLIC_LISTING_WHERE };
+    }
 
     const [items, total] = await Promise.all([
       this.prisma.serviceOffering.findMany({
@@ -61,6 +70,7 @@ class ServiceBookingService {
               description: true,
               listingStatus: true,
               categoryId: true,
+              vendor: { select: { id: true, tradeName: true, slug: true } },
               variants: {
                 where: { isActive: true },
                 take: 3,
@@ -70,7 +80,7 @@ class ServiceBookingService {
           },
           availabilitySlots: {
             where: { isActive: true },
-            select: { id: true, branchId: true, dayOfWeek: true, startTime: true, endTime: true, maxConcurrentBookings: true },
+            select: { id: true, branchId: true, dayOfWeek: true, startTime: true, endTime: true, slotCapacity: true },
           },
         },
       }),
@@ -95,9 +105,8 @@ class ServiceBookingService {
     if (data.durationMinutes !== undefined) updateData.durationMinutes = Number(data.durationMinutes);
     if (data.pricingModel !== undefined) updateData.pricingModel = data.pricingModel;
     if (data.bufferMinutes !== undefined) updateData.bufferMinutes = Number(data.bufferMinutes);
-    if (data.serviceRadiusKm !== undefined) updateData.serviceRadiusKm = data.serviceRadiusKm;
-    if (data.isHomeService !== undefined) updateData.isHomeService = Boolean(data.isHomeService);
-    if (data.isBranchService !== undefined) updateData.isBranchService = Boolean(data.isBranchService);
+    if (data.locationType !== undefined) updateData.locationType = data.locationType;
+    else if (data.isHomeService !== undefined) updateData.locationType = data.isHomeService ? 'AT_CUSTOMER_HOME' : 'AT_BRANCH';
 
     const updated = await this.prisma.serviceOffering.update({
       where: { id: offeringId },
@@ -147,6 +156,12 @@ class ServiceBookingService {
       return cached;
     }
 
+    // If date and branchId are provided, compute live slot capacity alongside the offering itself
+    const availabilityPromise = date && branchId
+      ? this.serviceBookingRepo.calculateSlotAvailability({ serviceOfferingId: offeringId, branchId, date })
+      : null;
+    availabilityPromise?.catch?.(() => {}); // awaited below, after the offering is known to exist
+
     const offering = await this.serviceBookingRepo.getServiceOfferingById(offeringId);
     if (!offering) {
       throw new AppError(`Service offering ${offeringId} not found`, 404, ErrorCodes.NOT_FOUND);
@@ -154,13 +169,8 @@ class ServiceBookingService {
 
     let result = offering;
 
-    // If date and branchId are provided, compute live slot capacity
-    if (date && branchId) {
-      const availability = await this.serviceBookingRepo.calculateSlotAvailability({
-        serviceOfferingId: offeringId,
-        branchId,
-        date,
-      });
+    if (availabilityPromise) {
+      const availability = await availabilityPromise;
       result = {
         ...offering,
         availability,
@@ -352,7 +362,12 @@ class ServiceBookingService {
   /**
    * List service bookings with role/tenant isolation.
    */
-  async listServiceBookings(filters = {}, userContext = {}) {
+  async listServiceBookings({ mine = false, ...filters } = {}, userContext = {}) {
+    if (mine) {
+      return this.serviceBookingRepo.getServiceBookings({
+        skip: filters.skip, take: filters.take, customerId: userContext.userId, newestFirst: true,
+      });
+    }
     const query = { ...filters };
 
     // Strict role-based scoping

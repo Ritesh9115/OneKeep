@@ -47,6 +47,16 @@ class RestaurantService {
     return menu;
   }
 
+  /** Places to order food from, for the shop app. */
+  async listRestaurants() {
+    const cacheKey = 'restaurant:public:branches';
+    const cached = await this.cacheService.get(cacheKey);
+    if (cached) return cached;
+    const branches = await this.restaurantRepo.listBranchesWithMenus();
+    await this.cacheService.set(cacheKey, branches, 60);
+    return branches;
+  }
+
   /**
    * List digital menus for a specific vendor branch with read-through caching.
    */

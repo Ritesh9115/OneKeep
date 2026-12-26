@@ -283,7 +283,7 @@ export const MessagesPage = () => {
             vendorIdToOpen = publicUser.managedVendorId;
           } else {
             throw new Error(
-              'Direct messaging connects you with verified WYNKIE merchant stores. This user profile does not currently manage a storefront.'
+              'You can message shops on WYNKIE. This person does not have a shop.'
             );
           }
         } else if (
@@ -771,7 +771,7 @@ export const MessagesPage = () => {
       );
       setToastMessage('Message unsent');
     } catch (err) {
-      setToastMessage(err.message || 'Failed to unsend message');
+      setToastMessage(err.message || 'Could not take back this message');
     }
   };
 
@@ -1045,7 +1045,7 @@ export const MessagesPage = () => {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search chats or merchants..."
+                    placeholder="Search chats or shops..."
                     className="w-full bg-[var(--bg-card)] border border-[var(--border-line)] rounded-2xl pl-9 pr-8 py-1.5 text-xs text-[var(--text-main)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)]"
                   />
                   {searchQuery && (
@@ -1091,7 +1091,7 @@ export const MessagesPage = () => {
                         {searchQuery ? 'No matching conversations' : 'No messages yet'}
                       </h4>
                       <p className="text-[11px] leading-relaxed max-w-[200px] mx-auto">
-                        Connect with verified neighborhood merchants to inquire about products or custom orders.
+                        Ask a shop about a product or a special order.
                       </p>
                     </div>
                     <Link
@@ -1099,7 +1099,7 @@ export const MessagesPage = () => {
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--brand-primary)] text-white font-bold text-[11px] hover:opacity-90 transition-opacity"
                     >
                       <Compass className="w-3.5 h-3.5" />
-                      <span>Discover Shops</span>
+                      <span>Find shops</span>
                     </Link>
                   </div>
                 ) : (
@@ -1213,7 +1213,7 @@ export const MessagesPage = () => {
                       to="/discover"
                       className="px-4 py-2 rounded-full bg-[var(--brand-primary)] text-white text-xs font-bold"
                     >
-                      Discover Stores
+                      Find shops
                     </Link>
                   </div>
                 </div>
@@ -1717,7 +1717,7 @@ export const MessagesPage = () => {
                       Your Messages
                     </h3>
                     <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Send private inquiries, ask about real-time shelf stock, or track delivery details with verified neighborhood stores.
+                      Ask shops if something is in stock, or about your delivery.
                     </p>
                   </div>
                   <div className="pt-2">

@@ -78,7 +78,7 @@ export function normalizeCartPayload(raw) {
       item.vendorName ||
       variant?.listing?.vendor?.tradeName ||
       variant?.listing?.vendor?.legalName ||
-      'Local Vendor';
+      'Local shop';
 
     const thumbnailUrl =
       item.thumbnailUrl ||
@@ -111,6 +111,7 @@ export function normalizeCartPayload(raw) {
       isAvailable: item.isAvailable !== undefined ? Boolean(item.isAvailable) : true,
       sellableStock: item.sellableStock ?? null,
       selectedOptions: item.selectedOptions || {},
+      extras: Array.isArray(item.extras) ? item.extras : [],
       notes: item.notes || null,
       variant,
     };
@@ -170,7 +171,7 @@ export const cartService = {
    */
   async addItem(variantId, quantity = 1, branchId, selectedOptions) {
     if (!variantId) {
-      throw new Error('A valid product variant ID is required to add to cart');
+      throw new Error('Please choose a size or type first');
     }
     const payload = {
       listingVariantId: variantId,

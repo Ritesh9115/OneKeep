@@ -16,6 +16,15 @@ const GUEST_CART_INACTIVITY_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const GUEST_CART_ABSOLUTE_MS = 30 * 24 * 60 * 60 * 1000;  // 30 days
 const CART_ACTIVITY_DEBOUNCE_MS = 5 * 60 * 1000;          // 5 minutes
 
+function hasOptionIds(options) {
+  return Boolean(options && (options.optionIds || options.selectedOptionIds || options.modifierOptionIds));
+}
+
+function optionIdsOf(options) {
+  const ids = options?.optionIds || options?.selectedOptionIds || options?.modifierOptionIds;
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
+}
+
 class CartRepository {
   /**
    * @param {import('@prisma/client').PrismaClient} prisma
@@ -327,6 +336,31 @@ class CartRepository {
     return balanceMap;
   }
 
+  /** Names and prices of the menu extras chosen on these cart lines. */
+  async _fetchMenuExtras(client, cartItems) {
+    const ids = [...new Set(cartItems.flatMap((item) => optionIdsOf(item.selectedOptions)))];
+    if (ids.length === 0 || typeof client.modifierOption?.findMany !== 'function') return new Map();
+    const options = await client.modifierOption.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        optionName: true,
+        priceAdjustment: true,
+        modifierGroup: { select: { menuItem: { select: { listingId: true } } } },
+      },
+    });
+    return new Map(
+      options.map((o) => [
+        o.id,
+        {
+          name: o.optionName,
+          price: new Prisma.Decimal(o.priceAdjustment || 0),
+          listingId: o.modifierGroup?.menuItem?.listingId,
+        },
+      ])
+    );
+  }
+
   /**
    * Hydrates and revalidates an already-loaded cart record (live pricing, batch stock check, grouping).
    *
@@ -359,7 +393,10 @@ class CartRepository {
         }
       }
     }
-    const balanceMap = await this._fetchInventoryBalanceMap(client, Array.from(pairMap.values()));
+    const [balanceMap, extrasMap] = await Promise.all([
+      this._fetchInventoryBalanceMap(client, Array.from(pairMap.values())),
+      this._fetchMenuExtras(client, cartItems),
+    ]);
 
     let subtotalAmount = new Prisma.Decimal(0);
     let hasPriceChanges = false;
@@ -403,7 +440,12 @@ class CartRepository {
         hasAvailabilityIssues = true;
       }
 
-      const itemTotal = currentPrice.mul(item.quantity);
+      // Menu extras ("Extra cheese") are added to the unit price, exactly as checkout does.
+      const extras = optionIdsOf(item.selectedOptions)
+        .map((id) => extrasMap.get(id))
+        .filter((extra) => extra && extra.listingId === listing?.id);
+      const unitPrice = extras.reduce((sum, extra) => sum.add(extra.price), currentPrice);
+      const itemTotal = unitPrice.mul(item.quantity);
       subtotalAmount = subtotalAmount.add(itemTotal);
 
       const vendorId = listing?.vendorId || item.branch?.vendorId;
@@ -443,7 +485,8 @@ class CartRepository {
         unitOfMeasure: variant?.quantityUnit || 'UNIT',
         isWeighted: Boolean(variant?.isWeighted),
         addedPrice: Number(item.addedPrice.toString()),
-        currentPrice: Number(currentPrice.toString()),
+        currentPrice: Number(unitPrice.toString()),
+        extras: extras.map((extra) => ({ name: extra.name, price: Number(extra.price.toString()) })),
         mrp: variant?.mrp !== undefined && variant?.mrp !== null ? Number(variant.mrp.toString()) : null,
         currency: item.currency,
         totalPrice: Number(itemTotal.toFixed(2)),
@@ -574,8 +617,8 @@ class CartRepository {
           );
         }
 
-        if (selectedOptions && (selectedOptions.optionIds || selectedOptions.selectedOptionIds)) {
-          const optIds = selectedOptions.optionIds || selectedOptions.selectedOptionIds || [];
+        if (hasOptionIds(selectedOptions)) {
+          const optIds = optionIdsOf(selectedOptions);
           for (const group of restaurantMenuItem.modifierGroups) {
             const chosen = optIds.filter((id) => group.options.some((o) => o.id === id));
 
@@ -636,6 +679,11 @@ class CartRepository {
       }
     }
 
+    // Checkout reads `optionIds`; accept the other names older app versions send.
+    const savedOptions = hasOptionIds(selectedOptions)
+      ? { ...selectedOptions, optionIds: optionIdsOf(selectedOptions) }
+      : selectedOptions;
+
     // 3. Upsert into cart_items
     const existingItem = await this.prisma.cartItem.findUnique({
       where: {
@@ -655,7 +703,7 @@ class CartRepository {
           quantity: newQty,
           addedPrice: variant.sellingPrice,
           branchId: effectiveBranchId || existingItem.branchId,
-          selectedOptions: selectedOptions || existingItem.selectedOptions,
+          selectedOptions: savedOptions || existingItem.selectedOptions,
           notes: notes !== null ? notes : existingItem.notes,
           updatedAt: new Date(),
         },
@@ -669,7 +717,7 @@ class CartRepository {
           quantity: qtyDecimal,
           addedPrice: variant.sellingPrice,
           currency: variant.currency,
-          selectedOptions: selectedOptions || {},
+          selectedOptions: savedOptions || {},
           notes,
         },
       });

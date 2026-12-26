@@ -4,19 +4,19 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { appQueryClient as queryClient } from './lib/queryClient';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
-import { ProfileModalProvider } from './context/ProfileModalContext';
-import { ProfileModal } from './features/profile/components/ProfileModal';
+import { ProfileModalProvider, useProfileModal } from './context/ProfileModalContext';
 
 // Navigation Components
 import { SidebarNav } from './components/navigation/SidebarNav';
 import { MobileTopBar } from './components/navigation/MobileTopBar';
 import { MobileBottomNav } from './components/navigation/MobileBottomNav';
 import { CartDrawer } from './components/cart/CartDrawer';
-import { AuthModal } from './features/auth/AuthModal';
 
 // Modals code-split for fast initial page paint
+const AuthModal = React.lazy(() => import('./features/auth/AuthModal').then((m) => ({ default: m.AuthModal })));
+const ProfileModal = React.lazy(() => import('./features/profile/components/ProfileModal').then((m) => ({ default: m.ProfileModal })));
 const NotificationDrawer = React.lazy(() => import('./features/home/components/NotificationDrawer').then((m) => ({ default: m.NotificationDrawer || m.default })));
 const CreateModal = React.lazy(() => import('./components/creation/CreateModal').then((m) => ({ default: m.CreateModal || m.default })));
 
@@ -54,6 +54,8 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 function AppLayout() {
   const location = useLocation();
+  const { isAuthModalOpen } = useAuth();
+  const { isProfileOpen } = useProfileModal();
   // Determine if on full-bleed Reels view, Profile view, Home view, or standalone Auth view
   const isReelsView = location.pathname.startsWith('/reels') || location.pathname.startsWith('/wynks');
   const isHomeView = location.pathname === '/' || location.pathname === '/home';
@@ -364,7 +366,11 @@ function AppLayout() {
       {!isAuthView && <CartDrawer />}
 
       {/* Authentication Modal (Google OAuth & Email/Password) */}
-      <AuthModal />
+      {isAuthModalOpen && (
+        <React.Suspense fallback={null}>
+          <AuthModal />
+        </React.Suspense>
+      )}
 
       {/* Mobile Floating Pill Bottom Navigation Bar */}
       {!isAuthView && <MobileBottomNav />}
@@ -380,7 +386,11 @@ function AppLayout() {
       )}
 
       {/* Reusable Global Profile Dialog */}
-      {!isAuthView && <ProfileModal />}
+      {!isAuthView && isProfileOpen && (
+        <React.Suspense fallback={null}>
+          <ProfileModal />
+        </React.Suspense>
+      )}
     </div>
   );
 }

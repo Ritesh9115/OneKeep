@@ -185,7 +185,7 @@ class PosRepository {
       if (!resolvedVariantId) {
         const variant = await tx.listingVariant.findFirst({
           where: {
-            sku: externalSku,
+            vendorSku: externalSku,
             listing: { vendorId },
           },
           select: { id: true },

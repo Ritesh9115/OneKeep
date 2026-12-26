@@ -87,8 +87,8 @@ describe('Vendor Registration, Shop Account Linking & Google OAuth Flow', () => 
 
     fireEvent.click(screen.getByRole('button', { name: /Register as Vendor/i }));
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Ramesh Gupta' } });
-    fireEvent.change(screen.getByLabelText(/Legal Business Name/i), { target: { value: 'Gupta Retail Pvt Ltd' } });
-    fireEvent.change(screen.getByLabelText(/Store Trade Name/i), { target: { value: 'Gupta Fresh Mart' } });
+    fireEvent.change(screen.getByLabelText(/Registered business name/i), { target: { value: 'Gupta Retail Pvt Ltd' } });
+    fireEvent.change(screen.getByLabelText(/Shop name/i), { target: { value: 'Gupta Fresh Mart' } });
     fireEvent.change(screen.getByLabelText(/City/i), { target: { value: 'Noida' } });
     fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'shopper@wynkie.in' } });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'SecretPass123!' } });
@@ -130,7 +130,7 @@ describe('Vendor Registration, Shop Account Linking & Google OAuth Flow', () => 
       </Routes>
     );
 
-    fireEvent.change(screen.getByLabelText(/Store Trade Name/i), { target: { value: 'OAuth Fresh Mart' } });
+    fireEvent.change(screen.getByLabelText(/Shop name/i), { target: { value: 'OAuth Fresh Mart' } });
     fireEvent.click(screen.getByRole('button', { name: /Continue with Google/i }));
 
     await waitFor(() => {
@@ -238,9 +238,9 @@ describe('Vendor Registration, Shop Account Linking & Google OAuth Flow', () => 
       ['/onboarding']
     );
 
-    fireEvent.click(screen.getByText('2. Store'));
-    expect(screen.getByLabelText('Legal Business Name *').value).toBe('Prefilled Foods Pvt Ltd');
-    expect(screen.getByLabelText('Store Display / Trade Name *').value).toBe('Prefilled Kitchen');
+    fireEvent.click(screen.getByText('2. Shop'));
+    expect(screen.getByLabelText('Registered business name *').value).toBe('Prefilled Foods Pvt Ltd');
+    expect(screen.getByLabelText('Shop name customers see *').value).toBe('Prefilled Kitchen');
   });
 
   it('completes new Vendor email confirmation callback (?token_hash=...&type=signup) and routes to /onboarding', async () => {
@@ -279,12 +279,12 @@ describe('Vendor Registration, Shop Account Linking & Google OAuth Flow', () => 
 
     // Move from Step 1 (default RETAIL) -> Step 2 (Store Identity)
     fireEvent.click(screen.getByRole('button', { name: /Next/i }));
-    expect(screen.getByLabelText('Legal Business Name *')).toBeInTheDocument();
+    expect(screen.getByLabelText('Registered business name *')).toBeInTheDocument();
 
     // Legal Name and Trade Name are blank -> clicking Next must NOT advance to Step 3
     fireEvent.click(screen.getByRole('button', { name: /Next/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/Please complete required fields in Step 2/i);
-    expect(screen.getByLabelText('Legal Business Name *')).toBeInTheDocument();
+    expect(screen.getByLabelText('Registered business name *')).toBeInTheDocument();
   });
 
   it('Google-only Shop user sees passwordless Continue with Google & Use Email Code without mandatory password', async () => {

@@ -1528,7 +1528,8 @@ class UserRepository {
     const postMap = new Map();
 
     if (userIds.length > 0) {
-      if (typeof this.prisma.userFollow?.groupBy === 'function') {
+      const followerCounts = async () => {
+        if (typeof this.prisma.userFollow?.groupBy !== 'function') return;
         const fg = await this.prisma.userFollow
           .groupBy({
             by: ['followingUserId'],
@@ -1539,8 +1540,9 @@ class UserRepository {
         for (const row of fg || []) {
           followerMap.set(row.followingUserId, row._count?.id || 0);
         }
-      }
-      if (typeof this.prisma.socialPost?.groupBy === 'function') {
+      };
+      const postCounts = async () => {
+        if (typeof this.prisma.socialPost?.groupBy !== 'function') return;
         const pg = await this.prisma.socialPost
           .groupBy({
             by: ['authorUserId'],
@@ -1557,7 +1559,8 @@ class UserRepository {
         for (const row of pg || []) {
           postMap.set(row.authorUserId, row._count?.id || 0);
         }
-      }
+      };
+      await Promise.all([followerCounts(), postCounts()]);
     }
 
     const users = visibleRows.map((u) => {
@@ -1639,85 +1642,47 @@ class UserRepository {
     const isPrivate = Boolean(user.userProfile?.isPrivate || user.userProfile?.metadata?.isPrivate);
     const isOwner = Boolean(currentUserId && currentUserId === user.id);
 
-    let isBlockedByViewer = false;
-    let hasBlockedViewer = false;
-    if (!isOwner && currentUserId && typeof this.prisma.userBlock?.findFirst === 'function') {
+    // Every lookup below only needs the resolved user, so run them together. `safely` keeps each one
+    // optional: a missing model (unit-test doubles) or a failed query falls back instead of failing the page.
+    const safely = async (query, fallback) => {
       try {
-        const [viewerBlock, targetBlock] = await Promise.all([
-          this.prisma.userBlock.findFirst({
-            where: { blockerUserId: currentUserId, blockedUserId: user.id },
-          }),
-          this.prisma.userBlock.findFirst({
-            where: { blockerUserId: user.id, blockedUserId: currentUserId },
-          }),
-        ]);
-        isBlockedByViewer = Boolean(viewerBlock);
-        hasBlockedViewer = Boolean(targetBlock);
+        return await query();
       } catch {
-        // Fallback gracefully if mockPrisma does not support userBlock
+        return fallback;
       }
-    }
+    };
+    const isOtherViewer = Boolean(!isOwner && currentUserId);
+    const prisma = this.prisma;
 
-    if (hasBlockedViewer) {
-      return null;
-    }
-
-    let followStatus = 'NOT_FOLLOWING';
-    let isAcceptedFollower = false;
-
-    if (isOwner) {
-      followStatus = 'SELF';
-    } else if (currentUserId && this.prisma.userFollow?.findFirst) {
-      try {
-        const follow = await this.prisma.userFollow.findFirst({
+    const [viewerBlock, targetBlock, follow, postsCount, followersCount, followingCount, membership] = await Promise.all([
+      isOtherViewer && prisma.userBlock?.findFirst
+        ? safely(() => prisma.userBlock.findFirst({ where: { blockerUserId: currentUserId, blockedUserId: user.id } }), null)
+        : null,
+      isOtherViewer && prisma.userBlock?.findFirst
+        ? safely(() => prisma.userBlock.findFirst({ where: { blockerUserId: user.id, blockedUserId: currentUserId } }), null)
+        : null,
+      isOtherViewer && prisma.userFollow?.findFirst
+        ? safely(() => prisma.userFollow.findFirst({ where: { followerUserId: currentUserId, followingUserId: user.id } }), null)
+        : null,
+      prisma.socialPost?.count
+        ? safely(() => prisma.socialPost.count({
           where: {
-            followerUserId: currentUserId,
-            followingUserId: user.id,
+            authorUserId: user.id,
+            deletedAt: null,
+            archivedAt: null,
+            visibility: { not: 'ARCHIVED' },
+            moderationStatus: { not: 'REMOVED' },
           },
-        });
-        if (follow) {
-          if (follow.status === 'ACCEPTED') {
-            followStatus = 'FOLLOWING';
-            isAcceptedFollower = true;
-          } else if (follow.status === 'PENDING') {
-            followStatus = 'REQUESTED';
-          }
-        }
-      } catch {
-        // Fallback gracefully if mockPrisma in unit tests does not support userFollow
-      }
-    }
-
-    const isLocked = (isPrivate && !isOwner && !isAcceptedFollower) || isBlockedByViewer;
-
-    const postsCount = this.prisma.socialPost?.count
-      ? await this.prisma.socialPost.count({
-        where: {
-          authorUserId: user.id,
-          deletedAt: null,
-          archivedAt: null,
-          visibility: { not: 'ARCHIVED' },
-          moderationStatus: { not: 'REMOVED' },
-        },
-      }).catch(() => 0)
-      : 0;
-
-    const followersCount = this.prisma.userFollow?.count
-      ? await this.prisma.userFollow.count({ where: { followingUserId: user.id, status: 'ACCEPTED' } }).catch(() => 0)
-      : 0;
-
-    const followingCount = this.prisma.userFollow?.count
-      ? await this.prisma.userFollow.count({ where: { followerUserId: user.id, status: 'ACCEPTED' } }).catch(() => 0)
-      : 0;
-
-    const meta = (user.userProfile?.metadata && typeof user.userProfile.metadata === 'object')
-      ? user.userProfile.metadata
-      : {};
-
-    let managedVendor = null;
-    if (this.prisma.vendorMembership?.findFirst) {
-      try {
-        const membership = await this.prisma.vendorMembership.findFirst({
+        }), 0)
+        : 0,
+      prisma.userFollow?.count
+        ? safely(() => prisma.userFollow.count({ where: { followingUserId: user.id, status: 'ACCEPTED' } }), 0)
+        : 0,
+      prisma.userFollow?.count
+        ? safely(() => prisma.userFollow.count({ where: { followerUserId: user.id, status: 'ACCEPTED' } }), 0)
+        : 0,
+      prisma.vendorMembership?.findFirst
+        ? safely(() => prisma.vendorMembership.findFirst({
           where: {
             userId: user.id,
             status: 'ACTIVE',
@@ -1734,12 +1699,27 @@ class UserRepository {
               select: { id: true, slug: true, tradeName: true },
             },
           },
-        });
-        managedVendor = membership?.vendor || null;
-      } catch {
-        // Fallback gracefully if mockPrisma in unit tests does not support vendorMembership
-      }
+        }), null)
+        : null,
+    ]);
+
+    if (targetBlock) {
+      return null;
     }
+
+    const isBlockedByViewer = Boolean(viewerBlock);
+    const isAcceptedFollower = follow?.status === 'ACCEPTED';
+    let followStatus = 'NOT_FOLLOWING';
+    if (isOwner) followStatus = 'SELF';
+    else if (isAcceptedFollower) followStatus = 'FOLLOWING';
+    else if (follow?.status === 'PENDING') followStatus = 'REQUESTED';
+
+    const isLocked = (isPrivate && !isOwner && !isAcceptedFollower) || isBlockedByViewer;
+    const managedVendor = membership?.vendor || null;
+
+    const meta = (user.userProfile?.metadata && typeof user.userProfile.metadata === 'object')
+      ? user.userProfile.metadata
+      : {};
 
     return {
       id: user.id,
@@ -1938,11 +1918,8 @@ class UserRepository {
         } else {
           if (typeof tx.mediaAsset?.findFirst === 'function') {
             const mediaAsset = await tx.mediaAsset.findFirst({
-              where: {
-                id: data.avatarMediaId,
-                deletedAt: null,
-              },
-            }).catch(() => null);
+              where: { id: data.avatarMediaId },
+            });
             if (!mediaAsset) {
               throw new AppError('Uploaded avatar media asset not found', 404, ErrorCodes.NOT_FOUND);
             }

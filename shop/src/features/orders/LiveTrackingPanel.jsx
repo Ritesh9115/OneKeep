@@ -47,7 +47,7 @@ export function LiveTrackingPanel({ trackingNumber }) {
   const coarseArea = tracking?.liveTelemetry?.coarsePartnerArea;
 
   return (
-    <div className="mt-2 p-3 rounded-xl bg-[var(--bg-primary)] border border-[var(--border-line)] space-y-2.5 text-xs">
+    <div className="mt-2 p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-line)] space-y-2.5 text-xs">
       <div className="flex items-center justify-between gap-2">
         <span className="font-bold flex items-center gap-1.5 text-[var(--text-main)]">
           <Truck className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
@@ -110,7 +110,7 @@ export function LiveTrackingPanel({ trackingNumber }) {
         <p className="text-[11px] text-[var(--text-muted)]">
           {gpsStatus === 'OFFLINE' || gpsStatus === 'STALE'
             ? 'Courier GPS signal is currently paused or stale; milestone updates continue.'
-            : 'Live area coordinates appear once courier is in active transit.'}
+            : 'You will see the rider here once they are on the way.'}
         </p>
       )}
 

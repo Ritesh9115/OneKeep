@@ -11,6 +11,7 @@ const requestIdMiddleware = require('./middleware/request-id/requestId');
 const { serverTimingMiddleware } = require('./middleware/timing/serverTiming');
 const { responseCompressionMiddleware } = require('./middleware/http/responseCompression');
 const { generalRateLimiter } = require('./middleware/rate-limit/rateLimiter');
+const { attachRateLimitIdentity } = require('./middleware/rate-limit/clientIdentity');
 const { errorHandler, notFoundHandler } = require('./middleware/error-handler/errorHandler');
 const AppError = require('./shared/errors/AppError');
 const { ErrorCodes } = require('./shared/errors/constants');
@@ -185,6 +186,7 @@ function createApp() {
 
   // API v1 Namespace
   const apiV1Router = express.Router();
+  apiV1Router.use(attachRateLimitIdentity);
   apiV1Router.use(generalRateLimiter);
   apiV1Router.use('/health', healthRouter);
   apiV1Router.use('/auth', authRouter);

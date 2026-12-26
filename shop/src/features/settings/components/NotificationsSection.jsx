@@ -19,7 +19,7 @@ const CATEGORIES = [
   {
     key: 'ORDERS',
     title: 'Order Alerts',
-    description: 'Order confirmations, vendor preparation, invoices & cancellations',
+    description: 'Order updates, bills and cancellations',
   },
   {
     key: 'DELIVERIES',

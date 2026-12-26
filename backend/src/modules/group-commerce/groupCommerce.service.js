@@ -219,7 +219,65 @@ class GroupCommerceService {
     }
 
     const breakdown = this._computeCartSummary(cart.items);
+    await this._addDisplayNames(cart);
     return { groupCart: cart, summary: breakdown };
+  }
+
+  /** Adds people's names and product titles, so the shop never has to show ids. */
+  async _addDisplayNames(cart) {
+    const userIds = [...new Set((cart.members || []).map((m) => m.userId))];
+    const variantIds = [...new Set((cart.items || []).map((i) => i.listingVariantId))];
+    const [users, variants] = await Promise.all([
+      userIds.length > 0 && typeof this.prisma.user?.findMany === 'function'
+        ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, displayName: true } })
+        : [],
+      variantIds.length > 0 && typeof this.prisma.listingVariant?.findMany === 'function'
+        ? this.prisma.listingVariant.findMany({
+            where: { id: { in: variantIds } },
+            select: {
+              id: true,
+              variantTitle: true,
+              listing: { select: { title: true, vendor: { select: { tradeName: true } } } },
+            },
+          })
+        : [],
+    ]);
+    const names = new Map((users || []).map((u) => [u.id, u.displayName]));
+    const products = new Map((variants || []).map((v) => [v.id, v]));
+    for (const member of cart.members || []) member.displayName = names.get(member.userId) || null;
+    for (const item of cart.items || []) {
+      const product = products.get(item.listingVariantId);
+      item.title = product?.listing?.title || null;
+      item.variantTitle = product?.variantTitle || null;
+      item.shopName = product?.listing?.vendor?.tradeName || null;
+    }
+  }
+
+  /** The saved address must belong to the person starting the payment. */
+  async _resolveShippingSnapshot(tx, payload, actorUserId) {
+    if (!payload.shippingAddressId || typeof tx.userAddress?.findFirst !== 'function') {
+      return payload.shippingAddressSnapshot || { recipientName: 'Group Order' };
+    }
+    const address = await tx.userAddress.findFirst({
+      where: { id: payload.shippingAddressId, userId: actorUserId, isActive: true },
+    });
+    if (!address) {
+      throw new AppError('Please choose one of your saved addresses', 422, ErrorCodes.VALIDATION_ERROR);
+    }
+    return {
+      recipientName: address.recipientName,
+      recipientPhone: address.recipientPhone,
+      phone: address.recipientPhone,
+      addressLine1: address.addressLine1,
+      line1: address.addressLine1,
+      addressLine2: address.addressLine2,
+      landmark: address.landmark,
+      city: address.city,
+      state: address.state,
+      postalCode: address.postalCode,
+      latitude: address.latitude == null ? null : Number(address.latitude),
+      longitude: address.longitude == null ? null : Number(address.longitude),
+    };
   }
 
   _computeCartSummary(items = []) {
@@ -784,7 +842,6 @@ class GroupCommerceService {
             title: true,
             vendorId: true,
             listingStatus: true,
-            catalogProduct: { select: { taxRate: true } },
           },
         },
       },
@@ -902,6 +959,7 @@ class GroupCommerceService {
         'group checkout'
       );
 
+      const shippingAddressSnapshot = await this._resolveShippingSnapshot(tx, payload, actorUserId);
       const priced = await this._authoritativelyPriceItems(tx, cart.items, payload.couponCode || cart.appliedCouponCode);
 
       // Compute participant allocations (integer paise exact sum === totalPaise)
@@ -953,7 +1011,7 @@ class GroupCommerceService {
           status: 'PENDING_CONTRIBUTIONS',
           initiatedByUserId: actorUserId,
           shippingAddressId: payload.shippingAddressId || null,
-          shippingAddressSnapshot: payload.shippingAddressSnapshot || { recipientName: 'Group Order' },
+          shippingAddressSnapshot,
           subtotalAmount: new Prisma.Decimal(formatPaise(priced.subtotalPaise)),
           vendorDiscountAmount: new Prisma.Decimal(formatPaise(priced.vendorDiscountPaise)),
           platformCouponDiscount: new Prisma.Decimal(formatPaise(priced.platformCouponDiscountPaise)),
@@ -1053,17 +1111,18 @@ class GroupCommerceService {
 
     const contrib = await this.prisma.groupContribution.findUnique({
       where: { id: contributionId },
-      include: { checkoutAttempt: { include: { groupCart: { select: { vendorId: true } } } } },
+      include: {
+        checkoutAttempt: {
+          include: { groupCart: { select: { items: { where: { status: 'ACTIVE' }, select: { vendorId: true } } } } },
+        },
+      },
     });
     if (!contrib) {
       throw new AppError('Contribution not found', 404, ErrorCodes.NOT_FOUND);
     }
-    if (contrib.checkoutAttempt?.groupCart?.vendorId) {
-      await assertNotDemoVendorIds(
-        this.prisma,
-        [contrib.checkoutAttempt.groupCart.vendorId],
-        'group contribution payment'
-      );
+    const vendorIds = [...new Set((contrib.checkoutAttempt?.groupCart?.items || []).map((item) => item.vendorId))];
+    if (vendorIds.length > 0) {
+      await assertNotDemoVendorIds(this.prisma, vendorIds, 'group contribution payment');
     }
     if (contrib.userId !== actorUserId) {
       throw new AppError('Unauthorized: cannot pay another member contribution', 403, ErrorCodes.FORBIDDEN);
@@ -1385,7 +1444,6 @@ class GroupCommerceService {
                   id: true,
                   title: true,
                   vendorId: true,
-                  catalogProduct: { select: { taxRate: true } },
                 },
               },
             },

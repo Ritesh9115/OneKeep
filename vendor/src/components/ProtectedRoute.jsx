@@ -18,8 +18,8 @@ export function ProtectedRoute({
   if (isBootstrapping) {
     return (
       <VendorCenteredLoader
-        title="Verifying vendor session..."
-        subtitle="Preparing your WYNKIE Vendor workspace."
+        title="Opening your shop..."
+        subtitle="This takes a moment."
         fullscreen
       />
     );

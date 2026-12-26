@@ -10,6 +10,7 @@ import { useTheme } from '../../../context/ThemeContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { useAuth } from '../../../context/AuthContext';
 import { userService } from '../../../services/api/userService';
+import { isShakeSupported, requestMotionAccess } from '../../../lib/shakeDetector';
 
 const THEME_OPTIONS = [
   { id: 'light', label: 'Light', icon: Sun },
@@ -45,33 +46,22 @@ export const AppearanceSection = ({ onBanner }) => {
     });
   };
 
-  const handleToggleShake = () => {
-    const nextVal = !shakeToSwitchTheme;
-    if (
-      nextVal &&
-      typeof DeviceMotionEvent !== 'undefined' &&
-      typeof DeviceMotionEvent.requestPermission === 'function'
-    ) {
-      DeviceMotionEvent.requestPermission()
-        .then((response) => {
-          if (response === 'granted') {
-            setShakeToSwitchTheme(true);
-            onBanner?.({ type: 'success', text: 'Shake-to-switch theme enabled.' });
-          } else {
-            onBanner?.({ type: 'error', text: 'Device motion permission was denied.' });
-          }
-        })
-        .catch(() => {
-          setShakeToSwitchTheme(true);
-          onBanner?.({ type: 'success', text: 'Shake-to-switch theme enabled.' });
-        });
-    } else {
-      setShakeToSwitchTheme(nextVal);
-      onBanner?.({
-        type: 'success',
-        text: nextVal ? 'Shake-to-switch theme enabled.' : 'Shake-to-switch theme disabled.',
-      });
+  const handleToggleShake = async () => {
+    if (shakeToSwitchTheme) {
+      setShakeToSwitchTheme(false);
+      onBanner?.({ type: 'success', text: 'Shake to change theme is off.' });
+      return;
     }
+    if (!isShakeSupported()) {
+      onBanner?.({ type: 'error', text: 'Shake works only on phones and tablets with a motion sensor.' });
+      return;
+    }
+    if (!(await requestMotionAccess())) {
+      onBanner?.({ type: 'error', text: 'Please allow motion access for this site, then try again.' });
+      return;
+    }
+    setShakeToSwitchTheme(true);
+    onBanner?.({ type: 'success', text: 'Shake is on. Shake your phone to change the theme.' });
   };
 
   const handleToggleHideSuggestions = async () => {
@@ -199,7 +189,7 @@ export const AppearanceSection = ({ onBanner }) => {
                 <span>Shake to Switch Theme</span>
               </span>
               <span className="text-[var(--text-muted)] block pt-0.5">
-                Optional mobile gesture to toggle light and dark mode on supported devices
+                Shake your phone to change between light and dark
               </span>
             </div>
             <button

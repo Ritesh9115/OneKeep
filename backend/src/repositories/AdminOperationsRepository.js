@@ -206,48 +206,55 @@ class AdminOperationsRepository {
       supportEscalated: 0,
     };
 
-    if ([EMPLOYEE_ROLES.CORE_ADMIN, EMPLOYEE_ROLES.REGIONAL_ADMIN, EMPLOYEE_ROLES.DISTRICT_ADMIN].includes(actorContext.activeRole)) {
-      const kycHierarchy = await this.getKycHierarchy({ actorContext });
-      badges.kycPending = kycHierarchy.totalPending;
-    }
-
-    if (this.prisma.hiringRequest?.count) {
-      const hrWhere = { status: 'PENDING_APPROVAL' };
-      if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
-        hrWhere.regionId = actorContext.regionId;
-      } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN || actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_SUPERVISOR) {
-        hrWhere.requestedByUserId = actorContext.userId;
+    const loadKyc = async () => {
+      if ([EMPLOYEE_ROLES.CORE_ADMIN, EMPLOYEE_ROLES.REGIONAL_ADMIN, EMPLOYEE_ROLES.DISTRICT_ADMIN].includes(actorContext.activeRole)) {
+        const kycHierarchy = await this.getKycHierarchy({ actorContext });
+        badges.kycPending = kycHierarchy.totalPending;
       }
-      badges.hiringPending = await this.prisma.hiringRequest.count({ where: hrWhere }).catch(() => 0);
-    }
-
-    if (this.prisma.orderDisputeCase?.count) {
-      if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT) {
-        badges.disputesOpen = await this.prisma.orderDisputeCase.count({
-          where: { status: { in: ['OPEN', 'ASSIGNED', 'INVESTIGATING', 'ESCALATED'] }, assignedEmployeeId: actorContext.id },
-        }).catch(() => 0);
-      } else {
-        const dspWhere = { status: { in: ['OPEN', 'ASSIGNED', 'INVESTIGATING', 'ESCALATED'] } };
-        if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
-          dspWhere.regionId = actorContext.regionId || '00000000-0000-0000-0000-000000000000';
-        } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
-          dspWhere.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
+    };
+    const loadHiring = async () => {
+      if (this.prisma.hiringRequest?.count) {
+        const hrWhere = { status: 'PENDING_APPROVAL' };
+        if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN && actorContext.regionId) {
+          hrWhere.regionId = actorContext.regionId;
+        } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN || actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_SUPERVISOR) {
+          hrWhere.requestedByUserId = actorContext.userId;
         }
-        badges.disputesOpen = await this.prisma.orderDisputeCase.count({ where: dspWhere }).catch(() => 0);
+        badges.hiringPending = await this.prisma.hiringRequest.count({ where: hrWhere }).catch(() => 0);
       }
-    }
+    };
+    const loadDisputes = async () => {
+      if (this.prisma.orderDisputeCase?.count) {
+        if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT) {
+          badges.disputesOpen = await this.prisma.orderDisputeCase.count({
+            where: { status: { in: ['OPEN', 'ASSIGNED', 'INVESTIGATING', 'ESCALATED'] }, assignedToEmployeeId: actorContext.id },
+          }).catch(() => 0);
+        } else {
+          const dspWhere = { status: { in: ['OPEN', 'ASSIGNED', 'INVESTIGATING', 'ESCALATED'] } };
+          if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+            dspWhere.regionId = actorContext.regionId || '00000000-0000-0000-0000-000000000000';
+          } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+            dspWhere.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
+          }
+          badges.disputesOpen = await this.prisma.orderDisputeCase.count({ where: dspWhere }).catch(() => 0);
+        }
+      }
+    };
+    const loadEscalations = async () => {
+      if (this.prisma.supportTicket?.count) {
+        const tktWhere = { status: 'ESCALATED' };
+        if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
+          tktWhere.regionId = actorContext.regionId || '00000000-0000-0000-0000-000000000000';
+        } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
+          tktWhere.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
+        } else if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT) {
+          tktWhere.assignedAgentId = actorContext.id;
+        }
+        badges.supportEscalated = await this.prisma.supportTicket.count({ where: tktWhere }).catch(() => 0);
+      }
+    };
 
-    if (this.prisma.supportTicket?.count) {
-      const tktWhere = { status: 'ESCALATED' };
-      if (actorContext.activeRole === EMPLOYEE_ROLES.REGIONAL_ADMIN) {
-        tktWhere.regionId = actorContext.regionId || '00000000-0000-0000-0000-000000000000';
-      } else if (actorContext.activeRole === EMPLOYEE_ROLES.DISTRICT_ADMIN) {
-        tktWhere.districtId = actorContext.districtId || '00000000-0000-0000-0000-000000000000';
-      } else if (actorContext.activeRole === EMPLOYEE_ROLES.CUSTOMER_CARE_AGENT) {
-        tktWhere.assignedAgentId = actorContext.id;
-      }
-      badges.supportEscalated = await this.prisma.supportTicket.count({ where: tktWhere }).catch(() => 0);
-    }
+    await Promise.all([loadKyc(), loadHiring(), loadDisputes(), loadEscalations()]);
 
     return badges;
   }

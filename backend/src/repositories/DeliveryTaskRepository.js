@@ -207,6 +207,7 @@ class DeliveryTaskRepository {
               include: {
                 vendor: true,
                 branch: true,
+                items: { select: { itemTitleSnapshot: true, quantity: true } },
               },
             },
           },

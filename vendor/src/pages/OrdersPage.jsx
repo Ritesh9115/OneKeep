@@ -14,6 +14,7 @@ import {
 import { useVendor } from '../context/VendorContext';
 import { orderService } from '../services/api/orderService';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { NoStoreState } from '../components/ui/NoStoreState';
 
 const ORDER_TABS = [
   { id: 'ALL', label: 'All Orders' },
@@ -47,8 +48,9 @@ export function OrdersPage() {
         signal,
       }),
     enabled: Boolean(activeVendorId && tab !== 'RETURNS'),
+    // The portal layout keeps polling in the background for new-order alerts, so this one can pause
     refetchInterval: 10000,
-    refetchIntervalInBackground: true,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
 
@@ -105,7 +107,7 @@ export function OrdersPage() {
       setSuccessMsg(`Order moved to ${newStatus.replace(/_/g, ' ')}.`);
       await refreshOrders();
     } catch (err) {
-      setError(err?.message || `Unable to transition order to ${newStatus}.`);
+      setError(err?.message || `Could not change the order to ${newStatus}.`);
     } finally {
       setBusyId(null);
     }
@@ -137,7 +139,7 @@ export function OrdersPage() {
       setPodOrder(order);
       setPodData(qr);
     } catch (err) {
-      setError(err?.message || 'Unable to generate Digital POD QR.');
+      setError(err?.message || 'Could not make the payment code.');
     } finally {
       setBusyId(null);
     }
@@ -152,10 +154,10 @@ export function OrdersPage() {
         qrCodeId: podData?.qrId || podData?.id,
       });
       setPodData((prev) => ({ ...prev, ...verified }));
-      setSuccessMsg('Gateway verification refreshed.');
+      setSuccessMsg('Payment checked.');
       await refreshOrders();
     } catch (err) {
-      setError(err?.message || 'Gateway POD verification failed.');
+      setError(err?.message || 'Could not check the payment.');
     } finally {
       setBusyId(null);
     }
@@ -172,18 +174,14 @@ export function OrdersPage() {
       setSuccessMsg(`Return request ${decision.toLowerCase()}.`);
       await refreshOrders();
     } catch (err) {
-      setError(err?.message || 'Unable to adjudicate return.');
+      setError(err?.message || 'Could not update this return.');
     } finally {
       setBusyId(null);
     }
   };
 
   if (!activeVendorId) {
-    return (
-      <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 text-sm text-[var(--text-muted)]">
-        Select an active verified store to manage Live Orders & Digital POD.
-      </div>
-    );
+    return <NoStoreState purpose="see your orders" />;
   }
 
   const orders = Array.isArray(ordersQuery.data)
@@ -203,10 +201,10 @@ export function OrdersPage() {
         <div>
           <h1 className="font-display font-bold text-xl sm:text-2xl flex items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-[#FF5722]" />
-            <span>Live Order Queue & Cashless POD</span>
+            <span>Orders</span>
           </h1>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Accept, pack, and hand over orders to riders. 100% cashless Digital POD (no cash COD).
+            Accept, pack and hand over to the rider. Customers pay online or by UPI at the door, never in cash.
           </p>
         </div>
 
@@ -306,7 +304,7 @@ export function OrdersPage() {
         </div>
       ) : orders.length === 0 ? (
         <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-8 text-center text-sm text-[var(--text-muted)]">
-          No orders in this queue.
+          No orders here.
         </div>
       ) : (
         <div className="space-y-4">
@@ -325,17 +323,17 @@ export function OrdersPage() {
             const prepDeadline = createdMs ? new Date(createdMs + 25 * 60 * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
 
             const nextStepHint = ['PLACED', 'PENDING_ACCEPTANCE', 'CONFIRMED'].includes(st)
-              ? `Next Step: Click Accept${acceptDeadline ? ` (accept by ${acceptDeadline} — 10 min SLA)` : ' (within 10 mins)'}`
+              ? `Next: tap Accept${acceptDeadline ? ` (accept by ${acceptDeadline} within 10 minutes)` : ' (within 10 mins)'}`
               : st === 'ACCEPTED'
-                ? `Next Step: Click Start Preparing & pack items${prepDeadline ? ` (pack by ${prepDeadline})` : ''}`
+                ? `Next: tap Start Preparing and pack the items${prepDeadline ? ` (pack by ${prepDeadline})` : ''}`
                 : st === 'PREPARING'
-                  ? `Next Step: Pack items and click Mark Ready for Pickup${prepDeadline ? ` (target ${prepDeadline})` : ''}`
+                  ? `Next: pack the items and tap Ready for Pickup${prepDeadline ? ` (target ${prepDeadline})` : ''}`
                   : st === 'READY_FOR_PICKUP'
                     ? activeTask
-                      ? `WYNKIE Rider Dispatch: ${activeTask.taskNumber} (${activeTask.taskStatus})${activeTask.assignedRider?.displayName ? ` • Rider: ${activeTask.assignedRider.displayName}` : ' • Assigning Rider'}`
-                      : 'Next Step: Click Request WYNKIE Delivery to assign a WYNKIE rider'
+                      ? `Rider: ${activeTask.taskNumber} (${activeTask.taskStatus})${activeTask.assignedRider?.displayName ? ` • Rider: ${activeTask.assignedRider.displayName}` : ' • Finding a rider'}`
+                      : 'Next: tap Request WYNKIE Delivery to get a rider'
                     : st === 'IN_TRANSIT'
-                      ? 'Handed over to WYNKIE Rider for doorstep delivery.'
+                      ? 'The rider has the order.'
                       : null;
 
             return (
@@ -352,10 +350,10 @@ export function OrdersPage() {
                           New
                         </span>
                       )}
-                      {isPod && <StatusBadge status={order.paymentStatus || 'PENDING'} label={`POD: ${order.paymentStatus || 'PENDING'}`} />}
+                      {isPod && <StatusBadge status={order.paymentStatus || 'PENDING'} label={`Payment: ${order.paymentStatus || 'PENDING'}`} />}
                     </div>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
-                      Total: ₹{Number(order.totalAmount ?? order.subtotalAmount ?? 0).toFixed(2)} • WYNKIE Delivery Network
+                      Total: ₹{Number(order.totalAmount ?? order.subtotalAmount ?? 0).toFixed(2)} • WYNKIE rider delivers
                       {order.createdAt ? ` • ${new Date(order.createdAt).toLocaleString()}` : ''}
                     </p>
                     {shipping && (
@@ -414,7 +412,7 @@ export function OrdersPage() {
                         className="px-3.5 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold inline-flex items-center gap-1"
                       >
                         <PackageCheck className="w-3.5 h-3.5" />
-                        <span>Mark Ready for Pickup</span>
+                        <span>Ready for Pickup</span>
                       </button>
                     )}
 
@@ -479,7 +477,7 @@ export function OrdersPage() {
 
                 {isPod && (
                   <p className="text-[11px] text-[var(--text-muted)] bg-[var(--bg-secondary)]/60 px-3 py-2 rounded-xl">
-                    3PL Delivery Boundary: Doorstep Digital POD QR generation and delivery completion are handled by the WYNKIE Delivery Rider app.
+                    The rider collects the UPI payment at the door and finishes the delivery in their own app.
                   </p>
                 )}
               </div>
@@ -520,11 +518,11 @@ export function OrdersPage() {
       {podOrder && podData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-3xl bg-[var(--bg-card)] border border-[var(--border-line)] p-6 space-y-4 text-xs">
-            <h3 className="font-display font-bold text-lg">Cashless Digital POD</h3>
+            <h3 className="font-display font-bold text-lg">UPI payment at the door</h3>
             <div className="p-4 rounded-2xl bg-[var(--bg-secondary)] space-y-1">
               <p><strong>Amount Due:</strong> ₹{Number(podData.amount ?? podOrder.totalAmount ?? 0).toFixed(2)}</p>
-              <p><strong>QR Status:</strong> {podData.status || 'ACTIVE'}</p>
-              {podData.expiresAt && <p><strong>Expires At:</strong> {new Date(podData.expiresAt).toLocaleTimeString()}</p>}
+              <p><strong>Status:</strong> {podData.status || 'ACTIVE'}</p>
+              {podData.expiresAt && <p><strong>Use before:</strong> {new Date(podData.expiresAt).toLocaleTimeString()}</p>}
               {podData.upiUri && <p className="font-mono break-all text-[11px] pt-2">{podData.upiUri}</p>}
             </div>
             <div className="flex justify-end gap-2">
@@ -532,7 +530,7 @@ export function OrdersPage() {
                 Close
               </button>
               <button type="button" onClick={handleVerifyPod} className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">
-                Verify Gateway Status
+                Check payment
               </button>
             </div>
           </div>

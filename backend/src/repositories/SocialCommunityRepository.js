@@ -1651,7 +1651,11 @@ class SocialCommunityRepository {
       throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
-    const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(currentUserId);
+    const isOwner = Boolean(target && currentUserId && currentUserId === target.id);
+    const [{ blockedUserIds, blockedVendorIds }, access] = await Promise.all([
+      this._getBlockedTargets(currentUserId),
+      this._loadProfileAccess(target, currentUserId),
+    ]);
 
     if (targetVendor) {
       if (blockedVendorIds.includes(targetVendor.id)) {
@@ -1659,25 +1663,13 @@ class SocialCommunityRepository {
       }
     } else {
       const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
-      const isOwner = Boolean(currentUserId && currentUserId === target.id);
 
-      if (!isOwner && currentUserId) {
-        const blocked = await this.isBlocked({ userIdA: currentUserId, userIdB: target.id });
-        if (blocked) {
-          throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
-        }
+      if (access.blocked) {
+        throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
       }
 
       if (isPrivate && !isOwner) {
-        const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
-          where: {
-            followerUserId: currentUserId,
-            followingUserId: target.id,
-            status: 'ACCEPTED',
-          },
-        }) : null;
-
-        if (!isAcceptedFollower) {
+        if (!access.isAcceptedFollower) {
           throw new AppError('This account is private. Follow this account to see their followers.', 403, ErrorCodes.FORBIDDEN);
         }
       }
@@ -1720,7 +1712,10 @@ class SocialCommunityRepository {
       queryOptions.skip = 1;
     }
 
-    const records = await this.prisma.userFollow.findMany(queryOptions);
+    const [records, countedTotal] = await Promise.all([
+      this.prisma.userFollow.findMany(queryOptions),
+      this.prisma.userFollow.count({ where }).catch(() => null),
+    ]);
     const hasMore = records.length > take;
     const items = hasMore ? records.slice(0, take) : records;
     const nextCursor = hasMore ? items[items.length - 1].id : null;
@@ -1768,7 +1763,7 @@ class SocialCommunityRepository {
       };
     });
 
-    const total = await this.prisma.userFollow.count({ where }).catch(() => formatted.length);
+    const total = countedTotal ?? formatted.length;
 
     return {
       items: formatted,
@@ -1776,6 +1771,25 @@ class SocialCommunityRepository {
       hasMore,
       nextCursor,
     };
+  }
+
+  /**
+   * Whether the viewer is blocked by / blocking a profile, and whether they follow it when it is private.
+   */
+  async _loadProfileAccess(target, viewerUserId) {
+    if (!target || !viewerUserId || viewerUserId === target.id) {
+      return { blocked: false, isAcceptedFollower: false };
+    }
+    const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
+    const [blocked, follow] = await Promise.all([
+      this.isBlocked({ userIdA: viewerUserId, userIdB: target.id }),
+      isPrivate
+        ? this.prisma.userFollow.findFirst({
+          where: { followerUserId: viewerUserId, followingUserId: target.id, status: 'ACCEPTED' },
+        })
+        : null,
+    ]);
+    return { blocked, isAcceptedFollower: Boolean(follow) };
   }
 
   /**
@@ -1790,28 +1804,18 @@ class SocialCommunityRepository {
     const isPrivate = Boolean(target.userProfile?.isPrivate || target.userProfile?.metadata?.isPrivate);
     const isOwner = Boolean(currentUserId && currentUserId === target.id);
 
-    if (!isOwner && currentUserId) {
-      const blocked = await this.isBlocked({ userIdA: currentUserId, userIdB: target.id });
-      if (blocked) {
-        throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
-      }
+    const [{ blockedUserIds, blockedVendorIds }, access] = await Promise.all([
+      this._getBlockedTargets(currentUserId),
+      this._loadProfileAccess(target, currentUserId),
+    ]);
+
+    if (access.blocked) {
+      throw new AppError('User not found', 404, ErrorCodes.NOT_FOUND);
     }
 
-    if (isPrivate && !isOwner) {
-      const isAcceptedFollower = currentUserId ? await this.prisma.userFollow.findFirst({
-        where: {
-          followerUserId: currentUserId,
-          followingUserId: target.id,
-          status: 'ACCEPTED',
-        },
-      }) : null;
-
-      if (!isAcceptedFollower) {
-        throw new AppError('This account is private. Follow this account to see who they follow.', 403, ErrorCodes.FORBIDDEN);
-      }
+    if (isPrivate && !isOwner && !access.isAcceptedFollower) {
+      throw new AppError('This account is private. Follow this account to see who they follow.', 403, ErrorCodes.FORBIDDEN);
     }
-
-    const { blockedUserIds, blockedVendorIds } = await this._getBlockedTargets(currentUserId);
 
     const where = {
       followerUserId: target.id,
