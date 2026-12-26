@@ -1,10 +1,12 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import App from '../App';
 import { DeliveryAuthPanel } from '../components/DeliveryAuthPanel';
+import { ExceptionModal } from '../features/tasks/ExceptionModal';
+import { needsPayment } from '../lib/task';
 import { RiderProfile } from '../features/profile/RiderProfile';
-import { deliveryApi, setDeliveryAccessToken, clearDeliveryAccessToken } from '../services/api/deliveryApi';
+import { deliveryApi, setDeliveryAccessToken, clearDeliveryAccessToken, getDeliveryAccessToken } from '../services/api/deliveryApi';
 
 describe('WYNKIE Delivery Partner App (partner.wynkie.in)', () => {
   beforeEach(() => {
@@ -17,192 +19,145 @@ describe('WYNKIE Delivery Partner App (partner.wynkie.in)', () => {
     });
   });
 
-  it('renders authentic Delivery Partner branding and verified rider identity', () => {
-    render(<App />);
-
-    expect(screen.getByText(/^Partner$/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/Ravi Kumar/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/ONLINE/i)).toBeInTheDocument();
-  });
-
-  it('renders operational KPIs for payout, active runs, and completed trips', () => {
-    render(<App />);
-
-    expect(screen.getByText(/Today's Payout/i)).toBeInTheDocument();
-    expect(screen.getByText(/Active Runs/i)).toBeInTheDocument();
-    expect(screen.getByText(/Pending Pickup/i)).toBeInTheDocument();
-    expect(screen.getByText(/Completed Trips/i)).toBeInTheDocument();
-  });
-
-  it('switches between Tasks, Map, History, and Profile tabs', () => {
-    render(<App />);
-
-    // Click Map tab
-    const mapTabs = screen.getAllByRole('button', { name: /Map/i });
-    fireEvent.click(mapTabs[mapTabs.length - 1]);
-    expect(screen.getAllByText(/(GPS LIVE ROUTE|DISPATCH ROUTE)/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Turn-by-Turn/i).length).toBeGreaterThan(0);
-
-    // Click History tab
-    const historyTabs = screen.getAllByRole('button', { name: /History/i });
-    fireEvent.click(historyTabs[historyTabs.length - 1]);
-    expect(screen.getByText(/Total Cycle Earnings/i)).toBeInTheDocument();
-    expect(screen.getByText(/Fulfilled Deliveries/i)).toBeInTheDocument();
-
-    // Click Profile tab
-    const profileTabs = screen.getAllByRole('button', { name: /Profile/i });
-    fireEvent.click(profileTabs[profileTabs.length - 1]);
-    expect(screen.getByText(/KYC Verified Delivery Partner/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/Honda Activa 6G/i).length).toBeGreaterThan(0);
-  });
-
-  it('toggles rider availability between ONLINE and OFFLINE', () => {
-    render(<App />);
-
-    const availabilityBtn = screen.getByTitle(/Toggle Rider Availability/i);
-    expect(screen.getByText('ONLINE')).toBeInTheDocument();
-
-    fireEvent.click(availabilityBtn);
-    expect(screen.getByText('OFFLINE')).toBeInTheDocument();
-
-    fireEvent.click(availabilityBtn);
-    expect(screen.getByText('ONLINE')).toBeInTheDocument();
-  });
-
-  it('enforces vendor readiness invariant: pickup button is disabled when package is not ready', () => {
-    render(<App />);
-
-    // Task dt-003 is for FixIt Mobile Clinic and has isReadyForPickup = false
-    expect(screen.getAllByText(/TASK-DEL-7731/i).length).toBeGreaterThan(0);
-    expect(
-      screen.getByText(/Awaiting vendor packaging completion. Package is not ready for pickup./i)
-    ).toBeInTheDocument();
-  });
-
-  it('executes task lifecycle state machine from ASSIGNED -> ACCEPTED -> AT_PICKUP -> PICKED_UP', () => {
-    render(<App />);
-
-    // Accept task dt-001
-    const acceptBtns = screen.getAllByRole('button', { name: /Accept Task/i });
-    fireEvent.click(acceptBtns[0]);
-
-    // Status is now ACCEPTED -> Shows "At Vendor Counter" button
-    const arrivedBtn = screen.getByRole('button', { name: /At Vendor Counter/i });
-    expect(arrivedBtn).toBeInTheDocument();
-
-    // Advance to AT_PICKUP
-    fireEvent.click(arrivedBtn);
-
-    // Since dt-001 has isReadyForPickup: true, "Confirm Pickup" button is available
-    const confirmPickupBtn = screen.getByRole('button', { name: /Confirm Pickup/i });
-    expect(confirmPickupBtn).toBeInTheDocument();
-
-    // Confirm Pickup -> Moves to PICKED_UP
-    fireEvent.click(confirmPickupBtn);
-
-    // Moves to "Start Delivery Run"
-    const startDeliveryBtn = screen.getByRole('button', { name: /Start Delivery Run/i });
-    expect(startDeliveryBtn).toBeInTheDocument();
-  });
-
-  it('opens Cashfree dynamic UPI QR modal and enforces cash prohibition for Digital POD', () => {
-    render(<App />);
-
-    // Task dt-001 has Digital POD (₹1499)
-    expect(screen.getAllByText(/Digital POD \(₹1499\)/i).length).toBeGreaterThan(0);
-  });
-
-  it('allows opening notifications drawer and viewing operational dispatches', () => {
-    render(<App />);
-
-    const notifBtn = screen.getByLabelText(/Operational Notifications/i);
-    fireEvent.click(notifBtn);
-
-    expect(screen.getByText(/Operational Alerts/i)).toBeInTheDocument();
-    expect(screen.getByText(/New Task Assigned: TASK-DEL-8921/i)).toBeInTheDocument();
-    expect(screen.getByText(/Merchant Packaging Completed/i)).toBeInTheDocument();
-  });
-
-  it('handles verified live device GPS telemetry when browser permission is granted', async () => {
-    const mockGeolocation = {
-      getCurrentPosition: vi.fn((success) => {
-        success({
-          coords: {
-            latitude: 28.5355,
-            longitude: 77.3910,
-            accuracy: 6,
-          },
-          timestamp: 1730000000000,
-        });
-      }),
-    };
+  const openTab = (name) => fireEvent.click(screen.getByRole('button', { name }));
+  const mockGps = (getCurrentPosition) =>
     Object.defineProperty(window.navigator, 'geolocation', {
-      value: mockGeolocation,
+      value: { getCurrentPosition },
       configurable: true,
       writable: true,
     });
 
+  it('shows the rider, their online state and today at a glance', () => {
     render(<App />);
-
-    const mapTabs = screen.getAllByRole('button', { name: /Map/i });
-    fireEvent.click(mapTabs[mapTabs.length - 1]);
-
-    await waitFor(() => {
-      expect(screen.getAllByText(/VERIFIED LIVE SATELLITE GPS/i).length).toBeGreaterThan(0);
-    });
-
-    expect(screen.getAllByText(/28.5355°N, 77.3910°E/i).length).toBeGreaterThan(0);
-    expect(sessionStorage.getItem('wynkie_rider_session_gps')).toContain('28.5355');
-    expect(localStorage.getItem('wynkie_rider_last_gps')).toBeNull();
+    expect(screen.getByText('Ravi Kumar')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /Get new orders/i })).toBeChecked();
+    expect(screen.getByText('Earned today')).toBeInTheDocument();
+    expect(screen.getByText('To deliver')).toBeInTheDocument();
+    expect(screen.getByText('Done today')).toBeInTheDocument();
   });
 
-  it('handles GPS permission denial with explicit fallback banner and manual hub selector', async () => {
-    const mockGeolocation = {
-      getCurrentPosition: vi.fn((_success, error) => {
-        error({
-          code: 1, // PERMISSION_DENIED
-          message: 'User denied geolocation',
-        });
-      }),
-    };
-    Object.defineProperty(window.navigator, 'geolocation', {
-      value: mockGeolocation,
-      configurable: true,
-      writable: true,
-    });
-
+  it('switches between Orders, Map, Earnings, Account and Help', () => {
     render(<App />);
-
-    const mapTabs = screen.getAllByRole('button', { name: /Map/i });
-    fireEvent.click(mapTabs[mapTabs.length - 1]);
-
-    await waitFor(() => {
-      expect(screen.getAllByText(/GPS Permission Denied/i).length).toBeGreaterThan(0);
-    });
-
-    expect(screen.getAllByRole('button', { name: /Retry/i }).length).toBeGreaterThan(0);
-    expect(screen.getAllByLabelText(/Dispatch Hub Fallback/i).length).toBeGreaterThan(0);
-
-    // Select alternative hub
-    const hubSelects = screen.getAllByLabelText(/Dispatch Hub Fallback/i);
-    fireEvent.change(hubSelects[0], { target: { value: 'cp-delhi' } });
-
-    expect(localStorage.getItem('wynkie_rider_manual_hub')).toBe('cp-delhi');
+    openTab('Map');
+    expect(screen.getByRole('link', { name: /Open in Google Maps/i })).toBeInTheDocument();
+    openTab('Earnings');
+    expect(screen.getByText('Orders you delivered')).toBeInTheDocument();
+    openTab('Account');
+    expect(screen.getByText(/Honda Activa 6G/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Valid till 2031|Top 5%/i)).toBeNull();
+    openTab('Help and SOS');
+    expect(screen.getByRole('link', { name: /Call 112/i })).toHaveAttribute('href', 'tel:112');
   });
 
-  it('displays offline status warning and pauses dispatch tracking when rider goes offline', () => {
+  it('goes offline and back online', () => {
     render(<App />);
+    const toggle = screen.getByRole('switch', { name: /Get new orders/i });
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    openTab('Map');
+    expect(screen.getByText(/You are offline/i)).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+  });
 
-    // Toggle offline
-    const availabilityBtn = screen.getByTitle(/Toggle Rider Availability/i);
-    fireEvent.click(availabilityBtn);
-    expect(screen.getByText('OFFLINE')).toBeInTheDocument();
+  it('does not allow pickup while the shop is still packing', () => {
+    render(<App />);
+    const card = screen.getByText('FixIt Mobile Clinic').closest('article');
+    expect(within(card).getByText(/shop is still packing/i)).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: 'Accept order' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'I reached the shop' }));
+    expect(within(card).getByRole('button', { name: 'Shop is still packing' })).toBeDisabled();
+  });
 
-    // Navigate to Map
-    const mapTabs = screen.getAllByRole('button', { name: /Map/i });
-    fireEvent.click(mapTabs[mapTabs.length - 1]);
+  it('moves an order from accept to out for delivery', () => {
+    render(<App />);
+    const card = () => screen.getByText(/Sharma Electronics/i).closest('article');
+    for (const step of ['Accept order', 'I reached the shop', 'I picked up the order', 'Start delivery']) {
+      fireEvent.click(within(card()).getByRole('button', { name: step }));
+    }
+    expect(within(card()).getByRole('button', { name: "Enter customer's code" })).toBeInTheDocument();
+  });
 
-    expect(screen.getAllByText(/Rider Offline:/i).length).toBeGreaterThan(0);
+  it('tells the rider what to collect, and that cash is not allowed', () => {
+    render(<App />);
+    expect(screen.getByText('Collect ₹1,499 by UPI.')).toBeInTheDocument();
+    expect(screen.getAllByText('Already paid.').length).toBe(2);
+  });
+
+  it('opens alerts', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Alerts/i }));
+    expect(screen.getByRole('dialog', { name: 'Alerts' })).toHaveTextContent('New order: TASK-DEL-8921');
+  });
+
+  it('uses the phone location when allowed', () => {
+    mockGps((success) =>
+      success({ coords: { latitude: 28.5355, longitude: 77.391, accuracy: 6 }, timestamp: Date.now() })
+    );
+    render(<App />);
+    openTab('Map');
+    expect(screen.getByText('Your location is on.')).toBeInTheDocument();
+  });
+
+  it('explains blocked location and lets the rider try again', () => {
+    const getCurrentPosition = vi.fn((_success, error) => error({ code: 1 }));
+    mockGps(getCurrentPosition);
+    render(<App />);
+    openTab('Map');
+    expect(screen.getByText(/Location is blocked/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(getCurrentPosition).toHaveBeenCalledTimes(2);
+  });
+
+  describe('what the server receives', () => {
+    const lastBody = () => JSON.parse(globalThis.fetch.mock.calls.at(-1)[1].body);
+    beforeEach(() => {
+      vi.stubEnv('VITE_DELIVERY_DEMO_MODE', 'false');
+      setDeliveryAccessToken('t');
+    });
+
+    it('never invents a location', async () => {
+      await deliveryApi.updateAvailability(true);
+      expect(lastBody()).toEqual({ isOnline: true });
+      await deliveryApi.updateStatus('t1', 'ACCEPTED');
+      expect(lastBody()).not.toHaveProperty('latitude');
+      await deliveryApi.updateStatus('t1', 'ACCEPTED', { location: { latitude: 31.3, longitude: 75.5, accuracyMeters: 9 } });
+      expect(lastBody()).toMatchObject({ latitude: 31.3, longitude: 75.5, accuracyMeters: 9 });
+    });
+
+    it('sends problem notes in the shape the server accepts', async () => {
+      await deliveryApi.updateStatus('t1', 'FAILED', { failureReason: 'DOOR_LOCKED', notes: 'Nobody home' });
+      expect(lastBody()).toMatchObject({ failureReason: 'DOOR_LOCKED', exceptionDetails: { notes: 'Nobody home' } });
+      await deliveryApi.updateStatus('t1', 'FAILED', { failureReason: 'DOOR_LOCKED', notes: '' });
+      expect(lastBody()).not.toHaveProperty('exceptionDetails');
+    });
+
+    it('ends the session on the server when signing out', async () => {
+      await deliveryApi.logout();
+      expect(globalThis.fetch.mock.calls.at(-1)[0]).toBe('/api/v1/auth/logout');
+      expect(getDeliveryAccessToken()).toBeNull();
+    });
+  });
+
+  it('treats an unknown payment state as unpaid', () => {
+    expect(needsPayment({})).toBe(true);
+    expect(needsPayment({ paymentStatus: 'COLLECTION_DUE' })).toBe(true);
+    expect(needsPayment({ paymentStatus: 'PAID' })).toBe(false);
+  });
+
+  it('keeps the problem sheet open when sending fails', async () => {
+    const onClose = vi.fn();
+    render(
+      <ExceptionModal
+        task={{ id: 't1', taskStatus: 'OUT_FOR_DELIVERY' }}
+        onClose={onClose}
+        onConfirmException={vi.fn().mockRejectedValue(new Error('No internet'))}
+      />
+    );
+    fireEvent.click(screen.getByLabelText(/Door is locked/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop this delivery' }));
+    expect(await screen.findByText('No internet')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('deliveryApi attaches Bearer token and rejects unauthenticated 401 responses without simulated QR fallback', async () => {

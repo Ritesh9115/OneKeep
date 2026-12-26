@@ -43,7 +43,7 @@ describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
 
     const input = screen.getByPlaceholderText('••••••');
     fireEvent.change(input, { target: { value: '123456' } });
-    fireEvent.click(screen.getByRole('button', { name: /Confirm Handover Proof/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm delivery/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Invalid OTP entered/i)).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
     );
 
     fireEvent.change(screen.getByPlaceholderText('••••••'), { target: { value: '482910' } });
-    fireEvent.click(screen.getByRole('button', { name: /Confirm Handover Proof/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm delivery/i }));
 
     await waitFor(() => {
       expect(onVerifySuccess).toHaveBeenCalledWith(
@@ -134,7 +134,7 @@ describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
     const qrSvg = await screen.findByRole('img', { name: /UPI QR payload cf_qr_real_91/i });
     expect(qrSvg.getAttribute('data-qr-payload')).toContain('upi://pay?pa=wynkie@icici');
 
-    fireEvent.click(screen.getByRole('button', { name: /Check Payment Status/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Check payment/i }));
     await waitFor(() => {
       expect(screen.getByText(/Payment has not yet been confirmed by payment gateway/i)).toBeInTheDocument();
     });
@@ -275,7 +275,7 @@ describe('WYNKIE Delivery Phase 1.1 Security Regression Suite', () => {
         onSelectForMap={vi.fn()}
       />
     );
-    expect(screen.getByText(/Completed Trips/i)).toBeInTheDocument();
+    expect(screen.getByText(/Done today/i)).toBeInTheDocument();
 
     render(<RiderProfile rider={null} onSwitchRider={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('Delivery Partner')).toBeInTheDocument();

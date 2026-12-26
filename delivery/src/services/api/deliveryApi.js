@@ -193,6 +193,10 @@ export const INITIAL_DELIVERY_TASKS = [
 
 let inMemoryDeliveryToken = null;
 let refreshInFlight = null;
+let lastRefreshedUser = null;
+
+// Retry schedule for restoring a session while the backend is waking up or briefly unreachable
+const RESTORE_RETRY_DELAYS_MS = [1200, 3000, 6000];
 
 export function setDeliveryAccessToken(token) {
   inMemoryDeliveryToken = token || null;
@@ -215,6 +219,8 @@ export async function refreshDeliveryToken() {
   refreshInFlight = (async () => {
     const res = await fetch('/api/v1/auth/refresh', {
       method: 'POST',
+      // Refresh tokens are single-use: let the browser finish rotation and store the cookie even if the tab closes
+      keepalive: true,
       credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({}),
@@ -222,11 +228,15 @@ export async function refreshDeliveryToken() {
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
         clearDeliveryAccessToken();
+        return null;
       }
-      return null;
+      const err = new Error('WYNKIE server is waking up or temporarily unavailable. Please retry.');
+      err.status = res.status;
+      throw err;
     }
     const json = await res.json().catch(() => ({}));
     const token = json?.data?.token || json?.token || null;
+    lastRefreshedUser = json?.data?.user?.id ? json.data.user : null;
     if (token) setDeliveryAccessToken(token);
     return token;
   })().finally(() => {
@@ -249,7 +259,17 @@ export async function bootstrapDeliverySession() {
     };
   }
 
-  const token = await refreshDeliveryToken();
+  // Only a definitive rejection signs the rider out; an unreachable server is retried, then reported
+  let token = null;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      token = await refreshDeliveryToken();
+      break;
+    } catch (err) {
+      if (attempt >= RESTORE_RETRY_DELAYS_MS.length) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RESTORE_RETRY_DELAYS_MS[attempt]));
+    }
+  }
   if (!token) {
     clearDeliveryAccessToken();
     return {
@@ -258,6 +278,10 @@ export async function bootstrapDeliverySession() {
       rider: null,
       token: null,
     };
+  }
+
+  if (lastRefreshedUser) {
+    return { authenticated: true, demo: false, rider: lastRefreshedUser, token };
   }
 
   try {
@@ -328,7 +352,36 @@ async function deliveryFetch(url, options = {}) {
   return json;
 }
 
+function isUsableLocation(location) {
+  return Number.isFinite(location?.latitude) && Number.isFinite(location?.longitude);
+}
+
+function locationFields(location) {
+  if (!isUsableLocation(location)) return {};
+  return {
+    latitude: location.latitude,
+    longitude: location.longitude,
+    ...(Number.isFinite(location.accuracyMeters) ? { accuracyMeters: Math.min(5000, location.accuracyMeters) } : {}),
+  };
+}
+
 export const deliveryApi = {
+  /**
+   * End the session on the server too. Clearing only the in-memory token would sign the rider back in on reload.
+   */
+  async logout() {
+    if (isDeliveryDemoMode()) return;
+    try {
+      await deliveryFetch('/api/v1/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+    } finally {
+      clearDeliveryAccessToken();
+    }
+  },
+
   /**
    * Fetch assigned tasks for current rider
    */
@@ -369,12 +422,10 @@ export const deliveryApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         status,
-        latitude: metadata.latitude || 28.628,
-        longitude: metadata.longitude || 77.3649,
-        accuracyMeters: 5,
+        ...locationFields(metadata.location),
         description: metadata.description || `Status updated to ${status}`,
-        failureReason: metadata.failureReason,
-        exceptionDetails: metadata.exceptionDetails,
+        ...(metadata.failureReason ? { failureReason: metadata.failureReason } : {}),
+        ...(metadata.notes ? { exceptionDetails: { notes: metadata.notes } } : {}),
       }),
     });
     return { success: true, data: json?.data };
@@ -443,9 +494,9 @@ export const deliveryApi = {
   },
 
   /**
-   * Update rider availability
+   * Update rider availability. Without a real GPS fix the location is left out, never guessed.
    */
-  async updateAvailability(isOnline, coords = { latitude: 28.628, longitude: 77.3649 }) {
+  async updateAvailability(isOnline, location = null) {
     if (isDeliveryDemoMode()) {
       return { isOnline, updatedAt: new Date().toISOString(), isDemoData: true };
     }
@@ -454,8 +505,7 @@ export const deliveryApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         isOnline,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
+        ...(isUsableLocation(location) ? { latitude: location.latitude, longitude: location.longitude } : {}),
       }),
     });
     return json?.data;
@@ -619,7 +669,7 @@ export const deliveryApi = {
       body: JSON.stringify({
         latitude,
         longitude,
-        ...(accuracyMeters != null ? { accuracyMeters } : {}),
+        ...(accuracyMeters != null ? { accuracyMeters: Math.min(5000, accuracyMeters) } : {}),
         ...(heading != null ? { heading } : {}),
         ...(speedKmh != null ? { speedKmh } : {}),
         ...(capturedAt ? { capturedAt } : {}),

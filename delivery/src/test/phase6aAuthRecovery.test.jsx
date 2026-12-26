@@ -20,8 +20,8 @@ describe('Delivery Portal Phase 6A — Login, Forgot Password & Reset Flow', () 
     expect(forgotBtn).toBeTruthy();
 
     fireEvent.click(forgotBtn);
-    fireEvent.change(screen.getByLabelText(/Registered Email/i), { target: { value: 'rider@wynkie.in' } });
-    fireEvent.click(screen.getByRole('button', { name: /Send Recovery Link & Code/i }));
+    fireEvent.change(screen.getByLabelText(/Your email/i), { target: { value: 'rider@wynkie.in' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send code/i }));
 
     await waitFor(() => {
       expect(spy).toHaveBeenCalledWith({ email: 'rider@wynkie.in' });

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { User, Mail, Lock, AlertCircle, CheckCircle2, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { deliveryApi } from '../services/api/deliveryApi';
 
-export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
+export function DeliveryAuthPanel({ onAuthenticated }) {
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
   const linkToken = params.get('token') || '';
@@ -51,7 +51,7 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
       await deliveryApi.loginWithPassword({ email: email.trim(), password });
       await onAuthenticated();
     } catch (err) {
-      setError(err?.message || 'Invalid rider credentials.');
+      setError(err?.message || 'Email or password is not right.');
     } finally {
       setSubmitting(false);
     }
@@ -87,12 +87,12 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
       }
       setMessage(
         data?.message ||
-          'Account registration submitted. Please check your email to verify your account, then sign in to complete Delivery Partner KYC.'
+          'Account made. Open the link in your email, then sign in here.'
       );
       setView('LOGIN');
       setPassword('');
     } catch (err) {
-      setError(err?.message || 'Unable to register delivery partner account.');
+      setError(err?.message || 'We could not make your account. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -118,7 +118,7 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
       if (err?.status === 429) {
         setError('Too many recovery attempts. Please wait before trying again.');
       } else {
-        setError(err?.message || 'Unable to process recovery request.');
+        setError(err?.message || 'We could not send the code. Please try again.');
       }
     } finally {
       setSubmitting(false);
@@ -170,10 +170,10 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
               setMessage('');
               setView('LOGIN');
             }}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-muted)] hover:text-[#FF5722]"
+            className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--text-muted)] hover:text-[#FF5722]"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Rider Sign In</span>
+            <span>Back to sign in</span>
           </button>
         )}
 
@@ -181,33 +181,33 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
           <div className="w-10 h-10 rounded-full bg-[#FF5722]/10 text-[#FF5722] flex items-center justify-center mx-auto">
             <User className="w-5 h-5" />
           </div>
-          <h1 className="text-base font-extrabold">
+          <h1 className="text-lg font-extrabold">
             {view === 'SIGNUP'
-              ? 'Create Delivery Partner Account'
+              ? 'Join as a delivery partner'
               : view === 'FORGOT'
-              ? 'Reset Rider Password'
+              ? 'Forgot your password?'
               : view === 'RESET'
-              ? 'Set New Rider Password'
-              : 'Delivery Partner Sign-In Required'}
+              ? 'Set a new password'
+              : 'Delivery partner sign in'}
           </h1>
-          <p className="text-xs text-[var(--text-muted)]">
+          <p className="text-sm text-[var(--text-muted)]">
             {view === 'LOGIN'
-              ? 'Sign in with your WYNKIE credentials to access Rider Ops or complete Partner KYC.'
+              ? 'Sign in to see your orders and earnings.'
               : view === 'SIGNUP'
-              ? 'Register your WYNKIE Partner account, then complete KYC & vehicle verification.'
-              : 'Password recovery does not grant rider assignment.'}
+              ? 'Make your account first. Then add your vehicle and documents.'
+              : 'We will email you a code to set a new password.'}
           </p>
         </div>
 
         {error && (
-          <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-xs font-semibold flex items-center gap-2">
+          <div role="alert" className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 text-sm font-semibold flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {message && (
-          <div role="status" className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 text-xs font-semibold flex items-start gap-2">
+          <div role="status" className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 text-sm font-semibold flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{message}</span>
           </div>
@@ -216,24 +216,24 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
         {view === 'LOGIN' && (
           <form onSubmit={handleLogin} className="space-y-3">
             <div>
-              <label htmlFor="delivery-email" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+              <label htmlFor="delivery-email" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
                 Email
               </label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-2.5" />
+                <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="delivery-email"
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="w-full pl-9 pr-3 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
                 />
               </div>
             </div>
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label htmlFor="delivery-password" className="block text-xs font-bold text-[var(--text-muted)]">
+                <label htmlFor="delivery-password" className="block text-sm font-bold text-[var(--text-muted)]">
                   Password
                 </label>
                 <button
@@ -243,13 +243,13 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                     setMessage('');
                     setView('FORGOT');
                   }}
-                  className="text-xs font-bold text-[#FF5722] hover:underline"
+                  className="text-sm font-bold text-[#FF5722] hover:underline"
                 >
-                  Forgot Password?
+                  Forgot password?
                 </button>
               </div>
               <div className="relative">
-                <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-2.5" />
+                <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="delivery-password"
                   type={showPassword ? 'text' : 'password'}
@@ -257,14 +257,14 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-9 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="w-full pl-9 pr-10 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((p) => !p)}
                   aria-label={showPassword ? 'Hide field' : 'Show field'}
                   title={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-[var(--text-muted)] hover:text-[var(--text-main)]"
                 >
                   {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -273,16 +273,9 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
+              className="w-full py-3 px-4 rounded-xl bg-[#D9400F] text-white text-base font-bold disabled:opacity-50"
             >
-              {submitting ? 'Signing in...' : 'Sign In to Rider Ops'}
-            </button>
-            <button
-              type="button"
-              onClick={onRetryBootstrap}
-              className="w-full py-2 px-4 rounded-xl border border-[var(--border-color)] text-xs font-bold"
-            >
-              Retry Session Verification
+              {submitting ? 'Signing in…' : 'Sign in'}
             </button>
             <div className="pt-2 border-t border-[var(--border-color)] text-center">
               <button
@@ -292,9 +285,9 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                   setMessage('');
                   setView('SIGNUP');
                 }}
-                className="text-xs font-bold text-[#FF5722] hover:underline"
+                className="text-sm font-bold text-[#FF5722] hover:underline"
               >
-                New Delivery Partner? Create Account
+                New here? Join as a delivery partner
               </button>
             </div>
           </form>
@@ -303,8 +296,8 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
         {view === 'SIGNUP' && (
           <form onSubmit={handleSignup} className="space-y-3">
             <div>
-              <label htmlFor="delivery-signup-name" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Full Name
+              <label htmlFor="delivery-signup-name" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
+                Full name
               </label>
               <input
                 id="delivery-signup-name"
@@ -313,12 +306,12 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="e.g. Ravi Kumar"
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                className="w-full px-3 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
               />
             </div>
             <div>
-              <label htmlFor="delivery-signup-phone" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Mobile Number
+              <label htmlFor="delivery-signup-phone" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
+                Mobile number
               </label>
               <input
                 id="delivery-signup-phone"
@@ -327,11 +320,11 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                 value={phoneNumber}
                 onChange={(e) => setPhoneNumber(e.target.value)}
                 placeholder="+91 98765 43210"
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                className="w-full px-3 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
               />
             </div>
             <div>
-              <label htmlFor="delivery-signup-email" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+              <label htmlFor="delivery-signup-email" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
                 Email
               </label>
               <input
@@ -341,11 +334,11 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="partner@example.com"
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                className="w-full px-3 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
               />
             </div>
             <div>
-              <label htmlFor="delivery-signup-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+              <label htmlFor="delivery-signup-password" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
                 Password
               </label>
               <div className="relative">
@@ -356,27 +349,27 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="w-full px-3 pr-10 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((p) => !p)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-[var(--text-muted)] hover:text-[var(--text-main)]"
                 >
                   {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
-              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                Min 8 chars with uppercase, lowercase, and a number.
+              <p className="mt-1 text-sm text-[var(--text-muted)]">
+                At least 8 characters, with a capital letter, a small letter and a number.
               </p>
             </div>
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
+              className="w-full py-3 px-4 rounded-xl bg-[#D9400F] text-white text-base font-bold disabled:opacity-50"
             >
-              {submitting ? 'Creating Account...' : 'Create Partner Account'}
+              {submitting ? 'Making your account…' : 'Create account'}
             </button>
           </form>
         )}
@@ -384,8 +377,8 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
         {view === 'FORGOT' && (
           <form onSubmit={handleForgot} className="space-y-3">
             <div>
-              <label htmlFor="delivery-forgot-email" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Registered Email
+              <label htmlFor="delivery-forgot-email" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
+                Your email
               </label>
               <input
                 id="delivery-forgot-email"
@@ -393,23 +386,23 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                className="w-full px-3 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
               />
             </div>
             <button
               type="submit"
               disabled={submitting || cooldown > 0}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
+              className="w-full py-3 px-4 rounded-xl bg-[#D9400F] text-white text-base font-bold disabled:opacity-50"
             >
-              {submitting ? 'Sending...' : cooldown > 0 ? `Resend in ${cooldown}s` : 'Send Recovery Link & Code'}
+              {submitting ? 'Sending...' : cooldown > 0 ? `Resend in ${cooldown}s` : 'Send code'}
             </button>
             {message && (
               <button
                 type="button"
                 onClick={() => setView('RESET')}
-                className="w-full py-2 px-4 rounded-xl border border-[var(--border-color)] text-xs font-bold"
+                className="w-full py-3 px-4 rounded-xl border border-[var(--border-color)] text-sm font-bold"
               >
-                Enter Verification Code
+                I have the code
               </button>
             )}
           </form>
@@ -420,7 +413,7 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
             {!linkToken && (
               <>
                 <div>
-                  <label htmlFor="delivery-reset-email" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
+                  <label htmlFor="delivery-reset-email" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
                     Email
                   </label>
                   <input
@@ -429,12 +422,12 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                    className="w-full px-3 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
                   />
                 </div>
                 <div>
-                  <label htmlFor="delivery-reset-otp" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                    6-Digit Code
+                  <label htmlFor="delivery-reset-otp" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
+                    6-digit code
                   </label>
                   <input
                     id="delivery-reset-otp"
@@ -442,14 +435,14 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                     required
                     value={otp}
                     onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    className="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                    className="w-full px-3 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
                   />
                 </div>
               </>
             )}
             <div>
-              <label htmlFor="delivery-new-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                New Password
+              <label htmlFor="delivery-new-password" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
+                New password
               </label>
               <div className="relative">
                 <input
@@ -459,25 +452,25 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="w-full px-3 pr-10 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
                 />
                 <button
                   type="button"
                   onClick={() => setShowNewPassword((p) => !p)}
                   aria-label={showNewPassword ? 'Hide field' : 'Show field'}
                   title={showNewPassword ? 'Hide new password' : 'Show new password'}
-                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-[var(--text-muted)] hover:text-[var(--text-main)]"
                 >
                   {showNewPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
-              <p className={`mt-1 text-[11px] ${policyValid ? 'text-emerald-600' : 'text-[var(--text-muted)]'}`}>
-                Min 8 chars with uppercase, lowercase, and a number.
+              <p className={`mt-1 text-sm ${policyValid ? 'text-emerald-600' : 'text-[var(--text-muted)]'}`}>
+                At least 8 characters, with a capital letter, a small letter and a number.
               </p>
             </div>
             <div>
-              <label htmlFor="delivery-confirm-password" className="block text-xs font-bold text-[var(--text-muted)] mb-1">
-                Confirm Password
+              <label htmlFor="delivery-confirm-password" className="block text-sm font-bold text-[var(--text-muted)] mb-1">
+                Type it again
               </label>
               <div className="relative">
                 <input
@@ -487,14 +480,14 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-3 pr-10 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-xs"
+                  className="w-full px-3 pr-10 py-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-main)] text-sm"
                 />
                 <button
                   type="button"
                   onClick={() => setShowConfirmPassword((p) => !p)}
                   aria-label={showConfirmPassword ? 'Hide confirm field' : 'Show confirm field'}
                   title={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                  className="absolute right-2.5 top-2 text-[var(--text-muted)] hover:text-[var(--text-main)]"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-[var(--text-muted)] hover:text-[var(--text-main)]"
                 >
                   {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -503,9 +496,9 @@ export function DeliveryAuthPanel({ onAuthenticated, onRetryBootstrap }) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50"
+              className="w-full py-3 px-4 rounded-xl bg-[#D9400F] text-white text-base font-bold disabled:opacity-50"
             >
-              {submitting ? 'Updating...' : 'Reset Password'}
+              {submitting ? 'Updating...' : 'Save new password'}
             </button>
           </form>
         )}

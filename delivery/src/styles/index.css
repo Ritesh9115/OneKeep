@@ -41,3 +41,68 @@ body {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* iOS Safari zooms the page when a focused field is under 16px. Zoom stays available for accessibility,
+   so touch devices get 16px fields instead of a zoom lock. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Shared pieces, sized for one-handed use outdoors: 48px+ targets and 15px+ text */
+@layer components {
+  .card {
+    @apply rounded-2xl border border-[var(--border-line)] bg-[var(--bg-card)];
+  }
+  .btn {
+    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-bold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-main {
+    @apply btn bg-[#D9400F] text-white hover:bg-[#C2380C];
+  }
+  .btn-go {
+    @apply btn bg-emerald-700 text-white hover:bg-emerald-800;
+  }
+  .btn-plain {
+    @apply btn border border-[var(--border-line)] bg-[var(--bg-card)] text-[var(--text-main)] hover:bg-[var(--bg-secondary)];
+  }
+  .field {
+    @apply block min-h-[48px] w-full rounded-xl border border-[var(--border-line)] bg-[var(--bg-main)] px-3.5 py-2.5 text-[15px] text-[var(--text-main)] placeholder:text-[var(--text-muted)];
+  }
+  .note {
+    @apply rounded-xl border px-3.5 py-3 text-sm font-medium;
+  }
+  .note-bad {
+    @apply note border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300;
+  }
+  .note-wait {
+    @apply note border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200;
+  }
+  .note-good {
+    @apply note border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300;
+  }
+}
+
+:focus-visible {
+  outline: 3px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Spacing between page sections must not push full-screen overlays down */
+.fixed.inset-0 {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}

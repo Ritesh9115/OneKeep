@@ -1,112 +1,79 @@
 import React from 'react';
-import { 
-  Bike, 
-  Bell, 
-  Moon, 
-  Sun, 
-  ShieldCheck, 
-  Power, 
-  MapPin, 
-  CheckCircle2, 
-  AlertCircle 
-} from 'lucide-react';
+import { Bell, LifeBuoy, Moon, Sun } from 'lucide-react';
 
 export function Navbar({
   rider,
   isOnline,
+  isSwitching = false,
   onToggleOnline,
   theme,
   onToggleTheme,
   onOpenNotifications,
-  unreadCount = 2,
-  onSwitchRider,
+  onOpenHelp,
+  unreadCount = 0,
 }) {
+  const iconButton =
+    'relative grid h-11 w-11 place-items-center rounded-full hover:bg-[var(--bg-secondary)] text-[var(--text-main)]';
   return (
-    <header className="sticky top-0 z-30 bg-[var(--bg-card)] border-b border-[var(--border-line)] shadow-sm">
-      <div className="max-w-7xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
-        {/* Brand & Hub Info */}
-        <div className="flex items-center gap-3">
-          <img
-            src={theme === 'dark' ? '/assets/wynkie-logo-dark.webp' : '/assets/wynkie-logo-light.webp'}
-            alt="WYNKIE"
-            className="w-9 h-9 rounded-xl object-contain shrink-0"
-          />
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-extrabold text-base tracking-tight font-display text-[var(--text-main)]">
-                WYNKIE
-              </span>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#FF5722]/10 text-[#FF5722]">
-                Partner
-              </span>
-            </div>
-            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-              <MapPin className="w-3 h-3 text-[#FF5722]" />
-              <span className="truncate max-w-[140px] sm:max-w-[220px]">{rider?.serviceArea || 'partner.wynkie.in'}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Status Toggle & Action Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Online/Offline Toggle */}
-          <button
-            onClick={onToggleOnline}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all shadow-sm ${
-              isOnline
-                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500 border border-zinc-300 dark:border-zinc-700'
-            }`}
-            title="Toggle Rider Availability"
-          >
+    <header className="sticky top-0 z-30 border-b border-[var(--border-line)] bg-[var(--bg-card)]">
+      <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-2 sm:px-4">
+        <img
+          src={theme === 'dark' ? '/assets/wynkie-logo-dark.webp' : '/assets/wynkie-logo-light.webp'}
+          alt="WYNKIE"
+          width="36"
+          height="36"
+          className="h-9 w-9 shrink-0 rounded-xl object-contain"
+        />
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isOnline}
+          aria-label="Get new orders"
+          disabled={isSwitching}
+          onClick={onToggleOnline}
+          className={`flex min-h-[44px] items-center gap-2.5 rounded-full py-1 pl-1.5 pr-4 text-[15px] font-bold transition-colors ${
+            isOnline ? 'bg-emerald-700 text-white' : 'bg-[var(--bg-secondary)] text-[var(--text-main)]'
+          } ${isSwitching ? 'opacity-60' : ''}`}
+        >
+          <span className={`relative h-7 w-12 rounded-full ${isOnline ? 'bg-emerald-900/50' : 'bg-zinc-400'}`} aria-hidden="true">
             <span
-              className={`w-2 h-2 rounded-full ${
-                isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'
+              className={`absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white transition-transform ${
+                isOnline ? 'translate-x-5' : ''
               }`}
             />
-            <span>{isOnline ? 'ONLINE' : 'OFFLINE'}</span>
+          </span>
+          <span>{isOnline ? 'Online' : 'Offline'}</span>
+        </button>
+        <p className="ml-1 hidden truncate text-[15px] font-semibold md:block">
+          {rider?.fullName || rider?.displayName || ''}
+        </p>
+        <div className="ml-auto flex items-center">
+          <button type="button" onClick={onOpenHelp} className={iconButton} aria-label="Help and SOS">
+            <LifeBuoy className="h-6 w-6 text-rose-600" />
           </button>
-
-          {/* Notifications Button */}
           <button
+            type="button"
             onClick={onOpenNotifications}
-            className="relative p-2 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)] transition-colors"
-            aria-label="Operational Notifications"
+            className={iconButton}
+            aria-label={unreadCount > 0 ? `Alerts, ${unreadCount} new` : 'Alerts'}
           >
-            <Bell className="w-5 h-5" />
+            <Bell className="h-6 w-6" />
             {unreadCount > 0 && (
-              <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#FF5722] text-white text-[10px] font-extrabold flex items-center justify-center">
-                {unreadCount}
+              <span className="absolute right-0.5 top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#D9400F] px-1 text-xs font-bold text-white">
+                {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
           </button>
-
-          {/* Theme Toggle */}
           <button
+            type="button"
             onClick={onToggleTheme}
-            className="p-2 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-secondary)] transition-colors"
-            aria-label="Toggle Theme"
+            className={iconButton}
+            aria-label={theme === 'dark' ? 'Use light screen' : 'Use dark screen'}
           >
-            {theme === 'dark' ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5" />}
-          </button>
-
-          {/* Rider Profile Badge (Desktop) */}
-          <button
-            onClick={onSwitchRider}
-            className="hidden sm:flex items-center gap-2 pl-2 pr-3 py-1 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] hover:border-[#FF5722]/40 transition-colors"
-            title="Switch Demo Rider"
-          >
-            <div className="w-7 h-7 rounded-lg bg-[#FF5722]/15 text-[#FF5722] font-extrabold text-xs flex items-center justify-center">
-              {(rider?.fullName || rider?.displayName || rider?.email || 'R').charAt(0).toUpperCase()}
-            </div>
-            <div className="text-left">
-              <p className="text-xs font-bold leading-none text-[var(--text-main)]">{rider.fullName}</p>
-              <p className="text-[10px] text-emerald-600 font-semibold leading-tight">Verified Rider</p>
-            </div>
+            {theme === 'dark' ? <Sun className="h-6 w-6" /> : <Moon className="h-6 w-6" />}
           </button>
         </div>
       </div>
     </header>
   );
 }
-

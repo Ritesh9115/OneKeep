@@ -36,9 +36,9 @@ describe('Delivery Partner Batch UI (Phase 3)', () => {
 
     render(<PartnerBatchPanel batch={batch} />);
 
-    expect(screen.getByText(/Active Batch: BAT-2026-99/i)).toBeTruthy();
-    expect(screen.getByText(/Next Stop #2: TASK-102/i)).toBeTruthy();
-    expect(screen.getByText(/Stop #1/i)).toBeTruthy();
-    expect(screen.getByText(/individual customer OTP and Digital POD verification/i)).toBeTruthy();
+    expect(screen.getByText(/2 orders in one trip/i)).toBeTruthy();
+    expect(screen.getByText('TASK-102').closest('li').textContent).toContain('Next stop');
+    expect(screen.getByText('TASK-101')).toBeTruthy();
+    expect(screen.getByText(/Every customer has their own code/i)).toBeTruthy();
   });
 });

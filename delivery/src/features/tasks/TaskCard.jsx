@@ -1,24 +1,76 @@
 import React from 'react';
-import { 
-  MapPin, 
-  Phone, 
-  Navigation, 
-  Package, 
-  Clock, 
-  AlertTriangle, 
-  QrCode, 
-  KeyRound, 
-  CheckCircle2, 
-  Lock, 
-  Zap, 
-  Building2, 
-  User, 
-  ArrowRight,
-  ShieldAlert
-} from 'lucide-react';
+import { Check, Navigation, Phone, Store, User } from 'lucide-react';
+import {
+  PROBLEM_STATUSES,
+  STEPS,
+  customerOf,
+  directionsUrl,
+  isActive,
+  isHeadingToShop,
+  needsPayment,
+  orderNumberOf,
+  orderTotalOf,
+  rupees,
+  shopOf,
+  statusLabel,
+  stepIndex,
+} from '../../lib/task';
+
+function StatusChip({ status }) {
+  const tone =
+    status === 'DELIVERED'
+      ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+      : PROBLEM_STATUSES.includes(status) || status === 'CANCELLED'
+        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+        : status === 'ASSIGNED'
+          ? 'bg-[#D9400F] text-white'
+          : 'bg-[#FF5722]/15 text-[#B5340B] dark:text-[#FF9A7A]';
+  return <span className={`rounded-full px-3 py-1 text-sm font-bold ${tone}`}>{statusLabel(status)}</span>;
+}
+
+function Progress({ status }) {
+  const current = stepIndex(status);
+  return (
+    <ol className="grid grid-cols-4 gap-1.5" aria-label="Delivery steps">
+      {STEPS.map((step, index) => (
+        <li key={step} aria-current={index === current ? 'step' : undefined}>
+          <span
+            className={`block h-1.5 rounded-full ${
+              index < current ? 'bg-emerald-600' : index === current ? 'bg-[#FF5722]' : 'bg-[var(--bg-secondary)]'
+            }`}
+          />
+          <span
+            className={`mt-1 block text-[13px] leading-tight ${
+              index === current ? 'font-bold' : 'text-[var(--text-muted)]'
+            }`}
+          >
+            {step}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Stop({ icon: Icon, heading, name, address, children, muted }) {
+  return (
+    <div className={`flex gap-3 ${muted ? 'opacity-60' : ''}`}>
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--bg-secondary)]">
+        <Icon className="h-5 w-5 text-[#D9400F] dark:text-[#FF8A65]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm text-[var(--text-muted)]">{heading}</p>
+        <p className="text-base font-bold leading-snug">{name}</p>
+        {address && <p className="text-[15px] leading-snug">{address}</p>}
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export function TaskCard({
   task,
+  busy = false,
   onAccept,
   onArrivedAtVendor,
   onConfirmPickup,
@@ -28,319 +80,150 @@ export function TaskCard({
   onOpenExceptionModal,
   onSelectForMap,
 }) {
-  const getStatusBadge = () => {
-    switch (task.taskStatus) {
-      case 'ASSIGNED':
-        return <span className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">New Task</span>;
-      case 'ACCEPTED':
-        return <span className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">En Route to Vendor</span>;
-      case 'AT_PICKUP':
-        return <span className="bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">At Vendor</span>;
-      case 'PICKED_UP':
-        return <span className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">Picked Up</span>;
-      case 'OUT_FOR_DELIVERY':
-        return <span className="bg-[#FF5722]/10 text-[#FF5722] border border-[#FF5722]/30 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase animate-pulse">Out for Delivery</span>;
-      case 'HANDOVER_VERIFIED_PAYMENT_PENDING':
-        return <span className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">Awaiting UPI Payment</span>;
-      case 'DELIVERED':
-        return <span className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">Delivered</span>;
-      case 'FAILED':
-      case 'RETURNED_TO_BRANCH':
-        return <span className="bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">Refused / Exception</span>;
-      default:
-        return <span className="bg-zinc-200 dark:bg-zinc-800 text-zinc-600 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase">{task.taskStatus}</span>;
-    }
-  };
+  const { taskStatus } = task;
+  const shop = shopOf(task);
+  const customer = customerOf(task);
+  const active = isActive(task);
+  const goingToShop = isHeadingToShop(task);
+  const isFinished = ['DELIVERED', 'CANCELLED'].includes(taskStatus);
+  const payNow = needsPayment(task);
+  const total = orderTotalOf(task);
+  const mapsUrl = active ? directionsUrl(task) : null;
+  const items = task.items || [];
 
-  const vendorName =
-    task.vendor?.name ||
-    task.pickupAddressSnapshot?.name ||
-    task.pickupAddressSnapshot?.branchName ||
-    'Merchant';
-  const vendorBranch =
-    task.vendor?.branch ||
-    [task.pickupAddressSnapshot?.addressLine1, task.pickupAddressSnapshot?.city].filter(Boolean).join(', ') ||
-    '';
-  const customerName =
-    task.customer?.name ||
-    task.dropAddressSnapshot?.recipientName ||
-    task.dropAddressSnapshot?.fullName ||
-    'Customer';
-  const customerAddress =
-    task.customer?.address ||
-    [
-      task.dropAddressSnapshot?.addressLine1,
-      task.dropAddressSnapshot?.addressLine2,
-      task.dropAddressSnapshot?.city,
-      task.dropAddressSnapshot?.state,
-      task.dropAddressSnapshot?.postalCode,
-    ]
-      .filter(Boolean)
-      .join(', ') ||
-    'Address on file';
-  const customerInstructions =
-    task.customer?.instructions || task.dropAddressSnapshot?.deliveryInstructions || '';
-  const payoutAmount = Number(task.payoutAmount ?? task.deliveryFeeCharged ?? 0);
-  const orderTotal = task.orderTotal ?? task.shipment?.vendorOrder?.totalAmount ?? 0;
+  const nextAction = {
+    ASSIGNED: { label: 'Accept order', run: onAccept },
+    ACCEPTED: { label: 'I reached the shop', run: onArrivedAtVendor },
+    AT_PICKUP: task.isReadyForPickup
+      ? { label: 'I picked up the order', run: onConfirmPickup }
+      : { label: 'Shop is still packing', disabled: true },
+    PICKED_UP: { label: 'Start delivery', run: onStartOutForDelivery },
+    IN_TRANSIT: { label: 'Start delivery', run: onStartOutForDelivery },
+    OUT_FOR_DELIVERY: { label: "Enter customer's code", run: onOpenOtpModal },
+    HANDOVER_VERIFIED_PAYMENT_PENDING: { label: 'Show payment QR', run: onOpenPodQr },
+  }[taskStatus];
 
   return (
-    <div className="bg-[var(--bg-card)] rounded-2xl border border-[var(--border-line)] p-4 shadow-sm hover:shadow-md transition-shadow">
-      {/* Top Meta Bar */}
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-line)]">
-        <div className="flex items-center gap-2">
-          <span className="font-mono font-bold text-xs text-[var(--text-main)]">
-            {task.taskNumber}
-          </span>
-          {task.deliveryType === 'EXPRESS' ? (
-            <span className="flex items-center gap-0.5 text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
-              <Zap className="w-3 h-3 fill-current" /> Express
-            </span>
+    <article className="card space-y-4 p-4 sm:p-5">
+      <header className="flex items-center justify-between gap-3">
+        <StatusChip status={taskStatus} />
+        <span className="truncate text-sm text-[var(--text-muted)]">
+          {task.deliveryType === 'EXPRESS' && <strong className="text-[var(--text-main)]">Express · </strong>}
+          {orderNumberOf(task)}
+        </span>
+      </header>
+
+      {active && taskStatus !== 'ASSIGNED' && <Progress status={taskStatus} />}
+
+      <div className="space-y-4">
+        <Stop icon={Store} heading="Pick up from" name={shop.name} address={shop.address} muted={active && !goingToShop}>
+          {active && goingToShop && task.isReadyForPickup && task.pickupInstructions && (
+            <p className="mt-1 text-sm text-[var(--text-muted)]">{task.pickupInstructions}</p>
+          )}
+        </Stop>
+        <Stop icon={User} heading="Deliver to" name={customer.name} address={customer.address}>
+          {isFinished ? (
+            <p className="text-sm text-[var(--text-muted)]">Contact hidden after delivery</p>
           ) : (
-            <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
-              Standard
-            </span>
+            customer.maskedPhone && <p className="text-sm text-[var(--text-muted)]">{customer.maskedPhone}</p>
           )}
-        </div>
-        <div className="flex items-center gap-2">
-          {getStatusBadge()}
-          <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
-            +₹{payoutAmount.toFixed(0)}
-          </span>
-        </div>
+          {customer.note && active && (
+            <p className="mt-1.5 rounded-lg bg-[var(--bg-secondary)] px-3 py-2 text-[15px]">“{customer.note}”</p>
+          )}
+        </Stop>
       </div>
 
-      {/* Distance and Payment Tag */}
-      <div className="flex items-center justify-between py-2 text-xs text-[var(--text-muted)]">
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-1 font-semibold text-[var(--text-main)]">
-            <Navigation className="w-3.5 h-3.5 text-[#FF5722]" /> {task.distanceKm ?? '—'} km
-          </span>
-          <span className="flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5" /> ~{task.estimatedMinutes ?? '—'} mins
-          </span>
-        </div>
-        <div>
-          {task.paymentMethod === 'DIGITAL_POD' ? (
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF5722] bg-[#FF5722]/10 px-2 py-0.5 rounded-md">
-              <QrCode className="w-3 h-3" /> Digital POD (₹{orderTotal})
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md">
-              <CheckCircle2 className="w-3 h-3" /> Prepaid (₹{orderTotal})
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Pickup vs Drop Locations (Stacked Timeline Style) */}
-      <div className="space-y-3 my-2 text-xs">
-        {/* Vendor Section */}
-        <div className="relative pl-6 before:content-[''] before:absolute before:left-2 before:top-2.5 before:w-2 before:h-2 before:rounded-full before:bg-blue-500 after:content-[''] after:absolute after:left-[11px] after:top-5 after:w-[2px] after:h-8 after:bg-zinc-300 dark:after:bg-zinc-700">
-          <div className="flex items-center justify-between">
-            <p className="font-extrabold text-[var(--text-main)] flex items-center gap-1">
-              <Building2 className="w-3.5 h-3.5 text-blue-500" />
-              {vendorName}
-            </p>
-            {task.vendor?.phone && (
-              <a
-                href={`tel:${task.vendor.phone}`}
-                className="text-[10px] font-semibold text-blue-600 hover:underline flex items-center gap-0.5"
-              >
-                <Phone className="w-3 h-3" /> Call
-              </a>
-            )}
-          </div>
-          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{vendorBranch}</p>
-        </div>
-
-        {/* Customer Section */}
-        <div className="relative pl-6 before:content-[''] before:absolute before:left-2 before:top-2.5 before:w-2 before:h-2 before:rounded-full before:bg-[#FF5722]">
-          <div className="flex items-center justify-between">
-            <p className="font-extrabold text-[var(--text-main)] flex items-center gap-1">
-              <User className="w-3.5 h-3.5 text-[#FF5722]" />
-              {customerName}
-            </p>
-            {['DELIVERED', 'CANCELLED'].includes(task.taskStatus) ? (
-              <span className="text-[10px] font-medium text-[var(--text-muted)]">
-                Contact hidden
-              </span>
-            ) : (
-              <span
-                className="text-[10px] font-semibold text-[#FF5722] flex items-center gap-1"
-                title="Customer phone number is privacy-masked; use support relay if needed"
-              >
-                <Phone className="w-3 h-3" />{' '}
-                {task.customer?.maskedPhone || task.dropAddressSnapshot?.maskedCustomerPhone || 'Protected'}
-              </span>
-            )}
-          </div>
-          <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">{customerAddress}</p>
-          {customerInstructions && (
-            <p className="text-[10px] italic text-[var(--text-muted)] mt-0.5">
-              Note: "{customerInstructions}"
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* Items Summary */}
-      {task.items && task.items.length > 0 && (
-        <div className="p-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs my-2">
-          <p className="text-[10px] font-bold text-[var(--text-muted)] uppercase mb-1">
-            Package Contents ({task.items.length} item{task.items.length > 1 ? 's' : ''})
-          </p>
-          {task.items.map((it, idx) => (
-            <div key={idx} className="flex justify-between items-center text-[11px]">
-              <span className="font-medium text-[var(--text-main)] truncate max-w-[200px]">
-                {it.quantity}x {it.name}
-              </span>
-              <span className="font-bold text-[var(--text-main)]">₹{it.price}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Gated Vendor Readiness Invariant Notice */}
-      {['ASSIGNED', 'ACCEPTED', 'AT_PICKUP'].includes(task.taskStatus) && !task.isReadyForPickup && (
-        <div className="my-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2">
-          <Lock className="w-4 h-4 shrink-0 text-amber-600" />
-          <div className="text-[11px] leading-tight">
-            <strong>Pickup Gated:</strong> {task.pickupInstructions}
-          </div>
-        </div>
-      )}
-
-      {/* Handover Verified & Awaiting UPI Banner */}
-      {task.taskStatus === 'HANDOVER_VERIFIED_PAYMENT_PENDING' && (
-        <div className="my-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-900 dark:text-amber-200 text-xs flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <QrCode className="w-4 h-4 shrink-0 text-[#FF5722]" />
-            <span className="text-[11px] font-bold">OTP Verified. Present Dynamic QR for UPI Payment.</span>
-          </div>
-          <button
-            onClick={() => onOpenPodQr(task)}
-            className="text-[10px] font-black px-2 py-1 rounded bg-[#FF5722] text-white"
-          >
-            Show QR
-          </button>
-        </div>
-      )}
-
-      {/* State Machine Transition Action Buttons */}
-      <div className="mt-3 pt-3 border-t border-[var(--border-line)] flex flex-wrap items-center justify-between gap-2">
-        <button
-          onClick={() => onSelectForMap(task)}
-          className="text-xs font-bold text-[var(--text-muted)] hover:text-[#FF5722] flex items-center gap-1 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-secondary)]"
-        >
-          <Navigation className="w-3.5 h-3.5" /> View Route
-        </button>
-
-        <div className="flex items-center gap-2 ml-auto">
-          {/* ASSIGNED -> Accept */}
-          {task.taskStatus === 'ASSIGNED' && (
-            <button
-              onClick={() => onAccept(task.id)}
-              className="py-1.5 px-4 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white font-bold text-xs flex items-center gap-1 shadow-sm shadow-[#FF5722]/20 active:scale-95 transition-all"
-            >
-              <span>Accept Task</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {/* ACCEPTED -> Arrived at Vendor */}
-          {task.taskStatus === 'ACCEPTED' && (
-            <button
-              onClick={() => onArrivedAtVendor(task.id)}
-              className="py-1.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center gap-1 active:scale-95 transition-all"
-            >
-              <span>At Vendor Counter</span>
-            </button>
-          )}
-
-          {/* AT_PICKUP -> Confirm Pickup (Gated by isReadyForPickup) */}
-          {task.taskStatus === 'AT_PICKUP' && (
-            <button
-              onClick={() => onConfirmPickup(task.id)}
-              disabled={!task.isReadyForPickup}
-              className={`py-1.5 px-4 rounded-xl font-bold text-xs flex items-center gap-1 transition-all ${
-                task.isReadyForPickup
-                  ? 'bg-purple-600 hover:bg-purple-700 text-white shadow-sm active:scale-95'
-                  : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed opacity-60'
-              }`}
-              title={!task.isReadyForPickup ? 'Awaiting vendor packaging completion' : 'Confirm pickup'}
-            >
-              {!task.isReadyForPickup ? (
-                <>
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Vendor Packaging...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Confirm Pickup</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {/* PICKED_UP -> Out for Delivery */}
-          {task.taskStatus === 'PICKED_UP' && (
-            <button
-              onClick={() => onStartOutForDelivery(task.id)}
-              className="py-1.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm active:scale-95 transition-all"
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>Start Delivery Run</span>
-            </button>
-          )}
-
-          {/* OUT_FOR_DELIVERY -> Handover Controls */}
-          {task.taskStatus === 'OUT_FOR_DELIVERY' && (
+      {active && (
+        <p className={payNow ? 'note-wait' : 'note-good'}>
+          {payNow ? (
             <>
-              {task.paymentMethod === 'DIGITAL_POD' && task.paymentStatus !== 'PAID' && (
-                <button
-                  onClick={() => onOpenPodQr(task)}
-                  className="py-1.5 px-3 rounded-xl bg-[#FF5722] hover:bg-[#E64A19] text-white font-bold text-xs flex items-center gap-1 shadow-sm active:scale-95"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>Collect UPI</span>
-                </button>
-              )}
-
-              <button
-                onClick={() => onOpenOtpModal(task)}
-                className="py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1 shadow-sm active:scale-95"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Verify OTP</span>
-              </button>
-
-              <button
-                onClick={() => onOpenExceptionModal(task)}
-                className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-500/10 border border-rose-500/20"
-                title="Report Customer Refusal or Delivery Exception"
-              >
-                <AlertTriangle className="w-4 h-4" />
-              </button>
+              <strong>Collect {rupees(total)} by UPI.</strong> Customer pays at the door. No cash.
+            </>
+          ) : (
+            <>
+              <strong>Already paid.</strong> Do not take any money.
             </>
           )}
+        </p>
+      )}
 
-          {/* DELIVERED -> Badge */}
-          {task.taskStatus === 'DELIVERED' && (
-            <span className="flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="w-4 h-4" /> Fulfilled
-            </span>
+      {items.length > 0 && active && (
+        <details className="text-[15px]" open={taskStatus === 'AT_PICKUP'}>
+          <summary className="cursor-pointer font-semibold">
+            Check the package: {items.length} {items.length === 1 ? 'item' : 'items'}
+          </summary>
+          <ul className="mt-1.5 space-y-1 pl-4">
+            {items.map((item, index) => (
+              <li key={`${item.name}-${index}`}>
+                {item.quantity} × {item.name}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {goingToShop && !task.isReadyForPickup && (
+        <p className="note-wait">The shop is still packing. You can pick up as soon as it is ready.</p>
+      )}
+
+      {taskStatus === 'HANDOVER_VERIFIED_PAYMENT_PENDING' && (
+        <p className="note-good">Code is correct. Now collect the payment to finish.</p>
+      )}
+
+      {active && (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            {mapsUrl ? (
+              <a href={mapsUrl} target="_blank" rel="noopener noreferrer" className="btn-plain">
+                <Navigation className="h-5 w-5" /> Directions
+              </a>
+            ) : (
+              <button type="button" onClick={() => onSelectForMap?.(task)} className="btn-plain">
+                <Navigation className="h-5 w-5" /> See on map
+              </button>
+            )}
+            {shop.phone ? (
+              <a href={`tel:${shop.phone.replace(/[^\d+]/g, '')}`} className="btn-plain">
+                <Phone className="h-5 w-5" /> Call shop
+              </a>
+            ) : (
+              <button type="button" onClick={() => onSelectForMap?.(task)} className="btn-plain">
+                See on map
+              </button>
+            )}
+          </div>
+          {nextAction && (
+            <button
+              type="button"
+              disabled={busy || nextAction.disabled}
+              onClick={() => nextAction.run?.(task)}
+              className={`w-full text-base ${taskStatus === 'OUT_FOR_DELIVERY' ? 'btn-go' : 'btn-main'}`}
+            >
+              {busy ? 'Saving…' : nextAction.label}
+            </button>
           )}
-
-          {/* FAILED -> Badge */}
-          {['FAILED', 'RETURNED_TO_BRANCH'].includes(task.taskStatus) && (
-            <span className="flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400">
-              <ShieldAlert className="w-4 h-4" /> Returned to Branch
-            </span>
+          {taskStatus !== 'HANDOVER_VERIFIED_PAYMENT_PENDING' && (
+            <button
+              type="button"
+              onClick={() => onOpenExceptionModal?.(task)}
+              className="min-h-[44px] w-full text-[15px] font-semibold text-[var(--text-muted)] underline underline-offset-4 hover:text-rose-600"
+            >
+              I have a problem with this order
+            </button>
           )}
         </div>
-      </div>
-    </div>
+      )}
+
+      {taskStatus === 'DELIVERED' && (
+        <p className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-400">
+          <Check className="h-5 w-5" /> Delivered
+          {(task.deliveredAt || task.completedAt) &&
+            ` at ${new Date(task.deliveredAt || task.completedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
+        </p>
+      )}
+      {PROBLEM_STATUSES.includes(taskStatus) && (
+        <p className="note-bad">Take the package back to the shop if you still have it.</p>
+      )}
+    </article>
   );
 }
-

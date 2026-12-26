@@ -11,25 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { deliveryApi } from '../../services/api/deliveryApi';
-
-const VEHICLE_LABELS = {
-  SCOOTER: 'Scooter (Motorized)',
-  MOTORCYCLE: 'Motorcycle (Motorized)',
-  VAN: 'Delivery Van (Motorized)',
-};
-
-const DOC_LABELS = {
-  PROFILE_PHOTO: 'Profile Photo',
-  IDENTITY_PROOF: 'Government Identity Proof',
-  ADDRESS_PROOF: 'Address Proof',
-  PAN_CARD: 'PAN Card',
-  BANK_PROOF: 'Bank Passbook / Cancelled Cheque',
-  DRIVING_LICENSE: 'Driving License',
-  VEHICLE_RC: 'Vehicle RC',
-  VEHICLE_INSURANCE: 'Vehicle Insurance',
-  VEHICLE_PUC: 'Vehicle PUC Certificate',
-  RENTAL_AUTHORIZATION: 'Rental Authorization (Optional)',
-};
+import { DOC_LABELS, VEHICLE_LABELS, reviewLabel } from '../../lib/onboarding';
 
 function StatusBanner({ icon: Icon, colorClass, title, description }) {
   return (
@@ -37,7 +19,7 @@ function StatusBanner({ icon: Icon, colorClass, title, description }) {
       <Icon className="w-5 h-5 shrink-0 mt-0.5" />
       <div className="space-y-1">
         <h2 className="text-base font-extrabold">{title}</h2>
-        <p className="text-xs opacity-90">{description}</p>
+        <p className="text-[15px] opacity-90">{description}</p>
       </div>
     </div>
   );
@@ -75,7 +57,6 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
     acceptAgreement: Boolean(app?.agreementAcceptedAt),
   });
 
-  const [docForm, setDocForm] = useState({ documentType: 'PROFILE_PHOTO', mediaAssetId: '', expiresAt: '' });
   const [docExpiryByType, setDocExpiryByType] = useState({});
   const [uploadingDocType, setUploadingDocType] = useState(null);
   const [answers, setAnswers] = useState({});
@@ -152,10 +133,10 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
       if (form.bankAccountNumber.trim()) payload.bankAccountNumber = form.bankAccountNumber.trim();
       await deliveryApi.saveOnboardingDraft(payload);
       setForm((p) => ({ ...p, panNumber: '', bankAccountNumber: '' }));
-      setMessage('Onboarding draft saved securely (only masked PAN/bank last 4 digits are stored).');
+      setMessage('Your details are saved.');
       await onReload?.();
     } catch (err) {
-      setError(err?.message || 'Unable to save draft.');
+      setError(err?.message || 'We could not save your details.');
     } finally {
       setBusy(false);
     }
@@ -170,40 +151,19 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
       const uploaded = await deliveryApi.uploadPrivateKycDocument({ file, documentType });
       const mediaAssetId = uploaded?.assetId || uploaded?.id;
       if (!mediaAssetId) {
-        throw new Error('Upload succeeded but no Media Asset ID was returned.');
+        throw new Error('The upload did not finish. Please try again.');
       }
       await deliveryApi.attachOnboardingDocument({
         documentType,
         mediaAssetId,
         expiresAt: docExpiryByType[documentType] || null,
       });
-      setMessage(`${DOC_LABELS[documentType] || documentType} uploaded and attached for private KYC review.`);
+      setMessage(`${DOC_LABELS[documentType] || documentType} added.`);
       await onReload?.();
     } catch (err) {
-      setError(err?.message || `Unable to upload ${DOC_LABELS[documentType] || documentType}.`);
+      setError(err?.message || 'We could not upload that. Please try again.');
     } finally {
       setUploadingDocType(null);
-    }
-  };
-
-  const handleAttachDoc = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    setMessage('');
-    try {
-      await deliveryApi.attachOnboardingDocument({
-        documentType: docForm.documentType,
-        mediaAssetId: docForm.mediaAssetId.trim(),
-        expiresAt: docForm.expiresAt || null,
-      });
-      setDocForm((p) => ({ ...p, mediaAssetId: '', expiresAt: '' }));
-      setMessage(`${DOC_LABELS[docForm.documentType] || docForm.documentType} attached for private KYC review.`);
-      await onReload?.();
-    } catch (err) {
-      setError(err?.message || 'Unable to attach KYC document.');
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -216,12 +176,12 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
       const res = await deliveryApi.completeTraining(answers);
       setMessage(
         res?.passed
-          ? `Assessment passed (${res.score}%). Safety training complete.`
-          : `Score: ${res?.score ?? 0}%. Pass mark is ${res?.passScore ?? 80}%. Please review and retry.`
+          ? `You passed with ${res.score}%.`
+          : `You got ${res?.score ?? 0}%. You need ${res?.passScore ?? 80}%. Please try again.`
       );
       await onReload?.();
     } catch (err) {
-      setError(err?.message || 'Unable to grade training assessment.');
+      setError(err?.message || 'We could not check your answers.');
     } finally {
       setBusy(false);
     }
@@ -233,10 +193,10 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
     setMessage('');
     try {
       await deliveryApi.submitOnboarding(form.acceptAgreement);
-      setMessage('Application submitted for Admin verification!');
+      setMessage('Your form is sent.');
       await onReload?.();
     } catch (err) {
-      setError(err?.message || 'Application is incomplete.');
+      setError(err?.message || 'Some details are missing.');
     } finally {
       setBusy(false);
     }
@@ -251,8 +211,8 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
           <div className="flex items-center gap-3">
             <img src="/assets/wynkie-favicon.webp" alt="WYNKIE" className="w-9 h-9 rounded-xl object-contain" />
             <div>
-              <h1 className="text-lg font-extrabold tracking-tight">WYNKIE Delivery Partner Onboarding</h1>
-              <p className="text-xs text-[var(--text-muted)]">partner.wynkie.in · Complete KYC before going online</p>
+              <h1 className="text-lg font-extrabold tracking-tight">Join WYNKIE as a delivery partner</h1>
+              <p className="text-[15px] text-[var(--text-muted)]">Fill this once. We check it, then you can start.</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -260,7 +220,7 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
               type="button"
               onClick={onReload}
               className="p-2 rounded-xl border border-[var(--border-line)] bg-[var(--bg-card)] text-[var(--text-muted)]"
-              title="Refresh Status"
+              title="Check again" aria-label="Check again"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -268,21 +228,21 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
               <button
                 type="button"
                 onClick={onSignOut}
-                className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-card)] text-xs font-bold"
+                className="px-3 py-1.5 rounded-xl border border-[var(--border-line)] bg-[var(--bg-card)] text-[15px] font-bold"
               >
-                Sign Out
+                Sign out
               </button>
             )}
           </div>
         </div>
 
         {message && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[15px] font-semibold">
             {message}
           </div>
         )}
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs font-semibold">
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-[15px] font-semibold">
             {error}
           </div>
         )}
@@ -291,8 +251,8 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
           <StatusBanner
             icon={Clock}
             colorClass="bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300"
-            title={`Application ${status === 'UNDER_REVIEW' ? 'Under Review' : 'Submitted for Verification'}`}
-            description={`Reference ${app?.applicationNumber || ''}. Our operations team is reviewing your KYC documents, bank details, and background check. Delivery tasks and online availability remain locked until activation.`}
+            title="We are checking your details"
+            description={`Your form number is ${app?.applicationNumber || ''}. We will tell you when you can start delivering.`}
           />
         )}
 
@@ -301,12 +261,12 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
             <StatusBanner
               icon={ShieldCheck}
               colorClass="bg-blue-500/10 border-blue-500/30 text-blue-800 dark:text-blue-300"
-              title="Application Approved — Awaiting Final Activation"
-              description="Approval alone does not enable deliveries. All 7 KYC, bank, document, background, training, agreement, and district gates must be verified before Admin activates your account."
+              title="You are approved. One last check is left"
+              description="WYNKIE will switch on your account after the final check."
             />
             {readiness?.failedGates?.length > 0 && (
-              <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-xs space-y-1">
-                <div className="font-bold">Pending Activation Gates:</div>
+              <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] text-[15px] space-y-1">
+                <div className="font-bold">Still to be checked:</div>
                 <ul className="list-disc pl-5 text-[var(--text-muted)]">
                   {readiness.failedGates.map((g) => (
                     <li key={g}>{g}</li>
@@ -321,8 +281,8 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
           <StatusBanner
             icon={AlertCircle}
             colorClass="bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300"
-            title={`Partner Account ${status}`}
-            description={profile?.suspendedReason || 'Your operational delivery access is currently disabled by Admin.'}
+            title={{ PAUSED: 'Your account is paused', SUSPENDED: 'Your account is blocked', TERMINATED: 'Your account is closed' }[status]}
+            description={profile?.suspendedReason || 'You cannot take orders right now.'}
           />
         )}
 
@@ -330,8 +290,8 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
           <StatusBanner
             icon={AlertCircle}
             colorClass="bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300"
-            title="Changes Requested by Admin"
-            description={app?.reviewNotes || 'Please update the requested fields/documents below and resubmit.'}
+            title="Please fix a few things"
+            description={app?.reviewNotes || 'Correct the details below and send the form again.'}
           />
         )}
 
@@ -339,24 +299,24 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
           <StatusBanner
             icon={AlertCircle}
             colorClass="bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300"
-            title="Previous Application Rejected"
-            description={app?.reviewNotes || 'You may submit a fresh application with corrected information below.'}
+            title="Your last form was not accepted"
+            description={app?.reviewNotes || 'You can correct the details and send it again.'}
           />
         )}
 
         {checklist && (
           <div className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)]">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-              Onboarding Progress Checklist
+            <h2 className="text-[15px] font-bold mb-2">
+              Your progress
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[15px]">
               {[
-                ['Personal', checklist.personalComplete],
-                ['Address & District', checklist.addressComplete],
+                ['About you', checklist.personalComplete],
+                ['Address', checklist.addressComplete],
                 ['Vehicle', checklist.vehicleComplete],
-                ['PAN & Bank', checklist.bankingComplete],
-                ['KYC Documents', checklist.documentsComplete],
-                ['Safety Training', checklist.trainingComplete],
+                ['PAN and bank', checklist.bankingComplete],
+                ['Documents', checklist.documentsComplete],
+                ['Safety questions', checklist.trainingComplete],
                 ['Agreement', checklist.agreementComplete],
               ].map(([label, ok]) => (
                 <div
@@ -380,46 +340,94 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
             <form onSubmit={handleSaveDraft} className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-4">
               <div className="flex items-center gap-2 font-extrabold text-sm">
                 <Truck className="w-4 h-4 text-[#FF5722]" />
-                <span>1. Personal, Address, Vehicle &amp; Banking Details</span>
+                <span>1. Your details</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Full Name" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Phone Number" value={form.phoneNumber} onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })} />
-                <input type="date" className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] sm:col-span-2" placeholder="Street Address" value={form.addressLine1} onChange={(e) => setForm({ ...form, addressLine1: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Postal Code" value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value })} />
-                <select className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={form.districtId} onChange={(e) => setForm({ ...form, districtId: e.target.value })}>
-                  <option value="">Select Operating District</option>
-                  {districts.map((d) => (
-                    <option key={d.id} value={d.id}>{d.name} ({d.state})</option>
-                  ))}
-                </select>
-                <select className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={form.vehicleCategory} onChange={(e) => setForm({ ...form, vehicleCategory: e.target.value })}>
-                  {Object.entries(VEHICLE_LABELS).map(([k, label]) => (
-                    <option key={k} value={k}>{label}</option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[15px]">
+                <label className="block text-sm font-semibold">
+                  Full name
+                  <input className="field mt-1.5 font-normal" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  Mobile number
+                  <input className="field mt-1.5 font-normal" value={form.phoneNumber} onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  Date of birth
+                  <input type="date" className="field mt-1.5 font-normal" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  Email
+                  <input className="field mt-1.5 font-normal" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold sm:col-span-2">
+                  House number and street
+                  <input className="field mt-1.5 font-normal" value={form.addressLine1} onChange={(e) => setForm({ ...form, addressLine1: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  City
+                  <input className="field mt-1.5 font-normal" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  PIN code
+                  <input className="field mt-1.5 font-normal" value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  Where do you want to deliver?
+                  <select className="field mt-1.5 font-normal" value={form.districtId} onChange={(e) => setForm({ ...form, districtId: e.target.value })}>
+                    <option value="">Choose your district</option>
+                    {districts.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name} ({d.state})</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm font-semibold">
+                  Vehicle
+                  <select className="field mt-1.5 font-normal" value={form.vehicleCategory} onChange={(e) => setForm({ ...form, vehicleCategory: e.target.value })}>
+                    {Object.entries(VEHICLE_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>{label}</option>
+                    ))}
+                  </select>
+                </label>
                 {isMotorized && (
-                  <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] sm:col-span-2" placeholder="Vehicle Registration Number (e.g. PB08AB1234)" value={form.vehicleRegistrationNumber} onChange={(e) => setForm({ ...form, vehicleRegistrationNumber: e.target.value })} />
+                  <label className="block text-sm font-semibold sm:col-span-2">
+                    Vehicle number
+                    <input className="field mt-1.5 font-normal" placeholder="PB08AB1234" value={form.vehicleRegistrationNumber} onChange={(e) => setForm({ ...form, vehicleRegistrationNumber: e.target.value })} />
+                  </label>
                 )}
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Emergency Contact Name" value={form.emergencyContactName} onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Emergency Contact Phone" value={form.emergencyContactPhone} onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder={app?.panMasked ? `PAN saved (${app.panMasked})` : 'PAN Number (only last 4 stored)'} value={form.panNumber} onChange={(e) => setForm({ ...form, panNumber: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder={app?.bankAccountMasked ? `Bank saved (${app.bankAccountMasked})` : 'Bank Account Number (only last 4 stored)'} value={form.bankAccountNumber} onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="IFSC Code (e.g. HDFC0001234)" value={form.ifscCode} onChange={(e) => setForm({ ...form, ifscCode: e.target.value })} />
-                <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Account Holder Name" value={form.accountHolderName} onChange={(e) => setForm({ ...form, accountHolderName: e.target.value })} />
+                <label className="block text-sm font-semibold">
+                  Emergency contact name
+                  <input className="field mt-1.5 font-normal" value={form.emergencyContactName} onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  Emergency contact number
+                  <input className="field mt-1.5 font-normal" value={form.emergencyContactPhone} onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  PAN number
+                  <input className="field mt-1.5 font-normal" placeholder={app?.panMasked ? `Saved: ${app.panMasked}` : 'ABCDE1234F'} value={form.panNumber} onChange={(e) => setForm({ ...form, panNumber: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  Bank account number
+                  <input className="field mt-1.5 font-normal" placeholder={app?.bankAccountMasked ? `Saved: ${app.bankAccountMasked}` : ''} value={form.bankAccountNumber} onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  IFSC code
+                  <input className="field mt-1.5 font-normal" placeholder="HDFC0001234" value={form.ifscCode} onChange={(e) => setForm({ ...form, ifscCode: e.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">
+                  Name on bank account
+                  <input className="field mt-1.5 font-normal" value={form.accountHolderName} onChange={(e) => setForm({ ...form, accountHolderName: e.target.value })} />
+                </label>
               </div>
 
-              <label className="flex items-start gap-2 text-xs text-[var(--text-muted)]">
+              <label className="flex items-start gap-2 text-[15px] text-[var(--text-muted)]">
                 <input type="checkbox" checked={form.acceptAgreement} onChange={(e) => setForm({ ...form, acceptAgreement: e.target.checked })} className="mt-0.5" />
-                <span>I accept the WYNKIE Delivery Partner Agreement ({agreementVersion}), Digital POD cash-prohibition rule, and safety/privacy policies.</span>
+                <span>I agree to the WYNKIE delivery partner agreement ({agreementVersion}) and the safety and privacy rules. I will not take cash from customers.</span>
               </label>
 
-              <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-[#FF5722] text-white text-xs font-bold disabled:opacity-50">
-                Save Draft
+              <button type="submit" disabled={busy} className="btn-main w-full">
+                Save my details
               </button>
             </form>
 
@@ -427,14 +435,14 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-extrabold text-sm">
                   <FileText className="w-4 h-4 text-[#FF5722]" />
-                  <span>2. Private KYC Documents ({VEHICLE_LABELS[form.vehicleCategory]})</span>
+                  <span>2. Your documents</span>
                 </div>
-                <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-                  {requiredDocs.filter((dt) => docsByType.has(dt)).length}/{requiredDocs.length} Mandatory Uploaded
+                <span className="text-sm font-semibold text-[var(--text-muted)]">
+                  {requiredDocs.filter((dt) => docsByType.has(dt)).length}/{requiredDocs.length} added
                 </span>
               </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Upload clear photos or PDFs (JPEG, PNG, WebP, or PDF, max 10 MB) directly from your phone or computer.
+              <p className="text-sm text-[var(--text-muted)]">
+                Take a clear photo or choose a PDF, up to 10 MB each. Only WYNKIE can see them.
               </p>
 
               <div className="space-y-2">
@@ -446,8 +454,10 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
                   return (
                     <div
                       key={dt}
-                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
-                        d
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[15px] ${
+                        d?.reviewStatus === 'REJECTED'
+                          ? 'border-rose-500/40 bg-rose-500/5'
+                          : d
                           ? 'border-emerald-500/30 bg-emerald-500/5'
                           : 'border-[var(--border-line)] bg-[var(--bg-secondary)]'
                       }`}
@@ -456,26 +466,28 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-[var(--text-main)]">{DOC_LABELS[dt] || dt}</span>
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            className={`text-sm font-bold px-1.5 py-0.5 rounded ${
                               isMandatory
                                 ? 'bg-[#FF5722]/10 text-[#FF5722]'
                                 : 'bg-zinc-500/10 text-[var(--text-muted)]'
                             }`}
                           >
-                            {isMandatory ? 'Mandatory' : 'Optional'}
+                            {isMandatory ? 'Needed' : 'Only if your vehicle is rented'}
                           </span>
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                              d
+                            className={`text-sm font-bold px-1.5 py-0.5 rounded ${
+                              d?.reviewStatus === 'REJECTED'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : d
                                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                 : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                             }`}
                           >
-                            {d ? d.reviewStatus : 'MISSING'}
+                            {d ? reviewLabel(d.reviewStatus) : 'Not added'}
                           </span>
                         </div>
-                        {d?.rejectionReason && (
-                          <p className="text-[11px] text-rose-600 font-semibold">Reason: {d.rejectionReason}</p>
+                        {d?.reviewNotes && d.reviewStatus === 'REJECTED' && (
+                          <p className="text-sm text-rose-600 font-semibold">Why: {d.reviewNotes}</p>
                         )}
                       </div>
 
@@ -483,14 +495,14 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
                         {needsExpiry && (
                           <input
                             type="date"
-                            aria-label={`${DOC_LABELS[dt] || dt} Expiry Date`}
+                            aria-label={`${DOC_LABELS[dt] || dt} valid until`}
                             value={docExpiryByType[dt] || ''}
                             onChange={(e) => setDocExpiryByType((p) => ({ ...p, [dt]: e.target.value }))}
-                            className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-line)] text-[11px]"
+                            className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-line)] text-sm"
                           />
                         )}
                         <label
-                          className={`cursor-pointer px-3 py-1.5 rounded-lg font-bold text-[11px] transition-opacity ${
+                          className={`cursor-pointer px-3 py-1.5 rounded-lg font-bold text-sm transition-opacity ${
                             isUploading || busy
                               ? 'opacity-50 pointer-events-none bg-zinc-400 text-white'
                               : d
@@ -501,7 +513,7 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
                           <input
                             type="file"
                             accept="image/jpeg,image/png,image/webp,application/pdf"
-                            className="hidden"
+                            className="sr-only"
                             disabled={isUploading || busy}
                             onChange={(e) => {
                               const file = e.target.files?.[0];
@@ -509,48 +521,28 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
                               if (file) handleFileUploadDoc(dt, file);
                             }}
                           />
-                          {isUploading ? 'Uploading...' : d ? 'Re-upload File' : 'Upload Photo / PDF'}
+                          {isUploading ? 'Uploading…' : d ? 'Change' : 'Add photo or PDF'}
                         </label>
                       </div>
                     </div>
                   );
                 })}
               </div>
-
-              <details className="pt-2 border-t border-[var(--border-line)] text-xs">
-                <summary className="cursor-pointer font-semibold text-[var(--text-muted)]">
-                  Advanced: Attach existing Media Asset UUID
-                </summary>
-                <form onSubmit={handleAttachDoc} className="mt-2 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                    <select className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={docForm.documentType} onChange={(e) => setDocForm({ ...docForm, documentType: e.target.value })}>
-                      {[...requiredDocs, 'RENTAL_AUTHORIZATION'].map((dt) => (
-                        <option key={dt} value={dt}>{DOC_LABELS[dt] || dt}</option>
-                      ))}
-                    </select>
-                    <input className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" placeholder="Uploaded Media Asset UUID" value={docForm.mediaAssetId} onChange={(e) => setDocForm({ ...docForm, mediaAssetId: e.target.value })} />
-                    <input type="date" className="px-3 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)]" value={docForm.expiresAt} onChange={(e) => setDocForm({ ...docForm, expiresAt: e.target.value })} />
-                  </div>
-                  <button type="submit" disabled={busy || !docForm.mediaAssetId.trim()} className="px-4 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold disabled:opacity-50">
-                    Attach Private Document
-                  </button>
-                </form>
-              </details>
             </div>
 
             {trainingQuestions.length > 0 && (
               <form onSubmit={handleTrainingSubmit} className="p-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-line)] space-y-3">
                 <div className="flex items-center gap-2 font-extrabold text-sm">
                   <GraduationCap className="w-4 h-4 text-[#FF5722]" />
-                  <span>3. Road-Safety &amp; Digital POD Assessment</span>
+                  <span>3. Safety questions</span>
                 </div>
                 {app?.assessmentPassed && (
-                  <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                    Passed with {app.assessmentScore}% score.
+                  <p className="text-[15px] font-bold text-emerald-600 dark:text-emerald-400">
+                    You passed with {app.assessmentScore}%.
                   </p>
                 )}
                 {trainingQuestions.map((q) => (
-                  <div key={q.id} className="space-y-1 text-xs">
+                  <div key={q.id} className="space-y-1 text-[15px]">
                     <div className="font-semibold">{q.prompt}</div>
                     {q.options.map((opt) => (
                       <label key={opt.id} className="flex items-center gap-2 text-[var(--text-muted)]">
@@ -565,8 +557,8 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
                     ))}
                   </div>
                 ))}
-                <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-line)] text-xs font-bold disabled:opacity-50">
-                  Submit Assessment
+                <button type="submit" disabled={busy} className="btn-plain w-full">
+                  Check my answers
                 </button>
               </form>
             )}
@@ -578,7 +570,7 @@ export function PartnerOnboardingPortal({ onboardingState, onReload, onSignOut }
               className="w-full py-3 rounded-2xl bg-[#FF5722] hover:bg-[#E64A19] text-white font-extrabold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
-              <span>Submit Application for Verification</span>
+              <span>Send my form</span>
             </button>
           </>
         )}
