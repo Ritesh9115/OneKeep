@@ -28,6 +28,16 @@ function safePicture(url) {
   }
 }
 
+// Every branch with a real position, for the pins on the phone map.
+function toPlaces(branches) {
+  if (!Array.isArray(branches)) return [];
+  return branches.filter(({ latitude, longitude, isActive }) => isActive !== false && Number(latitude) && Number(longitude)).map((branch) => ({
+    lat: Number(branch.latitude),
+    lon: Number(branch.longitude),
+    text: [...new Set([branch.addressLine1, branch.city].filter(Boolean))].join(', '),
+  }));
+}
+
 export function toShops(list) {
   if (!Array.isArray(list)) return [];
   return list.filter((shop) => shop?.slug && shop.tradeName && !shop.isDemo && (!shop.status || shop.status === 'ACTIVE')).map((shop) => {
@@ -37,6 +47,7 @@ export function toShops(list) {
       id: `shop-${shop.slug}`,
       name: shop.tradeName,
       text: [...new Set(area)].join(', ') || TYPES[shop.businessType] || 'Local shop',
+      places: toPlaces(shop.branches),
       photo: safePicture(shop.bannerUrl) || safePicture(shop.logoUrl),
       href: `${SHOP_URL}/shops/${encodeURIComponent(shop.slug)}`,
       action: 'Visit shop',
@@ -45,11 +56,11 @@ export function toShops(list) {
 }
 
 export async function loadShops({ signal } = {}) {
-  const response = await fetch('/api/v1/vendors/public?limit=24', { signal, headers: { Accept: 'application/json' } });
+  const response = await fetch('/api/v1/vendors/public?limit=100', { signal, headers: { Accept: 'application/json' } });
   if (!response.ok) throw new Error(`Shops could not be loaded (${response.status})`);
   return toShops((await response.json())?.data);
 }
 
-// Asked for once, used by the list on the page and by the 3D market.
+// Asked for once, used by the list, the phone map and the 3D market.
 let asked;
 export const liveShops = () => (asked ??= loadShops());

@@ -2,7 +2,6 @@ import { cameraAt, clamp, ramp } from './camera.js';
 import { createGlobe, PICTURES } from './globe.js';
 import { due, goLight, judge, light, onLight, pace } from '../device.js';
 import { quiet } from '../quiet.js';
-import { liveShops } from './shops.js';
 
 const root = document.documentElement;
 const journey = document.querySelector('#journey');
@@ -11,11 +10,8 @@ const canvas = journey.querySelector('#globe');
 const hero = journey.querySelector('.hero-copy');
 const captions = [...journey.querySelectorAll('[data-caption]')];
 const credit = journey.querySelector('#credit');
-const liveSection = document.querySelector('#live-shops');
-const liveList = document.querySelector('#live-shops-list');
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const small = matchMedia('(max-width: 760px)').matches;
 const saving = navigator.connection?.saveData === true;
 
 let globe = createGlobe(canvas, { onLost: () => giveUp() });
@@ -49,7 +45,7 @@ function measure() {
   // The camera keeps falling while the 3D market fades in, so the two feel like one dive.
   distance = Math.max(1, journey.offsetHeight - height * 1.25);
   // The picture is soft by nature; more pixels than this only costs battery.
-  const sharp = Math.min(devicePixelRatio || 1, light() ? (small ? .8 : .9) : small ? 1.3 : 1.5) * density;
+  const sharp = Math.min(devicePixelRatio || 1, light() ? .9 : 1.5) * density;
   const scale = Math.min(sharp, Math.sqrt(2_200_000 / Math.max(1, width * height)));
   globe?.resize(Math.round(width * scale), Math.round(height * scale));
   findRoom();
@@ -125,8 +121,7 @@ function tick(now) {
   shown += (target - shown) * (1 - Math.exp(-seconds * 13));
   if (Math.abs(target - shown) < .00002) shown = target;
   const fading = globe.settle(calm.matches ? 1 : seconds);
-  // Clouds drift on computers; phones rest until the page is scrolled.
-  const drifting = !calm.matches && !small && !light() && shown < .34;
+  const drifting = !calm.matches && !light() && shown < .34;
   if (drifting) drift = (drift + seconds * .00045) % 1;
   paint(shown);
   if (last && gap < 400) watch(gap);
@@ -163,7 +158,7 @@ async function show(name, url) {
 }
 
 async function loadPictures() {
-  const lite = small || saving || light();
+  const lite = saving || light();
   await show('earth', '/journey/earth-small.webp');
   root.classList.add('globe-ready');
   await Promise.all([show('clouds', '/journey/clouds.webp'), show('night', '/journey/night.webp')]);
@@ -175,41 +170,7 @@ async function loadPictures() {
   await show('city', `/journey/city${size}.webp`);
 }
 
-// ---------- shops ----------
-function text(tag, className, value) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  element.textContent = value;
-  return element;
-}
-
-function listShops(shops) {
-  if (!shops.length) return;
-  liveList.replaceChildren(...shops.slice(0, 8).map((shop) => {
-    const item = document.createElement('li');
-    const link = document.createElement('a');
-    link.href = shop.href;
-    const face = text('span', 'shop-face', shop.name.trim()[0].toUpperCase());
-    face.setAttribute('aria-hidden', 'true');
-    if (shop.photo) {
-      const image = new Image(64, 64);
-      image.alt = '';
-      image.loading = 'lazy';
-      image.addEventListener('load', () => face.replaceChildren(image));
-      image.src = shop.photo;
-    }
-    const about = document.createElement('span');
-    about.append(text('strong', '', shop.name), text('small', '', shop.text));
-    link.append(face, about, text('span', 'shop-go', 'Visit shop'));
-    item.append(link);
-    return item;
-  }));
-  liveSection.hidden = false;
-  measure();
-}
-
 // ---------- start ----------
-liveShops().then(listShops).catch(() => { /* The rest of the page does not need the list. */ });
 if (!globe) giveUp();
 else {
   judge(globe.gl);
