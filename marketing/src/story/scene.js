@@ -66,8 +66,8 @@ function phoneScreen(done) {
   });
 }
 
-export async function createScene(canvas, { small, low }) {
-  setDetail(low ? .42 : small ? .6 : .8, low);
+export async function createScene(canvas, { low }) {
+  setDetail(low ? .42 : .8, low);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, failIfMajorPerformanceCaveat: true, powerPreference: 'high-performance' });
   renderer.debug.checkShaderErrors = import.meta.env.DEV; // Asking for errors makes the page wait.
   renderer.shadowMap.enabled = true;
@@ -87,14 +87,14 @@ export async function createScene(canvas, { small, low }) {
   scene.add(sky);
   const sun = new THREE.DirectionalLight('#fff', 3);
   sun.castShadow = true;
-  sun.shadow.mapSize.setScalar(small ? 1024 : 2048);
+  sun.shadow.mapSize.setScalar(2048);
   sun.shadow.bias = -.0004;
   sun.shadow.normalBias = .04;
   const fill = new THREE.HemisphereLight('#fff', '#fff', 1);
   scene.add(sun, sun.target, fill);
 
   // The same satellite picture the journey ends on.
-  const aerial = await new THREE.TextureLoader().loadAsync(`/journey/city${small || low ? '-small' : ''}.webp`).catch(() => null);
+  const aerial = await new THREE.TextureLoader().loadAsync(`/journey/city${low ? '-small' : ''}.webp`).catch(() => null);
   if (aerial) aerial.colorSpace = THREE.SRGBColorSpace;
   const world = await buildWorld(scene, aerial);
 

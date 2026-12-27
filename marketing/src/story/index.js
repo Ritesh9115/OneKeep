@@ -12,7 +12,6 @@ const canvas = section.querySelector('canvas');
 const captions = STEPS.map((step) => ({ ...step, element: section.querySelector(`[data-step="${step.id}"]`) }));
 const finish = section.querySelector('.story-end');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const small = matchMedia('(max-width: 760px)').matches;
 
 let scene;
 let loading = false;
@@ -33,7 +32,7 @@ const watch = pace(() => {
 onLight(() => {
   if (!scene) return;
   scene.plain();
-  density = Math.min(density, small ? .8 : .9);
+  density = Math.min(density, .9);
   measure();
 });
 
@@ -99,8 +98,8 @@ async function load() {
   loading = true;
   try {
     const [{ createScene }] = await Promise.all([import('./scene.js'), document.fonts?.load('800 40px "Bricolage Grotesque"').catch(() => {})]);
-    density = Math.min(devicePixelRatio || 1, light() ? (small ? .8 : .9) : small ? 1.4 : 1.5, Math.sqrt(2_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
-    const made = await createScene(canvas, { small, low: light() });
+    density = Math.min(devicePixelRatio || 1, light() ? .9 : 1.5, Math.sqrt(2_400_000 / Math.max(1, stage.clientWidth * stage.clientHeight)));
+    const made = await createScene(canvas, { low: light() });
     canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); fallBack(); });
     made.setLook(theme());
     await made.ready();

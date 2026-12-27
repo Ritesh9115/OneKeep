@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { cameraAt, JALANDHAR, toScreen } from '../journey/camera.js';
 import { CATEGORIES, toShops } from '../journey/shops.js';
+import { fit, tilesFor, toBox, toWorld, zoomAt } from '../map/view.js';
 
 describe('journey camera', () => {
   it('always zooms in, without a jump between two frames', () => {
@@ -47,6 +48,35 @@ describe('shops in the market', () => {
     expect(toShops([{ ...shop, isDemo: true }, { ...shop, status: 'SUSPENDED' }, { tradeName: 'No link' }])).toEqual([]);
     expect(toShops([{ ...shop, bannerUrl: 'javascript:alert(1)' }])[0].photo).toBeNull();
     expect(toShops(undefined)).toEqual([]);
+  });
+});
+
+describe('phone map', () => {
+  const [width, height] = [360, 420];
+  it('gives a pin only to branches with a position', () => {
+    const branches = [{ latitude: '31.32', longitude: '75.58', city: 'Jalandhar' }, { latitude: null, longitude: null }, { latitude: 31, longitude: 75, isActive: false }];
+    expect(toShops([{ slug: 'a', tradeName: 'A', branches }])[0].places).toEqual([{ lat: 31.32, lon: 75.58, text: 'Jalandhar' }]);
+    expect(toShops([{ slug: 'a', tradeName: 'A' }])[0].places).toEqual([]);
+  });
+  it('fits every shop on the map', () => {
+    const points = [{ lat: 31.32, lon: 75.58 }, { lat: 31.23, lon: 75.76 }, { lat: 31.4, lon: 75.5 }].map(toWorld);
+    const view = fit(points, width, height);
+    for (const point of points) {
+      const { x, y } = toBox(point, view, width, height);
+      expect(x > 60 && x < width - 60 && y > 60 && y < height - 60).toBe(true);
+    }
+    expect(fit(points.slice(0, 1), width, height).zoom).toBe(14);
+  });
+  it('keeps the place under the fingers still while zooming', () => {
+    const view = { ...toWorld(JALANDHAR), zoom: 12 };
+    const at = { x: 40, y: 300 };
+    const place = { x: view.x + (at.x - width / 2) / (256 * 2 ** 12), y: view.y + (at.y - height / 2) / (256 * 2 ** 12) };
+    const after = toBox(place, zoomAt(view, 14.3, at, width, height), width, height);
+    expect(after.x).toBeCloseTo(at.x, 4);
+    expect(after.y).toBeCloseTo(at.y, 4);
+  });
+  it('asks only for the map pictures on screen', () => {
+    expect(tilesFor({ ...toWorld(JALANDHAR), zoom: 12 }, width, height).length).toBeLessThanOrEqual(9);
   });
 });
 
