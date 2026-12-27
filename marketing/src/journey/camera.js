@@ -63,6 +63,13 @@ export function cameraAt(progress, aspect = 1.6, room) {
   };
 }
 
+// On phones the flight stops above the whole city, upright, where a street map takes over.
+const CITY = .7;
+export function phoneCamera(progress, aspect, room) {
+  const camera = cameraAt(clamp(progress) * CITY, aspect, room);
+  return { ...camera, tilt: camera.tilt * (1 - ramp(progress, .68, .88)) };
+}
+
 const LENS = 2.2;
 export const lens = LENS;
 

@@ -1,4 +1,4 @@
-import { cameraAt, clamp, ramp } from './camera.js';
+import { cameraAt, clamp, phoneCamera, ramp } from './camera.js';
 import { createGlobe, PICTURES } from './globe.js';
 import { due, goLight, judge, light, onLight, pace } from '../device.js';
 import { quiet } from '../quiet.js';
@@ -12,6 +12,8 @@ const captions = [...journey.querySelectorAll('[data-caption]')];
 const credit = journey.querySelector('#credit');
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+// Phones fly from the globe to a street map with the shops on it; computers go on to the 3D market.
+const phone = root.classList.contains('phone');
 const saving = navigator.connection?.saveData === true;
 
 let globe = createGlobe(canvas, { onLost: () => giveUp() });
@@ -27,6 +29,7 @@ let visible = true;
 let drift = 0;
 let density = 1;
 let room;
+let map;
 
 const isLight = () => root.dataset.theme === 'light';
 
@@ -36,6 +39,7 @@ function giveUp() {
   root.classList.add('no-globe');
   hero.style.cssText = '';
   hero.inert = false;
+  map?.still();
 }
 
 function measure() {
@@ -43,9 +47,10 @@ function measure() {
   height = stage.clientHeight;
   start = journey.getBoundingClientRect().top + scrollY;
   // The camera keeps falling while the 3D market fades in, so the two feel like one dive.
-  distance = Math.max(1, journey.offsetHeight - height * 1.25);
+  // On phones the page then rests on the street map for a while.
+  distance = Math.max(1, journey.offsetHeight - height * (phone ? 1.9 : 1.25));
   // The picture is soft by nature; more pixels than this only costs battery.
-  const sharp = Math.min(devicePixelRatio || 1, light() ? .9 : 1.5) * density;
+  const sharp = Math.min(devicePixelRatio || 1, light() ? (phone ? .8 : .9) : phone ? 1.3 : 1.5) * density;
   const scale = Math.min(sharp, Math.sqrt(2_200_000 / Math.max(1, width * height)));
   globe?.resize(Math.round(width * scale), Math.round(height * scale));
   findRoom();
@@ -69,13 +74,15 @@ function findRoom() {
 function readScroll() {
   let value = clamp((scrollY - start) / distance);
   // Without motion, jump between three still views instead of flying.
-  if (calm.matches) value = value < .3 ? 0 : value < .62 ? .65 : .95;
+  if (calm.matches) value = value < .3 ? 0 : value < .62 ? .65 : phone ? 1 : .95;
   target = value;
 }
 
-function paint(progress) {
+function paint(scrolled) {
   const aspect = width / height;
-  const camera = cameraAt(progress, aspect, room);
+  const camera = phone ? phoneCamera(scrolled, aspect, room) : cameraAt(scrolled, aspect, room);
+  const progress = phone ? scrolled * .7 : scrolled;
+  map?.follow(camera, scrolled, phoneCamera(1, aspect));
   globe.draw(camera, {
     space: 1 - ramp(progress, .2, .36),
     haze: ramp(progress, .4, .6) * .5 * (1 - ramp(progress, .68, .8)),
@@ -92,7 +99,7 @@ function paint(progress) {
   for (const caption of captions) {
     const from = Number(caption.dataset.from);
     const to = Number(caption.dataset.to);
-    const alpha = ramp(progress, from, from + .035) * (to >= 1 ? 1 : 1 - ramp(progress, to - .035, to));
+    const alpha = ramp(progress, from, from + .035) * (to >= 1 ? 1 : 1 - ramp(progress, to - .035, to)) * (phone ? 1 - ramp(scrolled, .84, .9) : 1);
     caption.style.opacity = alpha;
     caption.style.transform = `translate3d(0, ${((1 - alpha) * 18).toFixed(1)}px, 0)`;
     caption.style.visibility = alpha < .01 ? 'hidden' : 'visible';
@@ -121,7 +128,7 @@ function tick(now) {
   shown += (target - shown) * (1 - Math.exp(-seconds * 13));
   if (Math.abs(target - shown) < .00002) shown = target;
   const fading = globe.settle(calm.matches ? 1 : seconds);
-  const drifting = !calm.matches && !light() && shown < .34;
+  const drifting = !calm.matches && !phone && !light() && shown < .34;
   if (drifting) drift = (drift + seconds * .00045) % 1;
   paint(shown);
   if (last && gap < 400) watch(gap);
@@ -158,7 +165,7 @@ async function show(name, url) {
 }
 
 async function loadPictures() {
-  const lite = saving || light();
+  const lite = phone || saving || light();
   await show('earth', '/journey/earth-small.webp');
   root.classList.add('globe-ready');
   await Promise.all([show('clouds', '/journey/clouds.webp'), show('night', '/journey/night.webp')]);
@@ -171,6 +178,10 @@ async function loadPictures() {
 }
 
 // ---------- start ----------
+if (phone) import('../map/index.js').then((loaded) => {
+  map = loaded;
+  if (globe) { if (shown !== null) paint(shown); } else map.still();
+});
 if (!globe) giveUp();
 else {
   judge(globe.gl);

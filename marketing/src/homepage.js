@@ -43,8 +43,7 @@ const watch = new IntersectionObserver((entries) => {
   for (const { target, isIntersecting } of entries) under[isIntersecting ? 'add' : 'delete'](target);
   header.classList.toggle('solid', under.size === 0);
 }, { rootMargin: '-84px 0px 0px 0px' });
-if (root.classList.contains('phone')) header.classList.add('solid');
-else scenes.forEach((scene) => watch.observe(scene));
+scenes.forEach((scene) => watch.observe(scene));
 
 // Mouse wheels move in steps; this turns them into a glide. Phones already glide by themselves.
 const glide = matchMedia('(hover: hover)').matches ? new Lenis({ autoRaf: true, lerp: .12, anchors: { immediate: true } }) : null;

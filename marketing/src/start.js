@@ -1,8 +1,5 @@
-// Computers and tablets get the 3D animation. Phones get a street map and never download the 3D code.
+// Everyone gets the globe. On phones it ends on a street map, so they never download the 3D market.
 import './journey/list.js';
 
-if (document.documentElement.classList.contains('phone')) import('./map/index.js');
-else {
-  import('./journey/index.js');
-  import('./story/index.js');
-}
+import('./journey/index.js');
+if (!document.documentElement.classList.contains('phone')) import('./story/index.js');
