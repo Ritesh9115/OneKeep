@@ -165,6 +165,9 @@ box.querySelector('.map-buttons').addEventListener('click', (event) => {
 });
 card.querySelector('button').addEventListener('click', () => { const { element } = chosen; choose(null); element.focus({ preventScroll: true }); });
 
+// Older browsers scroll the box itself to reach a pin that has the focus.
+box.addEventListener('scroll', () => box.scrollTo(0, 0));
+
 // ---------- start ----------
 new ResizeObserver(() => {
   width = box.clientWidth;

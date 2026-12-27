@@ -176,7 +176,7 @@ h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
 .map-area h2 { font-size: 1.5rem; }
 #map-note { margin: .2rem 0 .9rem; color: var(--muted); }
 /* pan-y: one finger still scrolls the page over the map */
-.map { position: relative; height: min(62svh, 30rem); min-height: 18rem; overflow: hidden; border: 1px solid var(--line); border-radius: 1.2rem; background: #e8e4dc; touch-action: pan-y; user-select: none; -webkit-user-select: none; isolation: isolate; }
+.map { position: relative; height: min(62svh, 30rem); min-height: 18rem; overflow: hidden; overflow: clip; border: 1px solid var(--line); border-radius: 1.2rem; background: #e8e4dc; touch-action: pan-y; user-select: none; -webkit-user-select: none; isolation: isolate; }
 .map-ground { position: absolute; inset: 0; pointer-events: none; }
 .map-ground img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; opacity: 0; transition: opacity .2s; }
 .map-ground img.is-in { opacity: 1; }
