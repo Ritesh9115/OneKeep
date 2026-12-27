@@ -1,8 +1,8 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { cameraAt, JALANDHAR, toScreen } from '../journey/camera.js';
+import { cameraAt, JALANDHAR, phoneCamera, toScreen } from '../journey/camera.js';
 import { CATEGORIES, toShops } from '../journey/shops.js';
-import { fit, tilesFor, toBox, toWorld, zoomAt } from '../map/view.js';
+import { fit, fromCamera, tilesFor, toBox, toWorld, zoomAt } from '../map/view.js';
 
 describe('journey camera', () => {
   it('always zooms in, without a jump between two frames', () => {
@@ -74,6 +74,17 @@ describe('phone map', () => {
     const after = toBox(place, zoomAt(view, 14.3, at, width, height), width, height);
     expect(after.x).toBeCloseTo(at.x, 4);
     expect(after.y).toBeCloseTo(at.y, 4);
+  });
+  it('lies exactly over the satellite picture when it fades in', () => {
+    for (const progress of [.9, .95, 1]) {
+      const camera = phoneCamera(progress, 390 / 844);
+      const place = { lat: camera.lat + .02, lon: camera.lon - .015 };
+      const above = toScreen(place.lon, place.lat, camera, 390 / 844);
+      const below = toBox(toWorld(place), fromCamera(camera, 844), 390, 844);
+      expect(Math.abs(above.x * 390 - below.x)).toBeLessThan(1.5);
+      expect(Math.abs(above.y * 844 - below.y)).toBeLessThan(1.5);
+    }
+    expect(phoneCamera(1).lat).toBeCloseTo(JALANDHAR.lat, 2);
   });
   it('asks only for the map pictures on screen', () => {
     expect(tilesFor({ ...toWorld(JALANDHAR), zoom: 12 }, width, height).length).toBeLessThanOrEqual(9);

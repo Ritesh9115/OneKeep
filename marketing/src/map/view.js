@@ -9,6 +9,11 @@ export function toWorld({ lat, lon }) {
   return { x: (lon + 180) / 360, y: .5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI) };
 }
 
+// The map view that shows the same ground as the globe's camera.
+export function fromCamera({ lat, lon, reach }, height) {
+  return { ...toWorld({ lat, lon }), zoom: Math.log2(height * Math.PI * Math.cos(lat * Math.PI / 180) / (TILE * reach)) };
+}
+
 export function toBox(point, view, width, height) {
   const size = TILE * 2 ** view.zoom;
   return { x: (point.x - view.x) * size + width / 2, y: (point.y - view.y) * size + height / 2 };
